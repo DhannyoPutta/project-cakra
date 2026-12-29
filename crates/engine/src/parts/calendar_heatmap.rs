@@ -11,7 +11,7 @@ pub(super) const PART: Part = Part {
     name: "calendar_heatmap",
     title: "Calendar heatmap",
     group: Group::Time,
-    about: "A cell for each day in weeks from left to right, with Monday on top, lighter for more. \
+    about: "A cell for each day in weeks from left to right, with Monday on top, stronger in colour for more. \
             Take it to see which days stand out. Of a longer time, the newest 53 weeks are shown.",
     settings: &[
         FROM,

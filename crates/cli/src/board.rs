@@ -11,6 +11,7 @@ mod door;
 mod follow;
 mod known;
 mod light;
+mod look;
 mod mailbox;
 mod mistake;
 mod opened;

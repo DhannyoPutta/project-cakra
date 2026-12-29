@@ -13,6 +13,7 @@ import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
 import type { PartKind } from "./views/making.ts";
 import type { Card, Show, Shows } from "./views/views.ts";
+import type { Looks } from "./wear.ts";
 import type { Said, Size, Spot } from "./terminal/shell.ts";
 
 const key = new URLSearchParams(location.hash.slice(1)).get("key") ?? "";
@@ -53,6 +54,9 @@ async function post<T>(path: string, body: object, signal?: AbortSignal): Promis
 
 /** Remembers where the areas are, for all projects. */
 export const keepArrangement = (arrangement: Arrangement) => post("/api/areas", arrangement);
+
+/** Remembers how the board looks, for all projects. */
+export const keepLooks = ({ theme, canvas }: Looks) => post("/api/look", { theme, ...canvas });
 
 /** A project that was open before. Only the server knows which folder `id` stands for. */
 export type Known = { id: string; name: string; folder: string };

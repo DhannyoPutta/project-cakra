@@ -4,9 +4,15 @@
 use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
-use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
+use super::decision_tree::Node;
+use super::dendrogram::Join;
+use super::finding::{Field, Fit, Hill, Swarm};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
+use super::network_graph::Knot;
+use super::parallel_coordinates::Threads;
+use super::quiver_plot::Arrow;
 use super::sheet::Sheet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +82,10 @@ pub struct Chart {
     /// Each series has a small chart of its own, all with the same axes.
     #[serde(default, skip_serializing_if = "is_no")]
     pub is_split: bool,
+    /// Each line has a row of its own below the one before, and all bars together have the last
+    /// one. All rows have the same scale, so that their sizes compare.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_below: bool,
     /// Which numbers are percentages, and are written so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent: Option<Percent>,
@@ -196,6 +206,9 @@ pub enum Mark {
         /// What each one is, or nothing.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
+        /// What each one says, if it is more than its two numbers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        said: Vec<Vec<Said>>,
     },
     /// Dots with a size, the largest first.
     Bubbles {
@@ -216,6 +229,30 @@ pub enum Mark {
         all: u64,
         ramp: Ramp,
     },
+    /// Where something goes from many places. All of them have the same scale.
+    Arrows {
+        series: usize,
+        arrows: Vec<Arrow>,
+    },
+    /// Rows that become one after the other a whole. Each has a word of `up`, which goes down, and
+    /// how far apart they are goes from right to left.
+    Joins {
+        series: usize,
+        joins: Vec<Join>,
+    },
+    /// Questions below each other, the first one on top.
+    Tree {
+        nodes: Vec<Node>,
+        /// What the amount of each node counts, or nothing.
+        of: String,
+    },
+    /// Dots with lines between them. The words of `up` are their names.
+    Links {
+        knots: Vec<Knot>,
+        links: Vec<Stream>,
+    },
+    /// Rows as lines over upright scales, one for each word of the axis from left to right.
+    Threads(Threads),
     /// Between a lower and an upper edge.
     Area {
         series: usize,
@@ -288,6 +325,41 @@ pub enum Mark {
         series: usize,
         places: Vec<Place>,
         streams: Vec<Stream>,
+    },
+    /// A line for each group through its places, the first one on top. The words of `up` are the
+    /// names of the groups.
+    Ranks {
+        series: usize,
+        ranks: Vec<Rank>,
+    },
+    /// How well the rows of one group fit it, with a thin lying bar for each row. The groups stand
+    /// below each other.
+    Fit(Fit),
+    /// Points in each row of an `up` with words, beside each other where they would lie on each
+    /// other.
+    Swarms {
+        swarms: Vec<Swarm>,
+        /// What a point adds or takes away, and what says how low or high it is.
+        adds: String,
+        value: String,
+    },
+    /// How loud each pitch is at each time.
+    Field(Field),
+    /// A map with lines of the same height. The ground has the colour of what is under the first
+    /// line.
+    Hills {
+        /// The lowest line first.
+        hills: Vec<Hill>,
+        /// The edges of the ground, without the places where nothing is known.
+        ground: Vec<Vec<(f64, f64)>>,
+        /// Where something is known: the places from left to right and up, and the number at each,
+        /// row by row from the lowest on.
+        across: Vec<f64>,
+        up: Vec<f64>,
+        values: Vec<Option<f64>>,
+        /// Which of the values is the highest.
+        top: usize,
+        ramp: Ramp,
     },
     /// Bars beside each other without room between them.
     Bins {
@@ -651,6 +723,7 @@ impl Chart {
             bars: Stand::default(),
             answers: Answers::default(),
             is_split: false,
+            is_below: false,
             percent: None,
             what: None,
             series,

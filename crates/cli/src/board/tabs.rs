@@ -16,6 +16,7 @@ use super::areas::Arrangement;
 use super::calls::No;
 use super::follow;
 use super::known;
+use super::look::Look;
 use super::session::{Session, conflict, lock};
 use crate::ask;
 use crate::proposal;
@@ -29,6 +30,7 @@ pub struct Tabs {
     /// Held while one opens, so that the same project never opens twice.
     opening: Mutex<()>,
     arrangement: Mutex<Arrangement>,
+    look: Mutex<Look>,
     /// Whether the user wants terminals on the board.
     has_terminal: bool,
     /// Says that something changed in one of them, but not what.
@@ -59,11 +61,14 @@ struct Tab {
 
 impl Tabs {
     pub fn new(has_terminal: bool) -> Self {
-        let arrangement = ask::home().map(|home| Arrangement::read(&home));
+        let home = ask::home().ok();
+        let arrangement = home.as_deref().map(Arrangement::read);
+        let look = home.as_deref().map(Look::read);
         Self {
             open: Mutex::default(),
             opening: Mutex::default(),
             arrangement: Mutex::new(arrangement.unwrap_or_default()),
+            look: Mutex::new(look.unwrap_or_default()),
             has_terminal,
             news: watch::Sender::new(()),
             pages: AtomicUsize::new(0),
@@ -222,6 +227,20 @@ impl Tabs {
         written.map_err(|message| conflict("trouble", plain(&message)))?;
         *now = arrangement;
         Ok(())
+    }
+
+    /// Remembers how the board looks, for all projects. A page that is open already stays as it is.
+    pub fn put_look(&self, look: Look) -> Result<(), No> {
+        let mut now = lock(&self.look);
+        let written = ask::home().and_then(|home| look.write(&home));
+        written.map_err(|message| conflict("trouble", plain(&message)))?;
+        *now = look;
+        Ok(())
+    }
+
+    /// The page in the look that the user chose.
+    pub fn dressed(&self, page: &str) -> String {
+        lock(&self.look).on(page)
     }
 
     pub fn listen(&self) -> watch::Receiver<()> {

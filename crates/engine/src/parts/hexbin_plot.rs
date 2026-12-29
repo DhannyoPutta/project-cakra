@@ -13,7 +13,7 @@ pub(super) const PART: Part = Part {
     name: "hexbin_plot",
     title: "Hexbin plot",
     group: Group::Relation,
-    about: "Hexagons over two numbers of each row, lighter for more rows. Take it instead of \
+    about: "Hexagons over two numbers of each row, stronger in colour for more rows. Take it instead of \
             `scatter_plot` if there are so many that they cover each other.",
     settings: &[
         FROM,
@@ -112,7 +112,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     ];
     Ok(Figure {
         about: format!(
-            "{of} by {across}, {}, lighter for more",
+            "{of} by {across}, {}, a stronger colour for more",
             counted(all, "row", "rows")
         ),
         left_out: rows.left_out(),
@@ -218,7 +218,7 @@ mod tests {
     fn the_most_are_said() {
         let sql = "FROM (VALUES (0, 0), (0, 0), (24, 12), (NULL, 3)) AS t(x, y)";
         let got = figure(sql, SHOW).expect("hexagons");
-        assert_eq!(got.about, "y by x, 3 rows, lighter for more");
+        assert_eq!(got.about, "y by x, 3 rows, a stronger colour for more");
         assert_eq!(got.now[3], Said::rows("Rows", 2));
         assert_eq!(got.left_out, ["1 row without a value left out"]);
     }

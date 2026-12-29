@@ -1,4 +1,4 @@
-//! Words of a text and places in an image that somebody or a model marked.
+//! Words of a text, and places and lines in an image, that somebody or a model marked.
 
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,16 @@ pub struct Images {
     /// What a series is, such as `kind`. Empty if there is only one.
     pub kind: String,
     pub unit: Unit,
+    /// How long something in it is, for lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<Measure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Measure {
+    /// How much of `unit` one pixel is.
+    pub each: f64,
+    pub unit: String,
 }
 
 /// What the places in an image are counted in, from its upper left corner.
@@ -62,6 +72,21 @@ pub struct Image {
     pub name: String,
     pub said: Vec<Said>,
     pub places: Vec<Region>,
+    /// The longest one first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Measured>,
+}
+
+/// From one point to another one, in pixels, and how long that is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Measured {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    pub value: f64,
+    #[serde(flatten)]
+    pub mark: Label,
 }
 
 /// A marked rectangle.
@@ -82,6 +107,7 @@ impl Image {
             name: name.to_owned(),
             said: Vec::new(),
             places: Vec::new(),
+            lines: Vec::new(),
         }
     }
 }

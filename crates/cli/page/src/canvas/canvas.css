@@ -5,7 +5,7 @@
   /* `hidden` would let the browser move the content by itself to show the focus. */
   overflow: clip;
   border-radius: var(--shapes-roundPanel);
-  background-color: var(--colours-panel);
+  background-color: var(--canvas-back);
   user-select: none;
 }
 
@@ -16,16 +16,16 @@
   width: calc(100% + 5 * var(--square));
   height: calc(100% + 5 * var(--square));
   background-image:
-    linear-gradient(var(--colours-gridStrong) var(--shapes-line), transparent var(--shapes-line)),
+    linear-gradient(var(--canvas-gridStrong) var(--shapes-line), transparent var(--shapes-line)),
     linear-gradient(
       90deg,
-      var(--colours-gridStrong) var(--shapes-line),
+      var(--canvas-gridStrong) var(--shapes-line),
       transparent var(--shapes-line)
     ),
-    linear-gradient(var(--colours-gridFine) var(--shapes-line), transparent var(--shapes-line)),
+    linear-gradient(var(--canvas-gridFine) var(--shapes-line), transparent var(--shapes-line)),
     linear-gradient(
       90deg,
-      var(--colours-gridFine) var(--shapes-line),
+      var(--canvas-gridFine) var(--shapes-line),
       transparent var(--shapes-line)
     );
   background-size:
@@ -37,10 +37,10 @@
 
 .grid[data-far] {
   background-image:
-    linear-gradient(var(--colours-gridStrong) var(--shapes-line), transparent var(--shapes-line)),
+    linear-gradient(var(--canvas-gridStrong) var(--shapes-line), transparent var(--shapes-line)),
     linear-gradient(
       90deg,
-      var(--colours-gridStrong) var(--shapes-line),
+      var(--canvas-gridStrong) var(--shapes-line),
       transparent var(--shapes-line)
     );
 }
@@ -81,7 +81,7 @@
 }
 
 .canvas:not([data-pointer]):focus {
-  outline: var(--shapes-focus) solid var(--colours-main);
+  outline: var(--shapes-focus) solid var(--canvas-main);
   outline-offset: calc(-1 * var(--shapes-focus));
 }
 

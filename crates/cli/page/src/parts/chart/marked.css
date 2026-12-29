@@ -108,3 +108,49 @@
   top: 0;
   left: 0;
 }
+
+.part-measures {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.part-measure,
+.part-measure-rim {
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: var(--shapes-lineChosen);
+}
+
+/* On a light image and on a dark one, a line needs an edge. Wide, so that the pointer meets it too. */
+.part-measure-rim {
+  stroke: var(--colours-card);
+  stroke-width: var(--shapes-lineRim);
+  pointer-events: stroke;
+}
+
+.part-measure-tag {
+  rx: var(--shapes-roundTag);
+}
+
+.part-measures text {
+  fill: var(--colours-text);
+  font-size: var(--fonts-tag);
+  font-variant-numeric: tabular-nums;
+}
+
+.part-measures text[data-strong="true"] {
+  font-weight: var(--fonts-strong);
+}
+
+.part-measure-bar {
+  fill: var(--colours-card);
+  fill-opacity: 0.86;
+  rx: var(--shapes-roundTrack);
+}
+
+.part-measures line {
+  stroke: var(--colours-text);
+  stroke-width: var(--shapes-lineWirePicked);
+}

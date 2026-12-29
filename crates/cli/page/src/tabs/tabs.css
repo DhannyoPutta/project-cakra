@@ -33,6 +33,11 @@
   font-size: var(--fonts-tag);
 }
 
+/* On the page itself, the red of the cards would be hard to read. */
+.project-tab:not([data-on]) .tone-extreme {
+  color: var(--colours-wrong);
+}
+
 .project-name {
   overflow: hidden;
   font-weight: var(--fonts-strong);
@@ -47,7 +52,11 @@
   text-overflow: ellipsis;
 }
 
-.adder {
+.look-menu {
+  margin-left: auto;
+}
+
+:is(.adder, .look-menu) {
   display: flex;
   flex: none;
   align-items: center;

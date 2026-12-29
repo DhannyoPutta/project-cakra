@@ -13,7 +13,7 @@ pub(super) const PART: Part = Part {
     name: "heatmap",
     title: "Heatmap",
     group: Group::Relation,
-    about: "A cell for each pair of two groups, lighter for more, such as weekday and hour. Take it \
+    about: "A cell for each pair of two groups, stronger in colour for more, such as weekday and hour. Take it \
             to see where much happens at once.",
     settings: &[
         FROM,

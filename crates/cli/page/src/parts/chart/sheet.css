@@ -118,6 +118,6 @@
 .part-chosen {
   position: absolute;
   border-radius: var(--shapes-roundWell);
-  outline: var(--shapes-lineChosen) solid var(--colours-onDark);
+  outline: var(--shapes-lineChosen) solid var(--colours-frame);
   pointer-events: none;
 }

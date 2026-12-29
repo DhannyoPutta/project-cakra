@@ -1,4 +1,4 @@
-// Choosing without a list: one of a few that all show, a box to tick, and a switch for what
+// Choosing without a list: one of a few that all show, beside or below each other, a box to tick, and a switch for what
 // happens at once. All of them are fields of the browser, so the keyboard works as everywhere.
 
 import "./choice.css";
@@ -34,6 +34,22 @@ export function OneOf<T extends string>({ words, all, value, onPick, isFirst, is
         </label>
       ))}
     </span>
+  );
+}
+
+/** The same below each other, with a tick before the chosen one, for a small menu that stays open. */
+export function Lines<T extends string>({ words, all, value, onPick }: Pick<OneOfProps<T>, "words" | "all" | "value" | "onPick">) {
+  const group = useId();
+  return (
+    <div className="part-choices" role="radiogroup" aria-label={words}>
+      {all.map(([one, words]) => (
+        <label key={one}>
+          <input type="radio" name={group} checked={one === value} onChange={() => onPick(one)} />
+          <Shape of={theme.signs.tick} />
+          {words}
+        </label>
+      ))}
+    </div>
   );
 }
 

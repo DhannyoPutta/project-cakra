@@ -91,7 +91,9 @@ function picked(figure: Chart, { order = [], across: ends = {} }: Look, missed: 
     if (mark.is === "slices") {
       return [{ ...mark, slices: mark.slices.map((one) => ({ ...one, series: series.indexOf(one.series) })).filter((one) => one.series >= 0).sort((a, b) => a.series - b.series) }];
     }
-    return movedMark(own, figure.across.is === "words" ? across : null, figure.up.is === "words" ? up : null);
+    const byGroup = mark.is === "links" ? { ...mark, knots: mark.knots.map((one) => ({ ...one, series: series.indexOf(one.series) })).filter((one) => one.series >= 0) }
+      : mark.is === "tree" ? { ...mark, nodes: mark.nodes.map((one) => ({ ...one, series: one.series === null || !series.includes(one.series) ? null : series.indexOf(one.series) })) } : own;
+    return movedMark(byGroup, figure.across.is === "words" ? across : null, figure.up.is === "words" ? up : null);
   });
   // Bars stand in the order of their marks. What has no series stays behind them.
   const placeOf = (mark: Mark) => ("series" in mark ? mark.series : series.length);
@@ -136,7 +138,7 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
       const kept = mark.points.map(([at], i) => ({ i, at: to(across, at) })).filter(({ at }) => at > -0.5).sort((a, b) => a.at - b.at);
       const pick = <T,>(all: T[] | undefined) => all && kept.map(({ i }) => all[i]!);
       const points = kept.map(({ i, at }): [number, number | null] => [at, mark.points[i]![1]]);
-      if (mark.is === "dots") return [{ ...mark, points, homes: pick(mark.homes ?? mark.points)!, ...(mark.names && { names: pick(mark.names)! }) }];
+      if (mark.is === "dots") return [{ ...mark, points, homes: pick(mark.homes ?? mark.points)!, ...(mark.names && { names: pick(mark.names)! }), ...(mark.said && { said: pick(mark.said)! }) }];
       const rows = mark.rows && { rows: pick(mark.rows)! };
       return [mark.is === "bars" ? { ...mark, points, ...rows } : { ...mark, points, ...rows, ...(mark.said && { said: pick(mark.said)! }) }];
     }
@@ -150,13 +152,29 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
       ...mark, places: mark.places.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0),
       streams: mark.streams.map((one) => ({ ...one, from: to(up, one.from), to: to(up, one.to) })).filter(({ from, to }) => from >= 0 && to >= 0),
     }];
+    case "links": return [{
+      ...mark, knots: mark.knots.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0),
+      links: mark.links.map((one) => ({ ...one, from: to(up, one.from), to: to(up, one.to) })).filter(({ from, to }) => from >= 0 && to >= 0),
+    }];
     case "tiles": return [{ ...mark, tiles: mark.tiles.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "falls": return [{ ...mark, falls: mark.falls.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
     case "bands": return [{ ...mark, bands: across === null ? mark.bands : mark.bands.map((one) => ({ ...one, empty: across.map((at) => one.empty[at]!) })) }];
     case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "threads": {
+      const pick = <T,>(all: T[]) => (across === null ? all : across.map((at) => all[at]!));
+      return [{ ...mark, ends: pick(mark.ends), middles: pick(mark.middles), numbers: pick(mark.numbers), lines: mark.lines.map(pick) }];
+    }
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "ridges": return [{ ...mark, ridges: mark.ridges.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "swarms": return [{ ...mark, swarms: mark.swarms.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "ranks": return [{
+      ...mark,
+      ranks: mark.ranks.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).map((one) => {
+        const kept = one.points.map(([at, place], i) => ({ i, point: [to(across, at), place] as [number, number] })).filter(({ point: [at] }) => at >= 0).sort((a, b) => a.point[0] - b.point[0]);
+        return { ...one, points: kept.map(({ point }) => point), said: kept.map(({ i }) => one.said[i]!) };
+      }),
+    }];
     case "cells": return [{ ...mark, cells: mark.cells.map((one) => ({ ...one, across: to(across, one.across), up: to(up, one.up) })).filter(({ across, up }) => across >= 0 && up >= 0) }];
     case "rule": {
       const at = mark.is_upright ? to(across, mark.at) : mark.at;
@@ -173,12 +191,14 @@ function coloured<C extends Chart>(chart: C, { colours = {}, dashes = [], marks 
   const series: Series[] = chart.series.map((one) => ({ ...one }));
   const words = chart.up.is === "words" ? chart.up.words : wordsOf(chart.across);
   const tints = new Map<number, Paint>();
+  // Lines through places are named by the words, and the series only say who climbed or fell.
+  const isPlain = series.length === 1 || chart.marks.some(({ is }) => is === "ranks");
   const seriesOf = (name: string) => series.find((one) => one.name === name);
   for (const [name, colour] of Object.entries(colours)) {
     const own = seriesOf(name);
     if (own) own.colour = colour;
     // With several series, the colour already says which one it is.
-    else if (series.length === 1 && words.includes(name)) tints.set(words.indexOf(name), colour);
+    else if (isPlain && words.includes(name)) tints.set(words.indexOf(name), colour);
     else missed.add(name);
   }
   for (const name of dashes) {
@@ -231,7 +251,8 @@ function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string
       const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };
       if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
       if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
-      if (mark.is === "days") return { ...mark, ...ramp };
+      if (mark.is === "days" || mark.is === "hills") return { ...mark, ...ramp };
+      if (mark.is === "swarms") return { ...mark, adds: nameOf(mark.adds), value: nameOf(mark.value) };
       if (mark.is === "slices") return { ...mark, name: nameOf(mark.name) };
       return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
     }),
@@ -280,7 +301,7 @@ function drawnOn<C extends Chart>(chart: C, look: Look, missed: Set<string>): { 
 }
 
 /** The strongest and the weakest colour stand for these amounts now. */
-function amounts(mark: Mark & { is: "cells" | "hexagons" | "days" }, look: Look["amounts"]): Mark {
+function amounts(mark: Mark & { is: "cells" | "hexagons" | "days" | "hills" }, look: Look["amounts"]): Mark {
   if (!mark.ramp || !look) return mark;
   const { ramp } = mark;
   const next = { ...ramp, from: look.from ?? ramp.from, to: look.to ?? ramp.to };
@@ -336,9 +357,10 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
     if (mark.is === "dots") {
       const kept = mark.points.map(([at, value]) => isFine(at, value));
       const stay = <T,>(all: T[]) => all.filter((_, i) => kept[i]);
-      return { ...mark, points: stay(mark.points), ...(mark.names && { names: stay(mark.names) }), ...(mark.homes && { homes: stay(mark.homes) }) };
+      return { ...mark, points: stay(mark.points), ...(mark.names && { names: stay(mark.names) }), ...(mark.said && { said: stay(mark.said) }), ...(mark.homes && { homes: stay(mark.homes) }) };
     }
     if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
+    if (mark.is === "arrows") return { ...mark, arrows: mark.arrows.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "bins") {
       // One that begins at 0 or below is drawn from where the scale begins.

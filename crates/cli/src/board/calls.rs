@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
+use super::look::Look;
 use super::parts;
 use super::past;
 use super::places::Place;
@@ -197,6 +198,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/api/open", post(open))
         .route("/api/close", post(close))
         .route("/api/areas", post(areas))
+        .route("/api/look", post(keep_look))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
@@ -314,8 +316,8 @@ fn query<T>(given: Result<Query<T>, QueryRejection>) -> Result<T, No> {
     given.map(|Query(given)| given).map_err(why)
 }
 
-async fn page_itself() -> Response {
-    let mut page = Html(PAGE).into_response();
+async fn page_itself(State(board): Shared) -> Response {
+    let mut page = Html(board.tabs.dressed(PAGE)).into_response();
     let policy = HeaderValue::from_str(&format!("{OF_THE_BOARD}; {POLICY}"));
     let policy = policy.expect("both parts are plain text of ours");
     page.headers_mut()
@@ -618,6 +620,13 @@ async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonReject
     let arrangement = body(given)?;
     let tabs = Arc::clone(&board.tabs);
     work(move || tabs.put_areas(arrangement)).await?;
+    Ok(Json(json!({ "put": true })))
+}
+
+async fn keep_look(State(board): Shared, given: Result<Json<Look>, JsonRejection>) -> Answer {
+    let look = body(given)?;
+    let tabs = Arc::clone(&board.tabs);
+    work(move || tabs.put_look(look)).await?;
     Ok(Json(json!({ "put": true })))
 }
 

@@ -76,6 +76,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 series,
                 mut points,
                 names,
+                ..
             } => {
                 if let Some(at) = points.iter().position(|point| *point == best) {
                     points.remove(at);
@@ -84,6 +85,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     series,
                     points,
                     names,
+                    said: Vec::new(),
                 }
             }
             other => other,
@@ -93,6 +95,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         series: 1,
         points: vec![best],
         names: Vec::new(),
+        said: Vec::new(),
     });
     let across = whole(rows.across.clone(), is_whole);
     let run = across.name.clone().unwrap_or_default();

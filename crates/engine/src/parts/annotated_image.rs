@@ -198,6 +198,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 places,
                 ..Image::new(name.clone(), title)
             }],
+            measure: None,
         }),
         now: Vec::new(),
     })

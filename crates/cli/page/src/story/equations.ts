@@ -3,7 +3,6 @@
 
 import "katex/dist/katex.css";
 import katex from "katex";
-import { theme } from "../theme.ts";
 
 /** Its letters, as `data:` addresses by the names of their files. */
 const LETTERS: Record<string, string> = import.meta.glob("/node_modules/katex/dist/fonts/*.woff2", {
@@ -53,7 +52,7 @@ export function drawEquation(place: HTMLElement, text: string, isBlock: boolean)
       trust: false,
       maxSize: LARGEST,
       strict: "ignore",
-      errorColor: theme.colours.extreme,
+      errorColor: "var(--colours-extreme)",
     });
     return null;
   } catch (error) {

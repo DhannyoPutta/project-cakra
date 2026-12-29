@@ -129,7 +129,7 @@ test("a name that has no room on the right stands on the left, and else nowhere"
   assert.deepEqual(labels(Array.from({ length: 60 }, (_, i) => ({ at: i, value: 1, size: 1, name: "covered" }))), []);
 });
 
-test("a hexagon is lighter for more rows, and says its middle", () => {
+test("a hexagon has a stronger colour for more rows, and says its middle", () => {
   const hexagons = [{ at: 0, value: 0, rows: 1 }, { at: 0.5, value: 0.5, rows: 10 }, { at: 8, value: 4, rows: 4 }];
   const plain = chart([{ is: "hexagons", name: "cups", hexagons, wide: 1, high: 1, all: 15, ramp: { from: 1, to: 10, name: "rows" } }], { series: [] });
   const plot = drawn(plain);

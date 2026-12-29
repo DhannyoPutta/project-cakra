@@ -26,6 +26,7 @@ mod area_chart;
 mod bar_chart;
 mod box_plot;
 mod bubble_chart;
+mod bump_chart;
 mod calendar_heatmap;
 mod calibration_curve;
 mod candlestick_chart;
@@ -33,23 +34,29 @@ mod certain;
 mod column_profile;
 mod comparing;
 mod confusion_matrix;
+mod contour_plot;
 mod correlation_matrix;
 mod crossed;
 mod curves;
+mod decision_tree;
+mod dendrogram;
 mod density_plot;
 mod dumbbell_chart;
 mod ecdf_plot;
 mod error_bar_plot;
 mod feature_importance;
 mod figure;
+mod finding;
 mod flowing;
 mod forest_plot;
 mod funnel_chart;
 mod gantt_chart;
 mod heatmap;
+mod heights;
 mod hexbin_plot;
 mod histogram;
 mod image_grid;
+mod image_measurements;
 mod kaplan_meier_curve;
 mod key_facts;
 mod learning_curve;
@@ -58,12 +65,17 @@ pub mod look;
 mod marked;
 mod missing_values;
 mod model_comparison;
+mod network_graph;
+mod normal;
 mod numbers;
 mod optimization_history;
 mod ordered;
 mod pair_plot;
+mod parallel_coordinates;
 mod precision_recall_curve;
 mod predicted;
+mod q_q_plot;
+mod quiver_plot;
 mod ranking;
 mod reading;
 mod ridgeline_plot;
@@ -72,9 +84,13 @@ mod rows;
 mod sankey_diagram;
 mod scatter_plot;
 mod scores;
+mod seasonal_decomposition;
+mod shap_beeswarm_plot;
 mod shares;
 mod sheet;
+mod silhouette_plot;
 mod small_multiples;
+mod spectrogram;
 mod strip_plot;
 mod student;
 mod table_diff;
@@ -85,9 +101,14 @@ mod waterfall_chart;
 
 pub use certain::*;
 pub use comparing::*;
+pub use decision_tree::Node;
+pub use dendrogram::{Branch, Join};
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
+pub use network_graph::Knot;
+pub use parallel_coordinates::Threads;
+pub use quiver_plot::Arrow;
 pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
 
@@ -114,9 +135,12 @@ pub const ALL: &[Part] = &[
     line_chart::PART,
     area_chart::PART,
     small_multiples::PART,
+    bump_chart::PART,
+    seasonal_decomposition::PART,
     calendar_heatmap::PART,
     gantt_chart::PART,
     candlestick_chart::PART,
+    spectrogram::PART,
     histogram::PART,
     density_plot::PART,
     box_plot::PART,
@@ -124,28 +148,38 @@ pub const ALL: &[Part] = &[
     strip_plot::PART,
     ridgeline_plot::PART,
     ecdf_plot::PART,
+    q_q_plot::PART,
     scatter_plot::PART,
     bubble_chart::PART,
     hexbin_plot::PART,
+    quiver_plot::PART,
     heatmap::PART,
+    contour_plot::PART,
     correlation_matrix::PART,
     pair_plot::PART,
+    parallel_coordinates::PART,
+    dendrogram::PART,
     confusion_matrix::PART,
     roc_curve::PART,
     precision_recall_curve::PART,
     calibration_curve::PART,
     learning_curve::PART,
     feature_importance::PART,
+    shap_beeswarm_plot::PART,
     predicted::REAL,
     predicted::RESIDUALS,
     model_comparison::PART,
     optimization_history::PART,
+    silhouette_plot::PART,
+    decision_tree::PART,
     error_bar_plot::PART,
     forest_plot::PART,
     kaplan_meier_curve::PART,
     sankey_diagram::PART,
+    network_graph::PART,
     annotated_text::PART,
     annotated_image::PART,
+    image_measurements::PART,
     image_grid::PART,
 ];
 
@@ -489,6 +523,8 @@ pub(crate) fn row(
             let place = scatter_plot::place(&reading, strip_plot::wanted(&reading))?;
             (place, (at.0.round(), at.1))
         }
+        // Where it is from left to right follows from its number.
+        "q_q_plot" => (q_q_plot::place(&reading)?, (0.0, at.1)),
         "actual_vs_predicted" => (predicted::real_place(&reading)?, at),
         "residual_plot" => (predicted::residual_place(&reading)?, at),
         "optimization_history" => (optimization_history::place(&reading)?, at),
@@ -591,6 +627,88 @@ mod tests {
                 assert!(is_known, "{} {look}", part.name);
             }
             assert_eq!(ALL.iter().filter(|one| one.name == part.name).count(), 1);
+        }
+    }
+
+    /// DuckDB takes a real column before a name that a query gives. So a column of a project that is
+    /// called like one of ours may change nothing.
+    #[test]
+    fn a_column_can_have_a_name_that_a_part_uses_itself() {
+        use testing::{expected, figure, figure_of_image};
+        const OURS: &[&str] = &[
+            "w", "p", "s", "n", "g", "v", "f", "i", "o", "c", "t", "k", "x", "y", "a", "b", "c0",
+            "c1", "ix", "iy", "size", "place", "low", "high", "own", "at", "below", "is_there",
+        ];
+        let ours: Vec<String> = OURS
+            .iter()
+            .map(|name| format!("NULL::VARCHAR AS {name}"))
+            .collect();
+        for (data, columns, show) in [
+            (
+                "bump",
+                "",
+                "bump_chart, across = \"month\", by = \"tea\", of = \"cups\"",
+            ),
+            ("q_q_plot", "*", "q_q_plot, of = \"minutes\""),
+            (
+                "seasonal_decomposition_7",
+                "x AS day, n AS cups",
+                "seasonal_decomposition, across = \"day\", of = \"cups\", period = 7",
+            ),
+            ("silhouette_plot", "*", "silhouette_plot, by = \"group\""),
+            (
+                "shap_beeswarm_plot",
+                "*",
+                "shap_beeswarm_plot, by = \"feature\", of = \"adds\", value = \"value\"",
+            ),
+            (
+                "spectrogram",
+                "*",
+                "spectrogram, across = \"second\", of = \"level\"",
+            ),
+            (
+                "contour_plot",
+                "*",
+                "contour_plot, across = \"east\", by = \"north\", of = \"height\"",
+            ),
+            (
+                "quiver_plot",
+                "x AS east, y AS north, a AS to_east, b AS to_north",
+                "quiver_plot, across = \"east\", of = \"north\", to_right = \"to_east\", to_up = \"to_north\"",
+            ),
+            (
+                "parallel_coordinates",
+                "*",
+                "parallel_coordinates, by = \"country\"",
+            ),
+            ("dendrogram", "*", "dendrogram, by = \"bean\""),
+            (
+                "decision_tree",
+                "*",
+                "decision_tree, node = \"node\", parent = \"parent\", text = \"asks\", by = \"says\", of = \"rows\", score = \"sure\"",
+            ),
+            (
+                "network_graph",
+                "a AS one, b AS other, n AS times",
+                "network_graph, source = \"one\", target = \"other\", of = \"times\"",
+            ),
+            (
+                "image_measurements",
+                "a AS left_x, b AS left_y, c AS right_x, d AS right_y",
+                "image_measurements, x1 = \"left_x\", y1 = \"left_y\", x2 = \"right_x\", y2 = \"right_y\"",
+            ),
+        ] {
+            let sql = match data {
+                "bump" => "SELECT i % 3 AS month, 'tea ' || i % 14 AS tea, i * 7 % 11 AS cups FROM range(42) AS r(i)".to_owned(),
+                _ => format!("SELECT {columns} FROM ({})", expected(data).0),
+            };
+            let with_ours = format!("SELECT *, {} FROM ({sql})", ours.join(", "));
+            let figure = match data {
+                "image_measurements" => figure_of_image,
+                _ => figure,
+            };
+            let plain = figure(&sql, show).expect(data);
+            assert_eq!(figure(&with_ours, show).as_ref(), Ok(&plain), "{data}");
         }
     }
 }

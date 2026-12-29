@@ -17,7 +17,8 @@ import { Range, Slider } from "../src/parts/Slider.tsx";
 import { Bar, Name, Tab, Tabs } from "../src/parts/Tabs.tsx";
 import { Chip, Tag } from "../src/parts/Tag.tsx";
 import { show, useRef, useState, type ReactNode } from "../src/react.ts";
-import { dress, theme } from "../src/theme.ts";
+import { theme } from "../src/theme.ts";
+import { begin, readLooks } from "../src/wear.ts";
 
 const { signs, colours } = theme;
 /** What was pressed, for the tests. */
@@ -210,6 +211,6 @@ function Questions() {
   );
 }
 
-dress(document.documentElement);
+begin(readLooks(Object.fromEntries(new URLSearchParams(location.search))));
 show(<main><Buttons /><Fields /><Choosing />
     <Sliding /><Menus /><Labels /><Messages /><Questions /></main>, document.getElementById("parts")!);

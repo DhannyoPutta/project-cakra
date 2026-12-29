@@ -1309,6 +1309,33 @@ fn the_areas_are_remembered_for_the_user_and_not_in_the_project() {
 }
 
 #[test]
+fn the_look_is_remembered_for_all_projects_and_comes_with_the_page() {
+    let demo = small();
+    let board = Board::start(&demo, false);
+    let first = r#"<html data-theme="dark" data-dark="" data-light="" lang="en">"#;
+    assert!(board.get("/").text().contains(first));
+    let look = json!({ "theme": "light", "dark": "Navy", "light": "#c3ccd8" });
+    assert_eq!(board.post("/api/look", &look).status, 200);
+    for (field, value) in [
+        ("theme", json!("pink")),
+        ("light", json!("\"><script>")),
+        ("dark", json!("#12")),
+        ("path", json!("../x")),
+    ] {
+        let mut wrong = look.clone();
+        wrong[field] = value;
+        assert_eq!(board.post("/api/look", &wrong).status, 422, "{wrong}");
+    }
+    let now = r##"<html data-theme="light" data-dark="Navy" data-light="#c3ccd8" lang="en">"##;
+    assert!(board.get("/").text().contains(now));
+    drop(board);
+    let board = Board::start_as_it_is(&demo, false);
+    assert!(board.get("/").text().contains(now));
+    assert!(demo.home.path().join("look.json").exists());
+    assert!(!demo.folder.path().join("look.json").exists());
+}
+
+#[test]
 fn the_cards_that_are_open_are_remembered_for_the_user_and_not_in_the_project() {
     let demo = small();
     let board = Board::start(&demo, false);

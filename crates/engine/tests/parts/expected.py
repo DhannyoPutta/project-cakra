@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2"]
+# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2", "contourpy==1.4.0", "statsmodels==0.15.0"]
 # ///
 """Makes `expected.json`: data, and what well-known packages say about it. The tests of the parts
 compare our numbers with these. Run it with `uv run expected.py` after adding something."""
@@ -9,13 +9,16 @@ import json
 import warnings
 from pathlib import Path
 
+import contourpy
 import numpy as np
 import pandas as pd
 from matplotlib import cbook
 from matplotlib import pyplot as plt
-from scipy import stats
-from sklearn import metrics
+from scipy import signal, stats
+from scipy.cluster import hierarchy
+from sklearn import metrics, tree
 from sklearn.calibration import calibration_curve
+from statsmodels.tsa.seasonal import seasonal_decompose
 
 random = np.random.default_rng(7)
 expected = {}
@@ -309,5 +312,203 @@ for card, usual in {"With a card": 30, "Without": 14}.items():
     groups[card] = [[None if np.isnan(one) else float(one) for one in row] for row in each]
 stays = pd.concat(stays)
 add("kaplan_meier_curve", {name: stays[name].tolist() for name in stays}, groups=groups)
+
+# The parts of D58. Each has its own random numbers, so that none changes those of another one.
+own = np.random.default_rng(58)
+
+
+def of_normal(values, sure=0.95):
+    """The normal curve through both quarters, at the middle of the share of each row, (i - 0.5) / n.
+    Where chance alone takes the row in this place is the beta distribution of an order statistic."""
+    values = np.sort(values)
+    n, place = len(values), np.arange(1, len(values) + 1)
+    first, last = np.percentile(values, [25, 75])
+    wide, middle = (last - first) / (2 * stats.norm.ppf(0.75)), (first + last) / 2
+    shares = [(place - 0.5) / n, *(stats.beta.ppf(one, place, n + 1 - place) for one in ((1 - sure) / 2, (1 + sure) / 2))]
+    return [middle + wide * stats.norm.ppf(share) for share in shares]
+
+
+waits = np.round(np.concatenate([own.normal(5, 1.2, 110), 6 + own.exponential(2.5, 10)]), 2)
+curve, low, high = of_normal(waits)
+add("q_q_plot", {"minutes": waits}, sorted=np.sort(waits), curve=curve, low=low, high=high)
+shares = [1e-300, 1e-20, 1e-9, 0.001, 0.02425, 0.07, 0.3, 0.5, 0.61, 0.925, 0.99, 1 - 1e-9]
+places = [[1, 1], [1, 2], [2, 2], [1, 30], [17, 30], [30, 30], [3, 5000], [2500, 5000], [1, 50_000_000], [10_000_000, 50_000_000]]
+add(
+    "normal",
+    {"share": shares},
+    at=stats.norm.ppf(shares),
+    places=places,
+    low=[float(stats.norm.ppf(stats.beta.ppf(0.025, i, n + 1 - i))) for i, n in places],
+)
+
+# An average in the middle of a whole period, with half of both ends if that is even, and then the
+# average of what is left at each place of a period, less the average of all of these.
+for period in (7, 12):
+    place = np.arange(60)
+    sold = np.round(100 + 0.8 * place + 20 * np.sin(2 * np.pi * place / period) + own.normal(0, 4, 60), 1)
+    parts = seasonal_decompose(sold, model="additive", period=period, two_sided=True)
+    plain = lambda all: [None if np.isnan(one) else float(one) for one in all]
+    says = {"trend": plain(parts.trend), "season": plain(parts.seasonal), "left": plain(parts.resid)}
+    add(f"seasonal_decomposition_{period}", {"x": place, "n": sold}, **says)
+
+# As far as the lines between the rows go, without bringing the columns to one scale. A group of one
+# row has 0.
+middles = {"Every day": (20, 3), "Now and then": (9, 7), "Big orders": (5, 11)}
+near = {name: own.normal(middle, 2.2, (15, 2)) for name, middle in middles.items()} | {"Alone": np.array([[0.0, 0.0]])}
+each = np.round(np.concatenate(list(near.values())), 2)
+group = np.repeat(list(near), [len(one) for one in near.values()])
+fits = metrics.silhouette_samples(each, group)
+says = {"all": float(fits.mean()), "groups": {name: sorted(fits[group == name].tolist(), reverse=True) for name in near}}
+add("silhouette_plot", {"group": group.tolist(), "visits": each[:, 0], "spend": each[:, 1]}, **says)
+
+# As `shap.plots.beeswarm` colours the points: from the 5th percentile to the 95th, or if both are the
+# same from the 1st to the 99th, or else from the lowest to the highest. The strongest average is on top.
+rows = []
+for name, much in {"rain": 2, "heat": 9, "is_weekend": 6}.items():
+    value = (own.random(60) < 0.03).astype(float) if name == "is_weekend" else np.round(own.normal(10, 4, 60), 2)
+    adds = np.round(-much * (value - value.mean()) + own.normal(0, 1, 60), 3)
+    rows += [(name, float(one), float(add_)) for one, add_ in zip(value, adds)]
+reasons = pd.DataFrame(rows, columns=["feature", "value", "adds"])
+
+
+def strength(value):
+    for ends in ((5, 95), (1, 99), (0, 100)):
+        low, high = np.percentile(value, ends)
+        if low != high:
+            break
+    return np.clip((value - low) / (high - low), 0, 1).tolist()
+
+
+by_name = {name: part for name, part in reasons.groupby("feature")}
+order = sorted(by_name, key=lambda name: -by_name[name]["adds"].abs().mean())
+says = {name: sorted(zip(part["adds"].tolist(), strength(part["value"]), part["value"].tolist())) for name, part in by_name.items()}
+add("shap_beeswarm_plot", {name: reasons[name].tolist() for name in reasons}, order=order, points=says)
+
+# The power of each pitch in windows of 128 numbers, each less its average, in decibels under the
+# loudest one. One window begins every 5 numbers. Every 20th one is enough to compare.
+second = np.arange(1200) / 500
+level = np.round(np.sin(2 * np.pi * (60 + 30 * second) * second) + 0.3 * np.sin(2 * np.pi * 200 * second) + own.normal(0, 0.05, 1200), 4)
+pitch, middle, power = signal.spectrogram(level, 500, window="hann", nperseg=128, noverlap=128 - 5, detrend="constant", scaling="density", mode="psd")
+quieter = 10 * np.log10(power.max() / power[:, ::20])
+add("spectrogram", {"second": second, "level": level}, pitch=pitch, middle=middle, quieter=np.round(quieter, 6))
+
+# How long the lines of a height are, and how large the ground is that is higher. A line is straight
+# from side to side of a cell. Where two hills meet in one, the average of its corners decides.
+east, north = np.linspace(2, 8, 13), np.linspace(-1, 3, 9)
+wide, high = np.meshgrid(east, north)
+height = np.round(6 * np.exp(-((wide - 6) ** 2 + (high - 2) ** 2) / 3) + 4 * np.sin(3 * wide) * np.cos(2 * high), 3)
+hills = contourpy.contour_generator(wide, high, height, fill_type="OuterOffset", line_type="Separate")
+
+
+def ground(level):
+    around = lambda ring: 0.5 * abs(np.dot(ring[:-1, 0], ring[1:, 1]) - np.dot(ring[1:, 0], ring[:-1, 1]))
+    # The first ring is the outer edge, and the others are holes in it.
+    return sum(
+        (around(points[start:end]) if i == 0 else -around(points[start:end]))
+        for points, offsets in zip(*hills.filled(level, 1e9))
+        for i, (start, end) in enumerate(zip(offsets, offsets[1:]))
+    )
+
+
+levels = [float(one) for one in range(-2, 9, 2)]
+long = [float(sum(np.hypot(*np.diff(line, axis=0).T).sum() for line in hills.lines(level))) for level in levels]
+columns = {"east": wide.ravel(), "north": high.ravel(), "height": height.ravel()}
+add("contour_plot", columns, levels=levels, long=long, ground=[float(ground(level)) for level in levels])
+
+
+# More rows than arrows have room: averages in 20 × 12 boxes of the same size, those with rows only.
+x, y = random.uniform(-3, 5, 450), random.uniform(0, 100, 450)
+a, b = random.normal(1, 2, 450), random.normal(-1, 2, 450)
+boxes = stats.binned_statistic_2d(x, y, [a, b], bins=[20, 12])
+own = [(i, j) for i in range(20) for j in range(12) if not np.isnan(boxes.statistic[0][i][j])]
+middles = [(edge[1:] + edge[:-1]) / 2 for edge in (boxes.x_edge, boxes.y_edge)]
+add(
+    "quiver_plot",
+    {"x": x, "y": y, "a": a, "b": b},
+    across=[float(middles[0][i]) for i, _ in own],
+    up_at=[float(middles[1][j]) for _, j in own],
+    right=[float(boxes.statistic[0][one]) for one in own],
+    up=[float(boxes.statistic[1][one]) for one in own],
+)
+
+coffees = pd.DataFrame(np.round(random.normal([1900, 7.7, 6.0], [150, 0.5, 0.6], (25, 3)), 2), columns=["height", "acidity", "body"])
+brazil = pd.DataFrame(np.round(random.normal([1080, 6.0, 7.5], [130, 0.5, 0.6], (24, 3)), 2), columns=coffees.columns)
+coffees = pd.concat([coffees.assign(country="Ethiopia"), brazil.assign(country="Brazil")])
+medians = coffees.groupby("country").median()
+spread = coffees[medians.columns].max() - coffees[medians.columns].min()
+add(
+    "parallel_coordinates",
+    {name: coffees[name].tolist() for name in coffees},
+    # A table in the test has its columns by the alphabet.
+    medians=medians[sorted(medians)].T.to_dict("list"),
+    differs=(medians.diff().abs().iloc[1] / spread).idxmax(),
+)
+
+names = ["Yirgacheffe", "Sidamo", "Kenya AA", "Huila", "Tarrazu", "Antigua", "Santos", "Cerrado", "Sumatra", "Java"]
+kinds = np.array([[8.6, 8.3, 5.2, 250.0], [7.0, 5.6, 6.4, 560.0], [4.0, 3.0, 8.4, 740.0]])[[0, 0, 0, 1, 1, 1, 1, 1, 2, 2]]
+taste = np.round(kinds + random.normal(0, [0.55, 0.55, 0.55, 40], (10, 4)), 2)
+# Each column with an average of 0 and a spread of 1, with the whole number of rows below (ddof=0).
+joins = hierarchy.linkage(stats.zscore(taste), "ward")
+label = hierarchy.fcluster(joins, 3, "maxclust")
+add(
+    "dendrogram",
+    {"bean": names, **{f"taste{i}": taste[:, i] for i in range(4)}},
+    at=joins[:, 2],
+    order=[names[i] for i in hierarchy.leaves_list(joins)],
+    groups=[[names[i] for i in np.flatnonzero(label == one)] for one in sorted(set(label))],
+)
+
+waits, card, visits = random.gamma(4, 1.4, 600), random.random(600) < 0.45, random.poisson(4, 600)
+back = random.random(600) < 1 / (1 + np.exp(-(2.1 - 0.62 * (waits - 3.2) + 1.5 * card + 0.12 * (visits - 4))))
+asked = np.c_[waits, card, visits]
+model = tree.DecisionTreeClassifier(max_depth=3, min_samples_leaf=20, random_state=0).fit(asked, back)
+own = model.tree_
+parent, level = [None] * own.node_count, [0] * own.node_count
+for i in range(own.node_count):
+    for child in (own.children_left[i], own.children_right[i]):
+        if child >= 0:
+            parent[child], level[child] = i, level[i] + 1
+upper = sorted((i for i in range(own.node_count) if level[i] <= 2), key=lambda i: level[i])
+add(
+    "decision_tree",
+    {
+        "node": list(range(own.node_count)),
+        "parent": parent,
+        "asks": [f"{['waits', 'card', 'visits'][own.feature[i]]} <= {own.threshold[i]:.2f}" if own.children_left[i] >= 0 else None for i in range(own.node_count)],
+        "says": [["gone", "back"][int(one.argmax())] for one in own.value[:, 0]],
+        "rows": own.n_node_samples,
+        "sure": own.value[:, 0].max(axis=1),
+    },
+    rows=[int(own.n_node_samples[i]) for i in upper],
+    levels=[level[i] for i in upper],
+    hidden=own.node_count - len(upper),
+    right=float(model.score(asked, back)),
+)
+
+# Two groups with many links inside, and one that knows both.
+team = lambda first, many: [(f"p{first + i}", f"p{first + j}") for i in range(many) for j in range(i + 1, many) if random.random() < 0.6]
+pairs = team(0, 7) + team(7, 6) + [("p0", "p13"), ("p1", "p13"), ("p7", "p13"), ("p13", "p8")]
+links = [(one, other, int(random.integers(1, 15))) for one, other in pairs]
+ends = pd.DataFrame(links + [(other, one, n) for one, other, n in links], columns=["who", "with", "n"])
+known = ends.groupby("who").agg(strong=("n", "sum"), many=("with", "nunique")).reset_index()
+known = known.sort_values(["strong", "who"], ascending=[False, True])
+add(
+    "network_graph",
+    {"a": [one for one, _, _ in links], "b": [other for _, other, _ in links], "n": [n for _, _, n in links]},
+    names=known["who"].tolist(),
+    weights=known["strong"].tolist(),
+    links=known["many"].tolist(),
+    all=len(links),
+    sum=sum(n for _, _, n in links),
+)
+
+begin, end = random.uniform(0, 700, (30, 2)), random.uniform(0, 700, (30, 2))
+long = np.hypot(*(end - begin).T) * 1.55
+add(
+    "image_measurements",
+    {"a": begin[:, 0], "b": begin[:, 1], "c": end[:, 0], "d": end[:, 1]},
+    lengths=np.sort(long)[::-1],
+    median=float(np.median(long)),
+)
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

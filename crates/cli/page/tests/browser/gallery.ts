@@ -126,7 +126,7 @@ export const EXAMPLES: Example[] = [
   {
     title: "Very many points",
     show: `{ part = "hexbin_plot", from = "visits", across = "minutes", of = "guests" }`,
-    about: "guests by minutes, 10 rows, lighter for more",
+    about: "guests by minutes, 10 rows, a stronger colour for more",
     now: "Mostminutes 8guests 3Rows 1",
     points: [[0.853, 0.095, "minutes 8guests3Rows1 of 10Share of all10%"]],
   },
@@ -383,6 +383,59 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Bump chart",
+    show: `{ part = "bump_chart", from = "months", across = "month", by = "drink", of = "cups" }`,
+    about: "place of each drink by cups, 1 has the most",
+    legend: "Climbed mostFell mostThe rest",
+    now: `${HOSTILE} from 3rd to 1stcups 9`,
+    points: [
+      [0.05, 0.6, `${HOSTILE}JanPlace3 of 3cups1`],
+      [0.05, 0.1, "CoffeeJanPlace1 of 3cups9"],
+    ],
+  },
+  {
+    title: "Parts of a line",
+    show: `{ part = "seasonal_decomposition", from = "each_day", across = "day", of = "cups", period = 7 }`,
+    about: "cups, split in three, all at one scale, no trend for the first and the last 3",
+    now: "Trend 23 to 37Highest on Sunday 3",
+    points: [[0.47, 0.5, "15 January 2026cups30Trend30Each week again0What is left0"], [0.01, 0.9, "5 January 2026cups17Each week again-3"]],
+  },
+  {
+    title: "Groups that fit",
+    show: `{ part = "silhouette_plot", from = "found_groups", by = "group" }`,
+    about: "how well each row fits its group, by cups",
+    now: `Average 0.856Below 0 in ${HOSTILE} 0 of 2 (0%)`,
+    points: [
+      [0.5, 0.2, `CoffeeThis row0.909Average0.905Rows2Below 00 of 2Share of Coffee0%`],
+      [0.5, 0.78, `${HOSTILE}This row0.789Average0.808Rows2Below 00 of 2Share of ${HOSTILE}0%`],
+    ],
+  },
+  {
+    title: "Reasons of a model",
+    show: `{ part = "shap_beeswarm_plot", from = "reasons", by = "thing", of = "adds", value = "was" }`,
+    about: "how much each thing adds to a guess, or takes away",
+    now: "heat, low values 4high values -4",
+    points: [
+      [0.98, 0.22, "heatadds+4was1"],
+      [0.76, 0.59, `${HOSTILE}adds+1was5`],
+    ],
+  },
+  {
+    title: "Pitches of a sound",
+    show: `{ part = "spectrogram", from = "sound", across = "second", of = "level" }`,
+    about: "how loud each pitch of level is, in hertz",
+    now: "Loudest pitch 20at 0.16and 20at 0.29",
+    // The tone is in the middle, between 0 and 40 hertz.
+    points: [[0.46, 0.48, "second 0.2Pitch20 hertzQuieter by0 dB"], [0.46, 0.06, "second 0.2Pitch40 hertzQuieter byat least 80 dB"]],
+  },
+  {
+    title: "Map of hills",
+    show: `{ part = "contour_plot", from = "tried", across = "heat", by = "seconds", of = "points" }`,
+    about: "points by heat and seconds",
+    now: "Highest points 8heat 92seconds 28",
+    points: [[0.46, 0.48, "heat 92seconds28points8"], [0.02, 0.87, "heat 90seconds26points2"]],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -461,6 +514,15 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    // Of 3, 4, 6, 8, 9 and 12, the middle half is from 4.5 to 8.75, so the curve is 3.15 wide around 6.63. The drink comes when the pointer rests.
+    title: "Q-Q plot",
+    show: `{ part = "q_q_plot", from = "sales", of = "cups" }`,
+    about: "cups, real numbers up, a normal curve across",
+    legend: "One rowNormal curveChance alone",
+    now: "Rows 6Largest 12Normal curve 10.98",
+    points: [[0.02, 0.7, `One rowcups3Normal curve2.27Chance alone0 to 6.3Rows below it0 of 6Share of all0%day3 January 2026drink${HOSTILE}`]],
+  },
+  {
     title: "Text with marks",
     show: `{ part = "annotated_text", from = "comments", text = "comment", start = "from", end = "to", by = "kind", score = "sure" }`,
     about: "text 1 of 2, 3 marks",
@@ -534,6 +596,52 @@ export const EXAMPLES: Example[] = [
       [0.8, 0.8, `Only looked to ${HOSTILE}visitors70 of 70Share of Only looked100%`],
     ],
   },
+  {
+    title: "Where the water goes",
+    show: `{ part = "quiver_plot", from = "water", across = "east", of = "north", to_right = "flow_east", to_up = "flow_north" }`,
+    about: "flow_east and flow_north, 1 row without a value left out",
+    now: "Longest arrow 5east 2north 1",
+    points: [[0.44, 0.59, "east 2north1flow_east3flow_north4Length5"]],
+  },
+  {
+    title: "Many numbers of each row",
+    show: `{ part = "parallel_coordinates", from = "coffees", by = "country" }`,
+    about: "4 rows, each on the scale of its column",
+    legend: `Ethiopia${HOSTILE}`,
+    now: `Differs most heightEthiopia 1,900${HOSTILE} 1,000`,
+    points: [[0.65, 0.368, "Ethiopia, median of 2 rowsheight1,900acidity8body6"], [0.02, 0.21, "Ethiopia, one rowheight2,000acidity8body5"]],
+  },
+  {
+    title: "Which ones are alike",
+    show: `{ part = "dendrogram", from = "tastes", by = "bean", groups = 2 }`,
+    about: "how much each bean differs, in 2 columns",
+    now: "Most alike Sidamo and KenyaApart 0.588",
+    points: [[0.47, 0.37, "Sidamo and KenyaApart0.588"], [0.26, 0.14, `3 togetherApart3.41These${HOSTILE}, Sidamo, Kenya`], [0.9, 0.15, `${HOSTILE}First meets others at3.41`]],
+  },
+  {
+    title: "What the model asks",
+    show: `{ part = "decision_tree", from = "asked", node = "node", parent = "parent", text = "question", by = "says", of = "guests", score = "sure" }`,
+    about: "one question after the other; a wider line has more guests",
+    legend: `Comes back${HOSTILE}`,
+    now: "Right 86 of 100 (86%)Questions deep 1",
+    points: [[0.5, 0.1, `${HOSTILE}guests100Comes back62 of 100Share of this node62%`], [0.25, 0.85, `Comes back${HOSTILE}yesguests60 of 100Share of all60%Comes back54 of 60Share of this node90%`]],
+  },
+  {
+    title: "Who works with whom",
+    show: `{ part = "network_graph", from = "shifts", source = "one", target = "other", of = "times", with = "people", name = "person", by = "shop" }`,
+    about: "times between one and other by shop",
+    legend: `Harbour${HOSTILE}`,
+    now: `Most ${HOSTILE}times 9Links 2`,
+    points: [[0.5, 0.527, `${HOSTILE}, ${HOSTILE}times9Links2Most with Ana7`], [0.72, 0.527, `${HOSTILE} and Anatimes7`], [0.943, 0.527, `Ana, Harbourtimes7Links1Most with ${HOSTILE}7`]],
+  },
+  {
+    title: "How long things are",
+    show: `{ part = "image_measurements", images = "photo", from = "sides", x1 = "x1", y1 = "y1", x2 = "x2", y2 = "y2", scale = 0.5, unit = ${JSON.stringify(HOSTILE.replaceAll('"', "'"))} }`,
+    about: "photo, 2 lines, 1 line without a length left out",
+    legend: "LongestOthers",
+    now: "Longest 50 UNITMedian 35 UNITLines 2".replaceAll("UNIT", HOSTILE.replaceAll('"', "'")),
+    points: [[0.3, 0.2, `LongestLength50 ${HOSTILE.replaceAll('"', "'")}Pixels100`]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -579,6 +687,7 @@ function png(wide: number, high: number, paint: [colour: number[], left: number,
 const [WALL, TABLE, CUP, CAKE] = [[62, 71, 80], [84, 66, 56], [150, 156, 162], [168, 128, 84]];
 
 export const IMAGES: Record<string, Uint8Array> = {
+  "photo.png": png(300, 150, [[WALL, 0, 0, 300, 150], [CUP, 60, 60, 120, 105]]),
   "photos/counter.png": png(300, 150, [[WALL, 0, 0, 300, 150], [TABLE, 0, 110, 300, 150], [CUP, 60, 60, 120, 105], [CAKE, 180, 50, 240, 110]]),
   "photos/more/cake.png": png(120, 100, [[WALL, 0, 0, 120, 100], [CAKE, 30, 30, 90, 80]]),
 };
@@ -639,6 +748,24 @@ data = "shops.csv"
 [nodes.money]
 data = "money.csv"
 
+[nodes.each_day]
+data = "each_day.csv"
+
+[nodes.found_groups]
+data = "found_groups.csv"
+
+[nodes.reasons]
+data = "reasons.csv"
+
+[nodes.sound]
+data = "sound.csv"
+
+[nodes.tried]
+data = "tried.csv"
+
+[nodes.months]
+data = "months.csv"
+
 [nodes.changes]
 data = "changes.csv"
 
@@ -681,6 +808,30 @@ data = "ratios.csv"
 [nodes.guests]
 data = "guests.csv"
 
+[nodes.water]
+data = "water.csv"
+
+[nodes.coffees]
+data = "coffees.csv"
+
+[nodes.asked]
+data = "asked.csv"
+
+[nodes.shifts]
+data = "shifts.csv"
+
+[nodes.people]
+data = "people.csv"
+
+[nodes.photo]
+data = "photo.png"
+
+[nodes.sides]
+data = "sides.csv"
+
+[nodes.tastes]
+data = "tastes.csv"
+
 [nodes.ways]
 data = "ways.csv"
 `,
@@ -718,6 +869,15 @@ data = "ways.csv"
   "guests.csv": table("months,left,card", [
     [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
   ]),
+  "water.csv": table("east,north,flow_east,flow_north", [[0, 0, 1, 0], [2, 1, 3, 4], [4, 3, -2, 0], [4, 0, 0, 0], [1, 3, "", 1]]).replace('""', ""),
+  // The medians of the first are 1,900, 8 and 6, and those of the second 1,000, 6 and 8.
+  "coffees.csv": table("country,height,acidity,body", [["Ethiopia", 2000, 8, 5], ["Ethiopia", 1800, 8, 7], [HOSTILE, 1000, 5, 9], [HOSTILE, 1000, 7, 7]]),
+  // `linkage(zscore(rows), "ward")` of scipy joins the first two at 0.588 and all at 3.41.
+  "asked.csv": table("node,parent,question,says,guests,sure", [[0, "", HOSTILE, "Comes back", 100, 0.62], [1, 0, "", "Comes back", 60, 0.9], [2, 0, "", HOSTILE, 40, 0.8]]),
+  "shifts.csv": table("one,other,times", [["Ana", HOSTILE, 7], [HOSTILE, "Cai", 2]]),
+  "people.csv": table("person,shop", [["Ana", "Harbour"], [HOSTILE, HOSTILE], ["Cai", "Harbour"]]),
+  "sides.csv": table("x1,y1,x2,y2", [[40, 30, 140, 30], [60, 100, 60, 60], [5, 5, 5, 5]]),
+  "tastes.csv": table("bean,sour,sweet", [["Sidamo", 1, 1], ["Kenya", 1, 2], [HOSTILE, 3, 5]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
     ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],
@@ -725,6 +885,19 @@ data = "ways.csv"
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
+  // One more each day, and 3 less on a Monday to 3 more on a Sunday.
+  "each_day.csv": table("day,cups", times(21, 0).map((_, i) => [`2026-01-${String(5 + i).padStart(2, "0")}`, 20 + i + (i % 7) - 3])),
+  // 0 is 1 from the other one of its group, and on average 11 from the others: (11 - 1) / 11.
+  "found_groups.csv": table("cups,group", [[0, "Coffee"], [1, "Coffee"], [10, HOSTILE], [12, HOSTILE]]),
+  "reasons.csv": table("thing,was,adds", [["heat", 1, 4], ["heat", 2, -4], [HOSTILE, 5, 1]]),
+  // 20 times up and down in each second.
+  "sound.csv": table("second,level", times(32, 0).map((_, i) => [i / 80, [0, 1, 0, -1][i % 4]!])),
+  // Best in the middle, and one less for each step away from it.
+  "tried.csv": table("heat,seconds,points", times(25, 0).map((_, i) => [90 + (i % 5), 26 + Math.floor(i / 5), 8 - Math.abs((i % 5) - 2) * 2 - Math.abs(Math.floor(i / 5) - 2)])),
+  "months.csv": table("month,drink,cups", [
+    ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
+    ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],
+  ]),
   "weights.csv": table("feature,weight,low,high", [[HOSTILE, -0.2, -0.3, -0.1], ["temperature", 0.4, 0.3, 0.5]]),
   "judged.csv": table("came,new,old", [["yes", "yes", "yes"], ["yes", "yes", "no"], ["yes", "yes", "no"], ["no", "yes", "no"], ["no", "no", "yes"]]),
   // The correlation of cups and guests is 1.5 / √(5 × 4.75), and the last column is exactly the opposite of cups.

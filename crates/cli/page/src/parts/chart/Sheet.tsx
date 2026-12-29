@@ -4,6 +4,7 @@
 
 import "./sheet.css";
 import { memo, type ReactNode } from "../../react.ts";
+import { useColours } from "../../wear.ts";
 import type { Bin, Sheet as Shown, SheetCell } from "./figure.ts";
 import { most } from "./paths.ts";
 import { Pointing } from "./Pointing.tsx";
@@ -21,6 +22,7 @@ const LONGEST = 14;
 const isLong = (words: string) => words.length > LONGEST;
 
 const Table = memo(({ sheet, title }: { sheet: Shown; title: string }) => {
+  useColours();
   const { heads, rows } = sheet;
   const paintOf = paintsOf(sheet);
   const isTinted = rows.some(({ cells }) => cells.some(({ is }) => is === "amount"));

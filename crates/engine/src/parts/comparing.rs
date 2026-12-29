@@ -55,3 +55,14 @@ pub struct Band {
     /// How many are empty in each column of the axis from left to right.
     pub empty: Vec<u64>,
 }
+
+/// The places of one group, such as 1 for the one that is ahead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rank {
+    /// Which of the names it has.
+    pub up: usize,
+    /// Where it is from left to right, and its place there. Where it has none, there is a gap.
+    pub points: Vec<(f64, usize)>,
+    /// What each point says.
+    pub said: Vec<Vec<Said>>,
+}
