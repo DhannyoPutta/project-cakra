@@ -1139,7 +1139,7 @@ Agreed to by the owner from a drawing. Settles how the charts of D56 are kept.
 Agreed to by the owner. Each one gets a drawing at real size before it is built.
 
 - **Zoomed out, a card shows only its name and its grade**, large enough to read.
-- **After a delete there is a button to undo it**, for steps, charts and wires.
+- **After a delete there is a button to undo it**, for steps, charts and wires. Only the last delete can come back, for as long as its message is there. If one of its files changed since then, nothing comes back and the board says which one it was, so nobody loses what they wrote.
 - **The wires of the chosen card stand out**, and the others fade.
 - **Later:** choosing several cards at once, a menu on the right mouse button and a list of all keys.
 - **How complexity is written stays as it is**, as in `O(n log n)`, without a line below it that offers help.
