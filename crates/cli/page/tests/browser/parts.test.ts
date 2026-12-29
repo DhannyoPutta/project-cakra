@@ -199,10 +199,11 @@ for (const { name, start } of browsers) {
     await click(browser, day("20 January 2027"));
     await click(browser, day("22 January 2027"));
     assert.deepEqual(await span(), ["2027-01-20", "2027-01-22"]);
-    // One before the first begins anew.
+    // The other end stays, also if the next one is before the first.
     await click(browser, day("19 January 2027"));
+    assert.deepEqual(await span(), ["2027-01-19", "2027-01-22"]);
     await click(browser, day("18 January 2027"));
-    assert.deepEqual(await span(), ["2027-01-18", null]);
+    assert.deepEqual(await span(), ["2027-01-18", "2027-01-22"]);
     await browser.js(`(document.querySelector('${day("18 January 2027")}').focus(), 1)`);
     for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) await browser.key(key);
     assert.equal(await here(), "2 February 2027");

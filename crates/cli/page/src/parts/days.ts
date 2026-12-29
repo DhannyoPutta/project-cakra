@@ -54,9 +54,11 @@ export function weeksOf(month: string): string[] {
 
 export type Span = { from: string | null; to: string | null };
 
-/** After a click on a day: the first one begins, the second one ends, and the third begins anew. */
-export function clicked({ from, to }: Span, day: string): Span {
-  return from === null || to !== null || day < from ? { from: day, to: null } : { from, to: day };
+/** After a click on a day. It changes one end, and the next click the other one: `began` is the
+ * first day if the last click chose it. A last day before the first one goes. */
+export function clicked({ from, to }: Span, day: string, began: string | null): Span {
+  if (from !== null && day >= from && (to === null || began === from)) return { from, to: day };
+  return { from: day, to: to !== null && to < day ? null : to };
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];

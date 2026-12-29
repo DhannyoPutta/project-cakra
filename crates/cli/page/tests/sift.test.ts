@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deedOf, endOf, filterWords, isNothing, nextSort, NOTHING, questionOf, sizeWords, titleOf, toggled, wayOf, withFilter, type Filter,
+  deedOf, endOf, filterWords, isNothing, nextSort, NOTHING, questionOf, sizeWords, titleOf, toggled, wayOf, withDays, withFilter, type Filter,
 } from "../src/panel/sift.ts";
 
 test("a column sorts up, then down, and then not at all", () => {
@@ -105,4 +105,13 @@ test("the question before a large table names what somebody did", () => {
   assert.deepEqual(said(NOTHING, { ...NOTHING, sort }), ["Sorting by", "visitors", "Sort"]);
   assert.deepEqual(said({ ...NOTHING, sort }, { ...NOTHING, sort, filters: [filter] }), ["Filtering by", "shop", "Filter"]);
   assert.deepEqual(said(NOTHING, { ...NOTHING, search: "rain" }), ["Searching", undefined, "Search"]);
+});
+
+test("a day of the calendar changes only the end that it is for", () => {
+  const typed: Filter = { column: "day", type: "TIMESTAMP", from: "2026-01-12 08:15", to: "2026-0" };
+  assert.deepEqual(withDays(typed, { from: "2026-01-12", to: "2026-01-14" }), { ...typed, to: "2026-01-14" });
+  assert.deepEqual(withDays(typed, { from: "2026-01-10", to: null }), { ...typed, from: "2026-01-10" });
+  const both = { ...typed, to: "2026-01-14 09:00" };
+  assert.deepEqual(withDays(both, { from: "2026-01-13", to: "2026-01-14" }), { ...both, from: "2026-01-13" });
+  assert.deepEqual(withDays(both, { from: "2026-01-20", to: null }), { ...both, from: "2026-01-20", to: "" });
 });

@@ -134,6 +134,12 @@ for (const { name, start } of browsers) {
     assert.deepEqual(await browser.js(`[...document.querySelectorAll(".ends input")].map((one) => one.value)`), ["2026-01-12", "2026-01-14"]);
     await until(browser, `!document.querySelector("${MANY}").textContent.startsWith("600")`);
     assert((await column(2, 600)).every((day) => day >= "2026-01-12" && day <= "2026-01-14"));
+    // A time that was typed stays when the other end is picked.
+    await browser.js(`((one) => (one.focus(), one.select(), 1))(document.querySelectorAll(".ends input")[1])`);
+    await type("2026-01-14 09:30");
+    await click(browser, `.part-popup [aria-label="11 January 2026"]`);
+    await until(browser, `document.querySelector(".ends input").value === "2026-01-11"`);
+    assert.equal(await browser.js(`document.querySelectorAll(".ends input")[1].value`), "2026-01-14 09:30");
     await browser.key("Escape");
     await click(browser, ".chips .part-button");
   });

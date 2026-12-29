@@ -1,6 +1,7 @@
 // In which order somebody wants to see the rows of a table, and which of them. The table itself
 // stays as it is.
 
+import { dayIn, type Span } from "../parts/days.ts";
 import { count, type Step } from "../state.ts";
 import { cellWords, kindOf } from "./kinds.ts";
 
@@ -80,6 +81,12 @@ export function withFilter(filters: Filter[], filter: Filter): Filter[] {
   const at = filters.findIndex((one) => one.column === column);
   if (isEmpty) return filters.filter((_, i) => i !== at);
   return at < 0 ? [...filters, filter] : filters.map((one, i) => (i === at ? filter : one));
+}
+
+/** With the days of the calendar. An end that means the same day as before stays as it was typed. */
+export function withDays(filter: Filter, days: Span): Filter {
+  const endAs = (day: string | null, typed = "") => (day === dayIn(typed) ? typed : (day ?? ""));
+  return { ...filter, from: endAs(days.from, filter.from), to: endAs(days.to, filter.to) };
 }
 
 /** The values that stay after a click on one of them. Nothing if it is all of them. */

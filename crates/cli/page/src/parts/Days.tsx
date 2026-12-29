@@ -25,6 +25,8 @@ export function Days({ from, to, near, onPick }: Props) {
     last.current = chosen;
     if (at.day !== chosen) setAt({ day: chosen, byKey: false });
   }
+  /** The first day, if the last click chose it. */
+  const began = useRef<string | null>(null);
   const month = monthOf(at.day);
   const place = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -61,7 +63,9 @@ export function Days({ from, to, near, onPick }: Props) {
             tabIndex={day === at.day ? 0 : -1}
             onClick={() => {
               setAt({ day, byKey: false });
-              onPick(clicked({ from, to }, day));
+              const next = clicked({ from, to }, day, began.current);
+              began.current = next.from === day ? day : null;
+              onPick(next);
             }}
           >
             {Number(day.slice(8))}

@@ -17,7 +17,7 @@ import { large } from "../state.ts";
 import { theme } from "../theme.ts";
 import { sentence } from "./Panel.tsx";
 import {
-  endOf, filterWords, sizeWords, toggled, valueWords, wayOf, withFilter, type Column, type Filter, type Sift, type Title,
+  endOf, filterWords, sizeWords, toggled, valueWords, wayOf, withDays, withFilter, type Column, type Filter, type Sift, type Title,
 } from "./sift.ts";
 import type { Rows } from "./Table.tsx";
 import type { Before } from "./useSift.ts";
@@ -153,7 +153,7 @@ export function FilterOf({ column, near, step, result, version, filters, knows, 
                 from={dayIn(own.from ?? "")}
                 to={dayIn(own.to ?? "")}
                 near={near ?? new Date().toISOString().slice(0, 10)}
-                onPick={({ from, to }) => change({ ...own, from: from ?? "", to: to ?? "" })}
+                onPick={(days) => change(withDays(own, days))}
               />
             )}
           </>

@@ -40,12 +40,23 @@ test("a month is shown in whole weeks from Monday on", () => {
   assert.equal(dayWords("2027-01-05"), "5 January 2027");
 });
 
-test("the first click begins, the second one ends, and one before that begins anew", () => {
-  const first = clicked({ from: null, to: null }, "2027-01-12");
+test("a click changes one end, and the next click the other one", () => {
+  const first = clicked({ from: null, to: null }, "2027-01-12", null);
   assert.deepEqual(first, { from: "2027-01-12", to: null });
-  assert.deepEqual(clicked(first, "2027-01-16"), { from: "2027-01-12", to: "2027-01-16" });
-  assert.deepEqual(clicked(first, "2027-01-10"), { from: "2027-01-10", to: null });
-  assert.deepEqual(clicked({ from: "2027-01-12", to: "2027-01-16" }, "2027-01-14"), { from: "2027-01-14", to: null });
-  // Only the end was typed.
-  assert.deepEqual(clicked({ from: null, to: "2027-01-16" }, "2027-01-14"), { from: "2027-01-14", to: null });
+  assert.deepEqual(clicked(first, "2027-01-16", "2027-01-12"), { from: "2027-01-12", to: "2027-01-16" });
+  // A first day alone waits for the last one, also if it was typed.
+  assert.deepEqual(clicked(first, "2027-01-16", null), { from: "2027-01-12", to: "2027-01-16" });
+  assert.deepEqual(clicked(first, "2027-01-10", "2027-01-12"), { from: "2027-01-10", to: null });
+  const both = { from: "2027-01-12", to: "2027-01-16" };
+  assert.deepEqual(clicked(both, "2027-01-14", null), { from: "2027-01-14", to: "2027-01-16" });
+  assert.deepEqual(clicked({ ...both, from: "2027-01-13" }, "2027-01-15", "2027-01-13"), { from: "2027-01-13", to: "2027-01-15" });
+  // Only the last one was typed.
+  assert.deepEqual(clicked({ from: null, to: "2027-01-16" }, "2027-01-14", null), { from: "2027-01-14", to: "2027-01-16" });
+});
+
+test("a range never turns around: the day begins it, and a last one before that goes", () => {
+  const both = { from: "2027-01-12", to: "2027-01-16" };
+  assert.deepEqual(clicked(both, "2027-01-20", null), { from: "2027-01-20", to: null });
+  assert.deepEqual(clicked({ from: null, to: "2027-01-16" }, "2027-01-20", null), { from: "2027-01-20", to: null });
+  assert.deepEqual(clicked(both, "2027-01-10", "2027-01-12"), { from: "2027-01-10", to: "2027-01-16" });
 });
