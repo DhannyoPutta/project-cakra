@@ -2,7 +2,7 @@
 // picture until the pointer or the keyboard comes to it.
 
 import "./chart.css";
-import { useMemo, useState, type CSSProperties } from "../../react.ts";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "../../react.ts";
 import { Button } from "../Button.tsx";
 import { Answering } from "./Answering.tsx";
 import { closerTo, within, type Part } from "./closer.ts";
@@ -12,6 +12,7 @@ import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
 import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow } from "./plot.ts";
+import { showing } from "../saving/save.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
 
@@ -35,8 +36,10 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
   const about = [...(isSaid ? [] : [figure.about]), ...figure.left_out].filter((words) => words !== "").join(", ");
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => showing(place.current!, figure), [figure]);
   return (
-    <div className="part-figure">
+    <div ref={place} className="part-figure">
       {about !== "" && <p className="soft part-about">{about}</p>}
       {figure.is === "nothing" && <p className="soft">{figure.why}</p>}
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}

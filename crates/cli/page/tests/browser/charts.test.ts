@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { EXAMPLES } from "./gallery.ts";
+import { EXAMPLES, HOSTILE } from "./gallery.ts";
 import { click, tab, text, until } from "./hands.ts";
 import { putBack, serveProject, type Served } from "./project.ts";
 
@@ -130,6 +130,56 @@ for (const { name, start } of browsers) {
     await browser.key("Escape");
     await until(browser, `!document.querySelector(".part-tip")`);
     await browser.js("(document.activeElement.blur(), 1)");
+  });
+
+  test(`${name}: a card is saved as a picture, a drawing and its numbers`, async () => {
+    const at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
+    const card = `.views .view-card:nth-child(${at})`;
+    await browser.js(`(() => {
+      window.given_ = {};
+      const real = URL.createObjectURL;
+      URL.createObjectURL = (blob) => { window.blob_ = blob; return real.call(URL, blob); };
+      HTMLAnchorElement.prototype.click = function () { window.given_[this.download] = window.blob_; };
+    })()`);
+    const saved = async (words: string, file: string) => {
+      await browser.js(`(document.querySelector("${card} .more").scrollIntoView({ block: "center" }), 1)`);
+      await click(browser, `${card} .more`);
+      const line = `[...document.querySelectorAll("${card} .part-item")].find((one) => one.textContent === "${words}")`;
+      await until(browser, line);
+      await browser.js(`(${line}.id = "picked", 1)`);
+      await click(browser, "#picked");
+      await until(browser, `window.given_["${file}"]`, file);
+    };
+    await saved("Save its numbers (CSV)", "stacked.csv");
+    const numbers = await browser.js<string>(`window.given_["stacked.csv"].text()`);
+    assert.deepEqual(numbers.split("\n").slice(0, 2), ["day,group,value", "2026-01-01,Coffee,6"]);
+
+    await saved("Save as drawing (SVG)", "stacked.svg");
+    const svg = await browser.js<string>(`window.given_["stacked.svg"].text()`);
+    assert(!svg.includes("var(") && !svg.includes("class="), "it needs the styles of the page");
+    const seen = await browser.js<{ words: string; odd: number; paths: number }>(`(() => {
+      const all = new DOMParser().parseFromString(${JSON.stringify(svg)}, "image/svg+xml");
+      return { words: all.documentElement.textContent, odd: all.querySelectorAll("script, parsererror, foreignObject, img").length, paths: all.querySelectorAll("path").length };
+    })()`);
+    // The name of a drink is what somebody would write to run something here.
+    assert(seen.words.startsWith("Stacked") && seen.words.includes(HOSTILE), seen.words);
+    assert.deepEqual([seen.odd, seen.paths > 1], [0, true]);
+
+    await saved("Save as picture (PNG)", "stacked.png");
+    const [wide, high, colour] = await browser.js<[number, number, string]>(`(async () => {
+      const picture = await createImageBitmap(window.given_["stacked.png"]);
+      const canvas = document.createElement("canvas");
+      const pen = canvas.getContext("2d");
+      pen.drawImage(picture, 0, 0);
+      return [picture.width, picture.height, [...pen.getImageData(4, 4, 1, 1).data].join(", ")];
+    })()`);
+    const shown = await browser.js<{ width: number; colour: string }>(
+      `((card) => ({ width: card.getBoundingClientRect().width, colour: getComputedStyle(card).backgroundColor }))(document.querySelector("${card}"))`,
+    );
+    assert.equal(wide, Math.round(shown.width * 3));
+    assert(high > 600, String(high));
+    assert.equal(`rgb(${colour.replace(/, 255$/, "")})`, shown.colour);
+    assert.equal(await browser.js("window.isHtml"), undefined);
   });
 
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {

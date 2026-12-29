@@ -13,7 +13,7 @@ import { useActs } from "./Acts.tsx";
 import { CardForm } from "./CardForm.tsx";
 import type { Viewing } from "./useViews.ts";
 import { ViewCard, Wrong } from "./ViewCard.tsx";
-import { showsOf, type Card, type View } from "./views.ts";
+import { savesAs, showsOf, type Card, type View } from "./views.ts";
 
 type Props = {
   viewing: Viewing;
@@ -89,6 +89,7 @@ function One({ card, at, view, viewing, state }: OneProps) {
     onChange: mistake ? undefined : () => viewing.begin(view, at),
     onDelete: () => void viewing.deleteCard(view, at),
     isSending: viewing.isSending,
+    saves: mistake ? undefined : savesAs(card),
   });
   return (
     <section className={mistake ? "view-card wrong-card" : "view-card"} aria-label={title ?? `Card ${at + 1}`}>

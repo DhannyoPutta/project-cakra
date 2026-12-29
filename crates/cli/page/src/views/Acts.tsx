@@ -2,6 +2,8 @@
 // is on it.
 
 import { Button, Sign } from "../parts/Button.tsx";
+import { Menu, type Act } from "../parts/Menu.tsx";
+import { save, WAYS } from "../parts/saving/save.ts";
 import { useState, type ReactNode } from "../react.ts";
 import { theme } from "../theme.ts";
 
@@ -13,30 +15,43 @@ type Props = {
   /** Without it, the card can only be deleted. */
   onChange?: (() => void) | undefined;
   onDelete: () => void;
+  /** What a file with its chart is called. Without it, there is no chart to save. */
+  saves?: string | undefined;
   isSending?: boolean;
 };
 
-/** The dots, and what stands below the card after a click on them. */
-export function useActs({ name, about, onChange, onDelete, isSending = false }: Props): { more: ReactNode; below: ReactNode } {
-  const [asked, ask] = useState<{ is: "acts" | "delete"; about: string } | null>(null);
-  const open = asked?.about === about ? asked.is : null;
-  const setOpen = (is: "acts" | "delete" | null) => ask(is && { is, about });
+type Open = { is: "delete" | "problem" | HTMLElement; about: string; why?: string };
+
+/** The dots with their menu, and what stands below the card after a choice. */
+export function useActs({ name, about, onChange, onDelete, saves, isSending = false }: Props): { more: ReactNode; below: ReactNode } {
+  const [asked, ask] = useState<Open | null>(null);
+  const open = asked?.about === about ? asked : null;
+  const close = () => ask(null);
+  const menu = open?.is instanceof HTMLElement ? open.is : null;
+  const items: Act[] = [
+    ...(onChange ? [{ words: "Change", onPick: onChange }] : []),
+    ...(saves === undefined || !menu ? [] : WAYS.map(({ way, words }) => ({
+      words,
+      onPick: () => void save(menu.closest<HTMLElement>(".view-card")!, saves, way).then((why) => why && ask({ is: "problem", about, why })),
+    }))),
+    { words: "Delete", onPick: () => ask({ is: "delete", about }) },
+  ];
   const more = (
-    <Sign
-      className="more"
-      words={`More about ${name}`}
-      sign={theme.signs.more}
-      isLow
-      isOpen={open !== null}
-      onClick={() => setOpen(open === null ? "acts" : null)}
-    />
+    <>
+      <Sign
+        className="more"
+        words={`More about ${name}`}
+        sign={theme.signs.more}
+        isLow
+        isOpen={menu !== null}
+        onClick={({ currentTarget }) => ask(menu ? null : { is: currentTarget, about })}
+      />
+      {menu && <Menu words={`More about ${name}`} opener={menu} items={items} onClose={close} />}
+    </>
   );
-  const below = open === "acts" ? (
-    <div className="acts">
-      {onChange && <Button isLow isFirst onClick={onChange}>Change</Button>}
-      <Button isLow onClick={() => setOpen("delete")}>Delete</Button>
-    </div>
-  ) : open === "delete" ? (
+  const below = open?.is === "problem" ? (
+    <p className="tone-note" role="alert">{open.why}</p>
+  ) : open?.is === "delete" ? (
     <div className="acts">
       <span>Delete this card?</span>
       <Button
@@ -45,13 +60,13 @@ export function useActs({ name, about, onChange, onDelete, isSending = false }: 
         isFirst
         isOff={isSending}
         onClick={() => {
-          setOpen(null);
+          close();
           onDelete();
         }}
       >
         Delete
       </Button>
-      <Button isLow onClick={() => setOpen(null)}>Keep it</Button>
+      <Button isLow onClick={close}>Keep it</Button>
     </div>
   ) : null;
   return { more, below };

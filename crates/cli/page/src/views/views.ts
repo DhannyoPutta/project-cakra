@@ -168,6 +168,9 @@ export function valueOf({ step, result }: Source): { value: string | null } | { 
 
 export type Fits = "value" | "table" | "picture";
 
+/** What a file with the chart of a card is called, if the card has one. */
+export const savesAs = ({ title, draw, show }: Shows): string | undefined => (draw.length > 0 || show !== null ? title ?? show?.part ?? "chart" : undefined);
+
 /** What can be chosen for one place on a card, as it is written in the file. */
 export function sourcesFor(fits: Fits, steps: Step[]): string[] {
   return steps

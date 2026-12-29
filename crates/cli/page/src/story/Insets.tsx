@@ -7,7 +7,7 @@ import { showIn, useLayoutEffect, useRef, useState } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { useActs } from "../views/Acts.tsx";
 import { ViewCard, Wrong } from "../views/ViewCard.tsx";
-import { isThere, showsOf, sourceOf, valueOf, type Card } from "../views/views.ts";
+import { isThere, savesAs, showsOf, sourceOf, valueOf, type Card } from "../views/views.ts";
 import type { Inset } from "./draw.ts";
 import { drawEquation } from "./equations.ts";
 
@@ -83,6 +83,7 @@ function OneCard({ inset, card, state, acting }: OneProps) {
     about: inset.text,
     onChange: shown && !shown.mistake ? () => acting?.onChange(inset, shown) : undefined,
     onDelete: () => acting?.onDelete(inset),
+    saves: shown && !shown.mistake ? savesAs(shown) : undefined,
   });
   if (!shown) return <div className="views"><section className="view-card" /></div>;
   const { mistake, title } = shown;
