@@ -17,7 +17,7 @@ use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::duck::{Drawing, Duck, Listing, Showing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
-use cakrawala_engine::parts::{Show, look};
+use cakrawala_engine::parts::{self as library, Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{Failure, JobInput, Source, Step};
 use cakrawala_engine::shown;
@@ -366,6 +366,20 @@ pub struct Part {
     show: Show,
     /// The number of an earlier run.
     pub past: Option<i64>,
+}
+
+/// All ready-made parts with their settings, for the form that makes a card.
+pub fn list() -> Value {
+    let all = library::ALL.iter().map(|part| {
+        json!({
+            "name": part.name,
+            "title": part.title,
+            "group": part.group.title(),
+            "about": part.about,
+            "settings": part.settings,
+        })
+    });
+    all.collect()
 }
 
 /// One point of it, by its two numbers.

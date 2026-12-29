@@ -191,6 +191,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/api/tabs", get(tabs_shown))
         .route("/api/changes", get(changes))
         .route("/api/known", get(known))
+        .route("/api/parts", get(all_parts))
         .route("/api/open", post(open))
         .route("/api/close", post(close))
         .route("/api/areas", post(areas))
@@ -612,6 +613,11 @@ async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonReject
 
 async fn tabs_shown(State(board): Shared) -> Json<Value> {
     Json(board.tabs.shown())
+}
+
+/// The same for every project, so nothing of one is in it.
+async fn all_parts() -> Json<Value> {
+    Json(parts::list())
 }
 
 /// What the user opened before.

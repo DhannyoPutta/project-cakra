@@ -65,6 +65,16 @@ fn the_card_that_shows_where_a_look_goes_can_be_read() {
     assert_eq!(card["style"]["colours"]["Sat"], "orange", "{card}");
 }
 
+/// Somebody who makes a card chooses by it.
+#[test]
+fn every_part_has_a_small_picture() {
+    let pictures = include_str!("../page/src/parts/pictures.ts");
+    for part in parts::ALL {
+        let picture = format!("\n  {}: ", part.name);
+        assert!(pictures.contains(&picture), "{} has none", part.name);
+    }
+}
+
 /// The browser tests move a real pointer over these, so a part without one is never tried.
 #[test]
 fn every_part_has_an_example_for_the_browser_tests() {

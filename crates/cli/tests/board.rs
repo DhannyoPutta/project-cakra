@@ -2254,6 +2254,18 @@ fn the_look_of_a_chart_comes_from_a_step() {
     assert_eq!(ask("note").json()["error"], "no_result");
 }
 
+#[test]
+fn the_page_knows_every_part_and_what_it_takes() {
+    let demo = Demo::new("", &[]);
+    let all = Board::start(&demo, true).get("/api/parts").json();
+    let histogram = all.as_array().expect("parts").iter();
+    let mut histogram = histogram.filter(|part| part["name"] == "histogram");
+    let histogram = histogram.next().expect("histogram");
+    assert_eq!(histogram["group"], "How numbers spread");
+    assert_eq!(histogram["settings"][0]["takes"], json!({ "is": "table" }));
+    assert_eq!(histogram["settings"][0]["is_needed"], true);
+}
+
 /// A ready-made part names its results itself, so the page asks for all of it at once.
 #[test]
 fn a_ready_made_part_is_counted_for_the_page() {
