@@ -1112,3 +1112,16 @@ Agreed to by the owner, after seeing the theme with which step 4 tested that one
 - **The light theme is designed with as much care as the dark one.** That test theme is not it: its dull colours, beige areas and font with serifs were chosen to be different, not to look good.
 - **It keeps the blue and orange of the dark theme.** Bars and areas may be bright, while words and thin lines are darker, because bright colours are hard to read on white.
 - **It comes after the charts on the canvas (step 4.5)** and starts with a drawing. How a person changes from one theme to the other is settled there.
+
+### D58. Thirteen more parts come after the charts on the canvas (29 December 2026)
+Agreed to by the owner. They were on the list of step 4 as "later".
+
+- **These thirteen:** ranks over time, trend and season, Q-Q plot, parallel coordinates, contours, SHAP values, silhouette, spectrogram, directions in a field, decision tree, dendrogram, network, and a picture with measurements.
+- **A drawing at real size comes first**, as for all parts. They get the names that people know (D55).
+- **Maps, the lasso and sound wait.** The maps need borders with a licence that allows it, and the lasso is a step of its own.
+
+### D59. `cakrawala check` also draws each card once (29 December 2026)
+Agreed to by the owner, after an AI made a card that had nothing it could draw, and the check found no mistake in it.
+
+- **The check draws each card of the views once and names those that fail**, with the reason that the board would show. So a person or an AI finds them before anybody opens the board.
+- **It runs no step.** A card whose step has not run yet is not a mistake.
