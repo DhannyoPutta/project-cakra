@@ -108,7 +108,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let [new, old] = judged.map(|Judged(all)| all[0].0);
     let what = match has_one {
         true => format!("`{}` is to be found", wanted[0]),
-        false => format!("the average over {} classes", wanted.len()),
+        false => "the average over all classes".to_owned(),
     };
     let left_out = (every > rows).then(|| {
         let empty = counted(every - rows, "row", "rows");
@@ -152,14 +152,17 @@ fn judge(counts: &Counts, wanted: &[String], rows: u64) -> Judged {
         0 => 0.0,
         _ => count as f64 / all as f64,
     };
-    let each = wanted.iter().map(|class| {
+    let each = wanted.iter().filter_map(|class| {
         let hits = sum(&|t, p| t == class && p == class);
         let (says, is) = (sum(&|_, p| p == class), sum(&|t, _| t == class));
-        [
-            (share(hits, says), Some((hits, says))),
-            (share(hits, is), Some((hits, is))),
-            (share(2 * hits, says + is), None),
-        ]
+        // One that only the other model says is no mistake of this one.
+        (wanted.len() == 1 || says + is > 0).then(|| {
+            [
+                (share(hits, says), Some((hits, says))),
+                (share(hits, is), Some((hits, is))),
+                (share(2 * hits, says + is), None),
+            ]
+        })
     });
     let each: Vec<[(f64, Of); 3]> = each.collect();
     let of = |i: usize| match &each[..] {
@@ -221,9 +224,18 @@ mod tests {
         let got = figure(&sql, show).expect("models");
         assert_eq!(
             got.about,
-            "drink, the average over 3 classes, on the same 400 rows"
+            "drink, the average over all classes, on the same 400 rows"
         );
         assert_eq!(chart(&got).series[0].name, "new");
+    }
+
+    #[test]
+    fn a_class_that_only_the_other_one_says_does_not_count() {
+        let sql = "FROM (VALUES ('a', 'a', 'a'), ('b', 'b', 'd'), ('c', 'c', 'c')) AS t(t, a, b)";
+        let got = figure(sql, SHOW).expect("models");
+        assert_eq!(values(&got, 0), [1.0; 4]);
+        // It has four classes, and is right about two of them.
+        assert_eq!(values(&got, 1)[1..], [0.5; 3]);
     }
 
     #[test]
