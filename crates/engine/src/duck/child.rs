@@ -299,7 +299,18 @@ impl Duck {
         let ended = self.ask(request, stop, &mut |_, reply| {
             result.get_or_insert(reply);
         });
-        read_answer(result.unwrap_or(Err(ended)))
+        let is_gone = result.is_none();
+        let answer = read_answer(result.unwrap_or(Err(ended)));
+        answer.map_err(|failure| {
+            let is_engine = is_gone || can_come_from_others(&failure);
+            match failure.why {
+                Why::Mistake if is_engine => Failure {
+                    why: Why::Engine,
+                    ..failure
+                },
+                _ => failure,
+            }
+        })
     }
 
     /// Like `weigh`, and also says which columns each step reads and gives. A mistake

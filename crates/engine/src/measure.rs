@@ -249,7 +249,7 @@ impl Run<'_> {
             file,
             ended: match result.map_err(|failure| failure.why) {
                 Ok(_) => Ended::Done,
-                Err(Why::Mistake) => Ended::Failed,
+                Err(Why::Mistake | Why::Engine) => Ended::Failed,
                 Err(Why::Stopped) => Ended::Stopped,
                 Err(Why::Over(over)) => Ended::Over(over),
                 // A program is never weighed that late.

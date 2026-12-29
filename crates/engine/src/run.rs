@@ -238,6 +238,9 @@ pub enum Why {
     Stopped,
     /// We ended it, because it went over a limit.
     Over(Over),
+    /// DuckDB could not start, ended by itself or had too little memory. That says nothing about
+    /// what it was asked. Only known for what somebody looks at.
+    Engine,
     /// It did not start: it is this heavy, in bytes, and the user was not asked.
     TooHeavy(Grade, u64),
 }
