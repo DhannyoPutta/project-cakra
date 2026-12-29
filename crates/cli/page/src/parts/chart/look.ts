@@ -2,7 +2,7 @@
 // the engine (`crates/engine/src/parts/look.rs`), which also checks them. This only changes the
 // figure, so every part gets a look from the same place.
 
-import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Series, Sign } from "./figure.ts";
+import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Point, Series, Sign } from "./figure.ts";
 import { styledMarks } from "./marked.ts";
 import { styledSheet } from "./sheet.ts";
 import { countWords } from "./words.ts";
@@ -254,11 +254,11 @@ function drawnOn<C extends Chart>(chart: C, look: Look, missed: Set<string>): { 
       return at === null ? [] : [{ is: "note", at, up, text }];
     }),
   ];
-  const { marks, gone } = up.is_log || across.is_log ? aboveZero(chart.marks, across.is_log === true, up.is_log === true) : { marks: chart.marks, gone: 0 };
+  const { marks, gone } = up.is_log || across.is_log ? aboveZero(chart.marks, across.is_log === true, up.is_log === true) : { marks: chart.marks, gone: [] };
   return {
     chart: { ...chart, across, up, marks: [...marks.map((mark) => ("ramp" in mark ? amounts(mark, look.amounts) : mark)), ...drawn], finish: { ...chart.finish, amounts: look.amounts } },
     // There is no place for them on such a scale.
-    left_out: gone === 0 ? [] : [`${countWords(gone, "value")} not above 0 left out`],
+    left_out: gone.map((words) => `${words} not above 0 left out`),
   };
 }
 
@@ -308,8 +308,8 @@ function placeOf(axis: Axis, place: Place): number | null {
 }
 
 /** A scale where each step is ten times as large never comes to zero. */
-function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark[]; gone: number } {
-  let gone = 0;
+function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark[]; gone: string[] } {
+  let [gone, ranges] = [0, 0];
   const isFine = (at: number, value: number | null) => {
     const isOut = (isAcross && at <= 0) || (isUp && value !== null && value <= 0);
     if (isOut) gone += 1;
@@ -323,8 +323,20 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
     }
     if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };
-    if (mark.is === "line" || mark.is === "bars") return { ...mark, points: mark.points.map(([at, value]) => [at, isFine(at, value) ? value : null]) };
+    if (mark.is === "bins") {
+      const bins = mark.bins.filter(({ from }) => !isAcross || from > 0);
+      ranges += mark.bins.length - bins.length;
+      return { ...mark, bins };
+    }
+    // A value without a height is a gap, and one without a place is nowhere.
+    if (mark.is === "area") return { ...mark, points: mark.points.filter(([at]) => (mark.is_guide ? !isAcross || at > 0 : isFine(at, null))) };
+    if (mark.is === "line" || mark.is === "bars") {
+      const stay = <T,>(all: T[]) => (isAcross ? all.filter((_, i) => mark.points[i]![0] > 0) : all);
+      const points = stay(mark.points.map(([at, value]): Point => [at, isFine(at, value) ? value : null]));
+      const rows = mark.rows && { rows: stay(mark.rows) };
+      return mark.is === "bars" ? { ...mark, points, ...rows } : { ...mark, points, ...rows, ...(mark.said && { said: stay(mark.said) }) };
+    }
     return mark;
   });
-  return { marks, gone };
+  return { marks, gone: [...(gone > 0 ? [countWords(gone, "value")] : []), ...(ranges > 0 ? [countWords(ranges, "bar")] : [])] };
 }

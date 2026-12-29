@@ -15,7 +15,7 @@ export type Up = { ticks: number[]; words: string[]; from: number; to: number };
 /** The numbers beside a chart. Somebody can want other ends, and then the scale ends exactly there.
  * Shares are percentages too, and always go from 0 to 100. */
 export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: boolean, isPercent = isShare): Up {
-  const own = axis.is === "number" && !isShare ? axis : { from: null, to: null };
+  const own = isShare ? { from: null, to: null } : endsOf(axis);
   const all = [...values, ...(axis.ticks ?? [])].filter((value) => !axis.is_log || value > 0);
   const lowest = isShare ? 0 : own.from ?? (all.length > 0 ? least(all) : 1);
   const low = own.to !== null && lowest >= own.to ? own.to - (Math.abs(own.to) || 1) : lowest;
@@ -27,6 +27,13 @@ export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: bo
   const ticks = wanted.filter((tick) => tick >= from && tick <= to);
   const words = axis.format ? ticks.map((isPercent ? percentFormat : numberFormat)(axis.format)) : axis.is_log ? ticks.map(numberWords) : tickWords(ticks);
   return { ticks, words: words.map((word) => (isShare && !axis.format ? `${word}%` : word)), from, to };
+}
+
+/** Where somebody wants a scale to end. One of tens never comes to 0, so it cannot end there. */
+function endsOf(axis: Axis): { from: number | null; to: number | null } {
+  if (axis.is === "words") return { from: null, to: null };
+  const [from, to] = [axis.from ?? null, axis.to ?? null].map((end) => (axis.is_log && end !== null && end <= 0 ? null : end));
+  return { from: from!, to: to! };
 }
 
 /** Each ten times as large as the one before, or with a few between them if there is only one step.
@@ -56,16 +63,19 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: number[
     const slot = right / Math.max(1, axis.words.length);
     return { slot, from: 0, to: axis.words.length - 1, xOf: (at: number) => (at + 0.5) * slot };
   }
-  const all = [...ats, ...bins.flatMap(({ from, to }) => [from, to])];
-  const from = axis.from ?? least(all);
-  const to = Math.max(from, axis.to ?? most(all));
   const isLog = axis.is === "number" && axis.is_log;
+  const every = [...ats, ...bins.flatMap(({ from, to }) => [from, to])];
+  const above = isLog ? every.filter((at) => at > 0) : every;
+  const all = above.length > 0 ? above : every;
+  const own = endsOf(axis);
+  const from = own.from ?? least(all);
+  const to = Math.max(from, own.to ?? most(all));
   if (bins.length > 0) return { slot: right, from, to, xOf: placed(isLog, from, to, 0, right) };
   if (from === to) return { slot: right, from, to, xOf: () => right / 2 };
   // Only between bars and boxes, because a line next to them can have many more places.
-  const own = [...new Set(bars.flat().map((at) => at / 2))].sort((a, b) => a - b);
+  const places = [...new Set(bars.flat().map((at) => at / 2))].sort((a, b) => a - b);
   let gap = to / 2 - from / 2;
-  for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
+  for (let i = 1; i < places.length; i += 1) gap = Math.min(gap, places[i]! - places[i - 1]!);
   // Room for half of the bars on each side, and for the end of a line.
   const share = gap / (to / 2 - from / 2);
   const side = bars.length > 0 ? Math.min((right * share) / (1 + share) / 2, (WIDEST_BAR * columns) / 2) : room;

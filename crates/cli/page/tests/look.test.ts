@@ -138,6 +138,37 @@ test("each point asks for its own row, also if some before it are left out", () 
   assert.deepEqual(plot.hits().map(({ tell, row }) => [tell().head, row]), [["c", [1, 7]], ["b", [0.1, 5]]]);
 });
 
+test("a scale of tens stays one, also with a point at 0 or an end that it never comes to", () => {
+  const isTens = (plot: Plot, xs: number[]) => {
+    const [a, b, c] = xs as [number, number, number];
+    assert(b !== a && Math.abs(b - a - (c - b)) < 0.2, `${xs} of ${words(plot)}`);
+  };
+  const curve = (points: [number, number][]) => figure({ across: number, marks: [
+    { is: "area", series: 0, points: points.map(([at, value]) => [at, value - 1, value + 1]), is_guide: true },
+    { is: "line", series: 0, points, rows: points.map((_, i) => i) },
+  ] });
+  const across = curve([[0, 5], [1, 5], [10, 6], [100, 7]]);
+  for (const look of [{ scale: "log" }, { scale: "log", from: 0 }, { scale: "log", from: -5 }] as const) {
+    const plot = drawn(across, { across: look });
+    assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["1", "10", "100"]);
+    assert.equal(told(plot)[0], "1, minutes 5, Rows 1");
+    isTens(plot, plot.hits().map(({ at }) => at.x));
+    assert.deepEqual(looked(across, { across: look }).left_out, ["1 value not above 0 left out"]);
+  }
+  for (const from of [0, -5]) {
+    const plot = drawn(line, { up: { scale: "log", from } });
+    assert.deepEqual(words(plot).slice(0, 4), ["1", "10", "100", "1,000"]);
+    isTens(plot, plot.lines);
+  }
+  assert.deepEqual(words(drawn(line, { up: { scale: "log", to: 0 } })).slice(0, 4), ["1", "10", "100", "1,000"]);
+  // The first bar goes down to 0, so it has no place.
+  const bins = [[0, 1], [1, 10], [10, 100], [100, 1000]].map(([from, to]) => ({ from: from!, to: to!, value: 3, said: [] }));
+  const many = figure({ across: number, marks: [{ is: "bins", series: 0, bins }] });
+  const plot = drawn(many, { across: { scale: "log" } });
+  isTens(plot, plot.hits().map(({ at }) => at.x));
+  assert.deepEqual(looked(many, { across: { scale: "log" } }).left_out, ["1 bar not above 0 left out"]);
+});
+
 test("lines, areas and notes stand where they were put", () => {
   const plot = drawn(bars, {
     lines: [{ at: 5, name: "goal", colour: "yellow" }, { across: "Sat" }],
