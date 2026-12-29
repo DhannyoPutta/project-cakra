@@ -4,7 +4,7 @@ use super::bar_chart::NOTHING;
 use super::comparing::Move;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series, Val};
 use super::ranking::without_value;
-use super::reading::{Reading, counted};
+use super::reading::{Reading, counted, share_of};
 use super::rows::{TAKE, described, how_many, names, number_in, position};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
@@ -156,20 +156,14 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
 fn said(before: f64, after: f64) -> Vec<Said> {
     let name = if after < before { "Less" } else { "More" };
     let change = after - before;
-    let mut said = vec![
-        Said::number("Before", before),
-        Said::number("After", after),
-        Said::number(name, change.abs()),
-    ];
-    // Nobody can say how many percent more than nothing something is.
-    if before > 0.0 {
-        said.push(Said {
-            name: "In percent".to_owned(),
-            value: Val::Percent {
-                percent: (change / before * 100.0).abs(),
-            },
-        });
+    let mut said = vec![Said::number("Before", before), Said::number("After", after)];
+    if change.is_finite() {
+        said.push(Said::number(name, change.abs()));
     }
+    said.extend(share_of(change, before).map(|value| Said {
+        name: "In percent".to_owned(),
+        value,
+    }));
     said
 }
 
@@ -259,5 +253,14 @@ mod tests {
         assert_eq!(got.left_out, ["3 more not shown"]);
         let none = figure("SELECT 'a' AS shop, 1 AS old, NULL::INTEGER AS new", SHOW);
         assert!(why_nothing(&none.expect("nothing")).starts_with("There is nothing"));
+    }
+
+    #[test]
+    fn what_is_too_large_for_a_number_is_not_said() {
+        for (old, new) in [("1e-300", "1e300"), ("-1.7e308", "1.7e308")] {
+            let sql = format!("SELECT 'a' AS shop, {old}::DOUBLE AS old, {new}::DOUBLE AS new");
+            let got = figure(&sql, SHOW).expect("moves");
+            assert!(!format!("{got:?}").contains("inf"), "{got:?}");
+        }
     }
 }

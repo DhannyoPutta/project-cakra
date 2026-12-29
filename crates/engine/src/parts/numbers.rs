@@ -3,7 +3,7 @@
 use super::bar_chart::NOTHING;
 use super::figure::{Body, Change, Figure, Kind, Large, Said, Trail, Val};
 use super::line_chart::{ends, points};
-use super::reading::{Reading, counted};
+use super::reading::{Reading, counted, share_of};
 use super::rows::{Rows, Scale, TAKE, TAKE_IF_MANY, Wanted, described, number_of, rows};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
@@ -97,15 +97,11 @@ fn newest(reading: &Reading<'_>, has_line: bool) -> Result<Figure, Failure> {
     };
     let change = last
         .get(1)
-        .filter(|_| !has_line)
+        .filter(|(_, before)| !has_line && (value - before).is_finite())
         .map(|&(on, before)| Change {
-            by: match before > 0.0 && value >= 0.0 {
-                true => Val::Percent {
-                    percent: ((value - before) / before * 100.0).abs(),
-                },
-                // Nobody can say how many percent more than nothing something is.
-                false => Val::Number((value - before).abs()),
-            },
+            by: share_of(value - before, before)
+                .filter(|_| value >= 0.0)
+                .unwrap_or(Val::Number((value - before).abs())),
             is_more: (value != before).then_some(value > before),
             on: said_place(&rows, on),
         });
@@ -263,5 +259,17 @@ mod tests {
             let got = figure(none, "progress_bar, of = \"cups\", goal = 5").expect("nothing");
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
+    }
+
+    #[test]
+    fn a_change_too_large_for_a_number_is_not_said() {
+        let of = |a: &str, b: &str| {
+            let sql = format!("FROM (VALUES (1, {a}::DOUBLE), (2, {b}::DOUBLE)) AS t(x, n)");
+            let got = figure(&sql, "number_with_change, across = \"x\", of = \"n\"");
+            large(&got.expect("a number")).change.clone()
+        };
+        let change = of("1e-300", "1e300").expect("a change");
+        assert_eq!(change.by, Val::Number(1e300));
+        assert_eq!(of("-1.7e308", "1.7e308"), None);
     }
 }

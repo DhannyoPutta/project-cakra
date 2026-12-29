@@ -2,9 +2,9 @@
 
 use super::bar_chart::NOTHING;
 use super::comparing::Fall;
-use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series, Val};
+use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series};
 use super::ordered::ordered;
-use super::reading::{Reading, plain};
+use super::reading::{Reading, plain, share_of};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
@@ -110,16 +110,16 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     if first.is_whole && steps.len() > 1 && first.value > 0.0 && height != first.value {
         let by = height - first.value;
         let word = if by < 0.0 { "Less" } else { "More" };
-        now.push(Said::number(
-            &format!("{word} than {}", first.name),
-            by.abs(),
-        ));
-        now.push(Said {
+        if by.is_finite() {
+            now.push(Said::number(
+                &format!("{word} than {}", first.name),
+                by.abs(),
+            ));
+        }
+        now.extend(share_of(by, first.value).map(|value| Said {
             name: "In percent".to_owned(),
-            value: Val::Percent {
-                percent: (by / first.value * 100.0).abs(),
-            },
-        });
+            value,
+        }));
     }
     Ok(Figure {
         about: format!("{of} by {by}"),
@@ -274,5 +274,13 @@ mod tests {
         assert!(why.contains("too large to add up"), "{why}");
         let none = figure(&format!("SELECT * FROM ({PROFIT}) WHERE false"), SHOW);
         assert!(why_nothing(&none.expect("nothing")).starts_with("There is nothing"));
+    }
+
+    #[test]
+    fn a_change_too_large_for_a_number_is_not_said() {
+        let sql = "FROM (VALUES ('a', 1e-300, true), ('b', 1e300, false), ('c', 1e300, true)) AS t(what, euros, is_whole)";
+        let got = figure(sql, SHOW).expect("a waterfall");
+        assert_eq!(got.now.len(), 3);
+        assert!(!format!("{got:?}").contains("inf"), "{got:?}");
     }
 }

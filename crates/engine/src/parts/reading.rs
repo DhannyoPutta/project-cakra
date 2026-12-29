@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use duckdb::Connection;
 
+use super::figure::Val;
 use super::{Given, Show, Takes, find};
 use crate::duck::table::{Column, MOST_ROWS, Table, too_large};
 use crate::run::Failure;
@@ -138,6 +139,13 @@ pub(super) fn counted(count: u64, one: &str, many: &str) -> String {
     format!(
         "{} {}",
         with_commas(count),
+/// How much of `before` a change is, in percent. Nobody can say how many percent more than nothing
+/// something is, and against nearly nothing it can be more than a number can be.
+pub(super) fn share_of(change: f64, before: f64) -> Option<Val> {
+    let percent = (change / before * 100.0).abs();
+    (before > 0.0 && percent.is_finite()).then_some(Val::Percent { percent })
+}
+
         if count == 1 { one } else { many }
     )
 }

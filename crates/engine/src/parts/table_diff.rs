@@ -476,10 +476,10 @@ fn said(before: Option<&Val>, after: Option<&Val>) -> Vec<Said> {
     };
     let mut said = vec![value("Before", before), value("After", after)];
     if let (Some(Val::Number(before)), Some(Val::Number(after))) = (before, after) {
-        said.push(match after < before {
-            true => Said::number("Less", before - after),
-            false => Said::number("More", after - before),
-        });
+        let name = if after < before { "Less" } else { "More" };
+        let change = (after - before).abs();
+        // Two very large ones can be farther apart than a number can say.
+        said.extend(change.is_finite().then(|| Said::number(name, change)));
     }
     said
 }
@@ -669,5 +669,12 @@ mod tests {
             let got = compared(&before, &after).expect("a table");
             assert_eq!(last_words(&got), ["same"], "{before}");
         }
+    }
+
+    #[test]
+    fn a_change_too_large_for_a_number_is_not_said() {
+        let row = |n: &str| format!("SELECT 1 AS id, {n}::DOUBLE AS n");
+        let got = compared(&row("-1.7e308"), &row("1.7e308")).expect("a table");
+        assert!(!format!("{got:?}").contains("inf"), "{got:?}");
     }
 }
