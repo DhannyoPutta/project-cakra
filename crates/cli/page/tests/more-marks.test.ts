@@ -141,6 +141,9 @@ test("a group that fits can have another name and colour, and can stand alone", 
   assert.equal(told(own).length, 3);
   assert(own.shapes.some((shape) => shape.is === "bars" && shape.colour === "var(--colours-seriesTeal)"));
   drawn(made([fit(0, 1, 0)]), 90);
+  // Next to each other, both would read as one number.
+  const below = (wide: number) => drawn(fitting, wide).labels.map(({ words }) => words).filter((one) => /^0\.5$|fits well/.test(one));
+  assert.deepEqual([below(600), below(200)], [["0.5", "1 fits well"], ["1 fits well"]]);
 });
 
 const reasons = made(

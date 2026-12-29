@@ -4,7 +4,7 @@
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { cutTo, widestOf } from "./letters.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
 import { least, scaleOf, short } from "./paths.ts";
 import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { countWords, numberWords, rowsOf, write } from "./words.ts";
@@ -16,6 +16,7 @@ const HIGH = 184;
 const LEAST = 34;
 const ROOM = 7;
 const BELOW = 24;
+const LAST = "1 fits well";
 const TICKS = [-1, -0.5, 0, 0.5, 1];
 const GRID = "var(--colours-gridStrong)";
 
@@ -61,7 +62,7 @@ export function fitsOf({ series, marks, finish = {} }: Chart, width: number): Pl
         { x: width, y: top + high / 2 + 4.5, words: averages[i]!, anchor: "end", isClear: true },
       ]),
       ...(rule ? [{ x: xOf(rule.at), y: TOP - 9, words: nameOf!, anchor: "middle" } as const] : []),
-      ...ticks.map((tick): Label => ({ x: xOf(tick), y: bottom + 17, words: tick === 1 ? "1 fits well" : numberWords(tick), anchor: tick === 1 ? "end" : "middle" })),
+      ...ticks.filter((tick) => tick === 1 || xOf(tick) + wideOf(numberWords(tick)) / 2 + 10 < right - wideOf(LAST)).map((tick): Label => ({ x: xOf(tick), y: bottom + 17, words: tick === 1 ? LAST : numberWords(tick), anchor: tick === 1 ? "end" : "middle" })),
     ],
     hits: () => blocks.flatMap(({ values, said, series: index, top, each, colour }) => values.map((value, i): Hit => {
       const y = top + i * each;
