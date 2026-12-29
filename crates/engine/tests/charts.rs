@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use cakrawala_engine::command::Type;
+use cakrawala_engine::project;
 use cakrawala_engine::views::charts::{self, Change};
 use cakrawala_engine::views::{self, Results, View};
 use serde_json::{Value, json};
@@ -236,4 +237,40 @@ fn nothing_behind_a_link_is_read_or_written() {
     change(&folder, json!({ "do": "add", "shows": bars("visits") })).expect_err("refused");
     assert_eq!(fs::read_to_string(&far).expect("read"), MINUTES);
     assert_eq!(fs::read_dir(outside.path()).expect("folder").count(), 1);
+}
+
+/// Inside another step, one has no result that a chart could show.
+#[test]
+fn a_chart_lets_its_step_keep_a_result() {
+    let folder = tempfile::tempdir().expect("folder");
+    let write = |file: &str, text: &str| fs::write(folder.path().join(file), text).expect("write");
+    write("visits.csv", "day,minutes\nMon,3\n");
+    write("daily.sql", "SELECT day, minutes FROM visits");
+    write("long.sql", "SELECT * FROM daily WHERE minutes > 2");
+    write(
+        "cakrawala.toml",
+        "[project]\nname = \"visits\"\nformat = 1\n
+[nodes.visits]\ndata = \"visits.csv\"\n
+[nodes.daily]\ncode = \"daily.sql\"\ninputs = [\"visits\"]\n
+[nodes.long]\ncode = \"long.sql\"\ninputs = [\"daily\"]\n",
+    );
+    let load = || project::load(folder.path()).expect("a project");
+    let before = load();
+    assert_eq!(before.runs_inside("daily"), ["long"]);
+    assert!(!before.is_older_than_charts());
+
+    fs::create_dir(folder.path().join("charts")).expect("create");
+    // Nobody reads `long`, so it has a result anyway.
+    write("charts/long.toml", "table = \"long\"\n");
+    assert!(!before.is_older_than_charts());
+    write("charts/daily.toml", "table = \"daily.output\"\n");
+    assert!(before.is_older_than_charts());
+    let with = load();
+    assert!(with.runs_inside("daily").is_empty());
+    assert!(!with.is_older_than_charts());
+
+    // One that cannot be read draws nothing.
+    write("charts/daily.toml", "table = ");
+    assert!(with.is_older_than_charts());
+    assert_eq!(load().runs_inside("daily"), ["long"]);
 }

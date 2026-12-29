@@ -623,6 +623,13 @@ impl Session {
         self.seen().is_some_and(|seen| seen.is_trusted)
     }
 
+    /// Whether a chart draws a step now that has no result of its own, or no longer does.
+    pub fn has_other_charts(&self) -> bool {
+        let seen = self.seen();
+        let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
+        project.is_some_and(Project::is_older_than_charts)
+    }
+
     /// Only where the cards are and what is in the views and stories, which needs no look at anything else.
     pub fn read_places(&self) {
         if let Some(seen) = self.seen() {

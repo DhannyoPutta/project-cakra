@@ -9,6 +9,7 @@
 //! To everything that reads views, such a file is one with a single card. Where the chart stands
 //! is no part of it, as with the steps.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -98,6 +99,18 @@ pub fn placed(project: &Path) -> Vec<String> {
     let files = files(project).into_iter();
     let names = files.filter_map(|file| name_of_file(&file).map(str::to_owned));
     names.filter(|name| is_valid_name(name)).collect()
+}
+
+/// The steps whose results the charts draw. They need a result of their own for that.
+pub(crate) fn drawn(project: &Path) -> BTreeSet<String> {
+    let views = all(project, None).into_iter();
+    let cards = views.flat_map(|view| view.cards);
+    let names = cards.flat_map(|card| {
+        let steps = card.shows.results().into_iter();
+        let steps = steps.map(|name| name.split('.').next().unwrap_or(name).to_owned());
+        steps.collect::<Vec<_>>()
+    });
+    names.collect()
 }
 
 pub(crate) fn files(project: &Path) -> Vec<String> {

@@ -21,6 +21,7 @@ use crate::scout::Scout;
 use crate::similar::similar;
 use crate::sql;
 use crate::store::{self, ROOT};
+use crate::views::charts;
 
 pub use crate::manifest::{After, Input, Kind, Node, Remote, Reuse};
 
@@ -67,6 +68,8 @@ pub struct Project {
     /// Those of them whose data arrived through a pipe, so it is with our files.
     pub(crate) piped: BTreeSet<String>,
     merged: Merged,
+    /// The SQL steps that the project file does not tell to save their result.
+    unsaved_steps: BTreeSet<String>,
     /// Which answers each node needs to run.
     pub(crate) conditions: Conditions,
     /// How to look around for the question that this was loaded for.
@@ -122,14 +125,23 @@ impl Project {
         merge::repeats(&self.nodes, &self.code, &self.merged)
     }
 
+    /// Whether the charts of the canvas are now about other steps, so that some have to run by
+    /// themselves or need not any more. Then the project has to be loaded again.
+    pub fn is_older_than_charts(&self) -> bool {
+        let drawn = charts::drawn(&self.folder);
+        let mut nodes = self.nodes.clone();
+        for node in &mut nodes {
+            if self.unsaved_steps.contains(&node.name) {
+                set_save(node, drawn.contains(&node.name));
+            }
+        }
+        merge::merged(&nodes, &self.code, |_| false) != self.merged
+    }
+
     /// Makes a step run by itself, so that its result can be handed out.
     pub fn keep(&mut self, node: &str) {
-        for found in &mut self.nodes {
-            if let Kind::Sql { save, .. } | Kind::Remote(Remote { save, .. }) = &mut found.kind
-                && found.name == node
-            {
-                *save = true;
-            }
+        for found in self.nodes.iter_mut().filter(|found| found.name == node) {
+            set_save(found, true);
         }
         self.merged = merge::merged(&self.nodes, &self.code, |_| false);
     }
@@ -332,6 +344,13 @@ pub fn load_reading(
 /// The same for an agent.
 pub(crate) fn load_for(folder: &Path, scout: Scout) -> Result<Project, Vec<Problem>> {
     load_from(folder, None, &Replaced::new(), Brand::read, scout)
+}
+
+/// Only SQL can run inside other steps, so everything else keeps its result anyway.
+fn set_save(node: &mut Node, to: bool) {
+    if let Kind::Sql { save, .. } | Kind::Remote(Remote { save, .. }) = &mut node.kind {
+        *save = to;
+    }
 }
 
 /// Loads a branch: the steps from `folder`, and the data from the project.
@@ -557,7 +576,7 @@ fn load_text(
         problems.sort();
         return Err(problems);
     }
-    let (nodes, depth) = in_run_order(manifest.nodes).map_err(|problem| vec![problem])?;
+    let (mut nodes, depth) = in_run_order(manifest.nodes).map_err(|problem| vec![problem])?;
     let conditions = Conditions::new(&nodes);
     let mut problems = conditions.problems(&nodes);
     problems.extend(remote::check_repeats(&nodes, &remote_code, &conditions));
@@ -572,12 +591,26 @@ fn load_text(
     let is_choice = |node: &str| outputs[node].get(OUTPUT) == Some(&Type::Choice);
     warnings.extend(remote::warnings(&nodes, &remote_code, is_choice));
     warnings.extend(manifest.warnings);
+    let is_unsaved = |node: &&Node| {
+        matches!(
+            node.kind,
+            Kind::Sql { save: false, .. } | Kind::Remote(Remote { save: false, .. })
+        )
+    };
+    let unsaved_steps = nodes.iter().filter(is_unsaved);
+    let unsaved_steps = unsaved_steps.map(|node| node.name.clone()).collect();
+    // Inside another step, one has no result that a chart could show.
+    let drawn = charts::drawn(folder);
+    for node in nodes.iter_mut().filter(|node| drawn.contains(&node.name)) {
+        set_save(node, true);
+    }
     Ok(Project {
         folder: folder.to_owned(),
         data_folder: data_folder.to_owned(),
         name: manifest.name,
         warnings,
         merged: merge::merged(&nodes, &code, |_| false),
+        unsaved_steps,
         nodes,
         depth,
         code,

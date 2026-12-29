@@ -115,7 +115,8 @@ impl Follower {
         // Our own runs change them all the time, and look by themselves.
         let has_new_records =
             !was_running && has_changed(&looked.records, &before.records, &now.records);
-        let looks = has_new_files || has_new_records;
+        let looks =
+            has_new_files || has_new_records || has_new_places && session.has_other_charts();
         if looks {
             looked = now.clone();
         } else {
