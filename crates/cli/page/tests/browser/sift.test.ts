@@ -41,7 +41,7 @@ for (const { name, start } of browsers) {
   const starts = (at: number, words: string[]) =>
     until(browser, `${JSON.stringify(words)}.every((words, i) => document.querySelectorAll(".sifted tbody td:nth-child(${at})")[i]?.textContent === words)`, `${words} in column ${at}`);
   const sort = (column: string) => `[title="Sort by ${column}"]`;
-  const filter = (column: string) => `[aria-label="Filter ${column}"].sign`;
+  const filter = (column: string) => `[aria-label="Filter ${column}"].part-button`;
 
   /** How far the middle of a large letter in one is from that in the other. */
   const apart = (one: string, other: string) => browser.js<number>(`(() => {
@@ -87,7 +87,7 @@ for (const { name, start } of browsers) {
 
   test(`${name}: the middle of the name of a step and of its tabs is on one line`, async () => {
     await show("few");
-    assert((await apart(".step h2", ".step .tabs button")) < 0.3);
+    assert((await apart(".step h2", ".step .part-tab")) < 0.3);
     // The name is marked, or it would look like a tab. A skin can change that.
     const look = () => browser.js<string[]>(`(({ backgroundColor, borderTopColor }) => [backgroundColor, borderTopColor])(getComputedStyle(document.querySelector(".step h2")))`);
     assert.deepEqual(await look(), ["rgb(38, 38, 38)", "rgb(90, 90, 90)"]);
@@ -95,7 +95,7 @@ for (const { name, start } of browsers) {
     assert.deepEqual(await look(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]);
     // The line below the open tab is on the edge of the row.
     assert.equal(await browser.js(`(() => {
-      const [open, row] = ['.tabs [aria-selected="true"]', ".step header"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
+      const [open, row] = ['.part-tabs [aria-selected="true"]', ".step .part-bar"].map((one) => document.querySelector(one).getBoundingClientRect().bottom);
       return Math.abs(open - row) < 1;
     })()`), true);
   });
@@ -110,7 +110,7 @@ for (const { name, start } of browsers) {
     await click(browser, `[data-card="visits"]`);
     await says(".called h3", "visits.csv");
     // How many there are stands there once, and not in the row of the tabs too.
-    assert.equal(await browser.js(`document.querySelector(".step header").textContent.includes("600")`), false);
+    assert.equal(await browser.js(`document.querySelector(".step .part-bar").textContent.includes("600")`), false);
     // The band with the names is as wide as the panel, and nothing has to scroll sideways.
     const [band, panel, isWide] = await browser.js<[number, number, boolean]>(`(() => {
       const body = document.querySelector(".body");
@@ -119,13 +119,32 @@ for (const { name, start } of browsers) {
     assert.deepEqual([Math.abs(band - panel) < 1, isWide], [true, false]);
   });
 
+  test(`${name}: the first and the last day are picked in a calendar`, async () => {
+    await show("visits");
+    await click(browser, filter("day"));
+    // It opens where the days of the column are, and all of it is in sight.
+    await until(browser, `document.querySelector(".part-popup .part-month")?.textContent === "January 2026"`);
+    const hidden = `(({ scrollHeight, clientHeight }) => scrollHeight - clientHeight)(document.querySelector(".part-popup"))`;
+    assert.equal(await browser.js(hidden), 0);
+    await click(browser, `.part-popup [aria-label="12 January 2026"]`);
+    await says(".chips li span", "day: from 2026-01-12");
+    await click(browser, `.part-popup [aria-label="14 January 2026"]`);
+    await says(".chips li span", "day: 2026-01-12 to 2026-01-14");
+    // The fields say the same.
+    assert.deepEqual(await browser.js(`[...document.querySelectorAll(".ends input")].map((one) => one.value)`), ["2026-01-12", "2026-01-14"]);
+    await until(browser, `!document.querySelector("${MANY}").textContent.startsWith("600")`);
+    assert((await column(2, 600)).every((day) => day >= "2026-01-12" && day <= "2026-01-14"));
+    await browser.key("Escape");
+    await click(browser, ".chips .part-button");
+  });
+
   test(`${name}: filters of several columns and the search work together`, async () => {
     await show("visits");
     await click(browser, filter("shop"));
     await until(browser, `document.querySelectorAll(".values-of label").length === 5`);
     // All of the menu is in sight, also when its values came later.
     await until(browser, `(() => {
-      const [menu, panel] = [".popup", ".panel.step"].map((one) => document.querySelector(one).getBoundingClientRect());
+      const [menu, panel] = [".part-popup", ".panel.step"].map((one) => document.querySelector(one).getBoundingClientRect());
       return menu.top >= panel.top && menu.bottom <= panel.bottom + 1;
     })()`, "all of the menu in sight");
     await click(browser, ".values-of label:nth-child(1) input");
@@ -139,13 +158,13 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.activeElement.matches('${filter("shop")}')`), true);
 
     await click(browser, filter("visitors"));
-    await until(browser, `document.activeElement?.matches(".ends .field")`);
+    await until(browser, `document.activeElement?.matches(".ends input")`);
     await type("1,000,000");
     await says(".chips li:nth-child(2) span", "visitors: from 1,000,000");
     await says(MANY, "250 of 600 rows");
     await browser.key("Escape");
     await click(browser, filter("day"));
-    await until(browser, `document.activeElement?.matches(".ends .field")`);
+    await until(browser, `document.activeElement?.matches(".ends input")`);
     await browser.key("Tab");
     // What is only half there is no mistake, and changes nothing yet.
     await type("2026-0");
@@ -170,7 +189,7 @@ for (const { name, start } of browsers) {
 
     for (let left = 3; left > 0; left -= 1) {
       await until(browser, `document.querySelectorAll(".chips li").length === ${left}`);
-      await click(browser, ".chips li:first-child .sign");
+      await click(browser, ".chips li:first-child .part-button");
     }
     await says(MANY, "150 of 600 rows");
   });
@@ -190,7 +209,7 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelectorAll(".order")[1].firstChild.data`), HOSTILE);
     await click(browser, "th:nth-child(2) .order");
     await starts(2, [HOSTILE, "other"]);
-    await click(browser, "th:nth-child(2) .sign");
+    await click(browser, "th:nth-child(2) .part-button");
     await until(browser, `document.querySelectorAll(".values-of label").length === 3`);
     await click(browser, ".values-of label:nth-child(3) input");
     await says(MANY, "1 of 2 rows");
@@ -205,22 +224,22 @@ for (const { name, start } of browsers) {
     assert.match(await text(browser, ".sift-ask p"), /^Sorting by c reads all of large: Medium, \d.*B\.$/);
     // Nothing happened yet, and it can stay like that.
     assert.deepEqual(await column(3, 2), ["0", "1"]);
-    await click(browser, ".sift-ask .quiet");
+    await click(browser, ".sift-ask [data-kind=plain]");
     await until(browser, `!document.querySelector(".sift-ask") && !document.querySelector("[aria-sort]")`);
     // To list the values, they are read too.
     await click(browser, filter("b"));
     await until(browser, `document.querySelector(".sift-ask")?.textContent.includes("Filtering by b")`);
-    await click(browser, ".sift-ask .quiet");
+    await click(browser, ".sift-ask [data-kind=plain]");
     await until(browser, `!document.querySelector(".sift-ask")`);
     await click(browser, filter("a"));
-    await until(browser, `document.activeElement?.matches(".ends .field")`);
+    await until(browser, `document.activeElement?.matches(".ends input")`);
     await type("1");
-    await until(browser, `document.querySelector(".sift-ask")?.textContent.includes("Filtering by a") && !document.querySelector(".popup")`);
-    await click(browser, ".sift-ask .quiet");
+    await until(browser, `document.querySelector(".sift-ask")?.textContent.includes("Filtering by a") && !document.querySelector(".part-popup")`);
+    await click(browser, ".sift-ask [data-kind=plain]");
     await until(browser, `!document.querySelector(".chips")`);
     await click(browser, sort("c"));
     await until(browser, `document.querySelector(".sift-ask")`);
-    await click(browser, ".sift-ask .go");
+    await click(browser, ".sift-ask [data-kind=main]");
     await starts(3, ["0", "1"]);
     await until(browser, `!document.querySelector(".sift-ask") && document.querySelector("[aria-sort]")`);
     // It asks only once for a table.
@@ -256,7 +275,7 @@ for (const { name, start } of browsers) {
       const late = new Promise((done) => setTimeout(done, 3000)).then(() => window.isLate = true);
       return Promise.all([window.ask(path, options), late]).then(([answer]) => answer);
     }, 1)`);
-    await click(browser, ".sift-ask .go");
+    await click(browser, ".sift-ask [data-kind=main]");
     await until(browser, "window.first");
     await click(browser, sort("c"));
     await starts(3, ["39,999,999", "39,999,998"]);
@@ -277,7 +296,7 @@ for (const { name, start } of browsers) {
     await isInSight("th .order");
     await click(browser, sort("a"));
     await isInSight(".sift-ask");
-    await click(browser, ".sift-ask .quiet");
+    await click(browser, ".sift-ask [data-kind=plain]");
     await until(browser, `!document.querySelector(".sift-ask")`);
     // More rows still come, or it says why not.
     await browser.js(`(window.ask = window.fetch, window.fetch = (path, options) => /rows\\?/.test(path)
@@ -299,7 +318,7 @@ for (const { name, start } of browsers) {
     }, 1)`);
     await browser.js(`(document.querySelector(".body").scrollTop = 1e6, 1)`);
     await says(MANY, "Reading all rows…");
-    await click(browser, ".sift-bar .link");
+    await click(browser, ".sift-bar .part-button");
     await says(MANY, "600 rows, 5 columns");
     assert.equal(await browser.js("window.isGone"), true);
     // While one types, the end of the old rows asks for nothing.
@@ -318,7 +337,7 @@ for (const { name, start } of browsers) {
       : window.ask(path, options), 1)`);
     await click(browser, sort("visitors"));
     await says(MANY, "Reading all rows…");
-    await click(browser, ".sift-bar .link");
+    await click(browser, ".sift-bar .part-button");
     await says(MANY, "600 rows, 5 columns");
     assert.equal(await browser.js("window.isGone"), true);
     assert.equal(await browser.js(`document.querySelector("[aria-sort]") === null`), true);

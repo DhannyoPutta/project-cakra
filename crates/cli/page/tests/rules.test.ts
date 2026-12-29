@@ -41,7 +41,7 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
 const OWN_CONTROLS = [
   "Question.tsx", "Sign.tsx", "code/Code.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx",
   "history/Top.tsx", "knobs/KnobLine.tsx", "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx",
-  "panel/Setup.tsx", "panel/Sifting.tsx", "panel/Table.tsx", "proposals/ProposalsTab.tsx", "story/Tools.tsx",
+  "panel/Setup.tsx", "proposals/ProposalsTab.tsx", "story/Tools.tsx",
 ];
 
 /** The same for gaps and heights. */

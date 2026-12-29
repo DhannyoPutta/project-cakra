@@ -3,10 +3,16 @@
 import "./sift.css";
 import { useServer } from "../at.ts";
 import { useLoad } from "../load.ts";
-import { Popup } from "../Popup.tsx";
+import { Button } from "../parts/Button.tsx";
+import { Tick } from "../parts/Choice.tsx";
+import { Days } from "../parts/Days.tsx";
+import { dayIn } from "../parts/days.ts";
+import { TextField } from "../parts/Field.tsx";
+import { Item } from "../parts/Menu.tsx";
+import { Popup } from "../parts/Popup.tsx";
+import { Chip } from "../parts/Tag.tsx";
 import { useEffect, useRef, type ReactNode } from "../react.ts";
 import type { Asks, Values } from "../server.ts";
-import { Sign } from "../Sign.tsx";
 import { large } from "../state.ts";
 import { theme } from "../theme.ts";
 import { sentence } from "./Panel.tsx";
@@ -42,36 +48,36 @@ export function SiftBar({ title: { name, from }, canSift, sift, table, isSlow, o
         {from && <span className="soft" title={from}>{from}</span>}
       </div>
       {canSift && (
-        <input
+        <TextField
           ref={search}
-          type="search"
-          className="field"
-          aria-label="Search all columns"
-          placeholder="Search all columns"
+          className="search"
+          isSearch
+          words="Search all columns"
+          hint="Search all columns"
           value={sift.search}
-          onChange={({ target }) => onChange({ ...sift, search: target.value }, true)}
+          onType={(search) => onChange({ ...sift, search }, true)}
         />
       )}
       {sift.filters.length > 0 && (
         <ul className="chips" aria-label="Filters">
           {sift.filters.map((filter) => (
             <li key={filter.column}>
-              <span title={filterWords(filter)}>{filterWords(filter)}</span>
-              <Sign
-                words={`Remove the filter of ${filter.column}`}
-                shape={theme.signs.close}
-                onClick={() => {
+              <Chip
+                remove={`Remove the filter of ${filter.column}`}
+                onRemove={() => {
                   // The button goes away.
                   search.current!.focus();
                   onChange({ ...sift, filters: sift.filters.filter((one) => one !== filter) });
                 }}
-              />
+              >
+                {filterWords(filter)}
+              </Chip>
             </li>
           ))}
         </ul>
       )}
       <span className="many soft" role="status">{isSlow ? "Reading all rows…" : sizeWords(sift, table)}</span>
-      {isSlow && <button type="button" className="link" onClick={onStop}>Stop</button>}
+      {isSlow && <Button isLow onClick={onStop}>Stop</Button>}
     </div>
   );
 }
@@ -91,13 +97,13 @@ export const AskFirst = ({ asks, deed, go, name, onLeave }: AskProps) => (
         ? <span className="tone-note">nobody knows how heavy that is</span>
         : <><span className={`tone-${asks.grade}`}>{large(asks.words)}</span>, {asks.work}</>}.
     </p>
-    <button type="button" className="go" onClick={go}>{deed.button}</button>
-    <button type="button" className="quiet" onClick={onLeave}>Leave it</button>
+    <Button kind="main" onClick={go}>{deed.button}</Button>
+    <Button onClick={onLeave}>Leave it</Button>
   </div>
 );
 
-/** One column that somebody wants to filter, and where its button is. */
-export type Opened = { column: Column; x: number; y: number; opener: HTMLElement };
+/** One column that somebody wants to filter, a day that it has, and where its button is. */
+export type Opened = { column: Column; near: string | null; x: number; y: number; opener: HTMLElement };
 
 type FilterProps = Opened & {
   step: string;
@@ -111,13 +117,13 @@ type FilterProps = Opened & {
   onClose: () => void;
 };
 
-export function FilterOf({ column, step, result, version, filters, knows, onChange, onAsk, onKnow, ...popup }: FilterProps) {
+export function FilterOf({ column, near, step, result, version, filters, knows, onChange, onAsk, onKnow, ...popup }: FilterProps) {
   const own = filters.find((filter) => filter.column === column.name) ?? { column: column.name, type: column.type };
   const change = (filter: Filter, typed?: boolean) => onChange(withFilter(filters, filter), typed);
   const way = wayOf(column);
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    place.current!.querySelector<HTMLInputElement>(".field")?.focus();
+    place.current!.querySelector<HTMLInputElement>("input:not([type=checkbox])")?.focus();
   }, []);
   return (
     <Popup title={`Filter ${column.name}`} {...popup}>
@@ -125,42 +131,52 @@ export function FilterOf({ column, step, result, version, filters, knows, onChan
         {way === "values" ? (
           <OfValues own={own} step={step} about={{ result, column: column.name, knows }} version={version} onChange={change} onAsk={onAsk} onKnow={onKnow} />
         ) : (
-          <div className="ends">
-            {([["from", "From"], ["to", "Up to"]] as const).map(([end, words]) => {
-              const text = own[end] ?? "";
-              return (
-                <Line key={end} words={words}>
-                  <input
-                    className="field"
-                    aria-label={words}
-                    aria-invalid={text.trim() !== "" && endOf(text, way) === null}
-                    placeholder={way === "day" ? "such as 2026-03-31" : "any"}
-                    value={text}
-                    onChange={({ target }) => change({ ...own, [end]: target.value }, true)}
-                  />
-                </Line>
-              );
-            })}
-          </div>
-        )}
-        {filters.includes(own as Filter) && (
-          <div className="last">
-            <button type="button" onClick={() => {
-              popup.opener.focus();
-              change({ column: column.name, type: column.type });
-              popup.onClose();
-            }}>
-              Remove this filter
-            </button>
-          </div>
+          <>
+            <div className="ends">
+              {([["from", "From"], ["to", "Up to"]] as const).map(([end, words]) => {
+                const text = own[end] ?? "";
+                return (
+                  <Line key={end} words={words}>
+                    <TextField
+                      words={words}
+                      wrong={text.trim() !== "" && endOf(text, way) === null}
+                      hint={way === "day" ? "such as 2026-03-31" : "any"}
+                      value={text}
+                      onType={(text) => change({ ...own, [end]: text }, true)}
+                    />
+                  </Line>
+                );
+              })}
+            </div>
+            {way === "day" && (
+              <Days
+                from={dayIn(own.from ?? "")}
+                to={dayIn(own.to ?? "")}
+                near={near ?? new Date().toISOString().slice(0, 10)}
+                onPick={({ from, to }) => change({ ...own, from: from ?? "", to: to ?? "" })}
+              />
+            )}
+          </>
         )}
       </div>
+      {filters.includes(own as Filter) && (
+        <Item
+          isApart
+          onClick={() => {
+            popup.opener.focus();
+            change({ column: column.name, type: column.type });
+            popup.onClose();
+          }}
+        >
+          Remove this filter
+        </Item>
+      )}
     </Popup>
   );
 }
 
 const Line = ({ words, children }: { words: string; children: ReactNode }) => (
-  <label><span>{words}</span>{children}</label>
+  <div className="end-of"><span>{words}</span>{children}</div>
 );
 
 type OfValuesProps = {
@@ -190,13 +206,7 @@ function OfValues({ own, step, about, version, onChange, onAsk, onKnow }: OfValu
     return (
       <div className="ends">
         <Line words="Has">
-          <input
-            className="field"
-            aria-label="Text that it has"
-            placeholder="part of the text"
-            value={own.has ?? ""}
-            onChange={({ target }) => onChange({ ...own, has: target.value }, true)}
-          />
+          <TextField words="Text that it has" hint="part of the text" value={own.has ?? ""} onType={(has) => onChange({ ...own, has }, true)} />
         </Line>
       </div>
     );
@@ -204,31 +214,25 @@ function OfValues({ own, step, about, version, onChange, onAsk, onKnow }: OfValu
   const all = value.values.map(([one]) => one);
   return (
     <div className="values-of">
-      <label>
-        <input
-          type="checkbox"
-          checked={own.among === undefined}
-          // Some are ticked, and some are not.
-          ref={(box) => {
-            if (box) box.indeterminate = own.among !== undefined && own.among.length > 0;
-          }}
-          onChange={() => onChange(own.among === undefined ? { ...own, among: [] } : { column: own.column, type: own.type })}
-        />
-        <span>All</span>
-      </label>
+      <Tick
+        isOn={own.among === undefined}
+        isSome={own.among !== undefined && own.among.length > 0}
+        onTurn={() => onChange(own.among === undefined ? { ...own, among: [] } : { column: own.column, type: own.type })}
+      >
+        All
+      </Tick>
       {value.values.map(([one, many]) => (
-        <label key={one === null ? "empty" : `is ${one}`}>
-          <input
-            type="checkbox"
-            checked={own.among === undefined || own.among.includes(one)}
-            onChange={() => {
-              const among = toggled(all, own.among, one);
-              onChange(among ? { ...own, among } : { column: own.column, type: own.type });
-            }}
-          />
-          <span className={one === null || one.trim() === "" ? "soft" : ""}>{valueWords(one)}</span>
-          <span className="soft">{many.toLocaleString("en")}</span>
-        </label>
+        <Tick
+          key={one === null ? "empty" : `is ${one}`}
+          isOn={own.among === undefined || own.among.includes(one)}
+          onTurn={() => {
+            const among = toggled(all, own.among, one);
+            onChange(among ? { ...own, among } : { column: own.column, type: own.type });
+          }}
+        >
+          <span className={one === null || one.trim() === "" ? "cut soft" : "cut"}>{valueWords(one)}</span>
+          <span className="many soft">{many.toLocaleString("en")}</span>
+        </Tick>
       ))}
     </div>
   );

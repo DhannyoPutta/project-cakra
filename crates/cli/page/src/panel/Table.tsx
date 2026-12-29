@@ -1,7 +1,9 @@
 // The rows of a table. More come before one has scrolled to the end.
 
+import { Button, Press, Sign } from "../parts/Button.tsx";
+import { dayIn } from "../parts/days.ts";
+import { Message } from "../parts/Message.tsx";
 import { showIn, useEffect, useRef, useState } from "../react.ts";
-import { Sign } from "../Sign.tsx";
 import { count, type Result } from "../state.ts";
 import { theme } from "../theme.ts";
 import { cellWords, kindOf } from "./kinds.ts";
@@ -69,7 +71,9 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
     onFilter: (column, opener) => {
       if (open?.column.name === column.name) return setOpen(null);
       const [from, own] = [opener.closest(".panel")!, opener].map((one) => one.getBoundingClientRect());
-      setOpen({ column, opener, x: own!.x - from!.x - 20, y: own!.bottom - from!.y + 4 });
+      const at = table.columns.findIndex(({ name }) => name === column.name);
+      const near = table.rows.map((row) => dayIn(row[at] ?? "")).find((day) => day !== null) ?? null;
+      setOpen({ column, near, opener, x: own!.x - from!.x - 20, y: own!.bottom - from!.y + 4 });
     },
   };
   const panel = place.current?.closest(".panel");
@@ -113,10 +117,9 @@ export function Table({ step, result }: { step: Seen; result: Result }) {
 
 const Trouble = ({ problem, sift, onClear }: { problem: string; sift: Sift; onClear: () => void }) => (
   <div className="sift-trouble">
-    <Note>
-      {sentence(problem)}{" "}
-      {!isNothing(sift) && <button type="button" className="link" onClick={onClear}>Show the table as it is</button>}
-    </Note>
+    <Message is="note" acts={!isNothing(sift) && <Button isLow onClick={onClear}>Show the table as it is</Button>}>
+      {sentence(problem)}
+    </Message>
   </div>
 );
 
@@ -172,14 +175,15 @@ function Head({ column, heads }: { column: Column; heads: Heads }) {
   const isSorted = heads.sort?.column === name;
   return (
     <div className="column">
-      <button type="button" className="order" title={`Sort by ${name}`} onClick={() => heads.onSort(name)}>
+      <Press className="order" title={`Sort by ${name}`} onClick={() => heads.onSort(name)}>
         {name}
         <i aria-hidden="true">{isSorted && (heads.sort!.down ? "↓" : "↑")}</i>
-      </button>
+      </Press>
       <Sign
-        className={heads.filtered.has(name) ? "is-on" : ""}
+        isLow
+        isOn={heads.filtered.has(name) || undefined}
         words={`Filter ${name}`}
-        shape={theme.signs.filter}
+        sign={theme.signs.filter}
         isOpen={heads.open === name}
         onClick={({ currentTarget }) => heads.onFilter(column, currentTarget)}
       />

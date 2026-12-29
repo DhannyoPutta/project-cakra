@@ -1,30 +1,32 @@
 .sifted {
+  /* The first line, and below it the names of the columns. */
+  --line-above: calc(var(--heights-row) + 2 * var(--gaps-s));
   /* As wide as the table, so that the line above it can stay where it is. Without the space
    * that the panel leaves at its sides. */
   width: max-content;
-  min-width: calc(100% + 28px);
-  margin: 0 -14px;
+  min-width: calc(100% + 2 * var(--gaps-l));
+  margin: 0 calc(-1 * var(--gaps-l));
 }
 
 .sifted > p {
-  padding: 8px 14px 0;
+  padding: var(--gaps-s) var(--gaps-l) 0;
 }
 
 .sift-bar {
   position: sticky;
   /* Up to the edge, as the first line of the table. */
-  top: -12px;
-  left: -14px;
+  top: calc(-1 * var(--gaps-m));
+  left: calc(-1 * var(--gaps-l));
   z-index: 2;
   display: flex;
-  gap: 8px;
+  gap: var(--gaps-s);
   align-items: center;
   box-sizing: border-box;
   /* This unit does not know about the scrollbar. */
-  width: calc(100cqw + 12px);
-  height: 44px;
-  margin-top: -12px;
-  padding: 0 14px;
+  width: calc(100cqw + var(--gaps-l));
+  height: var(--line-above);
+  margin-top: calc(-1 * var(--gaps-m));
+  padding: 0 var(--gaps-l);
   background: var(--colours-panel);
   font-size: var(--fonts-calm);
   /* The same for letters of every size, so that their middle is on one line. */
@@ -50,7 +52,7 @@
 .called {
   display: flex;
   flex: none;
-  gap: 8px;
+  gap: var(--gaps-s);
   align-items: center;
   max-width: 45%;
 }
@@ -72,10 +74,10 @@
   white-space: nowrap;
 }
 
-.sift-bar .field {
-  flex: 0 10 190px;
-  min-width: 110px;
-  margin-left: 10px;
+.sift-bar .search {
+  flex: 0 10 200px;
+  min-width: 120px;
+  margin-left: var(--gaps-s);
 }
 
 /* In a narrow area, what one can do comes first. */
@@ -94,8 +96,8 @@
 }
 
 .sifted th {
-  top: 32px;
-  padding: 6px 14px;
+  top: calc(var(--line-above) - var(--gaps-m));
+  padding: var(--gaps-xs) var(--gaps-l);
   border: 0 solid var(--colours-edge);
   border-width: var(--shapes-line) 0;
   background: var(--colours-card);
@@ -108,7 +110,7 @@
 }
 
 .sifted td {
-  padding: 5px 14px;
+  padding: var(--gaps-xs) var(--gaps-l);
   border-top: 0;
   border-bottom: var(--shapes-line) solid var(--colours-rowEdge);
 }
@@ -123,7 +125,7 @@
 
 .sifted thead tr::after {
   position: sticky;
-  top: 32px;
+  top: calc(var(--line-above) - var(--gaps-m));
   border: 0 solid var(--colours-edge);
   border-width: var(--shapes-line) 0;
   background: var(--colours-card);
@@ -131,7 +133,7 @@
 
 .chips {
   display: flex;
-  gap: 8px;
+  gap: var(--gaps-s);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -143,30 +145,6 @@
 .chips li {
   display: flex;
   flex: none;
-  align-items: center;
-  max-width: 340px;
-  height: 28px;
-  padding: 0 2px 0 9px;
-  border: var(--shapes-line) solid var(--colours-main);
-  border-radius: var(--shapes-roundButton);
-  background: var(--colours-target);
-}
-
-.chips li > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chips .sign {
-  flex: none;
-  width: 24px;
-  height: 24px;
-}
-
-.chips .sign svg {
-  width: 12px;
-  height: 12px;
 }
 
 .sift-bar .many {
@@ -179,43 +157,25 @@
 .sift-trouble {
   position: sticky;
   /* Below the search, or nobody would see it further down. */
-  top: 32px;
-  left: -14px;
+  top: calc(var(--line-above) - var(--gaps-m));
+  left: calc(-1 * var(--gaps-l));
   z-index: 1;
+  box-sizing: border-box;
+  width: calc(100cqw + var(--gaps-l));
+  padding: 0 var(--gaps-l) var(--gaps-s);
   background: var(--colours-panel);
-}
-
-.sift-trouble {
-  padding: 0 14px;
 }
 
 .sift-ask {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--gaps-s);
   align-items: center;
-  box-sizing: border-box;
-  width: calc(100cqw + 12px);
-  padding: 4px 14px 12px;
   font-size: var(--fonts-calm);
 }
 
 .sift-ask p {
   margin: 0;
-}
-
-.sift-ask .quiet {
-  padding: 5px 12px;
-  border: var(--shapes-line) solid var(--colours-tagEdge);
-  border-radius: var(--shapes-roundButton);
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.sift-ask .quiet:hover {
-  background: var(--colours-hover);
 }
 
 /* The name of a column sorts, and the sign beside it filters. */
@@ -229,14 +189,9 @@
 }
 
 .column > .order {
-  padding: 2px 0;
-  border: 0;
   border-radius: var(--shapes-roundWell);
-  background: none;
-  color: inherit;
-  font: inherit;
+  line-height: var(--heights-low);
   white-space: nowrap;
-  cursor: pointer;
 }
 
 .column > .order:hover {
@@ -245,81 +200,62 @@
 
 .column i {
   display: inline-block;
-  width: 14px;
+  width: var(--gaps-l);
   color: var(--colours-medium);
   font-style: normal;
   text-align: center;
 }
 
-.column .sign {
-  width: 22px;
-  height: 24px;
-}
-
-.column .sign svg {
-  width: 13px;
-  height: 13px;
-}
-
-.column .sign.is-on {
-  color: var(--colours-medium);
-}
-
 /* So that the numbers stand below the name, and not below the sign. */
 .can-sift td.number {
-  padding-right: 50px;
+  padding-right: calc(2 * var(--gaps-l) + var(--heights-low));
 }
 
 .can-sift th.number small {
-  padding-right: 36px;
+  padding-right: calc(var(--gaps-l) + var(--heights-low));
 }
 
 .filter-of {
-  font-size: var(--fonts-calm);
-}
-
-.popup:has(.filter-of) {
-  width: 250px;
-  max-height: 100%;
-}
-
-.filter-of label {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 3px 8px;
+  flex-wrap: wrap;
+  gap: var(--gaps-s) var(--gaps-l);
+  padding: var(--gaps-xs) var(--gaps-s);
 }
 
-.values-of label:first-child {
-  margin-bottom: 4px;
-  padding-bottom: 6px;
+.values-of,
+.ends {
+  width: 216px;
+}
+
+.values-of {
+  display: grid;
+}
+
+.values-of > :first-child {
+  margin-bottom: var(--gaps-xs);
   border-bottom: var(--shapes-line) solid var(--colours-edge);
 }
 
-.values-of span + span {
+.values-of .many {
   margin-left: auto;
 }
 
-.values-of label > span:first-of-type {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ends {
+  display: grid;
+  gap: var(--gaps-s);
+  align-content: start;
 }
 
-.filter-of input[type="checkbox"] {
+.end-of {
+  display: flex;
+  align-items: center;
+}
+
+.end-of > span:first-child {
   flex: none;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--colours-main);
+  width: 48px;
 }
 
-.ends label > span {
-  flex: none;
-  width: 44px;
-}
-
-.ends .field {
-  min-width: 0;
+.end-of > :last-child {
   flex: 1;
 }
