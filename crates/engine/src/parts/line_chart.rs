@@ -117,9 +117,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     }
     let mut left_out = rows.left_out();
     if reading.has("with") {
-        let (events, more) = events(reading, &rows.across, ends)?;
+        let (events, missed) = events(reading, &rows.across, ends)?;
         marks.extend(events.into_iter().map(Mark::Rule));
-        left_out.extend(more);
+        left_out.extend(missed);
     }
     let by = match reading.has("by") {
         true => format!(" by {}", reading.column("by")?.name),
@@ -221,7 +221,7 @@ fn events(
     reading: &Reading<'_>,
     across: &Axis,
     (first, last): (f64, f64),
-) -> Result<(Vec<Rule>, Option<String>), Failure> {
+) -> Result<(Vec<Rule>, Vec<String>), Failure> {
     let table = reading.other();
     let wanted = match reading.show.text("at") {
         Some(at) => at,
@@ -261,6 +261,9 @@ fn events(
          ) WHERE p BETWEEN {first:?}::DOUBLE AND {last:?}::DOUBLE ORDER BY p LIMIT {MOST_EVENTS}",
         table.from
     );
+    let all: u64 = reading.one(&format!("SELECT count(*) FROM {}", table.from), |row| {
+        row.get(0)
+    })?;
     let mut inside: u64 = 0;
     let events = reading.all(&sql, |row| {
         inside = row.get(2)?;
@@ -272,9 +275,17 @@ fn events(
         })
     })?;
     let more = inside.saturating_sub(MOST_EVENTS as u64);
-    let more =
-        (more > 0).then(|| format!("{} not shown", counted(more, "more event", "more events")));
-    Ok((events, more))
+    let outside = all - inside;
+    let mut missed = Vec::new();
+    if more > 0 {
+        let events = counted(more, "more event", "more events");
+        missed.push(format!("{events} not shown"));
+    }
+    if outside > 0 {
+        let events = counted(outside, "event", "events");
+        missed.push(format!("{events} without a place on the line left out"));
+    }
+    Ok((events, missed))
 }
 
 /// A day and a moment stand on the same scale.
@@ -378,6 +389,10 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!((&rules[0].name[..], rules[0].is_event), ("new menu", true));
         assert_eq!(rules[0].at, lines(&got)[0].points[4].0);
+        assert_eq!(
+            got.left_out,
+            ["2 events without a place on the line left out"]
+        );
         // Also if the events have the time of the day.
         let moment = "SELECT TIMESTAMP '2026-01-05 12:00:00' AS day";
         let show = "line_chart, across = \"day\", of = \"n\", with = \"e\"";
