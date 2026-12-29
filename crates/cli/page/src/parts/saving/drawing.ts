@@ -14,11 +14,19 @@ const CLEAR = /^rgba\(.*, 0\)$/;
 /** Around everything, in pixels. */
 const EDGE = 16;
 
-type Spot = { left: number; top: number };
+/** Where the card is in the window, and how large the canvas shows it. */
+type Spot = { left: number; top: number; zoom: number };
+type Box = { x: number; y: number; width: number; height: number };
+
+/** Where something is on the card, at its real size. */
+const on = ({ left, top, zoom }: Spot, box: { left: number; top: number; width: number; height: number }): Box => ({
+  x: (box.left - left) / zoom, y: (box.top - top) / zoom, width: box.width / zoom, height: box.height / zoom,
+});
 
 export function drawingOf(card: HTMLElement): { svg: string; width: number; height: number } {
-  const { left, top, width, height } = card.getBoundingClientRect();
-  const from = { left, top };
+  const seen = card.getBoundingClientRect();
+  const from = { left: seen.left, top: seen.top, zoom: seen.width / card.offsetWidth || 1 };
+  const { width, height } = on(from, seen);
   const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
   svg.append(make("rect", { width, height, fill: getComputedStyle(card).backgroundColor }));
   const last = { bottom: 0 };
@@ -42,24 +50,22 @@ function add(to: SVGElement, node: Node, from: Spot, last: { bottom: number }): 
   const style = getComputedStyle(node);
   if (style.display === "none" || style.visibility === "hidden") return;
   if (style.opacity !== "1") to.append((to = make("g", { opacity: style.opacity })));
-  const { left, top, width, height, bottom } = node.getBoundingClientRect();
-  const box = { x: left - from.left, y: top - from.top, width, height };
+  const box = on(from, node.getBoundingClientRect());
   if (node instanceof SVGSVGElement) {
-    last.bottom = Math.max(last.bottom, bottom - from.top);
+    last.bottom = Math.max(last.bottom, box.y + box.height);
     const place = make("g", { transform: `translate(${box.x} ${box.y})` });
     for (const child of node.childNodes) place.append(...shapeOf(child));
     return to.append(place);
   }
   const picture = pixelsOf(node);
   if (picture) {
-    last.bottom = Math.max(last.bottom, bottom - from.top);
+    last.bottom = Math.max(last.bottom, box.y + box.height);
     return to.append(make("image", { ...box, href: picture }));
   }
   const fill = style.backgroundImage.startsWith("linear-gradient(") ? gradient(to, style.backgroundImage) : style.backgroundColor;
   const [below, beside] = [style.borderBottomWidth, style.borderLeftWidth].map((wide) => parseFloat(wide) || 0) as [number, number];
   // Marked words have a box in each line that they are in.
-  for (const { left, top, width, height } of node.getClientRects()) {
-    const [x, y] = [left - from.left, top - from.top];
+  for (const { x, y, width, height } of [...node.getClientRects()].map((box) => on(from, box))) {
     const rx = Math.min(parseFloat(style.borderTopLeftRadius) || 0, width / 2, height / 2);
     if (width > 0 && height > 0 && !CLEAR.test(fill)) to.append(make("rect", { x, y, width, height, rx, fill }));
     if (below > 0 && beside > 0) {
@@ -82,8 +88,10 @@ function add(to: SVGElement, node: Node, from: Spot, last: { bottom: number }): 
   last.bottom = Math.max(last.bottom, Math.min(inside.bottom, seen.y + seen.height));
 }
 
+const rightOf = ({ x, width }: Box) => x + width;
+
 /** A group in which nothing outside of the box can be seen. */
-function windowIn(to: SVGElement, box: { x: number; y: number; width: number; height: number }): SVGElement {
+function windowIn(to: SVGElement, box: Box): SVGElement {
   const id = `window-${(made += 1)}`;
   const [clip, place] = [make("clipPath", { id }), make("g", { "clip-path": `url(#${id})` })];
   clip.append(make("rect", box));
@@ -127,29 +135,30 @@ function addWords(to: SVGElement, node: Text, from: Spot, last: { bottom: number
   const size = parseFloat(style.fontSize);
   // Words that have no room end in `…`, which is not in the text.
   const isCut = style.textOverflow === "ellipsis" && around.scrollWidth > around.clientWidth;
-  const end = isCut ? around.getBoundingClientRect().right - (parseFloat(style.paddingRight) || 0) - size * 0.9 : Infinity;
+  const end = isCut ? rightOf(on(from, around.getBoundingClientRect())) - (parseFloat(style.paddingRight) || 0) - size * 0.9 : Infinity;
   let at = 0;
   for (const letter of node.data) {
     range.setStart(node, at);
     range.setEnd(node, (at += letter.length));
-    const box = range.getClientRects()[0];
+    const found = range.getClientRects()[0];
     const line = lines.at(-1);
-    if (!box || box.width === 0) {
+    if (!found || found.width === 0) {
       // Where a line ends, a space has no room, but two words are still two.
       if (line && /\s/.test(letter) && !/\s$/.test(line.words)) line.words += " ";
       continue;
     }
-    if (line && box.right > end) {
+    const box = on(from, found);
+    if (line && rightOf(box) > end) {
       line.words = `${line.words.trimEnd()}…`;
       break;
     }
-    if (line && Math.abs(box.top - line.top) <= 2) line.words += letter;
-    else lines.push({ words: letter, x: box.left, top: box.top, bottom: box.bottom });
+    if (line && Math.abs(box.y - line.top) <= 2) line.words += letter;
+    else lines.push({ words: letter, x: box.x, top: box.y, bottom: box.y + box.height });
   }
   for (const { words, x, top, bottom } of lines) {
-    last.bottom = Math.max(last.bottom, bottom - from.top);
+    last.bottom = Math.max(last.bottom, bottom);
     const text = make("text", {
-      x: x - from.left, y: (top + bottom) / 2 - from.top + size * 0.36, fill: style.color,
+      x, y: (top + bottom) / 2 + size * 0.36, fill: style.color,
       "font-family": style.fontFamily, "font-size": size, "font-weight": style.fontWeight, "xml:space": "preserve",
       ...(style.textDecorationLine !== "none" && { "text-decoration": style.textDecorationLine }),
     });

@@ -21,6 +21,8 @@ import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
 
 const HEIGHT = 162;
+/** On the canvas. */
+const LOW = 134;
 
 type Props = {
   figure: Shown;
@@ -34,9 +36,12 @@ type Props = {
   /** Gives what else the row of a point has. */
   ask?: AskRow;
   askImage?: AskImage;
+  /** For a quick look on the canvas: lower, without the line of values below, and a drag is not for
+   * the chart. */
+  isSmall?: boolean;
 };
 
-export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask, askImage }: Props) {
+export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask, askImage, isSmall = false }: Props) {
   const figure = useMemo(() => (look === null ? plain : styled(plain, look, isShared)), [plain, look, isShared]);
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
@@ -49,15 +54,15 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
       {figure.is === "nothing" && <p className="soft">{figure.why}</p>}
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}
       {figure.is === "table" && <Sheet sheet={figure} title={title} />}
-      {figure.is === "table" && figure.now.length > 0 && <Now said={figure.now} written={figure.format ? numberFormat(figure.format) : numberWords} />}
+      {figure.is === "table" && !isSmall && figure.now.length > 0 && <Now said={figure.now} written={figure.format ? numberFormat(figure.format) : numberWords} />}
       {figure.is === "text" && <Text text={figure} title={title} />}
       {figure.is === "images" && askImage && <Images images={figure} title={title} ask={askImage} />}
-      {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} {...(ask && { ask })} />}
+      {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} isSmall={isSmall} {...(ask && { ask })} />}
     </div>
   );
 }
 
-function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title: string; ask?: AskRow }) {
+function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[]; title: string; ask?: AskRow; isSmall: boolean }) {
   const [place, width] = useWidth();
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const hidden = useMemo(() => hiddenIn(chart, left), [chart, left]);
@@ -65,7 +70,7 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
   const [closer, setCloser] = useState<{ of: OfChart; part: Part } | null>(null);
   const part = closer?.of === chart ? closer.part : null;
   const near = useMemo(() => (part ? closerTo(chart, part) : chart), [chart, part]);
-  const plot = useMemo(() => (width > 0 ? plotOf(near, width, HEIGHT, hidden) : null), [near, width, hidden]);
+  const plot = useMemo(() => (width > 0 ? plotOf(near, width, isSmall ? LOW : HEIGHT, hidden) : null), [near, width, hidden, isSmall]);
   const newest = useMemo(() => ((now.length > 0 && part === null) || plot === null || typeof plot === "string" ? now : plot.newest()), [plot, now, part]);
   const { legend = "top", format, amounts } = chart.finish ?? {};
   const written = format ? numberFormat(format) : numberWords;
@@ -81,13 +86,13 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
               plot={plot}
               title={title}
               isCloser={part !== null}
-              onCloser={(next) => setCloser(next && { of: chart, part: within(chart, part, next) })}
+              {...(!isSmall && { onCloser: (next: Part | null) => setCloser(next && { of: chart, part: within(chart, part, next) }) })}
               {...(ask && { ask })}
             />
           )}
         </div>
       </div>
-      {typeof plot !== "string" && (
+      {typeof plot !== "string" && !isSmall && (
         <Now said={newest} written={written}>
           {part && <Button kind="text" className="part-all" onClick={() => setCloser(null)}>Show all</Button>}
         </Now>

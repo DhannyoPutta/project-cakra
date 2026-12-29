@@ -29,11 +29,13 @@ type Props = {
   acts?: ReactNode;
   /** The steps that a proposal changes. What is not there or wrong now can be there after it. */
   coming?: ReadonlySet<string>;
+  /** On the canvas. */
+  isSmall?: boolean;
 };
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
+export function ViewCard({ shows, state, acts, coming = NONE, isSmall = false }: Props) {
   const steps = state.steps ?? [];
   const { title, value, note, across, draw, show, picture, table, rows, text, style } = shows;
   const layers = draw.filter(isWhole);
@@ -41,7 +43,7 @@ export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
   // With a large value, the note says what that is.
   const hasNote = note !== null && value === null;
   const { look, isSoon, says } = useStyle(style, state, coming);
-  const about = { title: called, hasNote, look, isShared: typeof style === "string", state, coming };
+  const about = { title: called, hasNote, look, isShared: typeof style === "string", state, coming, isSmall };
   return (
     <>
       <div className="title-line">
@@ -165,11 +167,11 @@ function useStyle(style: Shows["style"], state: State, coming: ReadonlySet<strin
   return { look: value, says: problem === null ? null : isComing(name, coming) ? <Soon name={name} why={problem} /> : <Wrong message={problem} /> };
 }
 
-type ChartProps = { title: string; hasNote: boolean; look: Look | null; isShared: boolean; state: State; coming: ReadonlySet<string> };
+type ChartProps = { title: string; hasNote: boolean; look: Look | null; isShared: boolean; state: State; coming: ReadonlySet<string>; isSmall: boolean };
 type LayersProps = ChartProps & { layers: Layer[]; across: string };
 
 /** All layers come together, because they share one scale. */
-function Layers({ layers, across, title, hasNote, look, isShared, state, coming }: LayersProps) {
+function Layers({ layers, across, title, hasNote, look, isShared, state, coming, isSmall }: LayersProps) {
   const { read } = useServer();
   const steps = state.steps ?? [];
   const sources = layers.map(({ from }) => sourceOf(from, steps));
@@ -208,11 +210,11 @@ function Layers({ layers, across, title, hasNote, look, isShared, state, coming 
   if (wrong >= 0 && isComing(from, coming)) return <Soon name={from} why={value[wrong]!.problem!} />;
   // The line of now. Something above it in the file can be longer since then.
   if (wrong >= 0) return <Wrong line={(layers[wrong] ?? value[wrong]!.layer).line} message={value[wrong]!.problem!} />;
-  return <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} />;
+  return <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} isSmall={isSmall} />;
 }
 
 /** A ready-made part. The engine knows what it needs, and gives something that can be drawn. */
-function Part({ show, title, hasNote, look, isShared, state, coming }: ChartProps & { show: Show }) {
+function Part({ show, title, hasNote, look, isShared, state, coming, isSmall }: ChartProps & { show: Show }) {
   const server = useServer();
   const steps = state.steps ?? [];
   const names = resultsOf(show);
@@ -234,7 +236,7 @@ function Part({ show, title, hasNote, look, isShared, state, coming }: ChartProp
   const next = names.find((name) => isComing(name, coming));
   if (problem && next !== undefined) return <Soon name={next} why={problem} />;
   if (problem) return <Wrong line={show.line} message={problem} />;
-  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} ask={ask} askImage={askImage} /> : <div className="no-chart" />;
+  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} isSmall={isSmall} ask={ask} askImage={askImage} /> : <div className="no-chart" />;
 }
 
 /** The name in the file, or what tells it from the others. */

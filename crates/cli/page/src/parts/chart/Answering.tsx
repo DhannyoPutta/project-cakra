@@ -47,8 +47,10 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
     setDrag(null);
   }, [plot]);
   const placeOf = (event: { clientX: number; clientY: number }, chart: HTMLElement) => {
-    const { left, top } = chart.getBoundingClientRect();
-    return [event.clientX - left, event.clientY - top] as const;
+    const { left, top, width } = chart.getBoundingClientRect();
+    // On the canvas, all of it can be smaller or larger than it was drawn.
+    const zoom = width / chart.offsetWidth || 1;
+    return [(event.clientX - left) / zoom, (event.clientY - top) / zoom] as const;
   };
   const close = () => {
     keep(null);
@@ -63,12 +65,14 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
   /** A press keeps the box that is there now, and a drag chooses what to look at. */
   const press = (event: Pointed<HTMLDivElement>) => {
     look(event);
-    const { currentTarget: chart, pointerType } = event;
+    const { currentTarget: chart, pointerType, clientX, clientY } = event;
     const [from] = placeOf(event, chart);
     let to: number | null = null;
+    let isDrag = false;
     hold(event, {
       move: (event) => {
         const [x] = placeOf(event, chart);
+        isDrag ||= Math.hypot(event.clientX - clientX, event.clientY - clientY) >= UNSTEADY;
         // With a finger, one moves the page like this.
         if (!plot.partOf || !onCloser || pointerType === "touch" || (to === null && Math.abs(x - from) < UNSTEADY)) return;
         to = Math.max(0, Math.min(plot.right, x));
@@ -76,7 +80,11 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
         keep(null);
         setDrag({ from, to });
       },
-      drop: () => (to === null ? keep(own().find(...placeOf(event, chart))) : lookAt(plot.partOf?.(from, to))),
+      drop: () => {
+        if (to !== null) lookAt(plot.partOf?.(from, to));
+        // Whoever drags the card of a chart does not mean what is on it.
+        else if (onCloser || !isDrag) keep(own().find(...placeOf(event, chart)));
+      },
       end: () => setDrag(null),
     });
   };
@@ -110,7 +118,7 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
       aria-valuemin={0}
       aria-valuemax={hit ? own().hits.length - 1 : 0}
       aria-valuenow={at ?? 0}
-      aria-valuetext={told ? [told.head, ...told.rows.map(({ name, words }) => `${name} ${words}`)].join(", ") : HOW}
+      aria-valuetext={told ? [told.head, ...told.rows.map(({ name, words }) => `${name} ${words}`)].join(", ") : onCloser ? HOW + CLOSER : HOW}
       tabIndex={0}
       onKeyDown={goOn}
       onBlur={sleep}
@@ -134,7 +142,8 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
   );
 }
 
-const HOW = "Use the arrow keys to go through the values. Enter keeps one, plus looks closer, and minus shows all";
+const HOW = "Use the arrow keys to go through the values. Enter keeps one";
+const CLOSER = ", plus looks closer, and minus shows all";
 
 /** What will show when the button comes up. */
 const Dragged = ({ drag: { from, to }, plot: { width, height, top, bottom } }: { drag: { from: number; to: number }; plot: Plot }) => (

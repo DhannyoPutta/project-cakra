@@ -172,10 +172,13 @@ export type Fits = "value" | "table" | "picture" | "images";
 export const savesAs = ({ title, draw, show }: Shows): string | undefined => (draw.length > 0 || show !== null ? title ?? show?.part ?? "chart" : undefined);
 
 /** What can be chosen for one place on a card, as it is written in the file. */
-export function sourcesFor(fits: Fits, steps: Step[]): string[] {
+export const sourcesFor = (fits: Fits, steps: Step[]): string[] =>
+  // SQL that runs inside another step has no result of its own.
+  resultsFor(fits, steps.filter(({ standing }) => standing.is !== "inside"));
+
+/** The same, also of steps without a result of their own. */
+export function resultsFor(fits: Fits, steps: Step[]): string[] {
   return steps
-    // SQL that runs inside another step has no result of its own.
-    .filter(({ standing }) => standing.is !== "inside")
     .flatMap(({ name, results }) =>
       results
         .filter(({ shows, type }) => {
