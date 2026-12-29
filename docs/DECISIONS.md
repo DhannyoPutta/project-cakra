@@ -1101,6 +1101,7 @@ Asked for by the owner, who agreed to the list. Settles the names that D53 left 
 Asked for by the owner, for workflows where one wants to look at a result at once, and agreed to from a drawing. Adds to D32, where a card of the canvas shows only a picture or a single value.
 
 - **A chart card stands beside its step, with a wire from the result it draws.** To add one, one pulls the wire of a result to an empty place and lets go, or presses "+ Chart".
+- **One result can go to many charts and many steps at once.** Each has a wire of its own.
 - **There is one kind of card, "Chart", and not one for each chart.** One picks the chart from pictures while adding the card, so it shows at once, and can change to another chart later.
 - **A chart card is not a step.** It draws the result again when the step has run, and changing it runs nothing.
 - **It is built directly after step 4 and before the lasso**, because it uses the parts of step 4.
