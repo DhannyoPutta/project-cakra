@@ -41,6 +41,7 @@ function add(to: SVGElement, node: Node, from: Spot, last: { bottom: number }): 
   if (!(node instanceof Element) || node.matches(PASSING)) return;
   const style = getComputedStyle(node);
   if (style.display === "none" || style.visibility === "hidden") return;
+  if (style.opacity !== "1") to.append((to = make("g", { opacity: style.opacity })));
   const { left, top, width, height, bottom } = node.getBoundingClientRect();
   const box = { x: left - from.left, y: top - from.top, width, height };
   if (node instanceof SVGSVGElement) {
@@ -150,6 +151,7 @@ function addWords(to: SVGElement, node: Text, from: Spot, last: { bottom: number
     const text = make("text", {
       x: x - from.left, y: (top + bottom) / 2 - from.top + size * 0.36, fill: style.color,
       "font-family": style.fontFamily, "font-size": size, "font-weight": style.fontWeight, "xml:space": "preserve",
+      ...(style.textDecorationLine !== "none" && { "text-decoration": style.textDecorationLine }),
     });
     text.textContent = clean(words);
     to.append(text);

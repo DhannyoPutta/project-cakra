@@ -219,7 +219,7 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js("window.isHtml"), undefined);
   });
 
-  test(`${name}: what is saved ends where the page cuts it`, async () => {
+  test(`${name}: what is saved ends where the page cuts it, and says what is left out`, async () => {
     /** Which words of the drawing somebody can see, and those that lie outside of a place of the card. */
     const seen = (svg: string, card: string, place: string) => browser.js<{ inside: number; outside: string[] }>(`(() => {
       const box = document.createElement("div");
@@ -256,6 +256,17 @@ for (const { name, start } of browsers) {
     assert.deepEqual(wide.outside, []);
     await browser.js(`(document.querySelector("${table} .part-scroll").style.width = "", 1)`);
 
+    const first = `${cardOf("Stacked")} .part-legend li:first-child button`;
+    await click(browser, first);
+    await until(browser, `document.querySelector("${first}").ariaPressed === "false"`);
+    const look = await (async (svg) => browser.js<string[]>(`(() => {
+      const all = new DOMParser().parseFromString(${JSON.stringify(svg)}, "image/svg+xml");
+      const word = [...all.querySelectorAll("text")].find((one) => one.textContent === "Coffee");
+      return [word.getAttribute("text-decoration"), word.closest("g")?.getAttribute("opacity")];
+    })()`))(await drawing("Stacked", "stacked.svg"));
+    assert.deepEqual(look, ["line-through", "0.45"]);
+    await click(browser, first);
+    await until(browser, `document.querySelector("${first}").ariaPressed === "true"`);
   });
 
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {
