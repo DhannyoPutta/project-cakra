@@ -629,4 +629,86 @@ mod tests {
             assert_eq!(ALL.iter().filter(|one| one.name == part.name).count(), 1);
         }
     }
+
+    /// DuckDB takes a real column before a name that a query gives. So a column of a project that is
+    /// called like one of ours may change nothing.
+    #[test]
+    fn a_column_can_have_a_name_that_a_part_uses_itself() {
+        use testing::{expected, figure, figure_of_image};
+        const OURS: &[&str] = &[
+            "w", "p", "s", "n", "g", "v", "f", "i", "o", "c", "t", "k", "x", "y", "a", "b", "c0",
+            "c1", "ix", "iy", "size", "place", "low", "high", "own", "at", "below", "is_there",
+        ];
+        let ours: Vec<String> = OURS
+            .iter()
+            .map(|name| format!("NULL::VARCHAR AS {name}"))
+            .collect();
+        for (data, columns, show) in [
+            (
+                "bump",
+                "",
+                "bump_chart, across = \"month\", by = \"tea\", of = \"cups\"",
+            ),
+            ("q_q_plot", "*", "q_q_plot, of = \"minutes\""),
+            (
+                "seasonal_decomposition_7",
+                "x AS day, n AS cups",
+                "seasonal_decomposition, across = \"day\", of = \"cups\", period = 7",
+            ),
+            ("silhouette_plot", "*", "silhouette_plot, by = \"group\""),
+            (
+                "shap_beeswarm_plot",
+                "*",
+                "shap_beeswarm_plot, by = \"feature\", of = \"adds\", value = \"value\"",
+            ),
+            (
+                "spectrogram",
+                "*",
+                "spectrogram, across = \"second\", of = \"level\"",
+            ),
+            (
+                "contour_plot",
+                "*",
+                "contour_plot, across = \"east\", by = \"north\", of = \"height\"",
+            ),
+            (
+                "quiver_plot",
+                "x AS east, y AS north, a AS to_east, b AS to_north",
+                "quiver_plot, across = \"east\", of = \"north\", to_right = \"to_east\", to_up = \"to_north\"",
+            ),
+            (
+                "parallel_coordinates",
+                "*",
+                "parallel_coordinates, by = \"country\"",
+            ),
+            ("dendrogram", "*", "dendrogram, by = \"bean\""),
+            (
+                "decision_tree",
+                "*",
+                "decision_tree, node = \"node\", parent = \"parent\", text = \"asks\", by = \"says\", of = \"rows\", score = \"sure\"",
+            ),
+            (
+                "network_graph",
+                "a AS one, b AS other, n AS times",
+                "network_graph, source = \"one\", target = \"other\", of = \"times\"",
+            ),
+            (
+                "image_measurements",
+                "a AS left_x, b AS left_y, c AS right_x, d AS right_y",
+                "image_measurements, x1 = \"left_x\", y1 = \"left_y\", x2 = \"right_x\", y2 = \"right_y\"",
+            ),
+        ] {
+            let sql = match data {
+                "bump" => "SELECT i % 3 AS month, 'tea ' || i % 14 AS tea, i * 7 % 11 AS cups FROM range(42) AS r(i)".to_owned(),
+                _ => format!("SELECT {columns} FROM ({})", expected(data).0),
+            };
+            let with_ours = format!("SELECT *, {} FROM ({sql})", ours.join(", "));
+            let figure = match data {
+                "image_measurements" => figure_of_image,
+                _ => figure,
+            };
+            let plain = figure(&sql, show).expect(data);
+            assert_eq!(figure(&with_ours, show).as_ref(), Ok(&plain), "{data}");
+        }
+    }
 }

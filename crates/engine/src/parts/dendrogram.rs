@@ -86,9 +86,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             }
         }));
     }
+    let name = by.words();
     let from = format!(
-        "SELECT {} AS w, {} FROM {} WHERE w IS NOT NULL AND {}",
-        by.words(),
+        "SELECT {name}, {} FROM {} WHERE {name} IS NOT NULL AND {}",
         numbers.join(", "),
         reading.from(),
         is_there.join(" AND ")
