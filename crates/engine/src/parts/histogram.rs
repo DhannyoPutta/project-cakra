@@ -1,6 +1,7 @@
 //! How often which numbers come.
 
 use super::figure::{Axis, Bin, Body, Chart, Figure, Kind, Mark, Rule, Said, Series};
+use super::ranking::without_value;
 use super::reading::{Reading, counted, plain};
 use super::{Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
@@ -66,14 +67,17 @@ struct Bins {
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let numbers = reading.numbers("of")?;
     let rows = format!("SELECT {numbers} AS n FROM {}", reading.from());
-    let rows = format!("SELECT n FROM ({rows}) WHERE n IS NOT NULL");
-    let all = reading.one(&format!("SELECT count(*) FROM ({rows})"), |row| row.get(0))?;
-    if all == 0 {
+    let (all, empty) = reading.one(
+        &format!("SELECT count(*), count(*) FILTER (n IS NULL) FROM ({rows})"),
+        |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
+    )?;
+    if all == empty {
         return Ok(Figure::nothing(
             "There is nothing to draw yet, because no row has a number.",
         ));
     }
     reading.refuse_large(all)?;
+    let rows = format!("SELECT n FROM ({rows}) WHERE n IS NOT NULL");
     let ends = reading.one(
         &format!(
             "SELECT count(*), min(n), max(n),
@@ -114,15 +118,16 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
 
     let column = &reading.column("of")?.name;
     let most = if bins.is_whole { last - 1.0 } else { last };
-    let left_out = [(below, "below", first), (above, "above", most)];
-    let left_out = left_out.into_iter().filter(|(rows, ..)| *rows > 0);
-    let left_out = left_out.map(|(rows, side, end)| {
+    let sides = [(below, "below", first), (above, "above", most)];
+    let sides = sides.into_iter().filter(|(rows, ..)| *rows > 0);
+    let sides = sides.map(|(rows, side, end)| {
         format!(
             "{} {side} {} not shown",
             counted(rows, "row", "rows"),
             plain(end)
         )
     });
+    let left_out = without_value(empty).into_iter().chain(sides);
     let shown = bins.with(&counts, ends.rows);
     let median = Rule {
         is_upright: true,
@@ -527,3 +532,15 @@ mod tests {
         }
     }
 }
+
+    #[test]
+    fn rows_without_a_number_are_said() {
+        let got = figure(
+            "FROM (VALUES (1), (2), (NULL)) AS t(n)",
+            "histogram, of = \"n\"",
+        );
+        assert_eq!(
+            got.expect("bars").left_out,
+            ["1 row without a value left out"]
+        );
+    }
