@@ -2,9 +2,11 @@
 // that are worked out by hand.
 
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { EXAMPLES, HOSTILE } from "./gallery.ts";
+import { EXAMPLES, HOSTILE, IMAGES } from "./gallery.ts";
 import { click, tab, text, until } from "./hands.ts";
 import { putBack, serveProject, type Served } from "./project.ts";
 
@@ -267,6 +269,21 @@ for (const { name, start } of browsers) {
     assert.deepEqual(look, ["line-through", "0.45"]);
     await click(browser, first);
     await until(browser, `document.querySelector("${first}").ariaPressed === "true"`);
+  });
+
+  test(`${name}: an image that was broken shows after it was repaired`, async () => {
+    if (served.folder === null) return;
+    const file = join(served.folder, "photos/more/cake.png");
+    const card = cardOf("Images beside each other");
+    const good = IMAGES["photos/more/cake.png"]!;
+    // The project is looked at again, and the card asks again, as after a run.
+    const say = () => served.change!("cakrawala.toml", (project) => `${project}\n# Changed.\n`);
+    writeFileSync(file, good.slice(0, 20));
+    say();
+    await until(browser, `document.querySelector("${card} .part-no-image")?.textContent.startsWith("This is no image")`);
+    writeFileSync(file, good);
+    say();
+    await until(browser, `[...document.querySelectorAll("${card} img")].filter((one) => one.naturalWidth > 0).length === 2`);
   });
 
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {

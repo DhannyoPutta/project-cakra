@@ -82,16 +82,17 @@ function Alone({ all, image, ask }: { all: Shown; image: Image; ask: AskImage })
 type LoadedProps = { of: string; image: Image; ask: AskImage; onSize?: (wide: number, high: number) => void };
 
 function Loaded({ of, image: { file, name }, ask, onSize }: LoadedProps) {
-  const [isOdd, setIsOdd] = useState(false);
+  /** The address that was no image. The next one can be good again. */
+  const [odd, setOdd] = useState<string | null>(null);
   const { address, problem } = useFile(JSON.stringify([of, file, ask.what]), (signal) => ask.load(of, file, signal));
-  if (problem || isOdd) return <span className="part-no-image soft">{problem ?? "This is no image that the browser can show"}</span>;
+  if (problem || (address && address === odd)) return <span className="part-no-image soft">{problem ?? "This is no image that the browser can show"}</span>;
   if (!address) return <span className="part-no-image" />;
   return (
     <img
       src={address}
       alt={name}
       draggable={false}
-      onError={() => setIsOdd(true)}
+      onError={() => setOdd(address)}
       onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => onSize?.(naturalWidth, naturalHeight)}
     />
   );
