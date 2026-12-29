@@ -208,6 +208,7 @@ pub(super) fn dots(
             series,
             points,
             names,
+            said: Vec::new(),
         })
         .collect())
 }

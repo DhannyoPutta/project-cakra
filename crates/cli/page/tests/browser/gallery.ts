@@ -461,6 +461,15 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    // Of 3, 4, 6, 8, 9 and 12, the middle half is from 4.5 to 8.75, so the curve is 3.15 wide around 6.63. The drink comes when the pointer rests.
+    title: "Q-Q plot",
+    show: `{ part = "q_q_plot", from = "sales", of = "cups" }`,
+    about: "cups, real numbers up, a normal curve across",
+    legend: "One rowNormal curveChance alone",
+    now: "Rows 6Largest 12Normal curve 10.98",
+    points: [[0.02, 0.7, `One rowcups3Normal curve2.27Chance alone0 to 6.3Rows below it0 of 6Share of all0%day3 January 2026drink${HOSTILE}`]],
+  },
+  {
     title: "Text with marks",
     show: `{ part = "annotated_text", from = "comments", text = "comment", start = "from", end = "to", by = "kind", score = "sure" }`,
     about: "text 1 of 2, 3 marks",

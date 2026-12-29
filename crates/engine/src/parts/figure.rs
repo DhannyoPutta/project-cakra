@@ -196,6 +196,9 @@ pub enum Mark {
         /// What each one is, or nothing.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
+        /// What each one says, if it is more than its two numbers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        said: Vec<Vec<Said>>,
     },
     /// Dots with a size, the largest first.
     Bubbles {

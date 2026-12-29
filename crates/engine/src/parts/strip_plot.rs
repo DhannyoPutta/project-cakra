@@ -120,6 +120,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     series: 0,
                     points,
                     names: Vec::new(),
+                    said: Vec::new(),
                 },
                 Mark::Boxes {
                     series: 0,

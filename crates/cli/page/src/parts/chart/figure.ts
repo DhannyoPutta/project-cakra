@@ -137,7 +137,16 @@ export type Mark =
     }
   | { is: "bars"; series: number; points: Point[]; rows?: number[] }
   /** With what each one is, or nothing. */
-  | { is: "dots"; series: number; points: Point[]; names?: string[]; /** Where the engine has them, if somebody moved them. */ homes?: Point[] }
+  | {
+      is: "dots";
+      series: number;
+      points: Point[];
+      names?: string[];
+      /** What each point says, if it is more than its two numbers. */
+      said?: Said[][];
+      /** Where the engine has them, if somebody moved them. */
+      homes?: Point[];
+    }
   /** The lower and the upper edge. */
   | {
       is: "area";

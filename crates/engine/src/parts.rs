@@ -58,12 +58,14 @@ pub mod look;
 mod marked;
 mod missing_values;
 mod model_comparison;
+mod normal;
 mod numbers;
 mod optimization_history;
 mod ordered;
 mod pair_plot;
 mod precision_recall_curve;
 mod predicted;
+mod q_q_plot;
 mod ranking;
 mod reading;
 mod ridgeline_plot;
@@ -124,6 +126,7 @@ pub const ALL: &[Part] = &[
     strip_plot::PART,
     ridgeline_plot::PART,
     ecdf_plot::PART,
+    q_q_plot::PART,
     scatter_plot::PART,
     bubble_chart::PART,
     hexbin_plot::PART,
@@ -489,6 +492,8 @@ pub(crate) fn row(
             let place = scatter_plot::place(&reading, strip_plot::wanted(&reading))?;
             (place, (at.0.round(), at.1))
         }
+        // Where it is from left to right follows from its number.
+        "q_q_plot" => (q_q_plot::place(&reading)?, (0.0, at.1)),
         "actual_vs_predicted" => (predicted::real_place(&reading)?, at),
         "residual_plot" => (predicted::residual_place(&reading)?, at),
         "optimization_history" => (optimization_history::place(&reading)?, at),

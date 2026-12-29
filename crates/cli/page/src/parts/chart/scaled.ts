@@ -201,6 +201,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       case "dots": return [...Map.groupBy(mark.points, ([at]) => colourOf(mark.series, Math.round(at)))].map(([colour, points]): Shape => (isCloud
         ? { is: "cloud", colour, spots: spotsOf(points).filter(({ x, y }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) }
         : isMiddle && !series[mark.series]!.sign ? { is: "far", colour, thick: CROWDED, path: dotsPath(spotsOf(points.filter(([at]) => isIn(at)))) }
+        // In a row they lie on each other, and the edge of each would hide the one before.
+        : mark.said && !series[mark.series]!.sign ? { is: "far", colour, path: dotsPath(spotsOf(points.filter(([at]) => isIn(at)))) }
         : signs(series[mark.series]!.sign ?? "dot", points, colour)));
       case "boxes": return [...Map.groupBy(mark.boxes.filter(({ at }) => isIn(at)), ({ at }) => colourOf(mark.series, at))]
         .flatMap(([colour, own]) => boxShapes(own, mark.style, colour, xOf, yOf, slot));
@@ -509,7 +511,7 @@ class Single implements Hit {
     const [mark, i, [at, value]] = [this.#mark, this.#i, this.#point];
     const { headOf, placeOf, nameOf, across, written, asNumber } = this.#naming;
     const name = nameOf(mark.series);
-    if (mark.is === "line" && mark.said?.[i]) return { head: name, rows: mark.said[i].flatMap((one) => rowsOf(one, asNumber)) };
+    if ((mark.is === "line" || mark.is === "dots") && mark.said?.[i]) return { head: name, rows: mark.said[i].flatMap((one) => rowsOf(one, asNumber)) };
     const own = { name, words: written(value) };
     const named = mark.is === "dots" ? mark.names?.[i] : undefined;
     if (!named) return { head: headOf(placeOf(at, true)), rows: [own] };

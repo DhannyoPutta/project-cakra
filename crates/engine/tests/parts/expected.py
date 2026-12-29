@@ -310,4 +310,32 @@ for card, usual in {"With a card": 30, "Without": 14}.items():
 stays = pd.concat(stays)
 add("kaplan_meier_curve", {name: stays[name].tolist() for name in stays}, groups=groups)
 
+# The parts of D58. Each has its own random numbers, so that none changes those of another one.
+own = np.random.default_rng(58)
+
+
+def of_normal(values, sure=0.95):
+    """The normal curve through both quarters, at the middle of the share of each row, (i - 0.5) / n.
+    Where chance alone takes the row in this place is the beta distribution of an order statistic."""
+    values = np.sort(values)
+    n, place = len(values), np.arange(1, len(values) + 1)
+    first, last = np.percentile(values, [25, 75])
+    wide, middle = (last - first) / (2 * stats.norm.ppf(0.75)), (first + last) / 2
+    shares = [(place - 0.5) / n, *(stats.beta.ppf(one, place, n + 1 - place) for one in ((1 - sure) / 2, (1 + sure) / 2))]
+    return [middle + wide * stats.norm.ppf(share) for share in shares]
+
+
+waits = np.round(np.concatenate([own.normal(5, 1.2, 110), 6 + own.exponential(2.5, 10)]), 2)
+curve, low, high = of_normal(waits)
+add("q_q_plot", {"minutes": waits}, sorted=np.sort(waits), curve=curve, low=low, high=high)
+shares = [1e-300, 1e-20, 1e-9, 0.001, 0.02425, 0.07, 0.3, 0.5, 0.61, 0.925, 0.99, 1 - 1e-9]
+places = [[1, 1], [1, 2], [2, 2], [1, 30], [17, 30], [30, 30], [3, 5000], [2500, 5000], [1, 50_000_000], [10_000_000, 50_000_000]]
+add(
+    "normal",
+    {"share": shares},
+    at=stats.norm.ppf(shares),
+    places=places,
+    low=[float(stats.norm.ppf(stats.beta.ppf(0.025, i, n + 1 - i))) for i, n in places],
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

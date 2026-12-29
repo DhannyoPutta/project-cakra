@@ -96,7 +96,9 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "bars":
       if (mark.is === "line" && mark.is_guide) return [];
       return mark.points.map(([place, own], i) => [...at(place), ...group(mark.series), ...value(own), ...ours({ rows: mark.rows?.[i] ?? null })]);
-    case "dots": return mark.points.map(([place, own], i) => [...ours({ name: mark.names?.[i] ?? null }), ...at(place), ...group(mark.series), ...value(own)]);
+    case "dots":
+      if (mark.said) return mark.said.map((said) => sayings(said));
+      return mark.points.map(([place, own], i) => [...ours({ name: mark.names?.[i] ?? null }), ...at(place), ...group(mark.series), ...value(own)]);
     case "area": return mark.points.map(([place, lower, upper]) => [...at(place), ...group(mark.series), ...ours({ lower, upper })]);
     case "bins": return mark.bins.map(({ from, to, value }) => [...ours({ from: placeOn(across, from), to: placeOn(across, to) }), ...group(mark.series), ...height(value)]);
     case "boxes":

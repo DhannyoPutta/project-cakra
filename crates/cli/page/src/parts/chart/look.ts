@@ -136,7 +136,7 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
       const kept = mark.points.map(([at], i) => ({ i, at: to(across, at) })).filter(({ at }) => at > -0.5).sort((a, b) => a.at - b.at);
       const pick = <T,>(all: T[] | undefined) => all && kept.map(({ i }) => all[i]!);
       const points = kept.map(({ i, at }): [number, number | null] => [at, mark.points[i]![1]]);
-      if (mark.is === "dots") return [{ ...mark, points, homes: pick(mark.homes ?? mark.points)!, ...(mark.names && { names: pick(mark.names)! }) }];
+      if (mark.is === "dots") return [{ ...mark, points, homes: pick(mark.homes ?? mark.points)!, ...(mark.names && { names: pick(mark.names)! }), ...(mark.said && { said: pick(mark.said)! }) }];
       const rows = mark.rows && { rows: pick(mark.rows)! };
       return [mark.is === "bars" ? { ...mark, points, ...rows } : { ...mark, points, ...rows, ...(mark.said && { said: pick(mark.said)! }) }];
     }
@@ -336,7 +336,7 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
     if (mark.is === "dots") {
       const kept = mark.points.map(([at, value]) => isFine(at, value));
       const stay = <T,>(all: T[]) => all.filter((_, i) => kept[i]);
-      return { ...mark, points: stay(mark.points), ...(mark.names && { names: stay(mark.names) }), ...(mark.homes && { homes: stay(mark.homes) }) };
+      return { ...mark, points: stay(mark.points), ...(mark.names && { names: stay(mark.names) }), ...(mark.said && { said: stay(mark.said) }), ...(mark.homes && { homes: stay(mark.homes) }) };
     }
     if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };
