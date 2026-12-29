@@ -123,6 +123,12 @@
   stroke-width: var(--shapes-line);
 }
 
+/* Over all that is not meant now. */
+.part-dark {
+  fill: var(--colours-card);
+  fill-opacity: 0.74;
+}
+
 .part-hollow {
   fill: none;
   stroke-width: var(--shapes-lineSeries);
@@ -160,6 +166,36 @@
   fill: none;
   stroke-dasharray: var(--shapes-dashRule);
   stroke-width: var(--shapes-lineRule);
+}
+
+.part-threads,
+.part-looseThreads {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-opacity: 0.45;
+  stroke-width: var(--shapes-line);
+}
+
+.part-looseThreads {
+  stroke-dasharray: var(--shapes-dashRule);
+}
+
+.part-scales {
+  fill: none;
+  stroke: var(--colours-tagEdge);
+  stroke-width: var(--shapes-lineRule);
+}
+
+.part-longDashes {
+  fill: none;
+  stroke-dasharray: var(--shapes-dashLong);
+  stroke-linejoin: round;
+}
+
+.part-upright {
+  fill: none;
+  stroke: var(--colours-gridStrong);
+  stroke-width: var(--shapes-line);
 }
 
 .part-ground {
@@ -270,6 +306,12 @@
   gap: var(--gaps-l);
   justify-content: space-between;
   color: var(--colours-soft);
+}
+
+/* A long value beside it does not break its words. */
+.part-tip div span:first-child {
+  max-width: 70%;
+  overflow-wrap: break-word;
 }
 
 .part-tip span:last-child {
@@ -384,15 +426,41 @@
   vertical-align: middle;
 }
 
+.part-legend i[data-is="dashes"] {
+  width: 14px;
+  height: 3px;
+  --dashes: linear-gradient(90deg, currentcolor 0 5px, transparent 5px 9px, currentcolor 9px);
+  background: var(--dashes);
+  vertical-align: middle;
+}
+
 .part-legend i[data-is="area"] {
   opacity: 0.4;
 }
 
 .part-legend i[data-is="dots"],
-.part-legend i[data-is="bubbles"] {
+.part-legend i[data-is="bubbles"],
+.part-legend i[data-is="dot"],
+.part-legend i[data-is="ring"] {
   width: 7px;
   height: 7px;
   border-radius: var(--shapes-roundMark);
+}
+
+.part-legend i[data-is="triangle"] {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.part-figure .part-key {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-height: var(--heights-low);
+}
+
+.part-key svg {
+  flex: none;
+  overflow: visible;
 }
 
 .part-amounts {

@@ -69,8 +69,9 @@ const quoted = (one: string | number) => {
 function ofMarks(figure: MarkedText | Images): Row[] {
   const kind = (series: number): Row => (figure.kind === "" ? [] : ours({ [figure.kind]: figure.series[series]!.name }));
   if ("pieces" in figure) return figure.pieces.flatMap(({ text, mark }) => (mark ? [[...ours({ words: text }), ...kind(mark.series), ...sayings(mark.said)]] : []));
-  return figure.images.flatMap(({ file, name, said, places }): Row[] => {
+  return figure.images.flatMap(({ file, name, said, places, lines = [] }): Row[] => {
     const own = [...ours({ file, name }), ...sayings(said)];
+    if (lines.length > 0) return lines.map(({ series, said, value, ...ends }) => [...own, ...kind(series), ...ours(ends), ...ours({ length: value, unit: figure.measure?.unit ?? null }), ...sayings(said)]);
     return places.length === 0 ? [own] : places.map(({ series, said, ...edges }) => [...own, ...kind(series), ...ours(edges), ...sayings(said, "place")]);
   });
 }
@@ -118,6 +119,13 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
       ...ours({ name }), ...at(place), ...group(mark.series), ...value(own), { of: "said", name: mark.size, value: size },
     ]);
     case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => [...at(place), ...value(own), ...ours({ rows })]);
+    case "arrows": return mark.arrows.map(({ at: place, said }) => [...at(place), ...sayings(said)]);
+    case "threads": return mark.lines.map((values) => [...group(mark.series), ...values.map((value, i) => ({ of: i, name: String(placeOn(across, i)), value }))]);
+    case "joins": return mark.joins.map(({ name, at, said }) => [...ours({ name, apart: at }), ...sayings(said.slice(1))]);
+    case "links": return mark.links.map(({ from, to, value: own }) => ours({ one: placeOn(up, from), other: placeOn(up, to), value: own }));
+    case "tree": return mark.nodes.map(({ text, series: says, amount, score }) => [
+      ...ours({ text, ...(series.length > 0 && { says: says === null ? null : series[says]!.name }) }), ...(mark.of ? [{ of: "said" as const, name: mark.of, value: amount }] : []), ...ours({ ...(score !== null && { score }) }),
+    ]);
     case "pairs": return mark.rows.map((row) => mark.columns.map(({ name }, i) => ({ of: i, name, value: row[i] ?? null })));
     case "reaches": return mark.reaches.map(({ up: row, from, to }) => ours({ name: placeOn(up, row), from, to }));
     case "days": return mark.days.map(({ at: day, value }) => [...ours({ day: timeOf(day, true) }), ...height(value, mark.ramp.name)]);

@@ -67,10 +67,13 @@ export const PICTURES: Record<string, Small> = {
   scatter_plot: { main: dots(2, [10, 32], [18, 27], [24, 31], [30, 22], [37, 25], [44, 17], [50, 21], [57, 13], [64, 16], [71, 8], [79, 11]), otherLine: "M6 34L84 7" },
   bubble_chart: { soft: dots(9, [24, 24]) + dots(6, [47, 13]) + dots(7, [66, 27]) + dots(3, [80, 9]) },
   hexbin_plot: { ...hexagons("0011200", "0123210", "1233210", "0121000") },
+  quiver_plot: { line: [10, 26, 42, 58, 74].map((x, i) => [8, 20, 32].map((y, j) => arrow(x, y, 9 - i * 2 + j * 2, (i - 2) * 3)).join("")).join("") },
   heatmap: cells(5, 3, 11.5, 8.8, "1123211", "1233321", "1123321", "1112111"),
   contour_plot: { soft: "M4 24C10 8 34 2 56 5S88 16 84 28S50 40 26 38S0 34 4 24z", main: "M24 23C28 13 42 10 56 13S74 22 66 28S20 34 24 23z", greyLine: "M4 24C10 8 34 2 56 5S88 16 84 28S50 40 26 38S0 34 4 24zM14 24C18 11 38 6 56 9S82 20 76 28S10 38 14 24zM24 23C28 13 42 10 56 13S74 22 66 28S20 34 24 23z", grey: dots(2.4, [48, 21]) },
   correlation_matrix: cells(10, 2, 18, 9.2, "3   ", "23  ", "413 ", "1413"),
   pair_plot: { main: bars(6, 5, 4, 0) + [3, 8, 5].map((high, i) => box(5 + i * 6, 18 - high, 5, high)).join("") + [5, 10, 4].map((high, i) => box(62 + i * 6, 38 - high, 5, high)).join("") + dots(1.5, [60, 14], [65, 10], [71, 11], [77, 6], [36, 12], [42, 8], [48, 10], [8, 34], [13, 30], [19, 27], [37, 35], [43, 30], [49, 31]), greyLine: "M29 2V38M57 2V38M2 20H86" },
+  parallel_coordinates: { greyLine: "M5 2V38M31 2V38M58 2V38M85 2V38", line: "M5 9L31 6L58 28L85 12M5 14L31 11L58 32L85 17", otherLine: "M5 32L31 26L58 8L85 33M5 27L31 31L58 13L85 28" },
+  dendrogram: { line: "M86 5H66V12H86M66 8.5H40V19H86", otherLine: "M86 27H58V35H86", greyLine: "M40 14H8V31H58" },
 
   confusion_matrix: cells(16, 3, 20, 11.6, "344", "431", "143"),
   roc_curve: { line: rising, greyLine: "M4 36L86 5" },
@@ -84,14 +87,26 @@ export const PICTURES: Record<string, Small> = {
   model_comparison: { main: box(4, 3, 76, 5) + box(4, 16, 62, 5) + box(4, 29, 70, 5), grey: box(4, 9, 64, 4) + box(4, 22, 66, 4) + box(4, 35, 54, 4) },
   optimization_history: { line: "M4 34H16V22H34V13H58V7H86", grey: dots(1.8, [10, 34], [16, 22], [23, 28], [34, 13], [41, 20], [48, 17], [58, 7], [66, 14], [74, 11], [82, 18]) },
 
+  decision_tree: { greyLine: "M45 9L24 17M45 9L66 17M24 24L13 32M24 24L35 32M66 24L55 32M66 24L77 32", grey: box(30, 2, 30, 7) + box(12, 17, 24, 7) + box(54, 17, 24, 7), main: box(4, 32, 18, 7) + box(26, 32, 18, 7), other: box(47, 32, 17, 7) + box(68, 32, 18, 7) },
+
   error_bar_plot: { line: "M16 14V32M36 10V26M56 6V20M76 11V31", main: dots(3, [16, 23], [36, 18], [56, 13], [76, 21]) },
   forest_plot: { greyLine: "M36 2V38", line: "M30 6H66M24 15H54M40 24H74", main: box(45, 3.5, 5, 5) + box(37, 12.5, 5, 5) + box(55, 21.5, 5, 5), grey: "M38 34l9-4l9 4l-9 4z" },
   kaplan_meier_curve: { line: "M4 4H16V8H30V12H48V17H68V22H86", otherLine: "M4 4H12V12H26V19H40V26H60V31H86" },
   sankey_diagram: { soft: "M10 4C40 4 50 4 80 4V16C50 16 40 16 10 16zM10 18C40 18 50 24 80 24V36C50 36 40 24 10 24z", main: box(5, 4, 5, 20) + box(80, 4, 5, 12), grey: box(5, 28, 5, 9) + box(80, 22, 5, 15) },
+  network_graph: { greyLine: "M14 12L30 26L18 34L14 12L38 8L30 26M30 26L58 18L74 8L80 26L58 18L66 34L80 26", main: dots(4, [30, 26]) + dots(3, [14, 12], [18, 34], [38, 8]), other: box(54, 14, 8, 8) + box(71, 5, 6, 6) + box(77, 23, 6, 6) + box(63, 31, 6, 6) },
   annotated_text: { grey: box(4, 6, 18, 2.5) + box(46, 6, 40, 2.5) + box(4, 19, 40, 2.5) + box(4, 32, 26, 2.5) + box(64, 32, 14, 2.5), soft: box(25, 2, 18, 10) + box(33, 28, 28, 10), other: box(48, 15, 30, 10) },
+  image_measurements: { grey: box(4, 2, 82, 36), line: "M12 14L34 10M11 10L13 18M33 6L35 14M58 10L76 14M57 14L59 6M75 18L77 10M54 33H80M54 30V36M80 30V36", otherLine: "M14 32L46 21M13 28L16 36M45 17L48 25" },
   annotated_image: { grey: box(4, 2, 82, 36), line: "M14 12h26v20h-26z", otherLine: "M50 8h26v24h-26z" },
   image_grid: { grey: [4, 26, 48, 70].map((x) => box(x, 3, 18, 15) + box(x, 22, 18, 15)).join("") },
 };
+
+/** From left to right by `right`, and down by `down`. */
+function arrow(x: number, y: number, right: number, down: number): string {
+  const long = Math.hypot(right, down) || 1;
+  const [a, b] = [(right / long) * 3.5, (down / long) * 3.5];
+  const two = (one: number) => one.toFixed(1);
+  return `M${two(x - right / 2)} ${two(y - down / 2)}l${two(right)} ${two(down)}m${two(-a - b * 0.7)} ${two(-b + a * 0.7)}l${two(a + b * 0.7)} ${two(b - a * 0.7)}l${two(-a + b * 0.7)} ${two(-b - a * 0.7)}`;
+}
 
 function hexagons(...rows: string[]): Small {
   const one = (x: number, y: number) => `M${x} ${y - 5}l4.5 2.6v5.2l-4.5 2.6l-4.5-2.6v-5.2z`;

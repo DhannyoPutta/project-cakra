@@ -15,7 +15,8 @@ import pandas as pd
 from matplotlib import cbook
 from matplotlib import pyplot as plt
 from scipy import signal, stats
-from sklearn import metrics
+from scipy.cluster import hierarchy
+from sklearn import metrics, tree
 from sklearn.calibration import calibration_curve
 from statsmodels.tsa.seasonal import seasonal_decompose
 
@@ -413,5 +414,101 @@ levels = [float(one) for one in range(-2, 9, 2)]
 long = [float(sum(np.hypot(*np.diff(line, axis=0).T).sum() for line in hills.lines(level))) for level in levels]
 columns = {"east": wide.ravel(), "north": high.ravel(), "height": height.ravel()}
 add("contour_plot", columns, levels=levels, long=long, ground=[float(ground(level)) for level in levels])
+
+
+# More rows than arrows have room: averages in 20 × 12 boxes of the same size, those with rows only.
+x, y = random.uniform(-3, 5, 450), random.uniform(0, 100, 450)
+a, b = random.normal(1, 2, 450), random.normal(-1, 2, 450)
+boxes = stats.binned_statistic_2d(x, y, [a, b], bins=[20, 12])
+own = [(i, j) for i in range(20) for j in range(12) if not np.isnan(boxes.statistic[0][i][j])]
+middles = [(edge[1:] + edge[:-1]) / 2 for edge in (boxes.x_edge, boxes.y_edge)]
+add(
+    "quiver_plot",
+    {"x": x, "y": y, "a": a, "b": b},
+    across=[float(middles[0][i]) for i, _ in own],
+    up_at=[float(middles[1][j]) for _, j in own],
+    right=[float(boxes.statistic[0][one]) for one in own],
+    up=[float(boxes.statistic[1][one]) for one in own],
+)
+
+coffees = pd.DataFrame(np.round(random.normal([1900, 7.7, 6.0], [150, 0.5, 0.6], (25, 3)), 2), columns=["height", "acidity", "body"])
+brazil = pd.DataFrame(np.round(random.normal([1080, 6.0, 7.5], [130, 0.5, 0.6], (24, 3)), 2), columns=coffees.columns)
+coffees = pd.concat([coffees.assign(country="Ethiopia"), brazil.assign(country="Brazil")])
+medians = coffees.groupby("country").median()
+spread = coffees[medians.columns].max() - coffees[medians.columns].min()
+add(
+    "parallel_coordinates",
+    {name: coffees[name].tolist() for name in coffees},
+    # A table in the test has its columns by the alphabet.
+    medians=medians[sorted(medians)].T.to_dict("list"),
+    differs=(medians.diff().abs().iloc[1] / spread).idxmax(),
+)
+
+names = ["Yirgacheffe", "Sidamo", "Kenya AA", "Huila", "Tarrazu", "Antigua", "Santos", "Cerrado", "Sumatra", "Java"]
+kinds = np.array([[8.6, 8.3, 5.2, 250.0], [7.0, 5.6, 6.4, 560.0], [4.0, 3.0, 8.4, 740.0]])[[0, 0, 0, 1, 1, 1, 1, 1, 2, 2]]
+taste = np.round(kinds + random.normal(0, [0.55, 0.55, 0.55, 40], (10, 4)), 2)
+# Each column with an average of 0 and a spread of 1, with the whole number of rows below (ddof=0).
+joins = hierarchy.linkage(stats.zscore(taste), "ward")
+label = hierarchy.fcluster(joins, 3, "maxclust")
+add(
+    "dendrogram",
+    {"bean": names, **{f"taste{i}": taste[:, i] for i in range(4)}},
+    at=joins[:, 2],
+    order=[names[i] for i in hierarchy.leaves_list(joins)],
+    groups=[[names[i] for i in np.flatnonzero(label == one)] for one in sorted(set(label))],
+)
+
+waits, card, visits = random.gamma(4, 1.4, 600), random.random(600) < 0.45, random.poisson(4, 600)
+back = random.random(600) < 1 / (1 + np.exp(-(2.1 - 0.62 * (waits - 3.2) + 1.5 * card + 0.12 * (visits - 4))))
+asked = np.c_[waits, card, visits]
+model = tree.DecisionTreeClassifier(max_depth=3, min_samples_leaf=20, random_state=0).fit(asked, back)
+own = model.tree_
+parent, level = [None] * own.node_count, [0] * own.node_count
+for i in range(own.node_count):
+    for child in (own.children_left[i], own.children_right[i]):
+        if child >= 0:
+            parent[child], level[child] = i, level[i] + 1
+upper = sorted((i for i in range(own.node_count) if level[i] <= 2), key=lambda i: level[i])
+add(
+    "decision_tree",
+    {
+        "node": list(range(own.node_count)),
+        "parent": parent,
+        "asks": [f"{['waits', 'card', 'visits'][own.feature[i]]} <= {own.threshold[i]:.2f}" if own.children_left[i] >= 0 else None for i in range(own.node_count)],
+        "says": [["gone", "back"][int(one.argmax())] for one in own.value[:, 0]],
+        "rows": own.n_node_samples,
+        "sure": own.value[:, 0].max(axis=1),
+    },
+    rows=[int(own.n_node_samples[i]) for i in upper],
+    levels=[level[i] for i in upper],
+    hidden=own.node_count - len(upper),
+    right=float(model.score(asked, back)),
+)
+
+# Two groups with many links inside, and one that knows both.
+team = lambda first, many: [(f"p{first + i}", f"p{first + j}") for i in range(many) for j in range(i + 1, many) if random.random() < 0.6]
+pairs = team(0, 7) + team(7, 6) + [("p0", "p13"), ("p1", "p13"), ("p7", "p13"), ("p13", "p8")]
+links = [(one, other, int(random.integers(1, 15))) for one, other in pairs]
+ends = pd.DataFrame(links + [(other, one, n) for one, other, n in links], columns=["who", "with", "n"])
+known = ends.groupby("who").agg(strong=("n", "sum"), many=("with", "nunique")).reset_index()
+known = known.sort_values(["strong", "who"], ascending=[False, True])
+add(
+    "network_graph",
+    {"a": [one for one, _, _ in links], "b": [other for _, other, _ in links], "n": [n for _, _, n in links]},
+    names=known["who"].tolist(),
+    weights=known["strong"].tolist(),
+    links=known["many"].tolist(),
+    all=len(links),
+    sum=sum(n for _, _, n in links),
+)
+
+begin, end = random.uniform(0, 700, (30, 2)), random.uniform(0, 700, (30, 2))
+long = np.hypot(*(end - begin).T) * 1.55
+add(
+    "image_measurements",
+    {"a": begin[:, 0], "b": begin[:, 1], "c": end[:, 0], "d": end[:, 1]},
+    lengths=np.sort(long)[::-1],
+    median=float(np.median(long)),
+)
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

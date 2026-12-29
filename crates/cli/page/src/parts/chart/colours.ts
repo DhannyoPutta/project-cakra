@@ -43,6 +43,8 @@ const rampOf = (paint: Paint): Stop[] => {
 /** A colour on the way from one to the other. */
 export const paintBetween = (one: Paint, other: Paint, share: number) => write(mix(read(hexOf(one)), read(hexOf(other)), share));
 
+/** From the card itself to the full colour. */
+export const strongAs = (paint: Paint, share: number) => paintBetween(card, paint, share);
 /** Behind words of a card, so calm that one still reads them. */
 export const softOf = (paint: Paint) => paintBetween(card, paint, 0.27);
 

@@ -38,6 +38,8 @@ mod contour_plot;
 mod correlation_matrix;
 mod crossed;
 mod curves;
+mod decision_tree;
+mod dendrogram;
 mod density_plot;
 mod dumbbell_chart;
 mod ecdf_plot;
@@ -54,6 +56,7 @@ mod heights;
 mod hexbin_plot;
 mod histogram;
 mod image_grid;
+mod image_measurements;
 mod kaplan_meier_curve;
 mod key_facts;
 mod learning_curve;
@@ -62,14 +65,17 @@ pub mod look;
 mod marked;
 mod missing_values;
 mod model_comparison;
+mod network_graph;
 mod normal;
 mod numbers;
 mod optimization_history;
 mod ordered;
 mod pair_plot;
+mod parallel_coordinates;
 mod precision_recall_curve;
 mod predicted;
 mod q_q_plot;
+mod quiver_plot;
 mod ranking;
 mod reading;
 mod ridgeline_plot;
@@ -95,9 +101,14 @@ mod waterfall_chart;
 
 pub use certain::*;
 pub use comparing::*;
+pub use decision_tree::Node;
+pub use dendrogram::{Branch, Join};
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
+pub use network_graph::Knot;
+pub use parallel_coordinates::Threads;
+pub use quiver_plot::Arrow;
 pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
 
@@ -141,10 +152,13 @@ pub const ALL: &[Part] = &[
     scatter_plot::PART,
     bubble_chart::PART,
     hexbin_plot::PART,
+    quiver_plot::PART,
     heatmap::PART,
     contour_plot::PART,
     correlation_matrix::PART,
     pair_plot::PART,
+    parallel_coordinates::PART,
+    dendrogram::PART,
     confusion_matrix::PART,
     roc_curve::PART,
     precision_recall_curve::PART,
@@ -157,12 +171,15 @@ pub const ALL: &[Part] = &[
     model_comparison::PART,
     optimization_history::PART,
     silhouette_plot::PART,
+    decision_tree::PART,
     error_bar_plot::PART,
     forest_plot::PART,
     kaplan_meier_curve::PART,
     sankey_diagram::PART,
+    network_graph::PART,
     annotated_text::PART,
     annotated_image::PART,
+    image_measurements::PART,
     image_grid::PART,
 ];
 

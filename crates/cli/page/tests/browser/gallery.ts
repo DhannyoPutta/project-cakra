@@ -596,6 +596,52 @@ export const EXAMPLES: Example[] = [
       [0.8, 0.8, `Only looked to ${HOSTILE}visitors70 of 70Share of Only looked100%`],
     ],
   },
+  {
+    title: "Where the water goes",
+    show: `{ part = "quiver_plot", from = "water", across = "east", of = "north", to_right = "flow_east", to_up = "flow_north" }`,
+    about: "flow_east and flow_north, 1 row without a value left out",
+    now: "Longest arrow 5east 2north 1",
+    points: [[0.44, 0.59, "east 2north1flow_east3flow_north4Length5"]],
+  },
+  {
+    title: "Many numbers of each row",
+    show: `{ part = "parallel_coordinates", from = "coffees", by = "country" }`,
+    about: "4 rows, each on the scale of its column",
+    legend: `Ethiopia${HOSTILE}`,
+    now: `Differs most heightEthiopia 1,900${HOSTILE} 1,000`,
+    points: [[0.65, 0.368, "Ethiopia, median of 2 rowsheight1,900acidity8body6"], [0.02, 0.21, "Ethiopia, one rowheight2,000acidity8body5"]],
+  },
+  {
+    title: "Which ones are alike",
+    show: `{ part = "dendrogram", from = "tastes", by = "bean", groups = 2 }`,
+    about: "how much each bean differs, in 2 columns",
+    now: "Most alike Sidamo and KenyaApart 0.588",
+    points: [[0.47, 0.37, "Sidamo and KenyaApart0.588"], [0.26, 0.14, `3 togetherApart3.41These${HOSTILE}, Sidamo, Kenya`], [0.9, 0.15, `${HOSTILE}First meets others at3.41`]],
+  },
+  {
+    title: "What the model asks",
+    show: `{ part = "decision_tree", from = "asked", node = "node", parent = "parent", text = "question", by = "says", of = "guests", score = "sure" }`,
+    about: "one question after the other; a wider line has more guests",
+    legend: `Comes back${HOSTILE}`,
+    now: "Right 86 of 100 (86%)Questions deep 1",
+    points: [[0.5, 0.1, `${HOSTILE}guests100Comes back62 of 100Share of this node62%`], [0.25, 0.85, `Comes back${HOSTILE}yesguests60 of 100Share of all60%Comes back54 of 60Share of this node90%`]],
+  },
+  {
+    title: "Who works with whom",
+    show: `{ part = "network_graph", from = "shifts", source = "one", target = "other", of = "times", with = "people", name = "person", by = "shop" }`,
+    about: "times between one and other by shop",
+    legend: `Harbour${HOSTILE}`,
+    now: `Most ${HOSTILE}times 9Links 2`,
+    points: [[0.5, 0.527, `${HOSTILE}, ${HOSTILE}times9Links2Most with Ana7`], [0.72, 0.527, `${HOSTILE} and Anatimes7`], [0.943, 0.527, `Ana, Harbourtimes7Links1Most with ${HOSTILE}7`]],
+  },
+  {
+    title: "How long things are",
+    show: `{ part = "image_measurements", images = "photo", from = "sides", x1 = "x1", y1 = "y1", x2 = "x2", y2 = "y2", scale = 0.5, unit = ${JSON.stringify(HOSTILE.replaceAll('"', "'"))} }`,
+    about: "photo, 2 lines, 1 line without a length left out",
+    legend: "LongestOthers",
+    now: "Longest 50 UNITMedian 35 UNITLines 2".replaceAll("UNIT", HOSTILE.replaceAll('"', "'")),
+    points: [[0.3, 0.2, `LongestLength50 ${HOSTILE.replaceAll('"', "'")}Pixels100`]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -641,6 +687,7 @@ function png(wide: number, high: number, paint: [colour: number[], left: number,
 const [WALL, TABLE, CUP, CAKE] = [[62, 71, 80], [84, 66, 56], [150, 156, 162], [168, 128, 84]];
 
 export const IMAGES: Record<string, Uint8Array> = {
+  "photo.png": png(300, 150, [[WALL, 0, 0, 300, 150], [CUP, 60, 60, 120, 105]]),
   "photos/counter.png": png(300, 150, [[WALL, 0, 0, 300, 150], [TABLE, 0, 110, 300, 150], [CUP, 60, 60, 120, 105], [CAKE, 180, 50, 240, 110]]),
   "photos/more/cake.png": png(120, 100, [[WALL, 0, 0, 120, 100], [CAKE, 30, 30, 90, 80]]),
 };
@@ -761,6 +808,30 @@ data = "ratios.csv"
 [nodes.guests]
 data = "guests.csv"
 
+[nodes.water]
+data = "water.csv"
+
+[nodes.coffees]
+data = "coffees.csv"
+
+[nodes.asked]
+data = "asked.csv"
+
+[nodes.shifts]
+data = "shifts.csv"
+
+[nodes.people]
+data = "people.csv"
+
+[nodes.photo]
+data = "photo.png"
+
+[nodes.sides]
+data = "sides.csv"
+
+[nodes.tastes]
+data = "tastes.csv"
+
 [nodes.ways]
 data = "ways.csv"
 `,
@@ -798,6 +869,15 @@ data = "ways.csv"
   "guests.csv": table("months,left,card", [
     [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
   ]),
+  "water.csv": table("east,north,flow_east,flow_north", [[0, 0, 1, 0], [2, 1, 3, 4], [4, 3, -2, 0], [4, 0, 0, 0], [1, 3, "", 1]]).replace('""', ""),
+  // The medians of the first are 1,900, 8 and 6, and those of the second 1,000, 6 and 8.
+  "coffees.csv": table("country,height,acidity,body", [["Ethiopia", 2000, 8, 5], ["Ethiopia", 1800, 8, 7], [HOSTILE, 1000, 5, 9], [HOSTILE, 1000, 7, 7]]),
+  // `linkage(zscore(rows), "ward")` of scipy joins the first two at 0.588 and all at 3.41.
+  "asked.csv": table("node,parent,question,says,guests,sure", [[0, "", HOSTILE, "Comes back", 100, 0.62], [1, 0, "", "Comes back", 60, 0.9], [2, 0, "", HOSTILE, 40, 0.8]]),
+  "shifts.csv": table("one,other,times", [["Ana", HOSTILE, 7], [HOSTILE, "Cai", 2]]),
+  "people.csv": table("person,shop", [["Ana", "Harbour"], [HOSTILE, HOSTILE], ["Cai", "Harbour"]]),
+  "sides.csv": table("x1,y1,x2,y2", [[40, 30, 140, 30], [60, 100, 60, 60], [5, 5, 5, 5]]),
+  "tastes.csv": table("bean,sour,sweet", [["Sidamo", 1, 1], ["Kenya", 1, 2], [HOSTILE, 3, 5]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
     ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],

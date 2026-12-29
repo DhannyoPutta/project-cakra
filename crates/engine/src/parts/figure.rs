@@ -5,9 +5,14 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
+use super::decision_tree::Node;
+use super::dendrogram::Join;
 use super::finding::{Field, Fit, Hill, Swarm};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
+use super::network_graph::Knot;
+use super::parallel_coordinates::Threads;
+use super::quiver_plot::Arrow;
 use super::sheet::Sheet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -224,6 +229,30 @@ pub enum Mark {
         all: u64,
         ramp: Ramp,
     },
+    /// Where something goes from many places. All of them have the same scale.
+    Arrows {
+        series: usize,
+        arrows: Vec<Arrow>,
+    },
+    /// Rows that become one after the other a whole. Each has a word of `up`, which goes down, and
+    /// how far apart they are goes from right to left.
+    Joins {
+        series: usize,
+        joins: Vec<Join>,
+    },
+    /// Questions below each other, the first one on top.
+    Tree {
+        nodes: Vec<Node>,
+        /// What the amount of each node counts, or nothing.
+        of: String,
+    },
+    /// Dots with lines between them. The words of `up` are their names.
+    Links {
+        knots: Vec<Knot>,
+        links: Vec<Stream>,
+    },
+    /// Rows as lines over upright scales, one for each word of the axis from left to right.
+    Threads(Threads),
     /// Between a lower and an upper edge.
     Area {
         series: usize,

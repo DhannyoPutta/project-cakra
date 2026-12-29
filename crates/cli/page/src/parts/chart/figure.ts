@@ -139,6 +139,35 @@ export type Ramp = {
 /** One column of the small charts, and how often which numbers come in it. */
 export type Column = { name: string; bins: Bin[] };
 
+/** Where something goes from a place, and how much, to the right and up. */
+export type Arrow = { at: number; value: number; right: number; up: number; said: Said[] };
+
+/** Two branches that meet, and how far apart they are. Each begins at a word of `up` or in the middle
+ * of the join before. */
+export type Join = { name: string; branches: [Branch, Branch]; at: number; colour: Paint; said: Said[] };
+type Branch = { up: number; from: number; colour: Paint };
+
+/** A question, or a result where no question follows. `parent` is the place of the one above it. */
+export type Node = {
+  text: string;
+  parent: number | null;
+  level: number;
+  /** The answer that leads to it, if there are two. */
+  way: string;
+  is_result: boolean;
+  /** Which series it says. */
+  series: number | null;
+  amount: number | null;
+  /** How sure it is, from 0 to 1. */
+  score: number | null;
+  /** So many under it are not shown. */
+  below: number;
+  said: Said[];
+};
+
+/** Somebody with links. Its name is a word of `up`, and its place is from 0 to 1, to the right and down. */
+export type Knot = { up: number; series: number; across: number; down: number; value: number; said: Said[] };
+
 /** A circle, and how much its area stands for. */
 export type Bubble = { at: number; value: number; size: number; name: string };
 /** The middle of one, and how many rows are in it. */
@@ -227,6 +256,15 @@ export type Mark =
   | { is: "pairs"; series: number; columns: Column[]; rows: (number | null)[][] }
   /** `size` is the name of what is larger for more. */
   | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
+  | { is: "arrows"; series: number; arrows: Arrow[] }
+  | { is: "joins"; series: number; joins: Join[] }
+  /** `of` is what the amounts count. */
+  | { is: "tree"; nodes: Node[]; of: string }
+  /** Dots with lines between them. */
+  | { is: "links"; knots: Knot[]; links: Stream[] }
+  /** Rows of a group as lines over upright scales, one for each word of `across`. Each list has a
+   * number for each scale, and `middles` are the medians. */
+  | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; lines: (number | null)[][] }
   /** `wide` is from one to the next, and `high` from one to the next but one above it. */
   | { is: "hexagons"; name: string; hexagons: Hexagon[]; wide: number; high: number; all: number; ramp: Ramp }
   /** One cell for each day, in weeks from left to right. */
@@ -335,10 +373,12 @@ export type MarkedText = Marked & { pieces: { text: string; mark?: Label }[] };
 
 /** A rectangle, from the upper left corner of the image on. */
 export type ImagePlace = { left: number; top: number; right: number; bottom: number } & Label;
-/** Without a `file`, the result is the image. */
-export type Image = { file: string | null; name: string; said: Said[]; places: ImagePlace[] };
+/** A line in the pixels of the image, and how long it is in the unit of `measure`. */
+export type Measured = { x1: number; y1: number; x2: number; y2: number; value: number } & Label;
+/** Without a `file`, the result is the image. Of its lines, the longest one comes first. */
+export type Image = { file: string | null; name: string; said: Said[]; places: ImagePlace[]; lines?: Measured[] };
 /** Images of the result `of`, beside each other, or one with marks in it. */
-export type Images = Marked & { of: string; images: Image[]; unit: "pixels" | "shares" };
+export type Images = Marked & { of: string; images: Image[]; unit: "pixels" | "shares"; /** How much of `unit` one pixel is, for lines. */ measure?: { each: number; unit: string } };
 
 export type Figure = {
   /** What is measured. */

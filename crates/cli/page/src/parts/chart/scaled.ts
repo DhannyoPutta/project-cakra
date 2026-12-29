@@ -1,5 +1,6 @@
 // A chart between two scales: one from left to right, and one with numbers that goes up.
 
+import { arrowHit, arrowKey, arrowShapes, sizeOf, TALLER } from "./arrows.ts";
 import { acrossOf, belowOf, placed, upOf, WIDEST_BAR, wordsAt } from "./axes.ts";
 import { boxShapes, frameOf } from "./boxes.ts";
 import { circleHit, circleNames, circlesOf, circleShapes } from "./bubbles.ts";
@@ -49,9 +50,10 @@ type Standing = MarkOf<"line" | "bars">;
 /** One bar of a series, and the ends of it as numbers. */
 type Bar = { at: number; from: number; to: number };
 
-export function scaledOf(chart: Chart, width: number, height: number): Plot | string {
+export function scaledOf(chart: Chart, width: number, usual: number): Plot | string {
   const { across, up, series, marks } = chart;
   const finish = chart.finish ?? {};
+  const height = usual + (finish.height === undefined && marks.some(({ is }) => is === "arrows") ? TALLER : 0);
   const ends = across.is === "words" ? { from: null, to: null } : across;
   const isIn = (at: number) => at >= (ends.from ?? -Infinity) && at <= (ends.to ?? Infinity);
   const layers = marks.filter((mark): mark is Layer => "points" in mark);
@@ -66,7 +68,9 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   // These have a size, and all of it has to be inside.
   const circles = circlesOf(marks.filter((mark) => mark.is === "bubbles"));
   const hives = marks.filter((mark) => mark.is === "hexagons");
-  const sized = [...circles, ...hives.flatMap(({ hexagons }) => hexagons)];
+  const arrowMarks = marks.filter((mark) => mark.is === "arrows");
+  const arrows = arrowMarks.flatMap(({ arrows }) => arrows);
+  const sized = [...circles, ...arrows, ...hives.flatMap(({ hexagons }) => hexagons)];
   const filled = layers.filter((mark) => mark.is === "line").filter(({ is_filled }) => is_filled);
   const stand = bars.length + filled.length > 0 ? (chart.bars ?? "beside") : "beside";
   /** What stands on each other, and what begins at nothing. */
@@ -106,7 +110,11 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const place = (from: number, to: number) => placed(up.is === "number" && up.is_log, lowEnd, highEnd, from, to);
   const plainly = place(bottom, top);
   const isCut = [across, up].some((axis) => axis.is !== "words" && (axis.from ?? axis.to ?? null) !== null);
+  const size = sizeOf(arrows.filter(({ at }) => isIn(at)), right, bottom - top);
+  /** So much room has an arrow at the edge, whichever way it goes. */
+  const half = arrows.length > 0 ? size.high / 2 : 0;
   const spans = isCut ? [] : [
+    ...arrows.map(({ value }) => [plainly(value) + half, plainly(value) - half]),
     ...circles.map(({ value, r }) => [plainly(value) + r, plainly(value) - r]),
     ...hives.flatMap(({ hexagons, high }) => hexagons.map((one) => heightOf(one, high).map(plainly))),
   ] as [number, number][];
@@ -129,7 +137,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   // Alone, one would become as wide as the chart.
   const edges = isCut || ats.length === 1 ? [] : hives.flatMap(({ hexagons, wide }) => hexagons.flatMap((one) => widthOf(one, wide)));
   const wide = [...bars.map(({ points }) => points.map(([at]) => at)), ...boxMarks.map(({ boxes }) => boxes.map(({ at }) => at))];
-  const { xOf, slot, from, to } = acrossOf(across, [...ats, ...edges], right, wide, Math.max(1, columns), bins, Math.max(3, ...circles.map(({ r }) => r + 1)));
+  const { xOf, slot, from, to } = acrossOf(across, [...ats, ...edges], right, wide, Math.max(1, columns), bins, Math.max(3, half + 1, ...circles.map(({ r }) => r + 1)));
   // A whole number is in the middle of its own bar, and not where that begins.
   const middleOf = (at: number) => xOf(at + (across.is === "number" && across.is_whole && bins.length > 0 ? 0.5 : 0));
   const [widest, share] = finish.values ? [WIDEST_SAYING, 0.88] : [WIDEST_BAR, 0.62];
@@ -216,7 +224,9 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   });
 
   const round = { xOf, yOf, paintOf };
-  const shapes = [...circleShapes(circles, round), ...drawn];
+  const paint = arrowMarks[0] ? paintOf(arrowMarks[0].series) : "blue";
+  const flying = { xOf, yOf, paint };
+  const shapes = [...circleShapes(circles, round), ...drawn, ...arrowShapes(arrows.filter(({ at }) => isIn(at)), size, flying)];
 
   // With ends that somebody chose, some of it can be outside.
   const window = isCut ? { x: 0, y: top - 1, wide: right, high: bottom - top + 2 } : undefined;
@@ -345,6 +355,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const where = placeOf(at, true);
       return name === "" ? { head: headOf(where), rows } : { head: name, rows: [{ name: across.name ?? "", words: where }, ...rows] };
     })),
+    ...arrows.map((one) => arrowHit(one, size, flying, () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, asNumber)) }))),
     ...hives.flatMap((mark) => mark.hexagons.map((one) => hexagonHit(one, mark, xOf, yOf, () => ({
       // Its middle can stand at any hour, and means the nearest day.
       head: headOf(placeOf(across.is === "time" && across.is_day ? Math.round(one.at / DAY) * DAY : roundOf(one.at, mark.wide), true)),
@@ -417,6 +428,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     width, height, right, top, bottom, shapes, labels, hits, partOf,
     reach: saying.some(({ is }) => is === "line") ? REACH.line : hives.length > 0 ? 0 : REACH.dot,
     lines: finish.grid === false ? [] : ticks.map(yOf),
+    key: arrowKey(size, paint, written),
     ...(window && { window }), ...(finish.opacity !== undefined && { opacity: finish.opacity }),
     newest: () => {
       if (ats.length === 0) return [];
@@ -424,7 +436,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const box = boxes.find(({ at }) => at === (isMiddle ? Math.round(last) : last));
       if (box) return [{ name: "", value: placeOf(last, false) }, ...(boxMarks.some(({ style }) => style === "candle") ? box.said : box.said.slice(0, 2))];
       if (answers === "nearest") {
-        const all = saying.reduce((all, { points }) => all + points.length, circles.length);
+        const all = saying.reduce((all, { points }) => all + points.length, circles.length + arrows.length);
         const seen = window ? hits().length : all;
         return [{ name: "", value: seen < all ? `${numberWords(seen)} of ${countWords(all, "point")}` : countWords(all, "point") }];
       }
