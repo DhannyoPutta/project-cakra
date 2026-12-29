@@ -2,7 +2,7 @@
 // that change with an amount.
 
 import { theme } from "../../theme.ts";
-import type { Amounts, Hue, Paint } from "./figure.ts";
+import type { Amounts, Hue, Paint, Ramp } from "./figure.ts";
 
 /** The names of the theme for each colour that somebody can name. */
 const NAMED = {
@@ -22,7 +22,7 @@ type Colour = [number, number, number];
 /** Where on the way it is, from 0 to 1, and its colour. */
 type Stop = [at: number, colour: Colour];
 
-const { amountLow, amountMain, amountHigh, amountWrongLow, amountWrong, card, onLight, onDark } = theme.colours;
+const { amountLow, amountMain, amountHigh, amountWrongLow, amountWrong, amountNone, card, onLight, onDark } = theme.colours;
 
 const MIDDLE = Number.parseFloat(theme.shapes.amountMain) / 100;
 
@@ -61,6 +61,15 @@ export function amountIn({ from, to }: { from: number; to: number }, { colour, b
   const far = Math.max(Math.abs(to - middle), Math.abs(from - middle)) || 1;
   const share = Math.abs(value - middle) / far;
   return value < middle ? along(rampOf(below ?? "orange"), share) : along(rampOf(colour ?? "blue"), share);
+}
+
+/** The colour of an amount on this ramp, also if somebody chose others. Without own ones, both sides
+ * of a middle go from grey to the colours for less and for more than nothing. */
+export function amountOn(ramp: Ramp, own: Amounts | undefined, value: number) {
+  const { middle } = ramp;
+  if (middle === undefined || own !== undefined) return amountIn(ramp, { ...(middle !== undefined && { middle }), ...own }, value);
+  const far = Math.max(ramp.to - middle, middle - ramp.from) || 1;
+  return along([[0, read(amountNone)], [1, read(hexOf(value < middle ? "orange" : "blue"))]], Math.abs(value - middle) / far);
 }
 
 /** How well one can be read on the other, from 1 to 21. */

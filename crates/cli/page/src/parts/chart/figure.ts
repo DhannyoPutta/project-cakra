@@ -71,7 +71,16 @@ export type Length = { up: number; value: number; said: Said[] };
 export type Reach = { up: number; from: number; to: number };
 
 /** What the weakest and the strongest colour stand for. */
-export type Ramp = { from: number; to: number; name: string };
+export type Ramp = {
+  from: number;
+  to: number;
+  /** Where the colours change from what is below it to what is above it, such as 0. */
+  middle?: number;
+  name: string;
+};
+
+/** One column of the small charts, and how often which numbers come in it. */
+export type Column = { name: string; bins: Bin[] };
 
 /** Where it is from left to right, and its value. */
 export type Point = [number, number | null];
@@ -103,6 +112,9 @@ export type Mark =
   | { is: "reaches"; reaches: Reach[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
+  /** Small charts of each column against each other one, with bars where one meets itself. Each
+   * row has its number in every column. */
+  | { is: "pairs"; series: number; columns: Column[]; rows: (number | null)[][] }
   /** `is_own` is one that somebody drew, and its name says all. */
   | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean; is_own?: boolean; colour?: Paint }
   /** A shaded range through the whole chart. Without an end, it goes on. */

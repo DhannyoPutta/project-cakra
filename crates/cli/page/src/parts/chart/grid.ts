@@ -1,6 +1,6 @@
 // A chart of coloured cells: words on both sides instead of a scale.
 
-import { amountIn, amountOf } from "./colours.ts";
+import { amountOf, amountOn } from "./colours.ts";
 import type { Cell, Chart, MarkOf, Val } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { block, cut } from "./paths.ts";
@@ -24,18 +24,22 @@ const cutTo = (words: string, room: number) => cut(words, Math.max(1, Math.floor
 export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp }: MarkOf<"cells">, width: number): Plot | string {
   if (across.is !== "words" || up.is !== "words" || cells.length === 0) return NOTHING;
   const written = finish.format ? numberFormat(finish.format) : undefined;
-  const inCell = (value: Val) => (typeof value === "object" && "percent" in value ? shortPercentWords(value.percent) : valueWords(value, written));
+  // With a middle, all of them are of one kind, and easy to compare with the same digits.
+  const hasMiddle = ramp?.middle !== undefined;
+  const short = written ?? (hasMiddle ? (value: number) => (Math.abs(value) === 1 ? String(value) : numberFormat("0.00")(value)) : undefined);
+  const inCell = (value: Val) => (typeof value === "object" && "percent" in value ? shortPercentWords(value.percent) : valueWords(value, short));
   /** What a cell says in it. Where only the colour says how much, somebody can want the amount too. */
   const saysOf = (cell: Cell) => (ramp ? cell.said.slice(0, 1).map(({ value }) => value) : cell.words).map(inCell);
   const paintOf = (cell: Cell) => {
     const { tone, strength, amount } = cell;
-    if (ramp) return amount === undefined ? amountOf(tone, strength) : amountIn(ramp, finish.amounts ?? {}, amount);
+    if (ramp && (hasMiddle || amount !== undefined)) return amountOn(ramp, finish.amounts, amount ?? ramp.from + strength * (ramp.to - ramp.from));
+    if (ramp) return amountOf(tone, strength);
     // The colours of `Right` and `Wrong` are those of the series, if somebody chose others.
     const own = series[tone === "main" ? 0 : 1]?.colour;
     const isOwn = own !== undefined && own !== (tone === "main" ? "blue" : "orange");
     return amountOf(tone, tone === "main" ? 0.15 + 0.5 * strength : 0.1 + 2.2 * strength, isOwn ? own : undefined);
   };
-  const isPlain = ramp !== undefined && !finish.values;
+  const isPlain = ramp !== undefined && !finish.values && !hasMiddle;
   const longest = Math.max(...up.words.map((word) => word.length)) * LETTER + 12;
   const left = Math.min(width * 0.35, Math.max(32, longest));
   const [wide, high] = [(width - left) / across.words.length, (isPlain ? plainRowOf : (rows: number) => Math.min(rowOf(rows), ramp ? 28 : Infinity))(up.words.length)];
@@ -43,7 +47,7 @@ export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp
   const boxOf = ({ across, up }: Cell): Box => ({ x: left + across * wide, y: top + up * high, wide: wide - Math.min(ROOM, wide / 4), high: high - ROOM });
   const bottom = top + up.words.length * high - ROOM;
   const names = up.words.map((words, i): Label => ({
-    x: 0, y: top + (i + 0.5) * high - ROOM / 2 + 4.5, words: cutTo(words, left - 8), anchor: "start", isClear: !ramp,
+    x: 0, y: top + (i + 0.5) * high - ROOM / 2 + 4.5, words: cutTo(words, left - 8), anchor: "start", isClear: !ramp || hasMiddle,
   }));
   const [height, shapes, labels] = ramp
     ? [bottom + 20, isPlain ? plainShapes(cells, boxOf, (cell) => paintOf(cell).fill) : cells.map((cell) => cellShape(boxOf(cell), paintOf(cell), saysOf(cell))), below(across.words, left, wide, bottom + 16)]

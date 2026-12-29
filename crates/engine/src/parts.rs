@@ -24,6 +24,7 @@ mod box_plot;
 mod calibration;
 mod compare_models;
 mod confusion_matrix;
+mod correlations;
 mod figure;
 mod heatmap;
 mod histogram;
@@ -32,6 +33,7 @@ mod learning_curve;
 mod line;
 pub mod look;
 mod numbers;
+mod pair_plot;
 mod points;
 mod precision_recall;
 mod predicted;
@@ -59,6 +61,8 @@ pub const ALL: &[Part] = &[
     box_plot::PART,
     points::PART,
     heatmap::PART,
+    correlations::PART,
+    pair_plot::PART,
     confusion_matrix::PART,
     roc_curve::PART,
     precision_recall::PART,

@@ -85,6 +85,8 @@ export const theme = {
     amountHigh: "#a8cdfa",
     amountWrongLow: "#2a2522",
     amountWrong: "#e8794c",
+    // The same between less and more than nothing.
+    amountNone: "#383838",
     // Words on a light and on a dark one of these.
     onLight: "#0c1420",
     onDark: "#ffffff",
@@ -175,6 +177,8 @@ export const theme = {
     linePicture: "1.4px",
     lineSeries: "1.8px",
     point: "5px",
+    // In a very small chart.
+    pointSmall: "3.8px",
     roundMark: "50%",
     roundButton: "6px",
     roundTag: "3px",

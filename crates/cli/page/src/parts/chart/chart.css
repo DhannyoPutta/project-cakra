@@ -187,6 +187,17 @@
   stroke-width: var(--shapes-lineWhisker);
 }
 
+.part-specks {
+  fill: none;
+  stroke-linecap: round;
+  stroke-opacity: 0.8;
+  stroke-width: var(--shapes-pointSmall);
+}
+
+.part-wells {
+  fill: var(--colours-well);
+}
+
 .part-far {
   fill: none;
   stroke-linecap: round;

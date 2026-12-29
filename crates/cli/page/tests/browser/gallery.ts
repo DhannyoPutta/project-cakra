@@ -115,6 +115,20 @@ export const EXAMPLES: Example[] = [
     points: [[0.97, 0.5, `${HOSTILE}, 2026-01-03cups3`]],
   },
   {
+    title: "Correlations",
+    show: `{ part = "correlations", from = "days" }`,
+    about: "from -1, opposite, to 1, the same, 4 rows",
+    now: `Strongest${HOSTILE} and cups -1`,
+    points: [[0.593, 0.75, `${HOSTILE} and guestsCorrelation-0.308Rows with both4`], [0.4, 0.1, "cups with itselfCorrelation1Rows with both4"]],
+  },
+  {
+    title: "Everything against everything",
+    show: `{ part = "pair_plot", from = "days" }`,
+    about: "4 rows",
+    now: `Strongest${HOSTILE} and cups -1`,
+    points: [[0.03, 0.2, "cups 1 to 1.3Rows1 of 4Share of all25%"], [0.359, 0.2, "guests 1cups2"]],
+  },
+  {
     title: "ROC curve",
     show: `{ part = "roc_curve", from = "scores", truth = "came", score = "score" }`,
     about: "came, found against false alarms, in percent",
@@ -249,6 +263,9 @@ data = "weights.csv"
 [nodes.judged]
 data = "judged.csv"
 
+[nodes.days]
+data = "days.csv"
+
 [nodes.rounds]
 data = "rounds.csv"
 
@@ -267,6 +284,8 @@ data = "runs.csv"
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
   "weights.csv": table("feature,weight,low,high", [[HOSTILE, -0.2, -0.3, -0.1], ["temperature", 0.4, 0.3, 0.5]]),
   "judged.csv": table("came,new,old", [["yes", "yes", "yes"], ["yes", "yes", "no"], ["yes", "yes", "no"], ["no", "yes", "no"], ["no", "no", "yes"]]),
+  // The correlation of cups and guests is 1.5 / √(5 × 4.75), and the last column is exactly the opposite of cups.
+  "days.csv": table(`day,cups,guests,${quoted(HOSTILE)}`, [["Mon", 1, 2, -1], ["Tue", 2, 1, -2], ["Wed", 3, 4, -3], ["Thu", 4, 2, -4]]),
   "rounds.csv": table("round,old_loss,new_loss", [[1, 0.8, 0.9], [2, 0.5, 0.6], [3, 0.3, 0.4], [4, 0.2, 0.5], [5, 0.1, 0.7]]),
   "runs.csv": table("right,depth,note", [[0.6, 2, "plain"], [0.5, 4, "plain"], [0.8, 6, HOSTILE], [0.7, 8, "plain"]]),
   "visits.csv": table("minutes,guests", [

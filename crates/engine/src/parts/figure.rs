@@ -204,6 +204,20 @@ pub enum Mark {
         ramp: Option<Ramp>,
     },
     Rule(Rule),
+    /// Small charts of each column against each other one, with bars where one meets itself.
+    Pairs {
+        series: usize,
+        columns: Vec<Column>,
+        /// The number of each column in one row.
+        rows: Vec<Vec<Option<f64>>>,
+    },
+}
+
+/// One column of [`Mark::Pairs`], and how often which numbers come in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub bins: Vec<Bin>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -257,6 +271,9 @@ pub struct Reach {
 pub struct Ramp {
     pub from: f64,
     pub to: f64,
+    /// Where the colours change from what is below it to what is above it, such as 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub middle: Option<f64>,
     pub name: String,
 }
 

@@ -139,6 +139,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 ramp: Some(Ramp {
                     from: least,
                     to: most,
+                    middle: None,
                     name: what,
                 }),
             }],

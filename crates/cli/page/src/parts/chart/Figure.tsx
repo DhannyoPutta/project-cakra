@@ -6,7 +6,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "
 import { Button } from "../Button.tsx";
 import { Answering } from "./Answering.tsx";
 import { closerTo, within, type Part } from "./closer.ts";
-import { amountIn, cssOf } from "./colours.ts";
+import { amountOn, cssOf } from "./colours.ts";
 import type { Amounts as OfAmounts, Chart as OfChart, Figure as Shown, Mark, MarkOf, Said } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
@@ -120,7 +120,8 @@ type AmountsProps = { ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmount
 function Amounts({ ramp, own, written }: AmountsProps) {
   const { from, to, name } = ramp;
   // A few of them are enough for the eye.
-  const stops = own && Array.from({ length: 13 }, (_, i) => amountIn(ramp, own, from + (i / 12) * (to - from)).fill);
+  const isUsual = own === undefined && ramp.middle === undefined;
+  const stops = isUsual ? undefined : Array.from({ length: 13 }, (_, i) => amountOn(ramp, own, from + (i / 12) * (to - from)).fill);
   const style = stops && ({ "--ramp": `linear-gradient(90deg, ${stops.join(", ")})` } as CSSProperties);
   return <p className="part-amounts soft">{written(from)}<i style={style} />{written(to)} {name}</p>;
 }

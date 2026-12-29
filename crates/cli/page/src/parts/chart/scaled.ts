@@ -131,7 +131,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, bottom), ...(mark.colour && { colour: cssOf(mark.colour) }) }];
     }
     if (mark.is === "zone") return [{ is: "zone", colour: cssOf(mark.colour), path: block(zoneBox(mark), 0) }];
-    if (mark.is === "cells" || mark.is === "lengths" || mark.is === "reaches" || mark.is === "note") return [];
+    if (mark.is === "cells" || mark.is === "lengths" || mark.is === "reaches" || mark.is === "pairs" || mark.is === "note") return [];
     const colour = colourOf(mark.series);
     switch (mark.is) {
       case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn))).join("") }];

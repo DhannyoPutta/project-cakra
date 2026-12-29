@@ -99,7 +99,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         },
     )?;
     let bins = match reading.whole("bins") {
-        Some(count) => Bins::even(&ends, count),
+        Some(count) => Bins::even((ends.least, ends.most), count),
         None => Bins::round(&ends),
     };
     let counts = bins.count(reading, &rows)?;
@@ -123,15 +123,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             plain(end)
         )
     });
-    let shown = counts
-        .iter()
-        .zip(bins.edges.windows(2))
-        .map(|(&count, edges)| Bin {
-            from: edges[0],
-            to: edges[1],
-            value: count as f64,
-            said: vec![Said::share("Rows", count, ends.rows, "all")],
-        });
+    let shown = bins.with(&counts, ends.rows);
     let median = Rule {
         is_upright: true,
         at: ends.median,
@@ -145,7 +137,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             marks: vec![
                 Mark::Bins {
                     series: 0,
-                    bins: shown.collect(),
+                    bins: shown,
                 },
                 Mark::Rule(median),
             ],
@@ -170,13 +162,38 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
+/// Bars that are equally wide, from the smallest number to the largest. `rows` has the numbers
+/// `n`, and there are `all` of them.
+pub(super) fn even_bins(
+    reading: &Reading<'_>,
+    rows: &str,
+    ends: (f64, f64),
+    all: u64,
+    count: u64,
+) -> Result<Vec<Bin>, Failure> {
+    let bins = Bins::even(ends, count);
+    Ok(bins.with(&bins.count(reading, rows)?, all))
+}
+
 impl Bins {
+    /// The bars themselves, each with its share of all rows.
+    fn with(&self, counts: &[u64], all: u64) -> Vec<Bin> {
+        let each = counts.iter().zip(self.edges.windows(2));
+        let each = each.map(|(&count, edges)| Bin {
+            from: edges[0],
+            to: edges[1],
+            value: count as f64,
+            said: vec![Said::share("Rows", count, all, "all")],
+        });
+        each.collect()
+    }
+
     /// All equally wide, from the smallest number to the largest, as in NumPy.
-    fn even(ends: &Ends, count: u64) -> Self {
+    fn even((least, most): (f64, f64), count: u64) -> Self {
         // If all numbers are the same, there still is a bar around them.
-        let (from, to) = match ends.least == ends.most {
-            true => around(ends.least),
-            false => (ends.least, ends.most),
+        let (from, to) = match least == most {
+            true => around(least),
+            false => (least, most),
         };
         // Halves, because the whole way can be more than a number can be.
         let step = (to / 2.0 - from / 2.0) / count as f64;
@@ -198,7 +215,7 @@ impl Bins {
     fn round(ends: &Ends) -> Self {
         if ends.least == ends.most || !(ends.most - ends.least).is_finite() {
             let bars = if ends.least == ends.most { 1.0 } else { MOST };
-            return Self::even(ends, bars as u64);
+            return Self::even((ends.least, ends.most), bars as u64);
         }
         let nearly = ends.high - ends.low;
         let is_far = |end: f64, near: f64| nearly > 0.0 && (end - near).abs() > nearly / 2.0;
@@ -229,7 +246,10 @@ impl Bins {
         // Large numbers have gaps between them, and round ends would fall together.
         let largest = low.abs().max(high.abs());
         if step < 8.0 * f64::EPSILON * largest {
-            return Self::even(ends, (span / step).ceil().clamp(1.0, MOST) as u64);
+            return Self::even(
+                (ends.least, ends.most),
+                (span / step).ceil().clamp(1.0, MOST) as u64,
+            );
         }
         // A bar begins at its edge, so the largest number needs one that ends behind it.
         let first = (low / step + 1e-9).floor();

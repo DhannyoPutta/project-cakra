@@ -37,6 +37,36 @@ const compared = chart(
   { across: { ...number, from: 0, to: 1 }, up: words("Right", "Recall") },
 );
 
+test("a correlation is orange below zero, blue above, and says its number", () => {
+  const cell = (up: number, across: number, value: number): Extract<Mark, { is: "cells" }>["cells"][number] => (
+    { up, across, tone: "main", strength: (value + 1) / 2, words: [value], name: `${"abc"[up]} and ${"abc"[across]}`, said: said("Correlation", value) });
+  const plain = chart(
+    [{ is: "cells", cells: [cell(0, 0, 1), cell(1, 0, -1), cell(2, 0, 0.9161), cell(2, 1, 0)], ramp: { from: -1, to: 1, middle: 0, name: "" } }],
+    { across: words("a", "b", "c"), up: words("a", "b", "c"), series: [] },
+  );
+  const cells = (plot: Plot) => plot.shapes.flatMap((shape) => (shape.is === "cell" ? [shape] : []));
+  assert.deepEqual(cells(drawn(plain)).map(({ fill }) => fill), ["#3987e5", "#e8794c", "#3980d6", "#383838"]);
+  assert.deepEqual(cells(drawn(plain)).map(({ words }) => words[0]), ["1", "-1", "0.92", "0.00"]);
+  assert.equal(told(drawn(plain))[2], "c and a, Correlation 0.916");
+  // Other colours still have their middle at zero.
+  const green = cells(looked(plain, { amounts: { colour: "green" } })).map(({ fill }) => fill);
+  assert(green[0] !== "#3987e5" && green[1] !== green[0] && green[3] !== green[2]);
+  assert.equal(cells(looked(plain, { format: "0.0" }))[2]!.words[0], "0.9");
+});
+
+test("small charts have each row in every pair, and bars where a column meets itself", () => {
+  const bins = (...values: number[]) => values.map((value, i) => ({ from: i, to: i + 1, value, said: said("Rows", value) }));
+  const plain = chart([{ is: "pairs", series: 0, columns: [{ name: "a", bins: bins(1, 2) }, { name: "b", bins: bins(3, 0) }], rows: [[0, 0], [2, 1], [1, null]] }], {
+    across: words("a", "b"), up: words("a", "b"),
+  });
+  assert.deepEqual(told(drawn(plain)), ["a 0 to 1, Rows 1", "a 1 to 2, Rows 2", "b 0, a 0", "b 1, a 2", "a 0, b 0", "a 2, b 1", "b 0 to 1, Rows 3", "b 1 to 2, Rows 0"]);
+  const hits = drawn(plain).hits();
+  // A higher number is higher up, and more to the right.
+  assert(hits[3]!.at.x > hits[2]!.at.x && hits[3]!.at.y < hits[2]!.at.y);
+  assert(hits.every(({ at: { x, y } }) => x >= 0 && x <= 330 && y >= 0 && y <= 146));
+  assert.deepEqual(looked(plain, { names: { a: "Cups" } }).labels.map(({ words }) => words), ["Cups", "b"]);
+});
+
 test("lying bars of two series stand below each other in their row", () => {
   const plot = drawn(compared);
   assert.deepEqual(told(plot), ["Right, New 0.8", "Right, Old 0.6", "Recall, New 0.5", "Recall, Old 0.7"]);
