@@ -60,10 +60,66 @@ const CARD: &str = "card";
 const PART: &str = "part";
 /// How the chart of a card looks, where it is not as usual.
 const STYLE: &str = "style";
-/// What a card can have, in the order in which it shows them.
-const KEYS: &[&str] = &[
-    TITLE, "value", "note", "across", "draw", "show", "picture", "table", "rows", "text", STYLE,
+/// What a card can have, in the order in which it shows them, and what each of them is.
+pub const CARD_HAS: &[(&str, &str)] = &[
+    (
+        TITLE,
+        "what stands above it, best as a sentence with the answer",
+    ),
+    (
+        "value",
+        "a result with one number or word, in large letters, such as `forecast.cups`",
+    ),
+    (
+        "note",
+        "a text below the title, for what the reader has to know. Not on a card alone",
+    ),
+    (
+        "across",
+        "the column from left to right, together with `draw`",
+    ),
+    (
+        "draw",
+        "a chart made of layers, such as `[{ line = \"cups\", from = \"forecast.table\" }]`",
+    ),
+    (
+        "show",
+        "a ready-made part. `cakrawala parts` lists them. A card has either `draw` or `show`",
+    ),
+    ("picture", "a result with an image, such as `chart.plot`"),
+    ("table", "a result with a table, as it is"),
+    ("rows", "how many rows of that `table`"),
+    (
+        "text",
+        "only words, for a card without anything to draw or below what it shows",
+    ),
+    (
+        STYLE,
+        "how the chart looks. `cakrawala parts style` says what can be there",
+    ),
 ];
+/// Only their names.
+const KEYS: &[&str] = &{
+    let mut keys = [""; CARD_HAS.len()];
+    let mut i = 0;
+    while i < keys.len() {
+        keys[i] = CARD_HAS[i].0;
+        i += 1;
+    }
+    keys
+};
+/// A whole file with two cards.
+pub const EXAMPLE: &str = r#"title = "How it goes"
+
+[[card]]
+title = "Saturday is the longest day"
+show = { part = "bar_chart", from = "visits", across = "day", of = "minutes", take = "average" }
+note = "Counted from January to March."
+
+[[card]]
+title = "What is not here"
+text = "Nobody wrote down who left before it was their turn."
+"#;
 const LAYER_KEYS: &[&str] = &["line", "bars", "points", "band", "from", "name", "colour"];
 const ELSEWHERE: &str = "this folder is a link to elsewhere";
 /// The skin says what they look like. Green, yellow and red are not here, because on the

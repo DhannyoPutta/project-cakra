@@ -2,17 +2,21 @@
 //! tool (`mcp/tools.rs`).
 
 use cakrawala_engine::parts::{self, Part, Setting, look};
+use cakrawala_engine::views;
 
 use crate::show::To;
 
 /// Not a part, but how all of them can look.
 pub const STYLE: &str = "style";
+/// Not a part either, but what is around them.
+pub const CARD: &str = "card";
 
 /// All of them, or what one takes.
 pub fn text(name: Option<&str>) -> Result<String, String> {
     match name {
         None => Ok(all()),
         Some(STYLE) => Ok(style()),
+        Some(CARD) => Ok(card()),
         Some(name) => parts::find(name)
             .map(one)
             .ok_or_else(|| parts::unknown(name)),
@@ -32,6 +36,7 @@ fn all() -> String {
         text += &format!("  {:width$}  {}\n", part.name, part.in_short());
     }
     text + "\n`cakrawala parts histogram` says what `histogram` takes.\n\
+            `cakrawala parts card` says how to write a card and its file.\n\
             `cakrawala parts style` says how to change colours, scales and more."
 }
 
@@ -60,17 +65,35 @@ fn one(part: &Part) -> String {
     )
 }
 
+/// A piece of a file, so that it stands apart.
+fn indented(file: &str) -> String {
+    let lines = file.lines().map(|line| format!("  {line}\n"));
+    lines.collect::<String>().replace("  \n", "\n")
+}
+
+fn card() -> String {
+    let mut text = format!(
+        "A view is a file in `views/`, such as `views/week.toml`, with a title and its cards:\n\n{}\n\
+         A card can have:\n\n",
+        indented(views::EXAMPLE)
+    );
+    let width = views::CARD_HAS.iter().map(|(name, _)| name.len()).max();
+    let width = width.unwrap_or_default();
+    for (name, about) in views::CARD_HAS {
+        text += &format!("  {}  {about}\n", To::Output.bold(format!("{name:width$}")));
+    }
+    text + "\nA result is called like its step, or like `step.name` if it gives several. No part joins two\n\
+            tables, keeps some of the rows or counts something new. A step with SQL does that first.\n\
+            `cakrawala check` says whether the file can be read."
+}
+
 fn style() -> String {
-    let card: String = look::ON_A_CARD
-        .lines()
-        .map(|line| format!("  {line}\n"))
-        .collect();
     let mut text = format!(
         "How a chart looks, where you want something else than usual. Write it below the card,\n\
          in `[card.style]`:\n\n{}\n\
          Or let a step return it as JSON and name that result: `style = \"look.style\"`.\n\
          A card in a story has the table `[style]` instead.\n\n{}\n",
-        card.replace("  \n", "\n"),
+        indented(look::ON_A_CARD),
         look::WHICH_NAMES,
     );
     for field in look::ALL {

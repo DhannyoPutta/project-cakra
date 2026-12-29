@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use cakrawala_engine::parts::{self, look};
+use cakrawala_engine::views;
 
 mod common;
 
@@ -63,6 +64,25 @@ fn the_card_that_shows_where_a_look_goes_can_be_read() {
     assert_eq!(card.mistake, None);
     let card = serde_json::to_value(&card.shows).expect("json");
     assert_eq!(card["style"]["colours"]["Sat"], "orange", "{card}");
+}
+
+#[test]
+fn a_card_and_its_file_are_explained() {
+    let (_, card) = said(&["card"]);
+    for (name, about) in views::CARD_HAS {
+        assert!(card.contains(&format!("\n  {name} ")), "{card}");
+        assert!(card.contains(about), "{card}");
+    }
+    for line in views::EXAMPLE.lines().filter(|line| !line.is_empty()) {
+        assert!(card.contains(&format!("\n  {line}\n")), "{card}");
+    }
+    let project = tempfile::tempdir().expect("folder");
+    let folder = project.path().join(views::FOLDER);
+    std::fs::create_dir(&folder).expect("folder");
+    std::fs::write(folder.join("week.toml"), views::EXAMPLE).expect("written");
+    let read = views::all(project.path(), None);
+    assert_eq!((&read[0].mistake, read[0].cards.len()), (&None, 2));
+    assert!(read[0].cards.iter().all(|card| card.mistake.is_none()));
 }
 
 /// Somebody who makes a card chooses by it.

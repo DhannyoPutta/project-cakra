@@ -20,6 +20,7 @@ use cakrawala_engine::programs::Programs;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::run::Context;
+use cakrawala_engine::views;
 use cakrawala_engine::wallet::Ended;
 use common::agent::{
     BEFORE, Client, FAST, NEWEST, PROJECT, SLOW, fill, mentions, step, taxi, text, wallet,
@@ -64,6 +65,10 @@ fn the_parts_of_a_card_are_listed() {
     mentions(&bars["style"]["colours"], "the colour of a group or a bar");
     assert_eq!(bars["style"]["thick"], Value::Null);
     mentions(&bars["where_style_goes"], look::WHICH_NAMES);
+    let card = client.done("parts", json!({ "part": "card" }));
+    let lines: Vec<&str> = views::EXAMPLE.lines().collect();
+    assert_eq!(card["lines_of_a_file"], json!(lines));
+    mentions(&card["a_card_can_have"]["note"], "below the title");
     let wrong = client.refused("parts", json!({ "part": "scater_plot" }));
     assert_eq!(
         wrong["problem"],

@@ -19,6 +19,7 @@ use cakrawala_engine::preflight::{TooMuch, Unknown, What};
 use cakrawala_engine::project::{Kind, Node, Project, command};
 use cakrawala_engine::proposal::pages;
 use cakrawala_engine::status::Standing;
+use cakrawala_engine::views;
 use cakrawala_engine::wallet::Refused;
 use serde_json::{Map as Object, Value, json};
 
@@ -675,9 +676,22 @@ fn parts_of_a_card(_: &Arc<Agent>, _: &Asking, mut arguments: Arguments) -> Answ
             });
             all.with(group[0].group.title(), names)
         });
-        let todo = "call `parts` with `part` before you write one, for what it takes";
+        let todo = "call `parts` with `part` before you write one, for what it takes. \
+                    `part = \"card\"` says how a card and its file are written";
         return Ok(Map::new().with("parts", all).with("do", said(todo)));
     };
+    if name == crate::parts::CARD {
+        let has = views::CARD_HAS.iter();
+        let has = has.fold(Map::new(), |has, (name, about)| {
+            has.with(name, said(*about))
+        });
+        return Ok(Map::new()
+            .with(
+                "lines_of_a_file",
+                views::EXAMPLE.lines().map(said).collect::<Vec<_>>(),
+            )
+            .with("a_card_can_have", has));
+    }
     let part = parts::find(&name);
     let part = part.ok_or_else(|| problem(parts::unknown(&name), "call `parts` for all names"))?;
     let takes = part.settings.iter().fold(Map::new(), |map, setting| {

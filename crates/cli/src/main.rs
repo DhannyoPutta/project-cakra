@@ -115,7 +115,7 @@ enum Command {
     },
     /// List the charts and numbers that can be on a card of a view, and what each one takes
     Parts {
-        /// Only this one, such as `histogram`. `style` says how to change colours, scales and more
+        /// Only this one, such as `histogram`. `card` says how to write a card, and `style` how to change colours, scales and more
         name: Option<String>,
     },
     /// Try a program on a piece of its data, to see how heavy it would be on all of it
