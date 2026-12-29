@@ -655,4 +655,19 @@ mod tests {
         let none = compared("SELECT 1 AS id WHERE false", "SELECT 1 AS id WHERE false");
         assert!(why_nothing(&none.expect("nothing")).starts_with("There is nothing"));
     }
+
+    #[test]
+    fn a_long_number_is_the_same_with_and_without_a_point() {
+        for (before, after) in [
+            ("1234567890123456.0::DOUBLE", "1234567890123456"),
+            (
+                "1234567890123456789.00::DECIMAL(38, 2)",
+                "1234567890123456789",
+            ),
+        ] {
+            let [before, after] = [before, after].map(|id| format!("SELECT {id} AS id, 1 AS n"));
+            let got = compared(&before, &after).expect("a table");
+            assert_eq!(last_words(&got), ["same"], "{before}");
+        }
+    }
 }

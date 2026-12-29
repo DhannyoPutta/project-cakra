@@ -131,12 +131,15 @@ impl Column {
     pub fn words(&self) -> String {
         let column = self.sql();
         let words = format!("left(CAST({column} AS VARCHAR), {LONGEST_NAME})");
-        if !matches!(self.kind.as_str(), "FLOAT" | "DOUBLE") && !self.kind.starts_with("DECIMAL(") {
-            return words;
-        }
+        // Above this, a number with a point cannot hold every whole one. A decimal always can.
+        let is_exact = match self.kind.as_str() {
+            "FLOAT" | "DOUBLE" => format!("abs({column}) < 9007199254740992 AND "),
+            kind if kind.starts_with("DECIMAL(") => String::new(),
+            _ => return words,
+        };
         format!(
-            "CASE WHEN abs({column}) < 1e15 AND {column} = floor({column}) \
-             THEN CAST(CAST({column} AS BIGINT) AS VARCHAR) ELSE {words} END"
+            "CASE WHEN {is_exact}{column} = floor({column}) \
+             THEN CAST(CAST({column} AS HUGEINT) AS VARCHAR) ELSE {words} END"
         )
     }
 
