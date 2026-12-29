@@ -75,4 +75,20 @@ for (const { name, start } of browsers) {
     await nap(500);
     assert.equal(await asked(), 0);
   });
+
+  test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {
+    const card = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1})`;
+    const { signs, isApart } = await browser.js<{ signs: number[]; isApart: boolean }>(`(() => {
+      const legend = document.querySelector("${card} .part-legend");
+      const all = [...legend.querySelectorAll("li")];
+      const words = document.createRange();
+      words.selectNodeContents(all.at(-1));
+      return {
+        signs: all.map((one) => Math.round(one.querySelector("i").getBoundingClientRect().x)),
+        isApart: words.getBoundingClientRect().bottom <= legend.getBoundingClientRect().bottom,
+      };
+    })()`);
+    assert.equal(signs[0], signs[1]);
+    assert(isApart);
+  });
 }
