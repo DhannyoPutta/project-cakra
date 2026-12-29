@@ -134,6 +134,9 @@ export type Node = {
   said: Said[];
 };
 
+/** Somebody with links. Its name is a word of `up`, and its place is from 0 to 1, to the right and down. */
+export type Knot = { up: number; series: number; across: number; down: number; value: number; said: Said[] };
+
 /** A circle, and how much its area stands for. */
 export type Bubble = { at: number; value: number; size: number; name: string };
 /** The middle of one, and how many rows are in it. */
@@ -209,6 +212,8 @@ export type Mark =
   | { is: "joins"; series: number; joins: Join[] }
   /** `of` is what the amounts count. */
   | { is: "tree"; nodes: Node[]; of: string }
+  /** Dots with lines between them. */
+  | { is: "links"; knots: Knot[]; links: Stream[] }
   /** Rows of a group as lines over upright scales, one for each word of `across`. Each list has a
    * number for each scale, and `middles` are the medians. */
   | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; lines: (number | null)[][] }

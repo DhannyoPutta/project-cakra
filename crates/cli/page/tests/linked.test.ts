@@ -172,3 +172,43 @@ test("a tree without amounts, or with very long words, still has room", () => {
   assert(!pathsOf(plain).join("").includes("NaN"));
   assert.equal(numbersOf(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("a", null, 0)] })), "text\na\n");
 });
+
+const knot = (up: number, series: number, across: number, down: number, value: number) => ({ up, series, across, down, value, said: [said("times", value)] });
+const link = (from: number, to: number, value: number) => ({ from, to, value, said: [said("times", value)] });
+const team = figureOf(
+  { up: { is: "words", name: null, words: ["Ana", "Ben", "Cai"] }, series: [{ name: "Harbour", colour: "blue" }, { name: "Old town", colour: "orange" }] },
+  { is: "links", knots: [knot(0, 0, 0, 0.5, 9), knot(1, 0, 0.5, 0.5, 7), knot(2, 1, 1, 0.5, 2)], links: [link(0, 1, 7), link(0, 2, 2)] },
+);
+
+test("whoever is chosen stays bright with its links, and a wide line is more", () => {
+  const plot = drawn(team);
+  assert.deepEqual(told(plot), ["Ana, Harbour, times 9", "Ben, Harbour, times 7", "Cai, Old town, times 2", "Ana and Ben, times 7", "Ana and Cai, times 2"]);
+  const lines = plot.shapes.flatMap((shape) => (shape.is === "line" ? [shape.thick!] : []));
+  assert.deepEqual(lines, [4.4, 1.6]);
+  // A circle for one group, and a square for the other one.
+  const [circles, squares] = plot.shapes.flatMap((shape) => (shape.is === "signs" ? [shape.path] : []));
+  assert(circles!.includes("a") && squares!.includes("h") && !squares!.includes("a"));
+  const [, ben] = plot.hits();
+  assert(ben!.chosen.is === "lit");
+  assert.deepEqual(ben!.chosen.labels.map(({ words }) => words), ["Ben", "Ana"]);
+  const { find } = wake(plot);
+  assert.equal(find(18, 117), 0);
+  assert.equal(find(165, 117), 1);
+  assert.equal(find(70, 119), 3);
+  assert.equal(find(240, 119), 4);
+  assert.equal(find(100, 40), null);
+  assert.equal(numbersOf(team), "one,other,value\nAna,Ben,7\nAna,Cai,2\n");
+});
+
+test("a network has other names, signs and colours, and only names with room", () => {
+  const other = looked(team, { names: { Ana: "A." }, marks: { Harbour: "ring" }, colours: { Harbour: "teal" } });
+  assert.equal(told(drawn(other))[0], "A., Harbour, times 9");
+  assert(drawn(other).shapes.some(({ is }) => is === "hollow"));
+  const fewer = looked(team, { order: ["Cai", "Ana"] });
+  assert.deepEqual(told(drawn(fewer)), ["Ana, Harbour, times 9", "Cai, Old town, times 2", "Ana and Cai, times 2"]);
+  const crowd = Array.from({ length: 40 }, (_, i) => knot(i, 0, 0.5, i / 400, 1));
+  const full = drawn(figureOf({ up: { is: "words", name: null, words: crowd.map((_, i) => `${i} ${"long ".repeat(500)}`) } }, { is: "links", knots: crowd, links: [] }));
+  assert(full.labels.length > 0 && full.labels.length < 10);
+  assert(full.labels.every(({ words }) => words.length < 40));
+  assert(!pathsOf(full).join("").includes("NaN"));
+});

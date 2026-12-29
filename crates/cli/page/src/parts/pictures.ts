@@ -85,6 +85,7 @@ export const PICTURES: Record<string, Small> = {
   forest_plot: { greyLine: "M36 2V38", line: "M30 6H66M24 15H54M40 24H74", main: box(45, 3.5, 5, 5) + box(37, 12.5, 5, 5) + box(55, 21.5, 5, 5), grey: "M38 34l9-4l9 4l-9 4z" },
   kaplan_meier_curve: { line: "M4 4H16V8H30V12H48V17H68V22H86", otherLine: "M4 4H12V12H26V19H40V26H60V31H86" },
   sankey_diagram: { soft: "M10 4C40 4 50 4 80 4V16C50 16 40 16 10 16zM10 18C40 18 50 24 80 24V36C50 36 40 24 10 24z", main: box(5, 4, 5, 20) + box(80, 4, 5, 12), grey: box(5, 28, 5, 9) + box(80, 22, 5, 15) },
+  network_graph: { greyLine: "M14 12L30 26L18 34L14 12L38 8L30 26M30 26L58 18L74 8L80 26L58 18L66 34L80 26", main: dots(4, [30, 26]) + dots(3, [14, 12], [18, 34], [38, 8]), other: box(54, 14, 8, 8) + box(71, 5, 6, 6) + box(77, 23, 6, 6) + box(63, 31, 6, 6) },
   annotated_text: { grey: box(4, 6, 18, 2.5) + box(46, 6, 40, 2.5) + box(4, 19, 40, 2.5) + box(4, 32, 26, 2.5) + box(64, 32, 14, 2.5), soft: box(25, 2, 18, 10) + box(33, 28, 28, 10), other: box(48, 15, 30, 10) },
   annotated_image: { grey: box(4, 2, 82, 36), line: "M14 12h26v20h-26z", otherLine: "M50 8h26v24h-26z" },
   image_grid: { grey: [4, 26, 48, 70].map((x) => box(x, 3, 18, 15) + box(x, 22, 18, 15)).join("") },

@@ -380,4 +380,21 @@ add(
     right=float(model.score(asked, back)),
 )
 
+# Two groups with many links inside, and one that knows both.
+team = lambda first, many: [(f"p{first + i}", f"p{first + j}") for i in range(many) for j in range(i + 1, many) if random.random() < 0.6]
+pairs = team(0, 7) + team(7, 6) + [("p0", "p13"), ("p1", "p13"), ("p7", "p13"), ("p13", "p8")]
+links = [(one, other, int(random.integers(1, 15))) for one, other in pairs]
+ends = pd.DataFrame(links + [(other, one, n) for one, other, n in links], columns=["who", "with", "n"])
+known = ends.groupby("who").agg(strong=("n", "sum"), many=("with", "nunique")).reset_index()
+known = known.sort_values(["strong", "who"], ascending=[False, True])
+add(
+    "network_graph",
+    {"a": [one for one, _, _ in links], "b": [other for _, other, _ in links], "n": [n for _, _, n in links]},
+    names=known["who"].tolist(),
+    weights=known["strong"].tolist(),
+    links=known["many"].tolist(),
+    all=len(links),
+    sum=sum(n for _, _, n in links),
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

@@ -9,6 +9,7 @@ use super::decision_tree::Node;
 use super::dendrogram::Join;
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
+use super::network_graph::Knot;
 use super::parallel_coordinates::Threads;
 use super::quiver_plot::Arrow;
 use super::sheet::Sheet;
@@ -236,6 +237,11 @@ pub enum Mark {
         nodes: Vec<Node>,
         /// What the amount of each node counts, or nothing.
         of: String,
+    },
+    /// Dots with lines between them. The words of `up` are their names.
+    Links {
+        knots: Vec<Knot>,
+        links: Vec<Stream>,
     },
     /// Rows as lines over upright scales, one for each word of the axis from left to right.
     Threads(Threads),

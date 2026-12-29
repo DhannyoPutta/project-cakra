@@ -11,6 +11,7 @@ import { gridOf } from "./grid.ts";
 import { joinsOf } from "./joins.ts";
 import { lengthsOf } from "./lengths.ts";
 import { movesOf } from "./moves.ts";
+import { networkOf } from "./network.ts";
 import { pairsOf } from "./pairs.ts";
 import { panelsOf } from "./panels.ts";
 import { ridgesOf } from "./ridges.ts";
@@ -64,8 +65,10 @@ export type Hit = {
   isIn?: (x: number, y: number) => boolean;
   /** Where the box with the values stands beside it. */
   at: Spot;
-  /** What is drawn again to show which one it is. */
-  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "path"; path: string } | { is: "dot"; colour: string };
+  /** The box stands below it, because what matters is above. */
+  isBelow?: boolean;
+  /** What is drawn again to show which one it is. Of what is `lit`, the rest of the chart gets dark. */
+  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "path"; path: string } | { is: "dot"; colour: string } | { is: "lit"; shapes: Shape[]; labels: Label[] };
   tell: () => Told;
   /** The two numbers of its row, if it stands for a single one. */
   row?: Point;
@@ -124,6 +127,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "falls": return fallsOf(chart, mark, width, height);
       case "slices": return ringOf(chart, mark, width, height);
       case "joins": return joinsOf({ ...chart, marks }, mark, width);
+      case "links": return networkOf(chart, mark, width);
       case "tree": return treeOf(chart, mark, width);
       case "tiles": return tilesOf(chart, mark, width, height);
       case "bands": return bandsOf(chart, mark, width, height);

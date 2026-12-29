@@ -91,7 +91,9 @@ function picked(figure: Chart, { order = [], across: ends = {} }: Look, missed: 
     if (mark.is === "slices") {
       return [{ ...mark, slices: mark.slices.map((one) => ({ ...one, series: series.indexOf(one.series) })).filter((one) => one.series >= 0).sort((a, b) => a.series - b.series) }];
     }
-    return movedMark(own, figure.across.is === "words" ? across : null, figure.up.is === "words" ? up : null);
+    const byGroup = mark.is === "links" ? { ...mark, knots: mark.knots.map((one) => ({ ...one, series: series.indexOf(one.series) })).filter((one) => one.series >= 0) }
+      : mark.is === "tree" ? { ...mark, nodes: mark.nodes.map((one) => ({ ...one, series: one.series === null || !series.includes(one.series) ? null : series.indexOf(one.series) })) } : own;
+    return movedMark(byGroup, figure.across.is === "words" ? across : null, figure.up.is === "words" ? up : null);
   });
   // Bars stand in the order of their marks. What has no series stays behind them.
   const placeOf = (mark: Mark) => ("series" in mark ? mark.series : series.length);
@@ -149,6 +151,10 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "streams": return [{
       ...mark, places: mark.places.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0),
       streams: mark.streams.map((one) => ({ ...one, from: to(up, one.from), to: to(up, one.to) })).filter(({ from, to }) => from >= 0 && to >= 0),
+    }];
+    case "links": return [{
+      ...mark, knots: mark.knots.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0),
+      links: mark.links.map((one) => ({ ...one, from: to(up, one.from), to: to(up, one.to) })).filter(({ from, to }) => from >= 0 && to >= 0),
     }];
     case "tiles": return [{ ...mark, tiles: mark.tiles.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "falls": return [{ ...mark, falls: mark.falls.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];

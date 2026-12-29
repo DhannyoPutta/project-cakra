@@ -123,6 +123,12 @@
   stroke-width: var(--shapes-line);
 }
 
+/* Over all that is not meant now. */
+.part-dark {
+  fill: var(--colours-card);
+  fill-opacity: 0.74;
+}
+
 .part-hollow {
   fill: none;
   stroke-width: var(--shapes-lineSeries);
@@ -433,10 +439,16 @@
 }
 
 .part-legend i[data-is="dots"],
-.part-legend i[data-is="bubbles"] {
+.part-legend i[data-is="bubbles"],
+.part-legend i[data-is="dot"],
+.part-legend i[data-is="ring"] {
   width: 7px;
   height: 7px;
   border-radius: var(--shapes-roundMark);
+}
+
+.part-legend i[data-is="triangle"] {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
 .part-figure .part-key {

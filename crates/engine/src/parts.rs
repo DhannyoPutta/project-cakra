@@ -60,6 +60,7 @@ pub mod look;
 mod marked;
 mod missing_values;
 mod model_comparison;
+mod network_graph;
 mod numbers;
 mod optimization_history;
 mod ordered;
@@ -94,6 +95,7 @@ pub use dendrogram::{Branch, Join};
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
+pub use network_graph::Knot;
 pub use parallel_coordinates::Threads;
 pub use quiver_plot::Arrow;
 pub(crate) use reading::{Listing, Reading};
@@ -156,6 +158,7 @@ pub const ALL: &[Part] = &[
     forest_plot::PART,
     kaplan_meier_curve::PART,
     sankey_diagram::PART,
+    network_graph::PART,
     annotated_text::PART,
     annotated_image::PART,
     image_grid::PART,

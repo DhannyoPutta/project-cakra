@@ -7,7 +7,7 @@ import { theme } from "../../theme.ts";
 import type { Part } from "./closer.ts";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
 import type { Said } from "./figure.ts";
-import type { AskRow, Box, Hit, Plot, Shape, Told } from "./plot.ts";
+import type { AskRow, Box, Hit, Label, Plot, Shape, Told } from "./plot.ts";
 import { wake, type Awake } from "./pointer.ts";
 import { rowsOf } from "./words.ts";
 
@@ -135,7 +135,7 @@ export function Answering({ plot, title, ask, isCloser = false, onCloser }: Prop
       {hit && told && (
         <>
           <Chosen hit={hit} plot={plot} />
-          <Tip told={told} at={hit.at} width={plot.width} {...(kept !== null && { onClose: close })} />
+          <Tip told={told} at={hit.at} isBelow={hit.isBelow} width={plot.width} {...(kept !== null && { onClose: close })} />
         </>
       )}
     </div>
@@ -193,13 +193,15 @@ const Picture = memo(({ plot }: { plot: Plot }) => {
         <Window box={window}>
           {shapes.map((shape, i) => <Window key={i} box={"window" in shape ? shape.window : undefined}><Drawn shape={shape} opacity={opacity} /></Window>)}
         </Window>
-        {labels.map(({ x, y, words, anchor, isClear, isOver, ink, isCalm }, i) => (
-          <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined && !isCalm}>{words}</text>
-        ))}
+        <Labels labels={labels} />
       </svg>
     </>
   );
 });
+
+const Labels = ({ labels }: { labels: Label[] }) => labels.map(({ x, y, words, anchor, isClear, isOver, ink, isCalm }, i) => (
+  <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined && !isCalm}>{words}</text>
+));
 
 /** Cuts off what is outside of the ends that somebody chose. */
 const Window = ({ box, children }: { box: Box | undefined; children: ReactNode }) =>
@@ -276,6 +278,13 @@ function Chosen({ hit: { chosen, at }, plot: { width, height, top, bottom } }: {
         <rect className="part-frame" x={chosen.box.x} y={chosen.box.y} width={chosen.box.wide} height={Math.max(1, chosen.box.high)} />
       )}
       {chosen.is === "path" && <path className="part-frame" d={chosen.path} />}
+      {chosen.is === "lit" && (
+        <>
+          <rect className="part-dark" width={width} height={height} />
+          {chosen.shapes.map((shape, i) => <Drawn key={i} shape={shape} opacity={undefined} />)}
+          <Labels labels={chosen.labels} />
+        </>
+      )}
       {chosen.is === "dot" && <circle cx={at.x} cy={at.y} r={5} style={{ fill: chosen.colour }} />}
       {chosen.is === "place" && (
         <>
@@ -298,18 +307,19 @@ const BESIDE = 14;
 type TipProps = {
   told: Told;
   at: { x: number; y: number };
+  isBelow?: boolean | undefined;
   width: number;
   /** For one that stays: what its cross does. */
   onClose?: () => void;
 };
 
-export function Tip({ told: { head, rows }, at, width, onClose }: TipProps) {
+export function Tip({ told: { head, rows }, at, isBelow = false, width, onClose }: TipProps) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const { offsetWidth: wide, offsetHeight: high } = box.current!;
     const isRight = at.x + BESIDE + wide <= width;
     const x = isRight ? at.x + BESIDE : Math.max(0, at.x - BESIDE - wide);
-    box.current!.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(-30, at.y - high - 8))}px)`;
+    box.current!.style.transform = `translate(${Math.round(x)}px, ${Math.round(isBelow ? at.y + BESIDE : Math.max(-30, at.y - high - 8))}px)`;
   });
   return (
     <div ref={box} className="part-tip" data-kept={onClose && true} aria-hidden="true" {...(onClose && OWN)}>

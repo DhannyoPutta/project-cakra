@@ -13,6 +13,7 @@ import { numberFormat } from "./format.ts";
 import { hasLegend, hiddenIn, turned } from "./legend.ts";
 import { Large } from "./Large.tsx";
 import { Images, Text, type AskImage } from "./Marked.tsx";
+import { signOf } from "./network.ts";
 import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow, type Plot } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
@@ -121,12 +122,13 @@ function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: {
     return mark?.is === "line" && mark.is_filled && bars !== "beside" ? "bars" : mark?.is;
   };
   const isMoves = marks.some(({ is }) => is === "moves");
+  const isLinks = marks.some(({ is }) => is === "links");
   return (
     <ul className="part-legend">
       {series.map((one, i) => {
         const { name, colour, note, is_dashed: own } = one;
         const is = markOf(i);
-        const sign = isMoves ? "dots" : is === "threads" ? threadIs(i, own) : is;
+        const sign = isMoves ? "dots" : isLinks ? signOf(one, i) : is === "threads" ? threadIs(i, own) : is;
         const words = <><i data-is={sign} style={sign === "dashes" ? { color: cssOf(colour) } : { background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
         return (
           <li key={i}>

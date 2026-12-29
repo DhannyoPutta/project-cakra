@@ -564,6 +564,14 @@ export const EXAMPLES: Example[] = [
     now: "Right 86 of 100 (86%)Questions deep 1",
     points: [[0.5, 0.1, `${HOSTILE}guests100Comes back62 of 100Share of this node62%`], [0.25, 0.85, `Comes back${HOSTILE}yesguests60 of 100Share of all60%Comes back54 of 60Share of this node90%`]],
   },
+  {
+    title: "Who works with whom",
+    show: `{ part = "network_graph", from = "shifts", source = "one", target = "other", of = "times", with = "people", name = "person", by = "shop" }`,
+    about: "times between one and other by shop",
+    legend: `Harbour${HOSTILE}`,
+    now: `Most ${HOSTILE}times 9Links 2`,
+    points: [[0.5, 0.527, `${HOSTILE}, ${HOSTILE}times9Links2Most with Ana7`], [0.72, 0.527, `${HOSTILE} and Anatimes7`], [0.943, 0.527, `Ana, Harbourtimes7Links1Most with ${HOSTILE}7`]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -720,6 +728,12 @@ data = "coffees.csv"
 [nodes.asked]
 data = "asked.csv"
 
+[nodes.shifts]
+data = "shifts.csv"
+
+[nodes.people]
+data = "people.csv"
+
 [nodes.tastes]
 data = "tastes.csv"
 
@@ -765,6 +779,8 @@ data = "ways.csv"
   "coffees.csv": table("country,height,acidity,body", [["Ethiopia", 2000, 8, 5], ["Ethiopia", 1800, 8, 7], [HOSTILE, 1000, 5, 9], [HOSTILE, 1000, 7, 7]]),
   // `linkage(zscore(rows), "ward")` of scipy joins the first two at 0.588 and all at 3.41.
   "asked.csv": table("node,parent,question,says,guests,sure", [[0, "", HOSTILE, "Comes back", 100, 0.62], [1, 0, "", "Comes back", 60, 0.9], [2, 0, "", HOSTILE, 40, 0.8]]),
+  "shifts.csv": table("one,other,times", [["Ana", HOSTILE, 7], [HOSTILE, "Cai", 2]]),
+  "people.csv": table("person,shop", [["Ana", "Harbour"], [HOSTILE, HOSTILE], ["Cai", "Harbour"]]),
   "tastes.csv": table("bean,sour,sweet", [["Sidamo", 1, 1], ["Kenya", 1, 2], [HOSTILE, 3, 5]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
