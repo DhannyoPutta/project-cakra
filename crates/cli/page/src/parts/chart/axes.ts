@@ -132,7 +132,7 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     const longest = widestOf([...wordsOf(finest), "000"]) + 16;
     const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
     // A whole number stands below the middle of its own bar, and the last edge has none.
-    const own = ticks.filter((tick) => middleOf(tick) <= right);
+    const own = ticks.filter((tick) => middleOf(tick) <= right && (!axis.is_log || tick >= from));
     const words = wordsOf(own);
     if (own.length > 1) return own.map((tick, i) => inside(middleOf(tick), words[i]!));
   }
@@ -145,9 +145,11 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     }
     // Between two numbers everybody can guess the others, such as hours. Between two names nobody can.
     if (axis.words.every((word) => /^\d+$/.test(word))) {
-      const wide = widestOf(axis.words) + 8;
+      const longest = widestOf(axis.words);
+      // At the edges they move inwards, towards the next one.
+      const wide = longest + 8 + Math.max(0, (longest - slot) / 2);
       const every = STEPS.find((step) => step * slot >= wide && axis.words.length / step <= MOST_WORDS);
-      if (every) return axis.words.flatMap((words, i): Label[] => (i % every === 0 ? [{ x: middleOf(i), y, words, anchor: "middle" }] : []));
+      if (every) return axis.words.flatMap((words, i): Label[] => (i % every === 0 ? [inside(middleOf(i), words)] : []));
     }
   }
   const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];

@@ -108,6 +108,40 @@ test("other names leave groups alone that only sound like a column", () => {
   assert.equal(told(groups)[0], "Mon, largest city 1, Town 4");
 });
 
+/** Where the words of a row begin and end, from left to right. */
+const spans = ({ labels, height }: Plot, y = height - 4) => labels.filter((one) => one.y === y).map(({ x, words, anchor }) => {
+  const wide = words.length * 6.6;
+  const from = anchor === "end" ? x - wide : anchor === "middle" ? x - wide / 2 : x;
+  return { words, from, to: from + wide };
+}).sort((a, b) => a.from - b.from);
+const areApart = (plot: Plot, y?: number) => {
+  const all = spans(plot, y);
+  assert(all.length > 1, JSON.stringify(plot.labels));
+  all.forEach(({ from, to, words }, i) => {
+    assert(from >= -0.01 && to <= plot.width + 0.01, `${words} ends outside: ${JSON.stringify(all)}`);
+    assert(i === 0 || from >= all[i - 1]!.to, `${words} covers the one before: ${JSON.stringify(all)}`);
+  });
+};
+
+test("what stands below a chart is inside of it and apart", () => {
+  const dots = figure({ across: number, marks: [{ is: "dots", series: 0, points: [[0, 1], [5, 1], [7, 2], [9, 3]] }] });
+  areApart(drawn(dots, { across: { scale: "log" } }));
+  for (let many = 24; many <= 200; many += 1) {
+    const years = Array.from({ length: many }, (_, i) => String(1950 + i));
+    areApart(drawn(figure({ across: { name: "year", is: "words", words: years }, marks: [{ is: "bars", series: 0, points: years.map((_, at) => [at, at]) }] }), {}));
+  }
+  for (let many = 2; many <= 30; many += 1) {
+    const [columns, rows] = [Array.from({ length: many }, (_, i) => `Something long${i}`), ["a", "b"]];
+    const cells = rows.flatMap((row, up) => columns.map((column, across) => ({ across, up, tone: "main" as const, strength: 0.5, words: [1], name: `${row}, ${column}`, said: [] })));
+    for (const wide of [180, 250, 338, 600]) {
+      const plot = plotOf(looked(figure({ across: { name: null, is: "words", words: columns }, up: { name: null, is: "words", words: rows }, marks: [{ is: "cells", cells }] }), {}), wide, 162);
+      assert(typeof plot !== "string");
+      const y = Math.max(...plot.labels.map((one) => one.y));
+      if (plot.labels.filter((one) => one.y === y).length > 1) areApart(plot, y);
+    }
+  }
+});
+
 test("of many numbers below a chart, every second one or fewer stand there", () => {
   const hours = Array.from({ length: 24 }, (_, hour) => String(hour));
   const day = figure({ across: { name: "hour", is: "words", words: hours }, marks: [{ is: "bars", series: 0, points: hours.map((_, at) => [at, at]) }] });
@@ -156,6 +190,9 @@ test("a percentage on an axis is written as one, whatever its format is", () => 
   assert(words(both).slice(3).every((word) => /^\d\d?0?%$/.test(word) && Number.parseInt(word) <= 100), words(both).join());
   assert.equal(told(both)[1], "40%, minutes 60%");
   assert.equal(told(drawn(curve("up"), { format: "0.0%" }))[1], "40, minutes 60.0%");
+  // What else a point has is no percentage.
+  const hits = figure({ percent: "both", across: number, series: TWO.slice(0, 1), marks: [{ is: "line", series: 0, points: [[10, 50], [90, 100]], said: [0.8, 0.4].map((value) => [{ name: "Score from", value }]) }] });
+  assert.deepEqual(told(drawn(hits, { format: "0%" })).map((one) => one.split(", ").at(-1)), ["Score from 80%", "Score from 40%"]);
   const corner = figure({ percent: "up", across: number, marks: [{ is: "line", series: 0, points: [[0, 0], [9, 100]] }, { is: "corner", series: 0, at: 4, up: 90, name: "9 of 10 within" }] });
   assert(words(drawn(corner, { up: { format: "0%" } })).includes("9 of 10 within 4"));
   assert(words(drawn(corner, { up: { format: "0%" }, across: { format: "0.0 min" } })).includes("9 of 10 within 4.0 min"));
@@ -197,11 +234,9 @@ test("a scale of tens stays one, also with a point at 0 or an end that it never 
   const many = figure({ across: number, marks: [{ is: "bins", series: 0, bins }] });
   const plot = drawn(many, { across: { scale: "log" } });
   isTens(plot, plot.hits().map(({ at }) => at.x));
+  assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["0 to 1", "1 to 10", "10 to 100", "100 to 1000"]);
   assert.deepEqual(looked(many, { across: { scale: "log" } }).left_out, ["1 bar not above 0 left out"]);
 });
-  // What else a point has is no percentage.
-  const hits = figure({ percent: "both", across: number, series: TWO.slice(0, 1), marks: [{ is: "line", series: 0, points: [[10, 50], [90, 100]], said: [0.8, 0.4].map((value) => [{ name: "Score from", value }]) }] });
-  assert.deepEqual(told(drawn(hits, { format: "0%" })).map((one) => one.split(", ").at(-1)), ["Score from 80%", "Score from 40%"]);
 
 test("small numbers from left to right read as those that go up", () => {
   const cloud = (size: number) => figure({ across: number, marks: [{ is: "dots", series: 0, points: [[0, 0], [1, 1], [2, 2.3], [3, 3]].map(([at, value]) => [at! * size, value! * size]) }] });
@@ -234,7 +269,6 @@ test("the value stands on each bar, in a colour that can be read", () => {
   const on = plot.labels.filter(({ ink }) => ink !== undefined);
   assert.deepEqual(on.map(({ words }) => words), ["3.0", "4.0", "6.0"]);
   assert.equal(on[2]!.ink, inkOn("#ffffff"));
-  assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["0 to 1", "1 to 10", "10 to 100", "100 to 1000"]);
   assert.notEqual(inkOn("#000000"), inkOn("#ffffff"));
   // A flat one has it above.
   const flat = drawn(figure({ marks: [{ is: "bars", series: 0, points: [[0, 0.1], [1, 60]] }] }), { values: true });

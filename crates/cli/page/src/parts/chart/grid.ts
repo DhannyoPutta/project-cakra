@@ -91,11 +91,17 @@ function plainShapes(cells: Cell[], boxOf: (cell: Cell) => Box, colourOf: (cell:
 function below(words: string[], left: number, wide: number, y: number): Label[] {
   const longest = widestOf(words) + 8;
   const every = Math.ceil(Math.min(longest, 90) / wide);
+  const right = left + words.length * wide;
+  let end = -Infinity;
   return words.flatMap((word, i): Label[] => {
     if (i % every !== 0) return [];
-    const own = cutTo(word, every * wide - 4);
-    // The last one can be wider than its cells.
-    const x = Math.min(left + words.length * wide - wideOf(own) / 2, left + (i + 0.5) * wide - 1);
+    // The last one can be wider than its cells. It then goes to the left, as far as there is room.
+    const room = Math.min(every * wide, right - end) - 4;
+    const own = cutTo(word, room);
+    const half = wideOf(own) / 2;
+    if (2 * half > room) return [];
+    const x = Math.min(right - half, left + (i + 0.5) * wide - 1);
+    end = x + half;
     return [{ x, y, words: own, anchor: "middle" }];
   });
 }
