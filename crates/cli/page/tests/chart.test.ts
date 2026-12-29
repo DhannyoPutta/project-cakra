@@ -278,11 +278,11 @@ test("words can be read on every colour of an amount", () => {
     const [r, g, b] = parts.map((one) => (one <= 0.03928 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4)) as [number, number, number];
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  for (const tone of ["main", "wrong"] as const) {
-    for (let share = 0; share <= 1; share += 0.05) {
-      const { fill, ink } = amountOf(tone, share);
+  for (const [tone, own] of [["main"], ["wrong"], ["main", "teal"], ["main", "#7a7a7a"]] as const) {
+    for (let share = 0; share <= 1; share += 0.01) {
+      const { fill, ink } = amountOf(tone, share, own);
       const [one, other] = [light(fill), light(ink)].toSorted((a, b) => b - a) as [number, number];
-      assert((one + 0.05) / (other + 0.05) >= 4.3, `${tone} ${share}: ${fill} ${ink}`);
+      assert((one + 0.05) / (other + 0.05) >= 4.5, `${tone} ${share}: ${fill} ${ink}`);
     }
   }
 });

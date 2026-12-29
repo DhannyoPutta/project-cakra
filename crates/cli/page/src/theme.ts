@@ -89,8 +89,9 @@ export const theme = {
     amountWrong: "#e8794c",
     // The same between less and more than nothing.
     amountNone: "#383838",
-    // Words on a light and on a dark one of these.
-    onLight: "#0c1420",
+    // Words on a light and on a dark one of these. With pure black and white, one of the two can be
+    // read on every colour.
+    onLight: "#000000",
     onDark: "#ffffff",
     // Whether a number went up or down. Neither is good or bad.
     change: "#5b9dec",
