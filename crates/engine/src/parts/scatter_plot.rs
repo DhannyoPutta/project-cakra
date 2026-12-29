@@ -103,10 +103,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         ));
     }
     if reading.is_on("trend") && !is_words {
-        let trends = trends(reading, &rows)?;
-        if trends.is_empty() {
-            left_out.push("no trend, because all points are at one place".to_owned());
-        }
+        let (trends, missing) = trends(reading, &rows)?;
+        left_out.extend(without_trend(&missing, &rows.groups, !trends.is_empty()));
         let (unit, each) = match rows.across.kind {
             Kind::Time { .. } => (DAY, "each day".to_owned()),
             _ => (1.0, format!("each 1 more {across}")),
@@ -323,8 +321,26 @@ fn is_amount(column: &Column) -> bool {
     }
 }
 
-/// Of all rows, also of those that are not drawn.
-fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
+/// What to say about the groups whose points have no line through them.
+fn without_trend(missing: &[usize], groups: &[String], has_any: bool) -> Option<String> {
+    match missing {
+        [] => None,
+        _ if !has_any => Some("no trend, because all points are at one place".to_owned()),
+        [one] => {
+            let name = visible(groups.get(*one)?);
+            Some(format!(
+                "no trend for {name}, because its points are at one place"
+            ))
+        }
+        several => Some(format!(
+            "no trend for {} groups, because the points of each are at one place",
+            several.len()
+        )),
+    }
+}
+
+/// Of all rows, also of those that are not drawn. The second list has the groups without one.
+fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<(Vec<Trend>, Vec<usize>), Failure> {
     let sql = format!(
         "SELECT s, regr_slope(n, p), avg(p), avg(n), min(p), max(p)
          FROM ({}) WHERE n IS NOT NULL GROUP BY s ORDER BY s",
@@ -341,6 +357,7 @@ fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
             number(5)?,
         ))
     })?;
+    let groups: Vec<usize> = all.iter().map(|one| one.0).collect();
     let trends = all
         .into_iter()
         .filter_map(|(group, slope, x, y, low, high)| {
@@ -357,7 +374,10 @@ fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
                 to,
             })
         });
-    Ok(trends.collect())
+    let trends: Vec<Trend> = trends.collect();
+    let has_none = |group: &usize| trends.iter().all(|trend| trend.group != *group);
+    let missing = groups.into_iter().filter(has_none).collect();
+    Ok((trends, missing))
 }
 
 #[cfg(test)]
@@ -534,5 +554,22 @@ mod tests {
         assert_eq!(row(words, grouped, (1.0, 1.0)).expect("a row"), []);
         let bars = row(sql, "histogram, of = \"y\"", (1.0, 2.0)).expect("nothing");
         assert_eq!(bars, []);
+    }
+
+    #[test]
+    fn a_group_without_a_trend_is_said() {
+        let show = "scatter_plot, across = \"x\", of = \"y\", by = \"g\", trend = true";
+        let sql = "FROM (VALUES (1, 1, 'a'), (2, 3, 'a'), (5, 1, 'b'), (5, 2, 'b')) AS t(x, y, g)";
+        let got = figure(sql, show).expect("points");
+        assert_eq!(
+            got.left_out,
+            ["no trend for b, because its points are at one place"]
+        );
+        let sql = format!("{sql} UNION ALL SELECT 1, 1, 'c'");
+        let got = figure(&sql, show).expect("points");
+        assert_eq!(
+            got.left_out,
+            ["no trend for 2 groups, because the points of each are at one place"]
+        );
     }
 }
