@@ -8,7 +8,7 @@ import {
 } from "../react.ts";
 import { UNSTEADY, useHold } from "../hold.ts";
 import { keepArrangement } from "../server.ts";
-import { Sign } from "../Sign.tsx";
+import { Sign } from "../parts/Button.tsx";
 import { theme } from "../theme.ts";
 import {
   evened, GAP, goalAt, laid, leastOf, moved, named, resized, ROW, tabsOf, TABS, usual, whole,
@@ -169,8 +169,9 @@ export function Areas({ arranging, cards, question, openOf, area, onMoved }: Pro
         <span className="signs">
           {!isHidden && (
             <Sign
+              isLow
               words={`Move ${open}`}
-              shape={theme.signs.more}
+              sign={theme.signs.more}
               isOpen={menu?.tab === open}
               onClick={(event) => {
                 if (menu?.tab === open) return setMenu(null);
@@ -182,16 +183,18 @@ export function Areas({ arranging, cards, question, openOf, area, onMoved }: Pro
           )}
           {!isHidden && isAlone && (
             <Sign
+              isLow
               words={`Move to the ${other}`}
-              shape={other === "right" ? theme.signs.toRight : theme.signs.toBottom}
+              sign={other === "right" ? theme.signs.toRight : theme.signs.toBottom}
               onClick={() => move(tabs, open, { beside: "cards", side: other })}
             />
           )}
           {(isHidden || isLast) && (
             <Sign
               className="hide"
+              isLow
               words={isHidden ? "Show (P)" : "Hide (P)"}
-              shape={isHidden ? theme.signs.show : theme.signs.hide}
+              sign={isHidden ? theme.signs.show : theme.signs.hide}
               onClick={toggle}
             />
           )}

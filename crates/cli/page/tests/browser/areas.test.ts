@@ -189,19 +189,19 @@ for (const { name, start } of browsers) {
     await browser.key("ArrowRight");
     await until(browser, `document.activeElement.dataset.tab === "Code"`);
     const press = async (words: string) => {
-      const found = `[...document.querySelectorAll(".popup button")].find((one) => (one.ariaLabel ?? one.textContent) === ${JSON.stringify(words)})`;
+      const found = `[...document.querySelectorAll(".part-popup button")].find((one) => (one.ariaLabel ?? one.textContent) === ${JSON.stringify(words)})`;
       await browser.js(`(${found}.focus(), 1)`);
       await browser.key("Enter");
-      await until(browser, `!document.querySelector(".popup")`);
+      await until(browser, `!document.querySelector(".part-popup")`);
     };
     const openMenu = async (name: string) => {
       await browser.js(`(document.querySelector('[aria-label="Move ${name}"]').focus(), 1)`);
       await browser.key("Enter");
-      await until(browser, `document.activeElement.matches(".popup")`);
+      await until(browser, `document.activeElement.matches(".part-popup")`);
     };
     await openMenu("Code");
     // Everything is where it was at first.
-    assert(!(await text(browser, ".popup")).includes("Put everything back"));
+    assert(!(await text(browser, ".part-popup")).includes("Put everything back"));
     await browser.key("Escape");
     await until(browser, `document.activeElement.ariaLabel === "Move Code"`);
     await openMenu("Code");
@@ -221,16 +221,16 @@ for (const { name, start } of browsers) {
     for (const there of [true, false, true, false]) {
       await click(browser, more);
       await nap(50);
-      assert.equal(await browser.js(`document.querySelector(".popup") !== null`), there);
+      assert.equal(await browser.js(`document.querySelector(".part-popup") !== null`), there);
     }
 
     // The other button of the mouse opens it for any tab, and a click elsewhere closes it.
     await browser.js(`(document.querySelector(${JSON.stringify(tab("Why"))}).dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 300, clientY: 880 })), 1)`);
-    await until(browser, `document.querySelector(".popup h2")?.textContent === "Move Why"`);
+    await until(browser, `document.querySelector(".part-popup h2")?.textContent === "Move Why"`);
     assert.equal(await browser.js(over), 0, "it stays inside of the window");
     await click(browser, `[data-card="total"]`);
-    await until(browser, `!document.querySelector(".popup")`);
+    await until(browser, `!document.querySelector(".part-popup")`);
     await click(browser, `[aria-label="Move to the right"]`);
     await until(browser, `document.querySelector(".area").offsetLeft > 700`);
     await click(browser, `[aria-label="Move to the bottom"]`);
@@ -259,7 +259,7 @@ for (const { name, start } of browsers) {
     await nap(KEPT);
     await open(browser);
     assert.equal(await browser.js(isHidden), true);
-    await click(browser, ".step header");
+    await click(browser, ".step .part-bar");
     await until(browser, `!(${isHidden})`);
     await click(browser, `[aria-label="Hide (P)"]`);
     await until(browser, isHidden);
@@ -277,12 +277,12 @@ for (const { name, start } of browsers) {
       await until(browser, `document.querySelectorAll("[data-card]").length === 3`);
       await browser.key("p");
       await until(browser, isHidden);
-      await click(browser, ".top .go");
-      await until(browser, `document.querySelector(".ask .body")`);
+      await click(browser, ".top [data-kind=main]");
+      await until(browser, `document.querySelector(".ask .part-asked")`);
       assert((await boxOf(browser, ".ask")).height > 200);
       // It cannot be hidden, or the run would wait for an answer that nobody sees.
       await browser.key("p");
-      assert.equal(await browser.js(`document.querySelector(".ask .body") !== null`), true);
+      assert.equal(await browser.js(`document.querySelector(".ask .part-asked") !== null`), true);
       await browser.key("Escape");
       await until(browser, isHidden);
       assert.equal(await text(browser, ".ask"), "");

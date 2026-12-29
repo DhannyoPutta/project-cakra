@@ -8,168 +8,9 @@
   container-type: inline-size;
 }
 
-.ask {
-  gap: 14px;
-  padding: 12px 16px;
-}
-
-.ask .body {
-  margin: 0;
-  padding: 0;
-  font-size: var(--fonts-calm);
-}
-
-.ask .wants {
-  padding-right: 12px;
-}
-
-.wants {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: var(--fonts-calm);
-  overflow-wrap: anywhere;
-  /* Two spaces are something else than one. */
-  white-space: pre-wrap;
-}
-
-/* Letters that go from right to left stay within their word. */
-.wants span {
-  unicode-bidi: isolate;
-}
-
-.ask .wants p {
-  margin: 0;
-}
-
-.wants strong {
-  font-weight: var(--fonts-strong);
-}
-
-.ask .wants .place {
-  margin-bottom: -10px;
-  font-size: var(--fonts-small);
-}
-
-/* What is wanted, and what to know about it, each below the other. */
-.wants .rows {
-  display: grid;
-  flex: none;
-  grid-template-columns: fit-content(30%) minmax(0, 1fr) fit-content(45%);
-}
-
-.wants .rows > div {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  gap: 0 20px;
-  padding: 6px 0;
-  border-top: var(--shapes-line) solid var(--colours-edge);
-}
-
-.wants .rows > div:last-child {
-  border-bottom: var(--shapes-line) solid var(--colours-edge);
-}
-
-@container (max-width: 620px) {
-  .wants .rows {
-    grid-template-columns: fit-content(35%) minmax(0, 1fr);
-  }
-
-  .wants .rows > div > :last-child {
-    grid-column: 2;
-  }
-}
-
-.wants .code {
-  font-size: var(--fonts-point);
-}
-
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  font-size: var(--fonts-small);
-}
-
-.is-command {
-  color: var(--colours-command);
-  font-weight: var(--fonts-strong);
-}
-
-.is-option {
-  color: var(--colours-option);
-}
-
-.is-notice {
-  color: var(--colours-note);
-}
-
-.is-soft {
-  color: var(--colours-soft);
-}
-
-.legend .is-plain {
-  color: var(--colours-text);
-}
-
-.body .go {
-  max-width: 100%;
-  margin-top: 12px;
-  white-space: normal;
-}
-
-/* One row for everything, and it is what one takes to move all of its tabs. */
-.step header {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: 0 18px;
-  /* The middle of the name, the tabs and the signs is on one line. */
-  align-items: center;
-  min-height: 38px;
-  padding: 0 6px 0 14px;
-  border-bottom: var(--shapes-line) solid var(--colours-edge);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.room[data-hidden] .step header {
-  border-bottom: 0;
-  cursor: pointer;
-}
-
-.step h2 {
-  max-width: 100%;
-  /* As high as the tabs. In a narrow area it stands above them. */
-  margin: 7px 0;
-  padding: 1px 6px;
-  border: var(--shapes-line) solid var(--colours-titleEdge);
-  border-radius: var(--shapes-roundTag);
-  background: var(--colours-title);
-  overflow: hidden;
-  /* As the tabs, or the middle of its letters would be half a pixel off. */
-  font-size: var(--fonts-calm);
-  font-weight: var(--fonts-strong);
-  line-height: 19px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Each area says it, so it is quiet. */
-.step .who {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--colours-soft);
-  font-size: var(--fonts-point);
-  font-weight: var(--fonts-plain);
-}
-
 .end {
   display: flex;
-  gap: 10px;
+  gap: var(--gaps-s);
   align-items: center;
   margin-left: auto;
 }
@@ -188,68 +29,25 @@
 
 /* The card that is chosen says it too, and the tabs stay in one row. */
 @container (width < 340px) {
-  .step .who {
+  .who {
     display: none;
   }
 }
 
-.step h3 {
-  margin: 0 0 8px;
+:where(.step) h3 {
+  margin: 0 0 var(--gaps-s);
   font-size: var(--fonts-point);
   font-weight: var(--fonts-strong);
 }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 16px;
-}
-
-.tabs button {
-  /* The line of the open one lies on the edge of the row. */
-  height: 38px;
-  margin-bottom: -1px;
-  padding: 0;
-  border: solid transparent;
-  /* One less at the top, because of the edge below, or the words would not be in the middle. */
-  border-width: var(--shapes-line) 0 var(--shapes-lineChosen);
-  background: none;
-  color: var(--colours-soft);
-  font: inherit;
-  font-size: var(--fonts-calm);
-  line-height: 19px;
-  cursor: pointer;
-}
-
-/* It is about the whole project. */
-.tabs .apart:not(:first-child) {
-  position: relative;
-  margin-left: 17px;
-}
-
-.tabs .apart:not(:first-child)::before {
-  content: "";
-  position: absolute;
-  top: 11px;
-  bottom: 11px;
-  left: -17px;
-  border-left: var(--shapes-line) solid var(--colours-edge);
-}
-
-.tabs button[aria-selected="true"] {
-  border-bottom-color: var(--colours-main);
-  color: var(--colours-text);
-}
-
-.tabs button:focus-visible,
 .body:focus-visible {
-  outline-offset: -2px;
+  outline-offset: calc(-1 * var(--shapes-focus));
 }
 
 .body {
   flex: 1;
   min-height: 0;
-  padding: 12px 14px;
+  padding: var(--gaps-m) var(--gaps-l);
   overflow: auto;
 }
 
@@ -259,7 +57,7 @@
 }
 
 .body pre {
-  margin: 0 0 10px;
+  margin: 0 0 var(--gaps-s);
   font-family: var(--fonts-code);
   font-size: var(--fonts-point);
   line-height: 1.55;
@@ -268,7 +66,7 @@
 }
 
 .body p {
-  margin-bottom: 8px;
+  margin-bottom: var(--gaps-s);
 }
 
 .why {
@@ -276,7 +74,7 @@
 }
 
 .old {
-  margin-top: 14px;
+  margin-top: var(--gaps-l);
   opacity: 0.6;
 }
 
@@ -285,7 +83,7 @@
 }
 
 .result + .result {
-  margin-top: 14px;
+  margin-top: var(--gaps-l);
 }
 
 .body table {
@@ -296,8 +94,8 @@
 .body th {
   position: sticky;
   /* Up to the edge, or rows would show above it. */
-  top: -12px;
-  padding: 0 40px 6px 0;
+  top: calc(-1 * var(--gaps-m));
+  padding: 0 var(--gaps-xxl) var(--gaps-xs) 0;
   background: var(--colours-panel);
   font-weight: var(--fonts-strong);
   text-align: left;
@@ -312,7 +110,7 @@
 
 .body td {
   max-width: 420px;
-  padding: 5px 40px 5px 0;
+  padding: var(--gaps-xs) var(--gaps-xxl) var(--gaps-xs) 0;
   overflow: hidden;
   border-top: var(--shapes-line) solid var(--colours-edge);
   font-variant-numeric: tabular-nums;

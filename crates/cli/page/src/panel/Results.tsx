@@ -4,6 +4,8 @@ import { useFile, useLoad } from "../load.ts";
 import { useServer } from "../at.ts";
 import { isThen, whyNothingThen } from "../history/history.ts";
 import { ageOf, large, noResultYet, SOON, waitsForRun, type Result, type State, type Step } from "../state.ts";
+import { Button } from "../parts/Button.tsx";
+import { Empty, Message } from "../parts/Message.tsx";
 import { Note, sentence, versionOf, type RunThis, type Seen } from "./Panel.tsx";
 import { Table } from "./Table.tsx";
 
@@ -30,34 +32,40 @@ export function Results({ step, state, runThis }: { step: Seen; state: State; ru
   const age = ageOf(step);
   // What goes on now matters more than how old the result is.
   const isQuiet = step.mistake === null && (is === "would_run" || is === "may_run") && !waitsForRun(state, step);
+  const why = !step.mistake && !(isQuiet && step.old) && (waitsForRun(state, step) ?? whyNothing(step, old.length > 0));
+  const said = (why || age) && (
+    <>
+      {why && <p>{why}</p>}
+      {age && <p><span className="tone-note">{age.word}</span> {age.why}</p>}
+    </>
+  );
+  const act = runThis && !step.mistake && (
+    <Button
+      kind={old.length > 0 ? "plain" : "main"}
+      isLow={old.length > 0}
+      isOff={runThis.isOff}
+      onClick={(event) => {
+        // The button goes away when it runs.
+        event.currentTarget.closest<HTMLElement>(".body")!.focus();
+        runThis.start();
+      }}
+    >
+      {runThis.words}
+    </Button>
+  );
+  if (old.length > 0) {
+    return (
+      <>
+        {mistake}
+        {(said || act) && <Message is={is === "failed" ? "wrong" : "note"} acts={act}>{said}</Message>}
+        <div className="old"><All step={step} results={old} /></div>
+      </>
+    );
+  }
   return (
     <>
       {mistake}
-      {!step.mistake && !(isQuiet && step.old) && <Note>{waitsForRun(state, step) ?? whyNothing(step, old.length > 0)}</Note>}
-      {age && (
-        <p className="soft">
-          <span className="tone-note">{age.word}</span> {age.why}
-        </p>
-      )}
-      {runThis && !step.mistake && (
-        <button
-          type="button"
-          className="go"
-          disabled={runThis.isOff}
-          onClick={(event) => {
-            // The button goes away when it runs.
-            event.currentTarget.closest<HTMLElement>(".body")!.focus();
-            runThis.start();
-          }}
-        >
-          {runThis.words}
-        </button>
-      )}
-      {old.length > 0 && (
-        <div className="old">
-          <All step={step} results={old} />
-        </div>
-      )}
+      {(said || act) && <Empty part={is === "running" ? step.standing.progress?.part : undefined} isFailed={is === "failed"} act={act}>{said}</Empty>}
     </>
   );
 }

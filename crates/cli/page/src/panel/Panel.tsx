@@ -9,11 +9,12 @@ import { isThen } from "../history/history.ts";
 import { StepThen, StoryThen } from "../history/Then.tsx";
 import type { Turn } from "../knobs/knobs.ts";
 import { useLoad } from "../load.ts";
-import { memo, useId, useRef, type Pressed, type ReactNode } from "../react.ts";
+import { Bar as TopRow, focusTab, Name, Tab as OneTab, Tabs } from "../parts/Tabs.tsx";
+import { Tag } from "../parts/Tag.tsx";
+import { memo, useId, useRef, type ReactNode } from "../react.ts";
 import { useServer } from "../at.ts";
 import { gradeOf, type State, type Step } from "../state.ts";
 import { Story } from "../story/Story.tsx";
-import { Tag } from "../Tag.tsx";
 import { TerminalBody, type Terminal } from "../terminal/Terminal.tsx";
 import { isOfProject, openIn, type OfStep, type Tab } from "./areas.ts";
 import type { Bar } from "./Areas.tsx";
@@ -78,21 +79,12 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
   const { there, tabs, tab } = shownIn(step, bar.tabs, order);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
-  const goOn = (event: Pressed) => {
-    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (by === undefined) return;
-    const next = (tabs.indexOf(tab) + by + tabs.length) % tabs.length;
-    pick(tabs[next]!, bar.tabs);
-    focusOn(next);
-  };
-  const focusOn = (tab: number) =>
-    list.current!.querySelectorAll<HTMLElement>("[role=tab]")[tab]!.focus();
   // It stands before the tabs if there is only this row.
   const isFirst = bar.isAlone || bar.isHidden;
-  const name = step && <h2 className={isFirst ? undefined : "who"}>{step.name}</h2>;
+  const name = step && <Name isQuiet={!isFirst}>{step.name}</Name>;
   const body = () => {
     if (step && there.length === 0) return <Note><span className="code">{step.name}</span> is {NOT_OF_DATA[tab]}.</Note>;
-    if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusOn(tabs.indexOf(tab))} />;
+    if (tab === "Terminal") return <TerminalBody terminal={terminal} onLeave={() => focusTab(list.current!, tabs.indexOf(tab))} />;
     if (tab === "Scratchpad") return scratchpad;
     if (tab === "Views") return views;
     if (tab === "History") return history;
@@ -108,29 +100,27 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
   };
   return (
     <section className="panel step" aria-label={step && isFirst ? step.name : step && !isOfProject(tab) ? `${tab} of ${step.name}` : tab}>
-      <header onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
+      <TopRow isClosed={bar.isHidden} onPointerDown={bar.onPointerDown} onClick={bar.onClick}>
         {isFirst && name}
         {!bar.isHidden && (
-          <div ref={list} className="tabs" role="tablist" onKeyDown={goOn}>
+          <Tabs ref={list} at={tabs.indexOf(tab)} count={tabs.length} onGo={(at) => pick(tabs[at]!, bar.tabs)}>
             {tabs.map((name) => (
-              <button
+              <OneTab
                 key={name}
-                className={name === tabs.find(isOfProject) ? "apart" : undefined}
-                type="button"
-                role="tab"
                 id={`${id}-${name}`}
-                data-tab={name}
-                aria-selected={name === tab}
-                aria-controls={`${id}-body`}
-                tabIndex={name === tab ? 0 : -1}
+                shows={`${id}-body`}
+                name={name}
+                isOn={name === tab}
+                // It is about the whole project.
+                isApart={name === tabs.find(isOfProject)}
                 onClick={() => pick(name, bar.tabs)}
                 onPointerDown={(event) => bar.onTakeTab(event, name)}
                 onContextMenu={(event) => bar.onMenu(event, name)}
               >
                 {name}
-              </button>
+              </OneTab>
             ))}
-          </div>
+          </Tabs>
         )}
         <span className="end">
           {step && !isThen(state) && (isFirst || bar.tabs.includes("Result")) && <About step={step} />}
@@ -144,10 +134,10 @@ export function Panel({ step, state, runThis, bar, order, pick, terminal, scratc
               {{ saved: "Saved", saving: "Saving…", refused: "" }[changes.is]}
             </p>
           )}
-          {!isFirst && !isOfProject(tab) && name}
+          {!isFirst && !isOfProject(tab) && <span className="who">{name}</span>}
           {bar.buttons(tab)}
         </span>
-      </header>
+      </TopRow>
       {!bar.isHidden && (
         <div
           key={isOfProject(tab) ? tab : `of ${step?.name}`}
