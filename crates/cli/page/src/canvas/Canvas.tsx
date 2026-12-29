@@ -8,11 +8,13 @@
 // area of everything that is drawn in every frame: 14 ms with 200 cards, and now 1 ms.
 
 import "./canvas.css";
+import "./world.css";
 import {
   atOnce, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type Clicked, type CSSProperties, type Focused, type Pointed, type Pressed, type ReactNode,
 } from "../react.ts";
 import type { Turn } from "../knobs/knobs.ts";
+import { Button } from "../parts/Button.tsx";
 import { CardFace, KnobsOnTop } from "./CardFace.tsx";
 import { bendOf, endsOf, foldOf, middleOf as middleOfWay, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
 import { detourOf, pointsOf, type Detour } from "./detour.ts";
@@ -131,7 +133,7 @@ const ARROWS: Record<string, Direction> = {
 const STILL = 150;
 
 /** How high the strip with the buttons is. */
-const BUTTONS = 34;
+const BUTTONS = 36;
 
 const NOWHERE = { x: 0, y: 0 };
 const NONE: ReadonlySet<string> = new Set();
@@ -705,8 +707,8 @@ export function Canvas({
         {editing && <span className="left">{editing.buttons}</span>}
         {onPlace && (
           <>
-            <button
-              type="button"
+            <Button
+              isLow
               onClick={() => {
                 onTidy();
                 // Cards that go somewhere else now are shown too.
@@ -714,21 +716,19 @@ export function Canvas({
               }}
             >
               {tidyWords}
-            </button>
-            <button type="button" aria-pressed={isSnapping} onClick={() => onSnap(!isSnapping)}>
-              Snap: {isSnapping ? "on" : "off"}
-            </button>
+            </Button>
+            <Button isLow isOn={isSnapping} onClick={() => onSnap(!isSnapping)}>Snap: {isSnapping ? "on" : "off"}</Button>
           </>
         )}
         {telling && (telling.isOn || telling.stories.size > 0) && (
-          <button type="button" aria-pressed={telling.isOn} title="Shows how the story of each step begins" onClick={() => telling.onTurn(!telling.isOn)}>
+          <Button isLow isOn={telling.isOn} hint="Shows how the story of each step begins" onClick={() => telling.onTurn(!telling.isOn)}>
             Stories: {telling.isOn ? "on" : "off"}
-          </button>
+          </Button>
         )}
-        <button type="button" aria-label="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</button>
-        <button type="button" onClick={() => zoomBy(null)}>100%</button>
-        <button type="button" aria-label="Larger" onClick={() => zoomBy(ZOOM_PER_KEY)}>+</button>
-        <button type="button" onClick={seeAll}>See all</button>
+        <Button isLow about="Smaller" onClick={() => zoomBy(1 / ZOOM_PER_KEY)}>−</Button>
+        <Button isLow onClick={() => zoomBy(null)}>100%</Button>
+        <Button isLow about="Larger" onClick={() => zoomBy(ZOOM_PER_KEY)}>+</Button>
+        <Button isLow onClick={seeAll}>See all</Button>
       </div>
       <p className="unseen" role="status">
         {said}
@@ -762,7 +762,7 @@ const ABOVE = 12;
 /** The button of a wire that was clicked. The middle of a long wire can be out of sight, and then
  * the button is at the edge that is closest. */
 function CutHere({ at, onCut }: { at: Point; onCut: () => void }) {
-  const place = useRef<HTMLButtonElement>(null);
+  const place = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const { offsetWidth, offsetHeight, parentElement } = place.current!;
     const { clientWidth, clientHeight } = parentElement!;
@@ -771,9 +771,7 @@ function CutHere({ at, onCut }: { at: Point; onCut: () => void }) {
     place.current!.style.top = inside(at.y - ABOVE - offsetHeight, offsetHeight, clientHeight - BUTTONS);
   });
   return (
-    <button ref={place} type="button" className="cut-wire" onClick={onCut}>
-      Remove wire
-    </button>
+    <div ref={place} className="cut-wire"><Button isLow onClick={onCut}>Remove wire</Button></div>
   );
 }
 
@@ -792,7 +790,7 @@ function OnBoard({ at, onClose, children }: OnBoardProps) {
   useLayoutEffect(() => {
     const menu = place.current!;
     const { clientWidth, clientHeight } = menu.parentElement!;
-    const { x, y } = at ?? { x: 12, y: clientHeight - BUTTONS - 14 - menu.offsetHeight };
+    const { x, y } = at ?? { x: 12, y: clientHeight - BUTTONS - 12 - menu.offsetHeight };
     menu.style.left = inside(x, menu.offsetWidth, clientWidth);
     menu.style.top = inside(y, menu.offsetHeight, clientHeight);
   });

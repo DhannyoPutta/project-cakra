@@ -7,7 +7,8 @@
 
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
-import { KnobLine } from "../knobs/KnobLine.tsx";
+import { Press } from "../parts/Button.tsx";
+import { KnobLine } from "../parts/Value.tsx";
 import { isChanged, shownOf, type Turn } from "../knobs/knobs.ts";
 import { Clock } from "./Clock.tsx";
 import {
@@ -44,8 +45,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
     ...results.map((port) => ({ port, side: "out", at: width })),
   ];
   return (
-    <button
-      type="button"
+    <Press
       className="card"
       data-card={name}
       data-held={isHeld || undefined}
@@ -130,7 +130,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
           <span className={work.isGuess ? "tone-note" : ""}>{work.text}</span>
         )}
       </span>
-    </button>
+    </Press>
   );
 });
 
@@ -162,7 +162,7 @@ function Knobs({ card, turn, onMore }: { card: Card; turn?: Turn; onMore?: (name
         />
       ))}
       {more > 0 && (onMore
-        ? <button type="button" className="more" onClick={() => onMore(card.name)}>{words}</button>
+        ? <Press className="more" onClick={() => onMore(card.name)}>{words}</Press>
         : <span className="more">{words}</span>)}
     </span>
   );

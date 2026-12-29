@@ -1,0 +1,388 @@
+/* What is drawn on the board: cards, wires and what stands on them. Its sizes are those of its
+ * grid, as in `cards.ts`, and not the gaps of the page. */
+
+.world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+.wires,
+.levels {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wires path,
+.levels path {
+  fill: none;
+  stroke: var(--colours-wire);
+  stroke-width: var(--shapes-lineWire);
+}
+
+.wires path[data-on] {
+  stroke: var(--colours-main);
+}
+
+.wires path[data-picked] {
+  stroke: var(--colours-text);
+  stroke-width: var(--shapes-lineWirePicked);
+}
+
+.wires.pulled path {
+  stroke: var(--colours-main);
+  stroke-dasharray: var(--shapes-dash);
+}
+
+.wires text {
+  fill: var(--colours-soft);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-small);
+  text-anchor: middle;
+  /* A rim in the colour of the board, so that no wire runs through the word. */
+  stroke: var(--colours-panel);
+  stroke-width: var(--shapes-lineRim);
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.levels path {
+  stroke: var(--colours-main);
+  stroke-width: var(--shapes-line);
+  stroke-dasharray: var(--shapes-dash);
+}
+
+.landing {
+  position: absolute;
+  border: var(--shapes-line) dashed var(--colours-main);
+  border-radius: var(--shapes-round);
+}
+
+.card {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shapes-round);
+  background: var(--colours-card);
+  /* Inside, so that the size stays a whole number of squares. */
+  box-shadow: inset 0 0 0 var(--shapes-line) var(--colours-edge);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fonts-point);
+  text-align: left;
+}
+
+.card[data-failed] {
+  box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-extreme);
+}
+
+.card[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
+}
+
+/* Somebody wants to change it. The frame is around the card, so that it is not one of those
+   that say which card is chosen or failed. */
+.card .mark {
+  position: absolute;
+  inset: -8px;
+  border: var(--shapes-lineSign) solid currentColor;
+  border-radius: var(--shapes-roundPanel);
+  pointer-events: none;
+}
+
+.card .mark span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  max-width: 100%;
+  font-size: var(--fonts-small);
+  line-height: 18px;
+}
+
+.card[data-closed] {
+  opacity: 0.38;
+}
+
+.card[data-target] {
+  box-shadow: inset 0 0 0 var(--shapes-lineChosen) var(--colours-main);
+}
+
+.canvas:not([data-pointer]) .card:focus {
+  outline: var(--shapes-focus) solid var(--colours-text);
+  outline-offset: var(--shapes-focus);
+}
+
+.canvas[data-pointer] .card:focus,
+.canvas[data-pointer]:focus {
+  outline: none;
+}
+
+.card[data-held] {
+  top: 0;
+  left: 0;
+  z-index: 1;
+  opacity: 0.9;
+}
+
+.card .head {
+  position: absolute;
+  top: 8px;
+  left: 11px;
+  right: 11px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: var(--fonts-small);
+  line-height: 18px;
+}
+
+.card .head,
+.card .kind,
+.port,
+.foot {
+  white-space: nowrap;
+}
+
+.card .name {
+  font-size: var(--fonts-name);
+  font-weight: var(--fonts-strong);
+}
+
+.card .kind {
+  position: absolute;
+  top: 27px;
+  left: 11px;
+  right: 11px;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  line-height: 16px;
+}
+
+.card .growth {
+  color: var(--colours-text);
+  font-family: var(--fonts-code);
+}
+
+/* Its middle is on a grid line, and so is the connection point. */
+.port {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0 13px;
+  font-family: var(--fonts-code);
+  line-height: 20px;
+}
+
+.port.out {
+  justify-content: flex-end;
+}
+
+:is(.points, .knob-signs) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+
+.points .solid {
+  fill: var(--colours-main);
+}
+
+.points .line {
+  fill: none;
+  stroke: var(--colours-card);
+  stroke-width: var(--shapes-line);
+}
+
+.knob-signs path {
+  fill: none;
+  stroke: var(--colours-soft);
+  stroke-width: var(--shapes-lineSignSmall);
+}
+
+.knob-signs [data-changed] {
+  stroke: var(--colours-text);
+}
+
+.knob-signs :is([data-is="less"], [data-is="greater"]) {
+  fill: var(--colours-soft);
+  stroke: none;
+}
+
+.knob-signs [data-is="tick"] {
+  stroke: var(--colours-onMain);
+}
+
+.knob-signs :is([data-is="open"], [data-is="folded"]) {
+  stroke-width: var(--shapes-lineSign);
+}
+
+/* A click on it opens the settings of the card, or folds them. The glass takes that click. */
+.fold {
+  position: absolute;
+  right: 1px;
+  left: 1px;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px 0 28px;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  line-height: 29px;
+  white-space: nowrap;
+}
+
+.fold[data-over] {
+  background: var(--colours-hover);
+  color: var(--colours-text);
+}
+
+.fold-changed {
+  color: var(--colours-text);
+}
+
+.knobs {
+  position: absolute;
+  padding: 0 10px;
+}
+
+.card .knobs {
+  right: 0;
+  left: 0;
+}
+
+.knobs .lines {
+  display: grid;
+  gap: 5px;
+}
+
+.knobs .more {
+  height: 20px;
+  margin-top: -5px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--colours-soft);
+  font: inherit;
+  font-size: var(--fonts-small);
+  line-height: 24px;
+  text-align: left;
+}
+
+/* Above the glass, and only what can be changed takes the mouse. A card can be dragged by the
+   rest of the line. */
+.above {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  font-size: var(--fonts-point);
+  transform-origin: 0 0;
+}
+
+.above .knobs {
+  pointer-events: none;
+}
+
+.above .knobs :is(button, input, select) {
+  pointer-events: auto;
+}
+
+.above .more {
+  cursor: pointer;
+}
+
+.above .more:hover {
+  color: var(--colours-text);
+}
+
+.look {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 33px;
+  height: 38px;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-well);
+  font-size: var(--fonts-look);
+  font-weight: var(--fonts-strong);
+  line-height: 38px;
+  text-align: center;
+}
+
+.look[data-old] {
+  opacity: 0.5;
+}
+
+.look img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--shapes-roundWell);
+  object-fit: contain;
+}
+
+.foot {
+  position: absolute;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  height: 27px;
+  padding: 0 10px;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  line-height: 26px;
+}
+
+/* Every number as wide as the others, so that the text does not shake. */
+.time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* How a story begins. A layer above the cards, and none of them. */
+.note {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 4px 9px;
+  overflow: hidden;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-round);
+  background: var(--colours-story);
+  font-size: var(--fonts-tag);
+  line-height: 15px;
+}
+
+.note b {
+  display: block;
+  font-weight: var(--fonts-strong);
+}
+
+.note span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--colours-soft);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

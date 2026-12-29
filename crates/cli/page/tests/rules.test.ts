@@ -39,18 +39,17 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
 /** Screens that still make their own controls. Each one that moves to `parts/` leaves this list, and
  * none may be added. */
 const OWN_CONTROLS = [
-  "Question.tsx", "Sign.tsx", "canvas/Canvas.tsx", "canvas/CardFace.tsx", "canvas/NewCard.tsx", "code/Code.tsx",
-  "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx", "history/Top.tsx", "knobs/KnobLine.tsx",
-  "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx", "panel/Setup.tsx", "panel/Sifting.tsx",
-  "panel/Table.tsx", "proposals/ProposalsTab.tsx", "scratch/Scratchpad.tsx", "story/Tools.tsx",
+  "Question.tsx", "Sign.tsx", "canvas/NewCard.tsx", "code/Code.tsx", "history/Compare.tsx", "history/HistoryTab.tsx",
+  "history/Then.tsx", "history/Top.tsx", "knobs/KnobLine.tsx", "panel/MoveMenu.tsx", "panel/Panel.tsx",
+  "panel/Results.tsx", "panel/Setup.tsx", "panel/Sifting.tsx", "panel/Table.tsx", "proposals/ProposalsTab.tsx",
+  "scratch/Scratchpad.tsx", "story/Tools.tsx",
 ];
 
 /** The same for gaps and heights. */
 const OWN_SIZES = [
-  "board.css", "canvas/canvas.css", "canvas/newcard.css", "code/code.css", "compare/parts.css", "history/history.css",
-  "hold.css", "knobs/knobs.css", "page.css", "panel/areas.css", "panel/panel.css", "panel/setup.css", "panel/sift.css",
-  "popup.css", "proposals/proposals.css", "scratch/scratch.css", "sign.css", "story/story.css", "terminal/terminal.css",
-  "toast.css",
+  "board.css", "canvas/newcard.css", "code/code.css", "compare/parts.css", "history/history.css", "hold.css",
+  "knobs/knobs.css", "page.css", "panel/areas.css", "panel/panel.css", "panel/setup.css", "panel/sift.css", "popup.css",
+  "proposals/proposals.css", "scratch/scratch.css", "sign.css", "story/story.css", "terminal/terminal.css", "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");
@@ -59,6 +58,9 @@ test("buttons, fields and lists are only made in `parts/`", () => {
   const own = files.filter(({ file, text }) => !isPart(file) && /<(button|input|select|textarea)\b/.test(text));
   assert.deepEqual(own.map(({ file }) => file).sort(), OWN_CONTROLS.toSorted());
 });
+
+/** What is drawn on the board, such as a card, is measured by the squares of its grid. */
+const isWorld = (file: string) => file === "canvas/world.css";
 
 /** In lines of a style: a gap that is not from the theme, or a height of something in a row. What is
  * higher than a row with tabs is an area. */
@@ -80,7 +82,7 @@ test("a part has names of its own, and no screen changes how it looks", () => {
 test("gaps and heights come from the theme", () => {
   assert(isOwnSize("  gap: 7px 12px;") && isOwnSize("  min-height: 30px;") && !isOwnSize("  margin: 0 auto;"));
   assert(!isOwnSize("  max-height: 420px;") && !isOwnSize("  padding: var(--gaps-s) 0;"));
-  const own = files.filter(({ file, text }) => file.endsWith(".css") && !isPart(file) && text.split("\n").some(isOwnSize));
+  const own = files.filter(({ file, text }) => file.endsWith(".css") && !isPart(file) && !isWorld(file) && text.split("\n").some(isOwnSize));
   assert.deepEqual(own.map(({ file }) => file).sort(), OWN_SIZES.toSorted());
 });
 
