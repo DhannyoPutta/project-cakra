@@ -15,7 +15,7 @@ use super::{
 };
 use crate::edit::draft;
 use crate::files::is_device;
-use crate::parts::{self, Given, Show, Takes};
+use crate::parts::{self, Given, Show};
 use crate::proposal::side::with_ends_of;
 use crate::store::{if_exists, refuse_link};
 
@@ -165,7 +165,7 @@ fn rename_in(card: &mut Table, old: &str, new: &str) -> bool {
     if let Some(show) = card.get_mut("show").and_then(Item::as_table_like_mut) {
         let part = show.get(PART).and_then(Item::as_str).and_then(parts::find);
         for setting in part.map_or(&[][..], |part| part.settings) {
-            if setting.takes == Takes::Table {
+            if setting.takes.is_result() {
                 let name = show.get_mut(setting.name).and_then(Item::as_value_mut);
                 name.map(&mut change);
             }

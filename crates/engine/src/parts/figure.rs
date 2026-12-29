@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,8 @@ pub enum Body {
     Chart(Chart),
     Number(Large),
     Table(Sheet),
+    Text(MarkedText),
+    Images(Images),
     /// Why there is nothing to see, although nothing is wrong.
     Nothing {
         why: String,

@@ -363,7 +363,7 @@ fn only_pictures_of_the_stories_are_shown() {
     assert!(picture("My photo.PNG").is_ok());
     let huge = fs::File::create(pictures.join("huge.png")).expect("create");
     std::io::Write::write_all(&mut &huge, PNG).expect("write");
-    huge.set_len(stories::LARGEST_PICTURE as u64 + 1)
+    huge.set_len(cakrawala_engine::images::LARGEST as u64 + 1)
         .expect("longer");
     let trouble = picture("huge.png").expect_err("too large");
     assert!(trouble.contains("20 MB"), "{trouble}");

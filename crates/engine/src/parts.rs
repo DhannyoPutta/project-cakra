@@ -16,9 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::approval::visible;
 use crate::command::Type;
 use crate::duck::table::Table;
+use crate::images;
 use crate::run::Failure;
 use crate::similar::{did_you_mean, similar};
 
+mod annotated_image;
+mod annotated_text;
 mod area_chart;
 mod bar_chart;
 mod box_plot;
@@ -42,10 +45,12 @@ mod gantt_chart;
 mod heatmap;
 mod hexbin_plot;
 mod histogram;
+mod image_grid;
 mod key_facts;
 mod learning_curve;
 mod line_chart;
 pub mod look;
+mod marked;
 mod missing_values;
 mod model_comparison;
 mod numbers;
@@ -73,7 +78,8 @@ mod waterfall_chart;
 
 pub use comparing::*;
 pub use figure::*;
-pub(crate) use reading::Reading;
+pub use marked::*;
+pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
 
 /// Every part, in the order in which people see them.
@@ -125,6 +131,9 @@ pub const ALL: &[Part] = &[
     predicted::RESIDUALS,
     model_comparison::PART,
     optimization_history::PART,
+    annotated_text::PART,
+    annotated_image::PART,
+    image_grid::PART,
 ];
 
 /// The one that messages take as an example.
@@ -165,6 +174,7 @@ pub enum Group {
     Spread,
     Relation,
     Model,
+    Other,
 }
 
 /// Something that a part takes.
@@ -204,6 +214,8 @@ const FROM: Setting = Setting::needed("from", Takes::Table, "the result with the
 pub enum Takes {
     /// A result that is a table.
     Table,
+    /// A result that is a folder with images, or one image.
+    Images,
     /// A column with numbers.
     Numbers,
     /// A column with anything.
@@ -293,6 +305,7 @@ impl Group {
             Self::Spread => "How numbers spread",
             Self::Relation => "How two things go together",
             Self::Model => "Judge a model",
+            Self::Other => "Texts and images",
         }
     }
 }
@@ -302,6 +315,7 @@ impl Takes {
     pub fn describe(self) -> String {
         match self {
             Self::Table => "a result that is a table".to_owned(),
+            Self::Images => "a result that is a folder with images, or one image".to_owned(),
             Self::Numbers => "a column with numbers".to_owned(),
             Self::Column => "a column".to_owned(),
             Self::Whole { from, to } => format!("a whole number from {from} to {to}"),
@@ -312,9 +326,18 @@ impl Takes {
         }
     }
 
-    /// Whether a result with this type fits, and nothing if it takes no result.
-    pub fn fits(self, kind: &Type) -> Option<bool> {
-        matches!(self, Self::Table).then(|| kind.is_table())
+    /// Whether it is the name of a result.
+    pub fn is_result(self) -> bool {
+        matches!(self, Self::Table | Self::Images)
+    }
+
+    /// Whether a result with this type fits.
+    pub fn fits(self, kind: &Type) -> bool {
+        match self {
+            Self::Table => kind.is_table(),
+            Self::Images => images::fits(kind),
+            _ => false,
+        }
     }
 
     /// What is wrong with a value, as the end of a sentence that begins with its name. Nothing
@@ -322,8 +345,8 @@ impl Takes {
     pub fn refuse(self, given: Option<&Given>) -> Result<(), String> {
         let is_text = matches!(given, Some(Given::Text(text)) if !text.trim().is_empty());
         match self {
-            Self::Table if is_text => Ok(()),
-            Self::Table => Err("must be the name of a result, in quotes".to_owned()),
+            Self::Table | Self::Images if is_text => Ok(()),
+            Self::Table | Self::Images => Err("must be the name of a result, in quotes".to_owned()),
             Self::Numbers | Self::Column if is_text => Ok(()),
             Self::Numbers | Self::Column => {
                 Err("must be the name of a column, in quotes".to_owned())
@@ -373,9 +396,23 @@ impl Show {
 
     /// The results that it reads, each with the setting that names it.
     pub fn results(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.tables().chain(self.images())
+    }
+
+    /// Those that are tables.
+    pub fn tables(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.named(Takes::Table)
+    }
+
+    /// Those that are images.
+    pub fn images(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.named(Takes::Images)
+    }
+
+    fn named(&self, takes: Takes) -> impl Iterator<Item = (&'static str, &str)> {
         let settings = find(&self.part).map_or(&[][..], |part| part.settings);
-        let tables = settings.iter().filter(|one| one.takes == Takes::Table);
-        tables.filter_map(|one| Some((one.name, self.text(one.name)?)))
+        let named = settings.iter().filter(move |one| one.takes == takes);
+        named.filter_map(|one| Some((one.name, self.text(one.name)?)))
     }
 
     /// What is wrong with it. Somebody who does not write a file by hand can send anything.
@@ -406,14 +443,16 @@ pub(crate) fn missing_one(part: &Part, setting: &Setting) -> String {
     )
 }
 
-/// Counts what a part shows. `tables` are those of [`Show::results`], in that order.
+/// Counts what a part shows. `tables` are those of [`Show::tables`] and `images` those of
+/// [`Show::images`], in that order.
 pub(crate) fn count(
     duckdb: &duckdb::Connection,
     tables: Vec<Table>,
+    images: Vec<Listing>,
     show: &Show,
 ) -> Result<Figure, Failure> {
     let part = show.check().map_err(Failure::new)?;
-    (part.count)(&reading(duckdb, tables, show))
+    (part.count)(&reading(duckdb, tables, images, show))
 }
 
 /// What else the row of a point has, by the two numbers of the point. For a part without a mark
@@ -425,7 +464,7 @@ pub(crate) fn row(
     at: (f64, f64),
 ) -> Result<Vec<Said>, Failure> {
     let part = show.check().map_err(Failure::new)?;
-    let reading = reading(duckdb, tables, show);
+    let reading = reading(duckdb, tables, Vec::new(), show);
     let (place, at) = match part.name {
         "scatter_plot" | "bubble_chart" => {
             (scatter_plot::place(&reading, scatter_plot::WANTED)?, at)
@@ -443,11 +482,17 @@ pub(crate) fn row(
     scatter_plot::row(&reading, &place, at)
 }
 
-fn reading<'a>(duckdb: &'a duckdb::Connection, tables: Vec<Table>, show: &'a Show) -> Reading<'a> {
-    let names = show.results().map(|(setting, _)| setting);
+fn reading<'a>(
+    duckdb: &'a duckdb::Connection,
+    tables: Vec<Table>,
+    images: Vec<Listing>,
+    show: &'a Show,
+) -> Reading<'a> {
+    let names = show.tables().map(|(setting, _)| setting);
     Reading {
         duckdb,
         tables: names.zip(tables).collect(),
+        images: images.into_iter().next(),
         show,
     }
 }

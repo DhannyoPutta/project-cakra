@@ -34,6 +34,7 @@ pub mod guard;
 pub mod guess;
 mod hide;
 pub mod history;
+pub mod images;
 mod installed;
 pub mod knobs;
 pub mod ledger;

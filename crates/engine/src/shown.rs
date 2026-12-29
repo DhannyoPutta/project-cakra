@@ -6,8 +6,10 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use crate::command::Type;
 use crate::export;
 use crate::far;
+use crate::images::{self, Place};
 use crate::ledger::Ledger;
 use crate::project::{Kind, Node, Project};
 use crate::recipe::{Recipes, format_of, is_remote};
@@ -68,6 +70,29 @@ pub fn table_at(project: &Project, location: &str) -> Result<Source, String> {
         (true, "csv") => Ok(Source::Csv(text())),
         (true, "parquet") => Ok(Source::Parquet(text())),
         (true, _) => Err("this is no table".to_owned()),
+    }
+}
+
+/// Where the images of a saved result are, if it can have some.
+pub fn images_in(result: &SavedResult) -> Result<Place, String> {
+    match (&result.kind, images::fits(&result.kind)) {
+        (Type::Folder, _) => Ok(Place::Folder(result.path.clone())),
+        (_, true) => Ok(Place::Alone(result.path.clone())),
+        (kind, false) => Err(format!("this result is {}", kind.describe())),
+    }
+}
+
+/// Where the images of the data at this place are, if they are on this computer.
+pub fn images_at(project: &Project, location: &str) -> Result<Place, String> {
+    if is_remote(location) {
+        return Err("this data is on the web, so only a run reads it".to_owned());
+    }
+    let path = std::path::absolute(project.data_folder.join(location));
+    let path = path.map_err(|error| error.to_string())?;
+    match (path.is_dir(), path.is_file()) {
+        (true, _) => Ok(Place::Folder(path)),
+        (_, true) => Ok(Place::Alone(path)),
+        _ => Err("this data is not there".to_owned()),
     }
 }
 

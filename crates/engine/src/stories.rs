@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use crate::approval::visible;
@@ -16,6 +16,7 @@ use crate::command::is_valid_name;
 use crate::edit::{self, CodeText, NotWritten, Place};
 use crate::files::is_device;
 use crate::history;
+use crate::images::{LARGEST, kind_of, look};
 use crate::manifest;
 use crate::store::{Store, if_exists, refuse_link};
 
@@ -27,9 +28,6 @@ const PICTURES: &str = "pictures";
 
 /// The longest story, in bytes. Nobody writes more by hand.
 const LONGEST: u64 = 256 * 1024;
-
-/// The largest picture, in bytes.
-pub const LARGEST_PICTURE: usize = 20 * 1024 * 1024;
 
 /// So many characters of each story are next to the cards.
 const BEGINNING: usize = 1_000;
@@ -211,8 +209,8 @@ pub fn save_picture(project: &Path, step: &str, bytes: &[u8]) -> Result<String, 
     check_step(project, step)?;
     let kind = kind_of(bytes).ok_or("A picture can be a PNG, JPEG, GIF or WebP file")?;
     let trouble = |error| format!("Could not save the picture: {error}");
-    if bytes.len() > LARGEST_PICTURE {
-        let most = LARGEST_PICTURE / 1024 / 1024;
+    if bytes.len() > LARGEST {
+        let most = LARGEST / 1024 / 1024;
         return Err(format!("A picture can have at most {most} MB"));
     }
     let folder = project.join(FOLDER);
@@ -254,46 +252,7 @@ pub fn picture(project: &Path, name: &str) -> Result<(PathBuf, &'static str), St
         refuse_link(folder).map_err(|_| gone())?;
     }
     let path = folder.join(PICTURES).join(name);
-    if !is_file(&path).map_err(|_| gone())? {
-        return Err(gone());
-    }
-    let length = fs::symlink_metadata(&path).map_or(0, |found| found.len());
-    if length > LARGEST_PICTURE as u64 {
-        let most = LARGEST_PICTURE / 1024 / 1024;
-        return Err(format!("`{}` has more than {most} MB", visible(name)));
-    }
-    let mut start = Vec::new();
-    let file = File::open(&path).map_err(|_| gone())?;
-    file.take(16).read_to_end(&mut start).map_err(|_| gone())?;
-    let kind = kind_of(&start);
-    let kind =
-        kind.ok_or_else(|| format!("`{}` is no PNG, JPEG, GIF or WebP file", visible(name)))?;
-    Ok((path, kind))
-}
-
-/// By how it begins, because a name can say anything. SVG is not here: it can hold a program.
-fn kind_of(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some("png"),
-        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
-        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => Some("webp"),
-        _ => None,
-    }
+    look(&path, name).ok_or_else(gone)?
 }
 
 fn check_step(project: &Path, step: &str) -> Result<(), String> {

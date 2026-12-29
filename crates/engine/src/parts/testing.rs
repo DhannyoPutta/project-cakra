@@ -5,7 +5,9 @@ use std::sync::LazyLock;
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
-use super::{Bin, Body, Cell, Chart, Figure, Given, Length, Line, Mark, Said, Show, count};
+use super::{
+    Bin, Body, Cell, Chart, Figure, Given, Images, Length, Line, Listing, Mark, Said, Show, count,
+};
 use crate::duck::table::{Column, Table};
 use crate::run::Failure;
 
@@ -50,7 +52,7 @@ pub fn numbers(value: &Value) -> Vec<f64> {
 
 /// The settings are written as in a file, without the result.
 pub fn figure(sql: &str, show: &str) -> Result<Figure, String> {
-    on(&[("t", sql)], show, count)
+    on(&[("t", sql)], show, no_images)
 }
 
 /// What else the row of a point has.
@@ -62,12 +64,53 @@ pub fn row(sql: &str, show: &str, at: (f64, f64)) -> Result<Vec<Said>, String> {
 
 /// The same with a second result, called `e`.
 pub fn figure_with(sql: &str, other: &str, show: &str) -> Result<Figure, String> {
-    on(&[("t", sql), ("e", other)], show, count)
+    on(&[("t", sql), ("e", other)], show, no_images)
 }
 
 /// For a part whose two results have names of their own. Each has the name of its setting.
 pub fn compared(both: &[(&str, &str); 2], show: &str) -> Result<Figure, String> {
-    on(both, show, count)
+    on(both, show, no_images)
+}
+
+fn no_images(
+    duckdb: &duckdb::Connection,
+    tables: Vec<Table>,
+    show: &Show,
+) -> Result<Figure, Failure> {
+    count(duckdb, tables, Vec::new(), show)
+}
+
+/// For a part with images: a folder called `i` with these, and maybe a table.
+pub fn figure_of_images(names: &[&str], sql: Option<&str>, show: &str) -> Result<Figure, String> {
+    with_images(Some(names), sql, show)
+}
+
+/// The same where the result `i` is one image.
+pub fn figure_of_image(sql: &str, show: &str) -> Result<Figure, String> {
+    with_images(None, Some(sql), show)
+}
+
+fn with_images(names: Option<&[&str]>, sql: Option<&str>, show: &str) -> Result<Figure, String> {
+    let names = names.map(|all| all.iter().map(|name| (*name).to_owned()).collect());
+    let listing = Listing {
+        called: "i".to_owned(),
+        names,
+    };
+    let show = match show.split_once(',') {
+        Some((part, rest)) => format!("{part}, images = \"i\", {rest}"),
+        None => format!("{show}, images = \"i\""),
+    };
+    let tables: Vec<(&str, &str)> = sql.map(|sql| ("t", sql)).into_iter().collect();
+    on(&tables, &show, |duckdb, tables, show| {
+        count(duckdb, tables, vec![listing.clone()], show)
+    })
+}
+
+pub fn images(figure: &Figure) -> &Images {
+    match &figure.body {
+        Body::Images(images) => images,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn on<T>(

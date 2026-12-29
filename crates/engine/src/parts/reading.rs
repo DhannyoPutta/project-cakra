@@ -12,7 +12,18 @@ pub(crate) struct Reading<'a> {
     pub duckdb: &'a Connection,
     /// By the setting that names each.
     pub tables: BTreeMap<&'static str, Table>,
+    /// No part has more than one.
+    pub images: Option<Listing>,
     pub show: &'a Show,
+}
+
+/// Which images a result has.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Listing {
+    /// What the user calls the result.
+    pub called: String,
+    /// Nothing if the result is an image itself.
+    pub names: Option<Vec<String>>,
 }
 
 impl Reading<'_> {
@@ -97,6 +108,20 @@ impl Reading<'_> {
         let mut statement = self.duckdb.prepare(sql)?;
         let rows = statement.query_map([], read)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Reads row after row without keeping them.
+    pub fn each(
+        &self,
+        sql: &str,
+        mut read: impl FnMut(&duckdb::Row<'_>) -> duckdb::Result<()>,
+    ) -> Result<(), Failure> {
+        let mut statement = self.duckdb.prepare(sql)?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            read(row)?;
+        }
+        Ok(())
     }
 
     /// Refuses a table with too many rows. Those with a known number were refused before.

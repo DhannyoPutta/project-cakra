@@ -564,10 +564,13 @@ impl Reader<'_> {
             let given = given(item);
             setting.takes.refuse(given.as_ref()).map_err(refuse)?;
             let Some(given) = given else { continue };
-            if setting.takes == Takes::Table {
-                self.result(table, setting.name, |kind| {
-                    kind.is_table().then_some(()).ok_or("a table")
-                })?;
+            if setting.takes.is_result() {
+                let what = match setting.takes {
+                    Takes::Table => "a table",
+                    _ => "a folder with images, or an image",
+                };
+                let fits = |kind: &Type| setting.takes.fits(kind).then_some(()).ok_or(what);
+                self.result(table, setting.name, fits)?;
             }
             settings.insert(setting.name.to_owned(), given);
         }
