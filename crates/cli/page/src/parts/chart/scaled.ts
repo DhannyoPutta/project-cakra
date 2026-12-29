@@ -242,7 +242,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       return [{ name, colour, words }, { name: "Rows", words: numberWords(count) }];
     });
     const isThere = standers.some(({ points }) => (points.find(([place]) => place === at)?.[1] ?? null) !== null);
-    if (stand === "stacked" && standers.length > 1 && isThere) rows.push({ name: "Together", words: written(together) });
+    if (stand === "stacked" && standers.length > 1 && isThere) rows.push({ name: "All", words: written(together) });
     for (const { name } of happened.get(at) ?? []) rows.push({ name: "Event", words: name });
     return { head: headOf(placeOf(at, true)), rows };
   };
@@ -282,6 +282,33 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
           chosen: { is: "box", box },
           tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, written)) }),
         };
+      });
+    }
+    if (bars.length > 0 && stand !== "beside" && saying.every(({ is }) => is === "bars")) {
+      return ats.flatMap((at, i): Hit[] => {
+        const own = bars.flatMap(({ points, series }, j) => {
+          const [value, bar] = [points.find(([place]) => place === at)?.[1] ?? null, standing[j]!.find((one) => one.at === at)];
+          return value === null || !bar ? [] : [{ value, index: series, box: barBox(bar, j) }];
+        });
+        if (own.length === 0) return [];
+        const total = own.reduce((sum, { value }) => sum + value, 0);
+        // What goes down has no share of the rest.
+        const hasShares = own.every(({ value }) => value >= 0);
+        const [highest, lowest] = [least(own.map(({ box }) => box.y)), most(own.map(({ box }) => box.y + box.high))];
+        return own.map(({ value, box, index }): Hit => {
+          // Beside a bar and above all of them, the nearest one counts.
+          const from = box.y === highest ? -FAR : box.y;
+          const to = box.y + box.high === lowest ? FAR : box.y + box.high;
+          return {
+            area: { ...strip(i), y: from, high: to - from },
+            at: { x: box.x + box.wide / 2, y: box.y },
+            chosen: { is: "box", box },
+            tell: () => {
+              const said = hasShares ? { count: value, all: total, of: placeOf(at, false), is_amount: true } : value;
+              return { head: `${series[index]!.name}, ${placeOf(at, true)}`, rows: rowsOf({ name: chart.what ?? "Value", value: said }, amount) };
+            },
+          };
+        });
       });
     }
     const all = known();
@@ -447,7 +474,7 @@ function writtenIn({ finish, up }: Chart, isShare: boolean): Written {
   return isShare ? (share) => `${Math.round(share * 100)}%` : numberWords;
 }
 
-function rangeWords({ from, to }: { from: number; to: number }, axis: Axis, placeOf: (at: number, isFull: boolean) => string): string {
+export function rangeWords({ from, to }: { from: number; to: number }, axis: Axis, placeOf: (at: number, isFull: boolean) => string): string {
   if (axis.format) return `${placeOf(from, true)} to ${placeOf(to, true)}`;
   if (axis.is !== "number" || !axis.is_whole) return `${placeWords(from)} to ${placeWords(to)}`;
   return to - from <= 1 ? placeWords(from) : `${placeWords(from)} to ${placeWords(to - 1)}`;

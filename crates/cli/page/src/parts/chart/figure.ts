@@ -195,6 +195,8 @@ export type Chart = {
   is_split?: boolean;
   /** The numbers that go up are percentages, and are written so, or those on both axes. */
   percent?: "up" | "both";
+  /** What the bars measure, if each series is a group. */
+  what?: string;
   series: Series[];
   marks: Mark[];
   finish?: Finish;

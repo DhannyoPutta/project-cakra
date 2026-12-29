@@ -70,6 +70,9 @@ pub struct Chart {
     /// Which numbers are percentages, and are written so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent: Option<Percent>,
+    /// What the bars measure, if each series is a group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub what: Option<String>,
     /// Each has its place in the legend.
     pub series: Vec<Series>,
     pub marks: Vec<Mark>,
@@ -577,6 +580,7 @@ impl Chart {
             answers: Answers::default(),
             is_split: false,
             percent: None,
+            what: None,
             series,
             marks: Vec::new(),
         }

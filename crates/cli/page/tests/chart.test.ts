@@ -303,19 +303,28 @@ test("shares fill the whole height, and are worked out again without the one tha
   const chart = made(barsOf([6, 0], [3, 0], [1, 0]), { bars: "shares" });
   const found = drawn(chart);
   assert.deepEqual(beside(found), ["0%", "50%", "100%"]);
-  assert.equal(told(found)[0], "Mon, Coffee 6 of 10 (60%), Tea 3 of 10 (30%), Cake 1 of 10 (10%)");
+  assert.deepEqual(told(found).slice(0, 3), [
+    "Coffee, Mon, Value 6 of 10, Share of Mon 60%", "Tea, Mon, Value 3 of 10, Share of Mon 30%", "Cake, Mon, Value 1 of 10, Share of Mon 10%",
+  ]);
   assert(Math.abs(edges(found, 2)[0]![0] - found.top) < 0.2 && Math.abs(edges(found, 0)[0]![1] - found.bottom) < 1.2);
   // A day without anything has no shares.
-  assert.equal(told(found)[1], "Tue, Coffee 0 of 0 (none), Tea 0 of 0 (none), Cake 0 of 0 (none)");
+  assert.equal(told(found)[3], "Coffee, Tue, Value 0 of 0, Share of Tue none");
   assert.doesNotMatch(pathOf(found), /NaN|Infinity/);
   const rest = drawn(chart, new Set([0]));
-  assert.equal(told(rest)[0], "Mon, Tea 3 of 4 (75%), Cake 1 of 4 (25%)");
+  assert.equal(told(rest)[0], "Tea, Mon, Value 3 of 4, Share of Mon 75%");
   assert(Math.abs(edges(rest, 1)[0]![0] - rest.top) < 0.2);
 });
 
 test("on each other, bars above and below nothing go their own way", () => {
   const found = drawn(made(barsOf([10, 5], [-4, 5], [20, 5]), { bars: "stacked" }));
-  assert.equal(told(found)[0], "Mon, Coffee 10, Tea -4, Cake 20, Together 26");
+  // With something below nothing, there are no shares.
+  assert.deepEqual(told(found).slice(0, 3), ["Coffee, Mon, Value 10", "Tea, Mon, Value -4", "Cake, Mon, Value 20"]);
+  const cups = drawn(made(barsOf([10, 5], [30, 5]), { bars: "stacked", what: "cups" }));
+  assert.equal(told(cups)[1], "Tea, Mon, cups 30 of 40, Share of Mon 75%");
+  // Everything above and below the bars belongs to the nearest one.
+  const { find, hits } = wake(cups);
+  assert.deepEqual([1, 149].map((y) => hits[find(20, y)!]!.tell().head), ["Tea, Mon", "Coffee, Mon"]);
+  assert.equal(cups.newest().at(-1)!.value, "10");
   const [coffee, tea, cake] = [0, 1, 2].map((i) => edges(found, i)[0]!) as [[number, number], [number, number], [number, number]];
   assert(cake[1] <= coffee[0], "the third one stands on the first one");
   assert(tea[0] >= coffee[1], "the second one hangs below");

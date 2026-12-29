@@ -132,6 +132,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out: rows.left_out(),
         body: Body::Chart(Chart {
             bars: stand,
+            what: by.is_some().then_some(what),
             marks,
             ..Chart::new(rows.across, Axis::number(None, None), Series::all(&names))
         }),
@@ -222,6 +223,8 @@ mod tests {
         let all: f64 = (0..5).filter_map(|i| bars(&got, i)[0].1).sum();
         assert!(close(all, 100.0));
         assert_eq!(chart(&got).bars, Stand::Shares);
+        // Each series is a group, so the pointer has to say what is counted.
+        assert_eq!(chart(&got).what.as_deref(), Some("rows"));
     }
 
     #[test]

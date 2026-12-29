@@ -53,14 +53,15 @@ export const EXAMPLES: Example[] = [
     show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "shares" }`,
     about: "cups by day and drink",
     now: `3 JanuaryCoffee 9 of 12 (75%)${HOSTILE} 3 of 12 (25%)`,
-    points: [[0.05, 0.5, `1 January 2026Coffee6 of 10 (60%)${HOSTILE}4 of 10 (40%)`]],
+    points: [[0.05, 0.2, `${HOSTILE}, 1 January 2026cups4 of 10Share of 1 January40%`], [0.05, 0.75, "Coffee, 1 January 2026cups6 of 10Share of 1 January60%"]],
   },
   {
     title: "Stacked",
     show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "stacked" }`,
     about: "cups by day and drink",
-    now: `3 JanuaryCoffee 9${HOSTILE} 3Together 12`,
-    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4Together10`]],
+    now: `3 JanuaryCoffee 9${HOSTILE} 3All 12`,
+    // Above all of them, the nearest one counts.
+    points: [[0.05, 0.1, `${HOSTILE}, 1 January 2026cups4 of 10Share of 1 January40%`], [0.05, 0.8, "Coffee, 1 January 2026cups6 of 10Share of 1 January60%"]],
   },
   {
     title: "Averages",
@@ -254,8 +255,8 @@ export const EXAMPLES: Example[] = [
     title: "Stacked areas",
     show: `{ part = "area", from = "sales", across = "day", by = "drink", of = "cups" }`,
     about: "cups by drink",
-    now: `3 JanuaryCoffee 9${HOSTILE} 3Together 12`,
-    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4Together10`]],
+    now: `3 JanuaryCoffee 9${HOSTILE} 3All 12`,
+    points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4All10`]],
   },
   {
     title: "Small charts",

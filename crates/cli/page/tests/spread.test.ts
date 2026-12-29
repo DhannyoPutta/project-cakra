@@ -51,8 +51,8 @@ test("one area begins at 0 and has its line on top", () => {
 test("areas stand on each other, and one that is hidden leaves no hole", () => {
   const both = drawn(made(areas, { series: TWO, bars: "stacked" }));
   assert.deepEqual(told(both), [
-    "1 January 1970, Coffee 10, Tea 30, Together 40", "2 January 1970, Coffee 20, Tea 0, Together 20",
-    "3 January 1970, Coffee empty, Tea empty", "4 January 1970, Coffee 30, Tea 10, Together 40",
+    "1 January 1970, Coffee 10, Tea 30, All 40", "2 January 1970, Coffee 20, Tea 0, All 20",
+    "3 January 1970, Coffee empty, Tea empty", "4 January 1970, Coffee 30, Tea 10, All 40",
   ]);
   // The second begins where the first ends, and the dots are on the edges.
   const [first, second] = both.hits()[0]!.chosen.is === "place" ? (both.hits()[0]!.chosen as { spots: { y: number }[] }).spots : [];
