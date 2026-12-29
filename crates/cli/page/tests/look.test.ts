@@ -87,6 +87,27 @@ test("other names are in the legend, below the chart and in the box", () => {
   assert.equal(colours(plot)[0], "var(--colours-seriesTeal)");
 });
 
+test("other names are in the last line too, and for a column with what is taken of it", () => {
+  const names = { false: "kept", minutes: "waiting time", low: "lowest", high: "highest" };
+  const now = [{ name: "false", value: 3 }, { name: "median minutes", value: "false" }, { name: "low to high", value: { from: 1, to: 2 } }, { name: "minutes to go", value: 4 }];
+  const figure = looked({ ...bars, up: { ...looked(bars, {}).up, name: "average minutes" }, now } as Figure, { names });
+  assert(figure.is === "chart");
+  assert.deepEqual(figure.now, [
+    { name: "kept", value: 3 }, { name: "median waiting time", value: "kept" }, { name: "lowest to highest", value: { from: 1, to: 2 } }, { name: "minutes to go", value: 4 },
+  ]);
+  assert.equal(figure.up.name, "average waiting time");
+  assert.deepEqual(figure.left_out, []);
+});
+
+test("of many numbers below a chart, every second one or fewer stand there", () => {
+  const hours = Array.from({ length: 24 }, (_, hour) => String(hour));
+  const day = figure({ across: { name: "hour", is: "words", words: hours }, marks: [{ is: "bars", series: 0, points: hours.map((_, at) => [at, at]) }] });
+  assert.deepEqual(words(drawn(day, {})).filter((word) => hours.includes(word)).slice(-8), ["0", "3", "6", "9", "12", "15", "18", "21"]);
+  // Of names, only the ends do, because nobody could guess what is between them.
+  const names = hours.map((hour) => `Building ${hour}`);
+  assert.equal(words(drawn({ ...day, across: { name: "hour", is: "words", words: names } } as Figure, {})).filter((word) => word.startsWith("Buil")).length, 2);
+});
+
 test("the scale ends where somebody wants it, and nothing is drawn outside", () => {
   const plot = drawn(bars, { up: { to: 8, name: "minutes" } });
   assert.deepEqual(words(plot).slice(0, 4), ["0", "4", "8", "minutes"]);

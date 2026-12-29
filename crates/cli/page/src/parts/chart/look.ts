@@ -2,7 +2,7 @@
 // the engine (`crates/engine/src/parts/look.rs`), which also checks them. This only changes the
 // figure, so every part gets a look from the same place.
 
-import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Point, Series, Sign } from "./figure.ts";
+import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Point, Said, Series, Sign } from "./figure.ts";
 import { styledMarks } from "./marked.ts";
 import { styledSheet } from "./sheet.ts";
 import { countWords } from "./words.ts";
@@ -41,14 +41,14 @@ export function styled(figure: Figure, look: Look, isShared: boolean): Figure {
     return { ...styled, left_out: [...figure.left_out, ...unknown] };
   }
   const { chart, isLess } = picked(figure, look, missed);
-  const done = drawnOn(named(coloured(chart, look, missed), look.names ?? {}, missed), look, missed);
+  const done = drawnOn(named({ ...coloured(chart, look, missed), now: figure.now }, look.names ?? {}, missed), look, missed);
   const { height, grid, legend, values, thick, opacity, format } = look;
   const finish = { ...done.chart.finish, height, grid, legend, values, thick, opacity, format };
   const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${listed([...missed], "or")}${knownOf(figure)}`];
   return {
     ...figure, ...done.chart, finish,
     // What was found out about all of it is not true for a part.
-    now: isLess ? [] : figure.now,
+    now: isLess ? [] : done.chart.now,
     left_out: [...figure.left_out, ...(isLess ? ["only some are shown"] : []), ...done.left_out, ...unknown],
   };
 }
@@ -194,13 +194,20 @@ function coloured<C extends Chart>(chart: C, { colours = {}, dashes = [], marks 
   return { ...chart, series, finish: { ...chart.finish, tints } };
 }
 
-function named<C extends Chart>(chart: C, names: Record<string, string>, missed: Set<string>): C {
+function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string, string>, missed: Set<string>): C {
   if (Object.keys(names).length === 0) return chart;
   const used = new Set<string>();
-  const nameOf = (name: string) => {
-    if (!Object.hasOwn(names, name)) return name;
-    used.add(name);
-    return names[name]!;
+  const has = (name: string) => Object.hasOwn(names, name);
+  const nameOf = (name: string): string => {
+    if (has(name)) {
+      used.add(name);
+      return names[name]!;
+    }
+    // What is taken of a column, and a range from one column to another.
+    const [, taken, column] = /^(average|median|smallest|largest) (.+)$/s.exec(name) ?? [];
+    if (column !== undefined && has(column)) return `${taken} ${nameOf(column)}`;
+    const ends = name.split(" to ");
+    return ends.length === 2 && ends.every(has) ? ends.map(nameOf).join(" to ") : name;
   };
   const axis = (one: Axis): Axis => ({
     ...one, name: one.name === null ? null : nameOf(one.name), ...(one.is === "words" && { words: one.words.map(nameOf) }),
@@ -209,6 +216,7 @@ function named<C extends Chart>(chart: C, names: Record<string, string>, missed:
   const cell = (one: Cell): Cell => ({ ...one, name: cellName(one, [wordsOf(chart.up)[one.up]!, wordsOf(chart.across)[one.across]!], nameOf) });
   const next = {
     ...chart, across, up,
+    now: chart.now.map(({ name, value }) => ({ name: nameOf(name), value: typeof value === "string" ? nameOf(value) : value })),
     series: chart.series.map((one) => ({ ...one, name: nameOf(one.name) })),
     marks: chart.marks.map((mark): Mark => {
       const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };

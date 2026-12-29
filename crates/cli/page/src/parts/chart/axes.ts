@@ -10,6 +10,9 @@ import { numberWords, placeWords, ticksFrom, ticksIn, ticksOf, tickWords, timeWo
 export const WIDEST_BAR = 24;
 /** A name is not cut to fewer letters than this. */
 const SHORTEST = 6;
+/** Every so many numbers stand below a chart if there is no room for all, and at most so many. */
+const STEPS = [2, 3, 5, 6, 10, 12, 20, 25, 50, 100];
+const MOST_WORDS = 8;
 
 export type Up = { ticks: number[]; words: string[]; from: number; to: number };
 
@@ -137,6 +140,12 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     const all = axis.words.map((word) => (room < SHORTEST * wideOf("n") ? word : cutTo(word, room)));
     if (all.every((word) => wideOf(word) <= room) && new Set(all).size === new Set(axis.words).size) {
       return all.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
+    }
+    // Between two numbers everybody can guess the others, such as hours. Between two names nobody can.
+    if (axis.words.every((word) => /^\d+$/.test(word))) {
+      const wide = widestOf(axis.words) + 8;
+      const every = STEPS.find((step) => step * slot >= wide && axis.words.length / step <= MOST_WORDS);
+      if (every) return axis.words.flatMap((words, i): Label[] => (i % every === 0 ? [{ x: middleOf(i), y, words, anchor: "middle" }] : []));
     }
   }
   const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];
