@@ -1,0 +1,99 @@
+.ask {
+  flex: 1;
+  container-type: inline-size;
+}
+
+.wants {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gaps-m);
+  padding-right: var(--gaps-m);
+  font-size: var(--fonts-calm);
+  overflow-wrap: anywhere;
+  /* Two spaces are something else than one. */
+  white-space: pre-wrap;
+}
+
+/* Letters that go from right to left stay within their word. */
+.wants span {
+  unicode-bidi: isolate;
+}
+
+.wants p {
+  margin: 0;
+}
+
+.wants strong {
+  font-weight: var(--fonts-strong);
+}
+
+/* What is wanted, and what to know about it, each below the other. */
+.wants .rows {
+  display: grid;
+  flex: none;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr) fit-content(45%);
+}
+
+.wants .rows > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 0 var(--gaps-l);
+  padding: var(--gaps-s) 0;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+}
+
+.wants .rows > div:last-child {
+  border-bottom: var(--shapes-line) solid var(--colours-edge);
+}
+
+@container (max-width: 620px) {
+  .wants .rows {
+    grid-template-columns: fit-content(35%) minmax(0, 1fr);
+  }
+
+  .wants .rows > div > :last-child {
+    grid-column: 2;
+  }
+}
+
+.ask pre {
+  margin: 0;
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-point);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.wants .code {
+  font-size: var(--fonts-point);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gaps-xs) var(--gaps-l);
+  font-size: var(--fonts-small);
+}
+
+.is-command {
+  color: var(--colours-command);
+  font-weight: var(--fonts-strong);
+}
+
+.is-option {
+  color: var(--colours-option);
+}
+
+.is-notice {
+  color: var(--colours-note);
+}
+
+.is-soft {
+  color: var(--colours-soft);
+}
+
+.legend .is-plain {
+  color: var(--colours-text);
+}
+

@@ -1,11 +1,10 @@
 // The top of the page: which project it is, how heavy it is, and why (D14).
 
+import { Tag } from "./parts/Tag.tsx";
 import { Fragment, type ReactNode } from "./react.ts";
 import { BANDS, marksOf, type Mark } from "./scale.ts";
 import { HEAVIEST, large, notesOnTop, placeOf, titleOf, type Overall, type Said, type State, type Step } from "./state.ts";
 import { Named } from "./Named.tsx";
-import { Tag } from "./Tag.tsx";
-
 
 /** `children` stand at the right of the grade. */
 export function Summary({ state, children }: { state: State; children?: ReactNode }) {

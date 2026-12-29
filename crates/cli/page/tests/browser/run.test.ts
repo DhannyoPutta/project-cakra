@@ -127,13 +127,13 @@ for (const { name, start } of browsers) {
       await until(browser, `document.querySelector(".ask .wants")`);
       if (served.change) {
         const run = `run = ["bash", "slow.sh"]`;
-        await until(browser, `document.querySelector(".ask .go").disabled === false`);
+        await until(browser, `document.querySelector(".ask [data-kind=main]").ariaDisabled !== "true"`);
         // Nobody said yes yet.
         served.change("cakrawala.toml", (text) => text.replace(run, `${run}\nallow = ["network"]`));
         await until(browser, `document.querySelector(".ask .wants")?.textContent.includes("uses the network")`);
         assert((await text(browser, ".ask")).startsWith("The project changed and now asks for something else."));
         // The next yes has to come before the board looks at the project again.
-        await until(browser, `document.querySelector(".ask .go").disabled === false`);
+        await until(browser, `document.querySelector(".ask [data-kind=main]").ariaDisabled !== "true"`);
         served.change("cakrawala.toml", (text) => text.replace(run, `run = ["bash", "slow.sh", "now"]`));
         await press(browser, "Allow");
         // That yes was for another question.
@@ -141,7 +141,7 @@ for (const { name, start } of browsers) {
         await until(browser, `document.querySelector(".ask .wants")?.textContent.includes("slow.sh now")`);
         assert((await text(browser, ".ask")).startsWith("The project changed just before your yes, so nothing ran."));
         // The second half of a double click must not say yes to what nobody has read.
-        await click(browser, ".ask .go");
+        await click(browser, ".ask [data-kind=main]");
         assert((await text(browser, ".ask .wants")).includes("uses the network"));
         await nap(700);
         await stands(browser, "slow", "not run yet");
@@ -153,6 +153,9 @@ for (const { name, start } of browsers) {
       // Whoever uses the keyboard is still in the panel.
       assert.equal(await browser.js(`document.activeElement.className`), "body");
       await stands(browser, "last", "needs slow");
+      // The place of its result says how far it is.
+      await click(browser, `[data-card="slow"]`);
+      await until(browser, `+document.querySelector(".body [role=progressbar]")?.ariaValueNow > 0`);
 
       // Closing the page stops nothing, and another one shows it.
       await open(browser, served);

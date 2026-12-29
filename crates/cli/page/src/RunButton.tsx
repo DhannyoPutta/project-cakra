@@ -1,5 +1,7 @@
 // At the top right: runs everything that is out of date, and stops it.
 
+import { Button, Buttons } from "./parts/Button.tsx";
+import { Switch } from "./parts/Choice.tsx";
 import { useEffect, useRef, useState } from "./react.ts";
 import type { Runs } from "./runs.ts";
 import { needsYes, runAllWords, type State } from "./state.ts";
@@ -14,13 +16,11 @@ export function RunButton({ state, runs }: { state: State; runs: Runs }) {
   const seen = run?.is_light && !isLong ? null : run;
   return (
     <div className="side">
-      <div className="buttons">
+      <Buttons>
         {/* Not where the other one is, or a second click would stop what the first began. */}
         {seen && (
-          <button
-            type="button"
-            className="plain"
-            disabled={seen.is_stopping}
+          <Button
+            isOff={seen.is_stopping}
             onClick={() => {
               // This button goes away, and whoever uses the keyboard should not get lost.
               main.current!.focus();
@@ -28,27 +28,13 @@ export function RunButton({ state, runs }: { state: State; runs: Runs }) {
             }}
           >
             {seen.is_stopping ? "Stopping" : "Stop"}
-          </button>
+          </Button>
         )}
-        {/* Not `disabled`, because that would take the focus away while it runs. */}
-        <button
-          ref={main}
-          type="button"
-          className="go"
-          aria-disabled={isOff || isSending}
-          onClick={() => isOff || start({ step: null })}
-        >
+        <Button ref={main} kind="main" isOff={isOff || isSending} isWorking={state.is_running_elsewhere || (run !== null && !run.is_light)} onClick={() => start({ step: null })}>
           {words}
-        </button>
-      </div>
-      <label className="soft small">
-        <input
-          type="checkbox"
-          checked={state.light.is_on}
-          onChange={(event) => runs.turnLight(event.currentTarget.checked)}
-        />
-        Run light SQL automatically
-      </label>
+        </Button>
+      </Buttons>
+      <Switch isOn={state.light.is_on} onTurn={runs.turnLight}>Run light SQL automatically</Switch>
       {state.light.trouble && (
         <p className="tone-note small" title={state.light.hint ?? undefined}>{state.light.trouble}</p>
       )}

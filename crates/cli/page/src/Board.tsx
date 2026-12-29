@@ -2,6 +2,7 @@
 // about the chosen card. Two projects can stand next to each other.
 
 import "./board.css";
+import { Asking } from "./Asking.tsx";
 import { Here, useServer } from "./at.ts";
 import type { Card, Wire } from "./canvas/cards.ts";
 import { saveAll, useEdits, type Edits } from "./code/Code.tsx";
@@ -13,13 +14,15 @@ import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { Named } from "./Named.tsx";
 import { onBoard } from "./names.ts";
+import { Button } from "./parts/Button.tsx";
+import { Message } from "./parts/Message.tsx";
+import { Toast, useToast } from "./parts/Toast.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "./react.ts";
 import { nextStep, OF_PROJECT, orderOf, picking, onlyOfStep, tabsWith, type OfProject, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
 import { Areas, useArrangement, type Arranging, type Bar } from "./panel/Areas.tsx";
 import { Panel, sentence, shownIn, type Open } from "./panel/Panel.tsx";
 import { isChoice } from "./panel/setup.ts";
 import { placesOf, usePlaces } from "./places.ts";
-import { Question } from "./Question.tsx";
 import { isThen, type Then } from "./history/history.ts";
 import { HistoryTab } from "./history/HistoryTab.tsx";
 import { ViewsThen } from "./history/Then.tsx";
@@ -44,7 +47,6 @@ import { put, read, settled, showing, type Sides } from "./tabs/sides.ts";
 import { bodyId, tabId, TabRow } from "./tabs/TabRow.tsx";
 import { useMoving } from "./tabs/moving.tsx";
 import { useTerminal } from "./terminal/Terminal.tsx";
-import { Toast, useToast } from "./Toast.tsx";
 
 /** Where a new load of the page begins. Only this window of the browser knows it. */
 const LAST = "sides";
@@ -93,9 +95,7 @@ export function Board() {
   return (
     <main className="board">
       {lost && (
-        <p className="panel tone-note" role="alert">
-          {lost}
-        </p>
+        <Message is="note" role="alert">{lost}</Message>
       )}
       {row && (
         <Projects row={row} sides={sides} states={states} change={change} />
@@ -548,8 +548,8 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
       void tell({ do: "disconnect", step: to, input, from: { step: from, result: input === null ? label : result } }),
     buttons: (
       <>
-        <button type="button" aria-expanded={menu?.is === "step" && menu.from === null} onClick={() => setMenu({ is: "step", from: null, at: null })}>+ Step</button>
-        <button type="button" aria-expanded={menu?.is === "data"} onClick={() => setMenu({ is: "data" })}>+ Data</button>
+        <Button isLow isOpen={menu?.is === "step" && menu.from === null} onClick={() => setMenu({ is: "step", from: null, at: null })}>+ Step</Button>
+        <Button isLow isOpen={menu?.is === "data"} onClick={() => setMenu({ is: "data" })}>+ Data</Button>
       </>
     ),
     menu: menu && {
@@ -566,8 +566,8 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   if (isBare) order.push("History");
   const shown = step ? { ...step, times: then ? `run ${then.past.id}` : state.looks, timesOfCode: looks } : null;
   const question = history.asked ? <AskBack back={history.asked} history={history} />
-    : runs.open ? <Question open={runs.open} runs={runs} />
-    : trying.open ? <Question open={trying.open} runs={trying.answering} />
+    : runs.open ? <Asking open={runs.open} runs={runs} />
+    : trying.open ? <Asking open={trying.open} runs={trying.answering} />
     : null;
   const area = (bar: Bar) => (
     <Panel
@@ -612,9 +612,7 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   return (
     <>
       {placing.trouble && (
-        <p className="panel tone-note" role="alert">
-          The places of the cards could not be saved: {placing.trouble}
-        </p>
+        <Message is="note" role="alert">The places of the cards could not be saved: {placing.trouble}</Message>
       )}
       <Areas
         arranging={arranging}

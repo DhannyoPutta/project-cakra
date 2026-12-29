@@ -39,11 +39,11 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
 /** Screens that still make their own controls. Each one that moves to `parts/` leaves this list, and
  * none may be added. */
 const OWN_CONTROLS = [
-  "Board.tsx", "Question.tsx", "RunButton.tsx", "Sign.tsx", "canvas/Canvas.tsx", "canvas/CardFace.tsx",
-  "canvas/NewCard.tsx", "code/Code.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx",
-  "history/Top.tsx", "knobs/KnobLine.tsx", "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx",
-  "panel/Setup.tsx", "panel/Sifting.tsx", "panel/Table.tsx", "proposals/ProposalsTab.tsx", "scratch/Scratchpad.tsx",
-  "story/Tools.tsx", "tabs/Closing.tsx", "tabs/TabRow.tsx", "tabs/moving.tsx",
+  "Question.tsx", "Sign.tsx", "canvas/Canvas.tsx", "canvas/CardFace.tsx", "canvas/NewCard.tsx", "code/Code.tsx",
+  "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx", "history/Top.tsx", "knobs/KnobLine.tsx",
+  "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx", "panel/Setup.tsx", "panel/Sifting.tsx",
+  "panel/Table.tsx", "proposals/ProposalsTab.tsx", "scratch/Scratchpad.tsx", "story/Tools.tsx", "tabs/Closing.tsx",
+  "tabs/TabRow.tsx", "tabs/moving.tsx",
 ];
 
 /** The same for gaps and heights. */
