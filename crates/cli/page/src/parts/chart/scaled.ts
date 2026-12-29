@@ -34,6 +34,8 @@ const FAR = 1e6;
 /** Of more points, single ones cannot be told apart, and a canvas is quicker. */
 const MOST_DOTS = 1000;
 
+const DAY = 86_400_000;
+
 /** One beside others above the same word. */
 const CROWDED = 3.6;
 
@@ -334,7 +336,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       return name === "" ? { head: headOf(where), rows } : { head: name, rows: [{ name: across.name ?? "", words: where }, ...rows] };
     })),
     ...hives.flatMap((mark) => mark.hexagons.map((one) => hexagonHit(one, mark, xOf, yOf, () => ({
-      head: headOf(placeOf(roundOf(one.at, mark.wide), true)),
+      // Its middle can stand at any hour, and means the nearest day.
+      head: headOf(placeOf(across.is === "time" && across.is_day ? Math.round(one.at / DAY) * DAY : roundOf(one.at, mark.wide), true)),
       rows: [{ name: mark.name, words: written(roundOf(one.value, mark.high)) }, ...rowsOf(ofAll(one.rows, mark.all))],
     })))),
   ];

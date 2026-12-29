@@ -155,3 +155,14 @@ test("a hexagon is lighter for more rows, and says its middle", () => {
   const other = looked(plain, { amounts: { colour: "green", to: 5 } }).shapes.flatMap((shape) => (shape.is === "hexagons" ? [shape.colour] : []));
   assert(!other.includes(colours[0]!));
 });
+
+test("a hexagon on an axis of days is called like the nearest day", () => {
+  const DAY = 86_400_000;
+  const hexagons = [0.8, 2.4, 4].map((day) => ({ at: day * DAY, value: 1, rows: 1 }));
+  const of = (is_day: boolean) => drawn(chart(
+    [{ is: "hexagons", name: "cups", hexagons, wide: 0.8 * DAY, high: 1, all: 3, ramp: { from: 1, to: 2, name: "rows" } }],
+    { across: { name: "day", is: "time", is_day } },
+  )).hits().map(({ tell }) => tell().head);
+  assert.deepEqual(of(true), ["2 January 1970", "3 January 1970", "5 January 1970"]);
+  assert.equal(of(false)[0], "1 January 1970, 19:12");
+});
