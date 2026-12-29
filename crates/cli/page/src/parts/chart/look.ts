@@ -318,7 +318,8 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
   const marks = all.map((mark): Mark => {
     if (mark.is === "dots") {
       const kept = mark.points.map(([at, value]) => isFine(at, value));
-      return { ...mark, points: mark.points.filter((_, i) => kept[i]), ...(mark.names && { names: mark.names.filter((_, i) => kept[i]) }) };
+      const stay = <T,>(all: T[]) => all.filter((_, i) => kept[i]);
+      return { ...mark, points: stay(mark.points), ...(mark.names && { names: stay(mark.names) }), ...(mark.homes && { homes: stay(mark.homes) }) };
     }
     if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };

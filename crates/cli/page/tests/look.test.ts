@@ -132,6 +132,12 @@ test("a percentage on an axis is written as one, whatever its format is", () => 
   assert(drawn(split, { up: { format: "0%" } }).says!.startsWith("each from 0% to 60%"), drawn(split, { up: { format: "0%" } }).says);
 });
 
+test("each point asks for its own row, also if some before it are left out", () => {
+  const strip = figure({ marks: [{ is: "dots", series: 0, points: [[0, 0], [0.1, 5], [1, 7], [2, 9]], names: ["a", "b", "c", "d"] }] });
+  const plot = drawn(strip, { order: ["Tue", "Mon"], up: { scale: "log" } });
+  assert.deepEqual(plot.hits().map(({ tell, row }) => [tell().head, row]), [["c", [1, 7]], ["b", [0.1, 5]]]);
+});
+
 test("lines, areas and notes stand where they were put", () => {
   const plot = drawn(bars, {
     lines: [{ at: 5, name: "goal", colour: "yellow" }, { across: "Sat" }],
