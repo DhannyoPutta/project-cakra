@@ -1,9 +1,9 @@
 .board {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--gaps-m);
   min-height: 100%;
-  padding: 8px 16px 16px;
+  padding: var(--gaps-s) var(--gaps-l) var(--gaps-l);
 }
 
 /* The rows of tabs, and below each the project that shows. */
@@ -17,7 +17,7 @@
 
 .sides[data-two] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 12px;
+  gap: 0 var(--gaps-m);
 }
 
 /* The others are there too, as they were left. */
@@ -29,36 +29,23 @@
   display: flex;
   grid-row: 2;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--gaps-m);
 }
 
 /* The first tab stands on this corner. */
-.project[data-first] > .panel:first-child {
+.project[data-first] > :first-child {
   border-top-left-radius: 0;
 }
 
 .panel {
   margin: 0;
-  padding: 12px 16px;
+  padding: var(--gaps-m) var(--gaps-l);
   border-radius: var(--shapes-roundPanel);
   background: var(--colours-panel);
 }
 
 .panel p {
   margin: 0;
-}
-
-.tag {
-  display: inline-block;
-  padding: 0 5px;
-  border: var(--shapes-line) solid var(--colours-tagEdge);
-  border-radius: var(--shapes-roundTag);
-  background: var(--colours-tag);
-  color: var(--colours-text);
-  font-family: var(--fonts-code);
-  font-size: var(--fonts-tag);
-  line-height: 17px;
-  white-space: nowrap;
 }
 
 .panel .say {
@@ -68,13 +55,8 @@
 }
 
 .overall {
-  margin-right: 6px;
+  margin-right: var(--gaps-xs);
   font-weight: var(--fonts-medium);
-}
-
-.overall .tag {
-  margin-left: 3px;
-  font-weight: var(--fonts-plain);
 }
 
 .say b,
@@ -90,7 +72,7 @@
 
 .top {
   display: flex;
-  gap: 16px;
+  gap: var(--gaps-l);
   align-items: flex-start;
   justify-content: space-between;
 }
@@ -98,76 +80,24 @@
 .side {
   display: grid;
   flex: none;
-  gap: 6px;
+  gap: var(--gaps-s);
   justify-items: end;
 }
 
-.side label {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-}
-
-.side input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--colours-main);
-  cursor: inherit;
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.go,
-.plain {
-  border-radius: var(--shapes-roundButton);
-  font: inherit;
-  font-size: var(--fonts-calm);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.go {
-  padding: 5px 12px;
-  border: 0;
-  background: var(--colours-main);
-  color: var(--colours-onMain);
-  font-weight: var(--fonts-medium);
-}
-
-.plain {
-  padding: 4px 12px;
-  border: var(--shapes-line) solid var(--colours-tagEdge);
-  background: none;
-  color: inherit;
-}
-
-:is(.go, .plain):is(:disabled, [aria-disabled="true"]) {
-  border-color: transparent;
-  background: var(--colours-off);
-  color: var(--colours-soft);
-  cursor: default;
-}
-
 .scale {
-  margin-top: 10px;
+  margin-top: var(--gaps-s);
   font-size: var(--fonts-small);
 }
 
 .names {
   display: flex;
-  padding-bottom: 5px;
+  padding-bottom: var(--gaps-xs);
 }
 
 .bands {
   position: relative;
   display: flex;
-  gap: 2px;
+  gap: var(--shapes-lineChosen);
   height: var(--shapes-lineScale);
 }
 
@@ -196,8 +126,8 @@
 /* As high as its text, which has a place of its own on the line. */
 .heaviest {
   position: relative;
-  height: 1.5em;
-  margin-top: 6px;
+  height: var(--fonts-lineSmall);
+  margin-top: var(--gaps-s);
 }
 
 /* The sign stands under the middle of the mark. */
@@ -231,25 +161,17 @@
   height: 100%;
 }
 
-.closing .soft {
-  margin-top: 6px;
-}
-
-.closing .buttons {
-  margin-top: 12px;
-}
-
 .mistakes h2 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--gaps-s);
   font-size: var(--fonts-title);
 }
 
 .mistakes li > .code:first-child {
-  margin-right: 4px;
+  margin-right: var(--gaps-xs);
 }
 
 .mistakes ul + .soft {
-  margin: 8px 0 0;
+  margin: var(--gaps-s) 0 0;
 }
 
 /* The tabs of a project without cards take the room that is there. */
