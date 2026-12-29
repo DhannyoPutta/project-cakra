@@ -3,7 +3,7 @@
 use super::bar_chart::{NOTHING, series_of};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Rule, Series};
 use super::reading::{Reading, counted};
-use super::rows::{DAY, Rows, Scale, TAKE_IF_MANY, Wanted, described, rows};
+use super::rows::{DAY, Rows, Scale, TAKE_IF_MANY, Wanted, described, number_in, rows};
 use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::approval::visible;
 use crate::duck::draw::{MOST, band, shape};
@@ -101,7 +101,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut series = Series::all(&names);
     let mut marks = Vec::new();
     if reading.has("low") {
-        marks.push(range(reading, series.len(), ends)?);
+        marks.push(range(reading, series.len(), take, ends)?);
         let [low, high] = [reading.column("low")?, reading.column("high")?];
         let name = format!("{} to {}", low.name, high.name);
         series.push(Series::new(name, Colour::Grey));
@@ -179,7 +179,12 @@ pub(super) fn points(
     Ok((points, if has_counts { counts } else { Vec::new() }))
 }
 
-fn range(reading: &Reading<'_>, series: usize, ends: (f64, f64)) -> Result<Mark, Failure> {
+fn range(
+    reading: &Reading<'_>,
+    series: usize,
+    take: Option<&str>,
+    ends: (f64, f64),
+) -> Result<Mark, Failure> {
     let edge = |of| {
         rows(
             reading,
@@ -192,13 +197,18 @@ fn range(reading: &Reading<'_>, series: usize, ends: (f64, f64)) -> Result<Mark,
         )
     };
     let (low, high) = (edge("low")?, edge("high")?);
+    // Of several rows at one place, each edge takes the same as the line. Without a word for it there
+    // is only one row.
+    let edge_of = |column| number_in(take.unwrap_or("sum"), column);
     // Both read the same table, so each has the rows of the other one.
     let both = format!(
-        "SELECT x, min(low) AS n0, max(high) AS n1 FROM (
+        "SELECT x, {} AS n0, {} AS n1 FROM (
              SELECT p AS x, n AS low, NULL::DOUBLE AS high FROM ({})
              UNION ALL
              SELECT p AS x, NULL::DOUBLE AS low, n AS high FROM ({})
          ) GROUP BY x",
+        edge_of("low"),
+        edge_of("high"),
         low.placed(),
         high.placed()
     );
@@ -402,6 +412,27 @@ mod tests {
         let many = "SELECT DATE '2026-01-02' AS day FROM range(15)";
         let got = figure_with(sql, many, show).expect("a line");
         assert_eq!(got.left_out, ["3 more events not shown"]);
+    }
+
+    #[test]
+    fn a_range_takes_of_several_rows_what_its_line_takes() {
+        let sql =
+            "FROM (VALUES (1, 10, 8, 12), (1, 20, 17, 23), (2, 5, NULL, NULL)) AS t(x, n, a, b)";
+        for (take, range) in [("sum", (25.0, 35.0)), ("average", (12.5, 17.5))] {
+            let show = format!(
+                "line_chart, across = \"x\", of = \"n\", low = \"a\", high = \"b\", take = \"{take}\""
+            );
+            let got = figure(sql, &show).expect("a line");
+            let Mark::Area { points, .. } = &chart(&got).marks[0] else {
+                panic!("no range")
+            };
+            let gap = (2.0, None, None);
+            assert_eq!(
+                points[..],
+                [(1.0, Some(range.0), Some(range.1)), gap],
+                "{take}"
+            );
+        }
     }
 
     #[test]
