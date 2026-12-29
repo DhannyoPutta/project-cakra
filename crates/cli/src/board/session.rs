@@ -26,7 +26,7 @@ use cakrawala_engine::shown;
 use cakrawala_engine::status;
 use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::stories::{self, Beginning};
-use cakrawala_engine::views::{self, View};
+use cakrawala_engine::views::{self, View, charts};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
@@ -102,6 +102,15 @@ pub struct NewShape {
     place: Option<Place>,
 }
 
+/// Something new about a chart of the canvas, and where it stands if it is a new one.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewChart {
+    change: charts::Change,
+    #[serde(default)]
+    place: Option<Place>,
+}
+
 /// Goes up with each change.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Moment {
@@ -123,6 +132,8 @@ struct Now {
     /// How often the page moved cards. It then knows which state has what it did.
     placed: u64,
     views: Vec<View>,
+    /// Those that stand on the canvas, each as a view with one card.
+    charts: Vec<View>,
     /// How the story of each step begins.
     stories: BTreeMap<String, Beginning>,
     /// What agents propose, as the page gets it.
@@ -421,6 +432,7 @@ impl Session {
         state["placed"] = now.placed.into();
         state["open_cards"] = json!(now.open_cards);
         state["views"] = json!(now.views);
+        state["charts"] = json!(now.charts);
         state["stories"] = json!(now.stories);
         state["proposals"] = match &now.proposals {
             // Nobody looked yet.
@@ -576,12 +588,14 @@ impl Session {
         let known = |glances: &Glances| parts::known_glances(&seen, glances);
         let glances = known(&lock(&self.glances));
         let placing = lock(&self.placing);
-        let places = places::read(&self.folder, seen.cards());
+        let places = self.places(&seen);
         let views = self.views(&seen);
+        let charts = self.charts(&seen);
         let stories = stories::beginnings(&self.folder);
         self.change(true, |now| {
             now.places = places;
             now.views = views;
+            now.charts = charts;
             now.stories = stories;
             if let Some(name) = seen.shape["name"].as_str() {
                 now.name = Some(name.to_owned());
@@ -613,12 +627,14 @@ impl Session {
     pub fn read_places(&self) {
         if let Some(seen) = self.seen() {
             let _alone = lock(&self.placing);
-            let places = places::read(&self.folder, seen.cards());
+            let places = self.places(&seen);
             let views = self.views(&seen);
+            let charts = self.charts(&seen);
             let stories = stories::beginnings(&self.folder);
             self.change(true, |now| {
                 now.places = places;
                 now.views = views;
+                now.charts = charts;
                 now.stories = stories;
             });
         }
@@ -642,14 +658,57 @@ impl Session {
         views::all(&self.folder, project.map(|project| &project.outputs))
     }
 
+    fn charts(&self, seen: &Seen) -> Vec<View> {
+        let project = seen.project.as_ref();
+        charts::all(&self.folder, project.map(|project| &project.outputs))
+    }
+
+    /// Where the steps and the charts are.
+    fn places(&self, seen: &Seen) -> Places {
+        let charts = self.chart_cards();
+        let charts = charts.iter().map(|card| &card[..]);
+        places::read(&self.folder, seen.cards().chain(charts))
+    }
+
+    fn chart_cards(&self) -> Vec<String> {
+        let charts = charts::placed(&self.folder).into_iter();
+        charts.map(|chart| charts::card_of(&chart)).collect()
+    }
+
     /// Changes one view and gives its name.
     pub fn change_view(&self, change: &views::Change) -> Result<String, No> {
+        self.change_page(|results| views::change(&self.folder, change, results))
+    }
+
+    /// Changes one chart of the canvas and gives its name. Nothing runs for it.
+    pub fn change_chart(&self, new: &NewChart) -> Result<String, No> {
+        let NewChart { change, place } = new;
+        self.change_page(|results| {
+            let chart = charts::change(&self.folder, change, results)?;
+            let place = match change {
+                // Without one of its own, it must not get the one of an earlier chart.
+                charts::Change::Add { .. } => place.clone(),
+                charts::Change::Delete { .. } => None,
+                charts::Change::Set { .. } => return Ok(chart),
+            };
+            let place = BTreeMap::from([(charts::card_of(&chart), place)]);
+            // The chart itself is there, and stands where its wire leads.
+            if let Err(message) = places::write(&self.folder, &place) {
+                eprintln!("{}", plain(&message));
+            }
+            Ok(chart)
+        })
+    }
+
+    fn change_page(
+        &self,
+        change: impl FnOnce(Option<&views::Results>) -> Result<String, String>,
+    ) -> Result<String, No> {
         let seen = self.seen();
         let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
-        let results = project.map(|project| &project.outputs);
         let changed = {
             let _alone = lock(&self.placing);
-            views::change(&self.folder, change, results)
+            change(project.map(|project| &project.outputs))
         };
         // Also after a refusal, because the page then has an old one.
         self.read_places();
@@ -661,16 +720,16 @@ impl Session {
     pub fn place(&self, changes: &BTreeMap<String, Option<Place>>) -> Result<u64, No> {
         let seen = self.seen().filter(|seen| seen.project.is_some());
         let seen = seen.ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
-        if let Some(name) = changes
-            .keys()
-            .find(|name| !seen.cards().any(|card| card == *name))
-        {
+        let charts = self.chart_cards();
+        let is_there =
+            |name: &&String| seen.cards().any(|card| card == *name) || charts.contains(name);
+        if let Some(name) = changes.keys().find(|name| !is_there(name)) {
             return Err(parts::no_step(name));
         }
         let _alone = lock(&self.placing);
         let written = places::write(&self.folder, changes);
         // Also if only some of them could be written.
-        let places = places::read(&self.folder, seen.cards());
+        let places = self.places(&seen);
         let mut placed = 0;
         self.change(true, |now| {
             now.places = places;
@@ -729,8 +788,8 @@ impl Session {
         let seen = self.seen();
         let cards = |name: &str| {
             let cards = seen.iter().flat_map(|seen| seen.cards());
-            let others = cards.filter(|card| *card != name);
-            others.map(str::to_owned).collect::<Vec<_>>()
+            let others = cards.filter(|card| *card != name).map(str::to_owned);
+            others.chain(self.chart_cards()).collect::<Vec<_>>()
         };
         let placed = match change {
             Change::AddStep { name, .. } | Change::AddData { name, .. } => {
@@ -738,7 +797,7 @@ impl Session {
                 places::write(&self.folder, &place)
             }
             Change::Rename { step, name } if step != name => {
-                for rename in [views::rename, stories::rename] {
+                for rename in [views::rename, charts::rename, stories::rename] {
                     if let Err(message) = rename(&self.folder, step, name) {
                         eprintln!("{}", plain(&message));
                     }

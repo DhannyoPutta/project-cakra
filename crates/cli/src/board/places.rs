@@ -8,6 +8,8 @@
 //! by = [4, -3]
 //! ```
 //!
+//! A chart has one too, `layout/chart-NAME.toml`.
+//!
 //! One file for each, because Git then sees a conflict only if two people moved the same
 //! card. None of this decides whether a step runs.
 
@@ -18,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use cakrawala_engine::approval::visible;
 use cakrawala_engine::command::is_valid_name;
+use cakrawala_engine::views::charts;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use toml_edit::{DocumentMut, Item};
@@ -117,13 +120,19 @@ impl Place {
     }
 }
 
+/// Whether a card can have this name: that of a step, or of a chart.
+fn is_card(name: &str) -> bool {
+    is_valid_name(name) || charts::of_card(name).is_some()
+}
+
 /// The name of the file for a card.
 fn file_of(card: &str) -> String {
     let is_numbered = |start: &str| {
         let rest = card.strip_prefix(start);
         rest.is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit())
     };
-    // Windows keeps these names for devices. No step can have a `-` in its name.
+    // Windows keeps these names for devices. No step can have a `-` in its name, and a chart
+    // never has one at the end.
     let is_device =
         ["con", "prn", "aux", "nul"].contains(&card) || is_numbered("com") || is_numbered("lpt");
     match is_device {
@@ -160,7 +169,7 @@ pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places 
             return places;
         }
     };
-    for card in cards.filter(|card| is_valid_name(card)) {
+    for card in cards.filter(|card| is_card(card)) {
         let name = file_of(card);
         let path = folder.join(&name);
         let read = || -> Result<Option<Place>, String> {
@@ -190,7 +199,7 @@ pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places 
 /// Writes new places, and deletes the files of cards that follow the wires again.
 pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Result<(), String> {
     // The project file can have any name in it, and this one becomes the name of a file.
-    if !changes.keys().all(|card| is_valid_name(card)) {
+    if !changes.keys().all(|card| is_card(card)) {
         return Err("this cannot be the name of a step".to_owned());
     }
     for place in changes.values().flatten() {

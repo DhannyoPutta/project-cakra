@@ -222,13 +222,17 @@ pub fn all(folder: &Path, own: &Project) -> Result<String, String> {
     Ok(text.trim_end().to_owned())
 }
 
-/// How many steps, views and stories these are, such as `2 steps and 1 view`.
+/// How many steps, views, charts and stories these are, such as `2 steps and 1 view`.
 fn kinds(names: &[String]) -> String {
-    let stories = names.iter().filter(|name| name.starts_with("stories/"));
-    let stories = stories.count();
-    let views = names.iter().filter(|name| is_page(name)).count() - stories;
+    let of = |folder: &str| names.iter().filter(|name| name.starts_with(folder)).count();
+    let (stories, charts) = (of("stories/"), of("charts/"));
+    let pages = names.iter().filter(|name| is_page(name)).count();
     let story = if stories == 1 { "story" } else { "stories" };
-    let all = [(names.len() - views - stories, "step"), (views, "view")];
+    let all = [
+        (names.len() - pages, "step"),
+        (pages - stories - charts, "view"),
+        (charts, "chart"),
+    ];
     let all = all.iter().filter(|(many, _)| *many > 0);
     let mut all: Vec<String> = all.map(|(many, thing)| count(*many, thing)).collect();
     if stories > 0 {

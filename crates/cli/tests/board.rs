@@ -2483,6 +2483,77 @@ fn views_are_read_and_changed_and_their_charts_are_drawn() {
     assert_eq!(state["views"][2]["cards"][0]["mistake"], Value::Null);
 }
 
+#[test]
+fn a_chart_stands_beside_its_step_and_runs_nothing() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    assert_eq!(board.state()["charts"], json!([]));
+    board.run(&json!({ "step": "daily" }));
+    let before = board.state()["last_run"].clone();
+    let send = |change: &Value| board.post("/api/at/1/charts", change);
+    let shows = json!({ "show": {
+        "part": "bar_chart", "settings": { "from": "daily", "across": "date", "of": "cups" },
+    } });
+    let place = json!({ "after": "daily", "by": [4, -3] });
+    let add = json!({ "change": { "do": "add", "shows": shows }, "place": place });
+    assert_eq!(send(&add).json(), json!({ "chart": "bar_chart" }));
+    let second = json!({ "change": { "do": "add", "shows": shows } });
+    assert_eq!(send(&second).json(), json!({ "chart": "bar_chart_2" }));
+    let state = board.state();
+    assert_eq!(state["last_run"], before);
+    assert_eq!(state["charts"][0]["cards"][0]["show"]["part"], "bar_chart");
+    assert_eq!(state["places"]["chart-bar_chart"]["after"], "daily");
+    assert_eq!(state["places"].get("chart-bar_chart_2"), None);
+
+    // It is moved like a step.
+    let cards = json!({ "cards": { "chart-bar_chart_2": { "after": "daily", "by": [4, 9] } } });
+    assert_eq!(board.post("/api/at/1/places", &cards).status, 200);
+    let nobody = json!({ "cards": { "chart-none": { "by": [1, 1] } } });
+    assert_eq!(
+        board.post("/api/at/1/places", &nobody).json()["error"],
+        "no_step"
+    );
+    let folder = demo.folder.path();
+    let of_second = folder.join("layout/chart-bar_chart_2.toml");
+    assert!(of_second.exists());
+
+    // It goes along when its step gets another name, and so does its place.
+    let rename = json!({ "change": { "do": "rename", "step": "daily", "name": "days" } });
+    assert_eq!(board.post("/api/at/1/change", &rename).status, 200);
+    let state = until_seen(&board, "the new name", |state| {
+        state["order"]
+            .as_array()
+            .is_some_and(|all| all.contains(&json!("days")))
+    });
+    for chart in 0..2 {
+        let card = &state["charts"][chart]["cards"][0];
+        assert_eq!(card["show"]["settings"]["from"], "days");
+        assert_eq!(card["mistake"], Value::Null);
+    }
+    assert_eq!(state["places"]["chart-bar_chart"]["after"], "days");
+
+    // Another chart runs nothing, and with a chart goes its place.
+    let looks = state["looks"].clone();
+    let line = json!({ "show": {
+        "part": "line_chart", "settings": { "from": "days", "across": "date", "of": "cups" },
+    } });
+    let version = &state["charts"][0]["version"];
+    let set = json!({ "change": { "do": "set", "chart": "bar_chart", "version": version, "shows": line } });
+    assert_eq!(send(&set).status, 200);
+    assert_eq!(send(&set).json()["error"], "trouble");
+    let version = &state["charts"][1]["version"];
+    let delete =
+        json!({ "change": { "do": "delete", "chart": "bar_chart_2", "version": version } });
+    assert_eq!(send(&delete).status, 200);
+    assert!(!of_second.exists());
+    let state = board.state();
+    assert_eq!(state["charts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(state["charts"][0]["cards"][0]["show"]["part"], "line_chart");
+    assert_eq!((&state["looks"], &state["run"]), (&looks, &Value::Null));
+    let odd = json!({ "change": { "do": "delete", "chart": "a", "version": "", "file": "/etc" } });
+    assert_eq!(send(&odd).status, 422);
+}
+
 /// A project from a stranger can have any name in it. It is no path for us.
 #[test]
 fn a_step_with_the_name_of_a_path_takes_no_file_along() {

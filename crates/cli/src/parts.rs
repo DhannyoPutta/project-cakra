@@ -82,7 +82,9 @@ fn card() -> String {
     for (name, about) in views::CARD_HAS {
         text += &format!("  {}  {about}\n", To::Output.bold(format!("{name:width$}")));
     }
-    text + "\nA result is called like its step, or like `step.name` if it gives several. No part joins two\n\
+    text + "\nA chart on the canvas, beside its step, is a file in `charts/` with one such card and without\n\
+            the line `[[card]]`.\n\
+            \nA result is called like its step, or like `step.name` if it gives several. No part joins two\n\
             tables, keeps some of the rows or counts something new. A step with SQL does that first.\n\
             `cakrawala check` says whether the file can be read."
 }

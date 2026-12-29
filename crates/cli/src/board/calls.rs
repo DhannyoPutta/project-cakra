@@ -35,7 +35,7 @@ use super::parts;
 use super::past;
 use super::places::Place;
 use super::proposals;
-use super::session::{Began, Moment, NewCode, NewShape, Order, Session};
+use super::session::{Began, Moment, NewChart, NewCode, NewShape, Order, Session};
 use super::stories;
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
@@ -131,6 +131,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/cards", post(open_cards))
         .route("/change", post(change))
         .route("/views", post(change_view))
+        .route("/charts", post(change_chart))
         .route("/data", get(data))
         .route("/tries", post(add_try))
         .route(
@@ -491,6 +492,14 @@ async fn change(here: Here, given: Result<Json<NewShape>, JsonRejection>) -> Ans
     here.work(move |session: &Arc<Session>| session.change_project(&new))
         .await?;
     Ok(Json(json!({ "changed": true })))
+}
+
+/// Changes one chart of the canvas, and gives the name of its file.
+async fn change_chart(here: Here, given: Result<Json<NewChart>, JsonRejection>) -> Answer {
+    let new = body(given)?;
+    let change = move |session: &Arc<Session>| session.change_chart(&new);
+    let chart = here.work(change).await?;
+    Ok(Json(json!({ "chart": chart })))
 }
 
 /// Changes one view, and gives the name of its file.

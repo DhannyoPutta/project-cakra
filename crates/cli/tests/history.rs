@@ -78,6 +78,8 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     demo.write("layout/README.md", "not a place");
     demo.write("views/week.toml", "title = \"This week\"\n");
     demo.write("views/README.md", "no view");
+    demo.write("charts/sum.toml", "value = \"x\"\n");
+    demo.write("layout/chart-sum.toml", "after = \"x\"\nby = [2, 0]\n");
     demo.write("stories/x.md", "One more than `start`.\n");
     demo.write("stories/README.md", "no story");
     run(&demo);
@@ -99,13 +101,18 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     assert_eq!(second["layout/x.toml"], "after = \"start\"\nby = [4, 0]\n");
     assert_eq!(second["views/week.toml"], "title = \"This week\"\n");
     assert_eq!(second["stories/x.md"], "One more than `start`.\n");
-    assert_eq!(second.len(), 5);
+    assert_eq!(second["charts/sum.toml"], "value = \"x\"\n");
+    assert_eq!(
+        second["layout/chart-sum.toml"],
+        "after = \"x\"\nby = [2, 0]\n"
+    );
+    assert_eq!(second.len(), 7);
     // A run that failed counts too, and nothing else is there.
     let (third, _) = version(2);
     assert_eq!(third["nodes/x.sql"], "SELECT broken FROM start");
     assert_eq!(versions.len(), 3);
     assert_eq!(list(&demo, "projects").len(), 3);
-    assert_eq!(list(&demo, "files").len(), 7);
+    assert_eq!(list(&demo, "files").len(), 9);
 }
 
 /// Two steps after each other, and one that needs neither.

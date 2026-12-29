@@ -110,7 +110,7 @@ pub fn all(rows: bool) -> Vec<Tool> {
         Tool {
             name: "write_file",
             description: "Writes a whole file of a branch, also a new one. A file that was \
-                there is replaced. `look` with `file` shows what is in it now. Two kinds of \
+                there is replaced. `look` with `file` shows what is in it now. Three kinds of \
                 files run nothing and only explain. `stories/STEP.md` is Markdown about a \
                 step: `{step.result}` is the newest value of a result, and `$...$` an \
                 equation. `views/NAME.toml` is a page of cards: a `title`, and for each card \
@@ -119,7 +119,8 @@ pub fn all(rows: bool) -> Vec<Tool> {
                 `step.result`. `show` is a ready-made chart or number, and `parts` lists them. For \
                 a chart made of layers, `across` is a column, and `draw` a list such as \
                 `[{ line = \"cups\", from = \"daily\", name = \"Sold\" }]`, also with `bars`, \
-                `points` or `band`. Deleting one of these files in the branch changes nothing \
+                `points` or `band`. `charts/NAME.toml` is one such card, without `[[card]]`, that \
+                stands on the canvas beside the step whose result it draws. Deleting one of these files in the branch changes nothing \
                 in the project.",
             takes: json!({
                 "branch": text("The name of the branch"),

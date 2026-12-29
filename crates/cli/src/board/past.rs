@@ -20,7 +20,7 @@ use cakrawala_engine::proposal::compare::Comparing;
 use cakrawala_engine::recipe::is_remote;
 use cakrawala_engine::store::Store;
 use cakrawala_engine::stories;
-use cakrawala_engine::views;
+use cakrawala_engine::views::{self, charts};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -342,7 +342,12 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
     }
     let folder = looked.project();
     let outputs = seen.project.as_ref().map(|project| &project.outputs);
-    let places = places::read(&folder, seen.cards());
+    let charts: Vec<_> = charts::placed(&folder)
+        .iter()
+        .map(|name| charts::card_of(name))
+        .collect();
+    let cards = seen.cards().chain(charts.iter().map(|card| &card[..]));
+    let places = places::read(&folder, cards);
     for (field, value) in [
         ("past", about(&looked.past)),
         ("trouble", Value::Null),
@@ -357,6 +362,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         ("open_cards", json!(session.cards_open())),
         ("proposals", proposals::none()),
         ("views", json!(views::all(&folder, outputs))),
+        ("charts", json!(charts::all(&folder, outputs))),
         ("stories", json!(stories::beginnings(&folder))),
         (
             "light",

@@ -50,7 +50,7 @@ pub type Signs = BTreeMap<PathBuf, Sign>;
 #[derive(Clone)]
 struct Look {
     files: Signs,
-    /// Of the cards, the views and the stories.
+    /// Of the cards, the views, the charts and the stories.
     places: Signs,
     /// What agents propose. All of it is in the user's own folder.
     proposals: Signs,
@@ -60,7 +60,12 @@ struct Look {
 impl Look {
     fn new(session: &Session) -> Self {
         let mut places = Signs::new();
-        for folder in [places::FOLDER, views::FOLDER, stories::FOLDER] {
+        for folder in [
+            places::FOLDER,
+            views::FOLDER,
+            views::charts::FOLDER,
+            stories::FOLDER,
+        ] {
             // A link there is never used, so nobody has to know what is behind it.
             ask_about(&mut places, session.folder.join(folder), session, false);
         }
