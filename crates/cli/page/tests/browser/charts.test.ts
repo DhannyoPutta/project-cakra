@@ -19,6 +19,8 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector("[data-card]")`);
     await click(browser, tab("Views"));
     await until(browser, `document.querySelectorAll(".views .view-card").length === ${EXAMPLES.length}`);
+    // What comes later moves the cards below it.
+    await until(browser, `!document.querySelector(".views .no-chart")`);
   });
   after(async () => {
     await browser.close();
@@ -153,30 +155,36 @@ for (const { name, start } of browsers) {
     await browser.js("(document.activeElement.blur(), 1)");
   });
 
-  test(`${name}: a card is saved as a picture, a drawing and its numbers`, async () => {
-    let at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
-    const cardOf = () => `.views .view-card:nth-child(${at})`;
+  const cardOf = (title: string) => `.views .view-card:nth-child(${EXAMPLES.findIndex((one) => one.title === title) + 1})`;
+  /** Saves a card with a real click, and keeps the file here. */
+  const saved = async (title: string, words: string, file: string) => {
+    const card = cardOf(title);
     await browser.js(`(() => {
+      if (window.given_) return;
       window.given_ = {};
       const real = URL.createObjectURL;
       URL.createObjectURL = (blob) => { window.blob_ = blob; return real.call(URL, blob); };
       HTMLAnchorElement.prototype.click = function () { window.given_[this.download] = window.blob_; };
     })()`);
-    const saved = async (words: string, file: string) => {
-      await browser.js(`(document.querySelector("${cardOf()} .more").scrollIntoView({ block: "center" }), 1)`);
-      await click(browser, `${cardOf()} .more`);
-      const line = `[...document.querySelectorAll("${cardOf()} .part-item")].find((one) => one.textContent === "${words}")`;
-      await until(browser, line);
-      await browser.js(`(${line}.id = "picked", 1)`);
-      await click(browser, "#picked");
-      await until(browser, `window.given_["${file}"]`, file);
-    };
-    await saved("Save its numbers (CSV)", "stacked.csv");
+    await browser.js(`(delete window.given_["${file}"], document.querySelector("${card} .more").scrollIntoView({ block: "center" }), 1)`);
+    await click(browser, `${card} .more`);
+    const line = `[...document.querySelectorAll("${card} .part-item")].find((one) => one.textContent === "${words}")`;
+    await until(browser, line);
+    await browser.js(`(${line}.id = "picked", 1)`);
+    await click(browser, "#picked");
+    await until(browser, `window.given_["${file}"]`, file);
+  };
+  const drawing = async (title: string, file: string) => {
+    await saved(title, "Save as drawing (SVG)", file);
+    return browser.js<string>(`window.given_["${file}"].text()`);
+  };
+
+  test(`${name}: a card is saved as a picture, a drawing and its numbers`, async () => {
+    await saved("Stacked", "Save its numbers (CSV)", "stacked.csv");
     const numbers = await browser.js<string>(`window.given_["stacked.csv"].text()`);
     assert.deepEqual(numbers.split("\n").slice(0, 2), ["day,group,value", "2026-01-01,Coffee,6"]);
 
-    await saved("Save as drawing (SVG)", "stacked.svg");
-    const svg = await browser.js<string>(`window.given_["stacked.svg"].text()`);
+    const svg = await drawing("Stacked", "stacked.svg");
     assert(!svg.includes("var(") && !svg.includes("class="), "it needs the styles of the page");
     const seen = await browser.js<{ words: string; odd: number; paths: number }>(`(() => {
       const all = new DOMParser().parseFromString(${JSON.stringify(svg)}, "image/svg+xml");
@@ -187,19 +195,14 @@ for (const { name, start } of browsers) {
     assert.deepEqual([seen.odd, seen.paths > 1], [0, true]);
 
     // The marked words and the pixels of the image are in it too.
-    at = EXAMPLES.findIndex(({ title }) => title === "Text with marks") + 1;
-    await saved("Save as drawing (SVG)", "text-with-marks.svg");
-    const marked = await browser.js<string>(`window.given_["text-with-marks.svg"].text()`);
+    const marked = await drawing("Text with marks", "text-with-marks.svg");
     assert(marked.includes("flat white") && marked.includes("harbour") && !marked.includes("<img"), marked);
-    at += 1;
-    await saved("Save as drawing (SVG)", "image-with-marks.svg");
-    const image = await browser.js<string>(`window.given_["image-with-marks.svg"].text()`);
+    const image = await drawing("Image with marks", "image-with-marks.svg");
     assert(/<image [^>]*href="data:image\/png;base64,/.test(image) && !image.includes("<img"), image.slice(0, 2000));
     // A name that is cut on the page is cut there too.
     assert(/>&lt;img[^<]*…</.test(image), image.replace(/href="[^"]*"/g, ""));
 
-    at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
-    await saved("Save as picture (PNG)", "stacked.png");
+    await saved("Stacked", "Save as picture (PNG)", "stacked.png");
     const [wide, high, colour] = await browser.js<[number, number, string]>(`(async () => {
       const picture = await createImageBitmap(window.given_["stacked.png"]);
       const canvas = document.createElement("canvas");
@@ -208,12 +211,51 @@ for (const { name, start } of browsers) {
       return [picture.width, picture.height, [...pen.getImageData(4, 4, 1, 1).data].join(", ")];
     })()`);
     const shown = await browser.js<{ width: number; colour: string }>(
-      `((card) => ({ width: card.getBoundingClientRect().width, colour: getComputedStyle(card).backgroundColor }))(document.querySelector("${cardOf()}"))`,
+      `((card) => ({ width: card.getBoundingClientRect().width, colour: getComputedStyle(card).backgroundColor }))(document.querySelector("${cardOf("Stacked")}"))`,
     );
     assert.equal(wide, Math.round(shown.width * 3));
     assert(high > 600, String(high));
     assert.equal(`rgb(${colour.replace(/, 255$/, "")})`, shown.colour);
     assert.equal(await browser.js("window.isHtml"), undefined);
+  });
+
+  test(`${name}: what is saved ends where the page cuts it`, async () => {
+    /** Which words of the drawing somebody can see, and those that lie outside of a place of the card. */
+    const seen = (svg: string, card: string, place: string) => browser.js<{ inside: number; outside: string[] }>(`(() => {
+      const box = document.createElement("div");
+      box.style.cssText = "position:fixed;inset:0;z-index:99;background:black";
+      box.innerHTML = ${JSON.stringify(svg)};
+      const [card, area] = ["${card}", "${card} ${place}"].map((one) => document.querySelector(one).getBoundingClientRect());
+      document.body.append(box);
+      const [bottom, right] = [area.bottom - card.top, area.right - card.left];
+      // The line below it is not cut.
+      const now = document.querySelector("${card} .part-now")?.getBoundingClientRect().top - card.top;
+      const found = { inside: 0, outside: [] };
+      for (const one of box.querySelectorAll("text")) {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        const [left, middle] = [x + 2, y + height / 2];
+        if (middle > now) continue;
+        if (!one.contains(document.elementFromPoint(left, middle))) continue;
+        if (middle > area.top - card.top && middle < bottom && left < right) found.inside += 1;
+        else if (middle > area.top - card.top && one.textContent.trim() !== "") found.outside.push(one.textContent);
+      }
+      box.remove();
+      return found;
+    })()`);
+    const text = cardOf("Text with marks");
+    await browser.js(`(document.querySelector("${text} .part-words").style.cssText = "max-height:40px;width:160px", 1)`);
+    const long = await seen(await drawing("Text with marks", "text-with-marks.svg"), text, ".part-scroll");
+    assert(long.inside > 0, "nothing of the text is there");
+    assert.deepEqual(long.outside, []);
+    await browser.js(`(document.querySelector("${text} .part-words").style.cssText = "", 1)`);
+
+    const table = cardOf("Table with bars");
+    await browser.js(`(document.querySelector("${table} .part-scroll").style.width = "120px", 1)`);
+    const wide = await seen(await drawing("Table with bars", "table-with-bars.svg"), table, ".part-scroll");
+    assert(wide.inside > 0, "nothing of the table is there");
+    assert.deepEqual(wide.outside, []);
+    await browser.js(`(document.querySelector("${table} .part-scroll").style.width = "", 1)`);
+
   });
 
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {

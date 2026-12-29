@@ -68,7 +68,26 @@ function add(to: SVGElement, node: Node, from: Spot, last: { bottom: number }): 
       to.append(make("rect", { x, y: y + height - below, width, height: below, fill: style.borderBottomColor }));
     }
   }
-  for (const child of node.childNodes) add(to, child, from, last);
+  const isScrolled = [style.overflowX, style.overflowY].some((way) => way === "auto" || way === "scroll");
+  if (!isScrolled) {
+    for (const child of node.childNodes) add(to, child, from, last);
+    return;
+  }
+  // What one would have to scroll to is not in the picture.
+  const seen = { x: box.x + node.clientLeft, y: box.y + node.clientTop, width: node.clientWidth, height: node.clientHeight };
+  const inside = { bottom: 0 };
+  const place = windowIn(to, seen);
+  for (const child of node.childNodes) add(place, child, from, inside);
+  last.bottom = Math.max(last.bottom, Math.min(inside.bottom, seen.y + seen.height));
+}
+
+/** A group in which nothing outside of the box can be seen. */
+function windowIn(to: SVGElement, box: { x: number; y: number; width: number; height: number }): SVGElement {
+  const id = `window-${(made += 1)}`;
+  const [clip, place] = [make("clipPath", { id }), make("g", { "clip-path": `url(#${id})` })];
+  clip.append(make("rect", box));
+  to.append(clip, place);
+  return place;
 }
 
 /** What the page drew point by point, or a picture of the project. */
