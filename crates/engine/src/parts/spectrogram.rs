@@ -6,10 +6,10 @@ use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Kind, Mark, Said};
 use super::finding::Field;
 use super::reading::{Reading, counted, plain};
-use super::rows::{Scale, Wanted, rows};
+use super::rows::{Rows, Scale, Wanted, parts};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
 use crate::approval::visible;
-use crate::duck::table::too_large;
+use crate::duck::table::{Column, too_large};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -56,7 +56,11 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         scale: Scale::TimeAndNumbers,
         ..Wanted::NONE
     };
-    let rows = rows(reading, wanted)?;
+    let mut own = parts(reading, wanted)?;
+    if matches!(own.place.1.kind, Kind::Time { is_day: false }) {
+        own.place.0 = fine(reading.column("across")?);
+    }
+    let rows = Rows::new(reading, own)?;
     if rows.is_empty() {
         return Ok(Figure::nothing(NOTHING));
     }
@@ -91,9 +95,12 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         )));
     }
     let step = step(&places).map_err(|(one, other)| {
+        let is_twice = one == other;
         let [one, other] = [one, other].map(|place| words_of(place, &rows.across.kind));
         let how = match one == other {
-            true => format!("has {one} twice"),
+            _ if is_twice => format!("has {one} twice"),
+            // Less than a minute from each other.
+            true => format!("is not evenly apart, such as at {one}"),
             false => format!("is not evenly apart, such as from {one} to {other}"),
         };
         Failure::new(format!(
@@ -152,6 +159,17 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             )
         }),
     })
+}
+
+/// Where a time stands, in milliseconds as everywhere, but with the parts of one. In a sound, there
+/// are many measurements in each.
+fn fine(column: &Column) -> String {
+    let (sql, (_, is_there)) = (column.sql(), column.place());
+    let place = match column.kind == "TIMESTAMP_NS" {
+        true => format!("epoch_ns({sql}) / 1e6"),
+        false => format!("epoch_us({sql}) / 1e3"),
+    };
+    format!("CASE WHEN {is_there} THEN {place} END")
 }
 
 /// What pitches are counted in.
@@ -476,6 +494,39 @@ mod tests {
         assert_eq!(
             why_nothing(&quiet),
             "`level` is always the same, so there is no pitch in it."
+        );
+    }
+
+    #[test]
+    fn times_can_be_shorter_than_a_millisecond_apart() {
+        for (time, rate) in [
+            ("TIMESTAMP '2026-01-01' + to_microseconds(i * 125)", 8000.0),
+            (
+                "(TIMESTAMP '2026-01-01' + to_microseconds(i * 125))::TIMESTAMPTZ",
+                8000.0,
+            ),
+            (
+                "make_timestamp_ns(1767225600000000000 + i * 31250)",
+                32_000.0,
+            ),
+        ] {
+            let sql = format!(
+                "SELECT {time} AS second, sin(2 * pi() * 1000 * i / {rate}) AS level
+                 FROM range(4000) AS r(i)"
+            );
+            let got = figure(&sql, SHOW).expect(time);
+            assert_eq!(field(&got).unit, "hertz");
+            assert_eq!(got.now[0], Said::number("Loudest pitch", 1000.0), "{time}");
+        }
+        // Two times that differ, though both are in the same minute.
+        let gap = "SELECT TIMESTAMP '2026-01-01' + to_microseconds(i * 125) AS second, i AS level
+                   FROM range(4000) AS r(i) WHERE i <> 100";
+        let why = figure(gap, SHOW).expect_err("a gap");
+        assert!(
+            why.starts_with(
+                "`second` in `t` is not evenly apart, such as at 1 January 2026, 00:00, and"
+            ),
+            "{why}"
         );
     }
 }
