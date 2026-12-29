@@ -53,7 +53,6 @@ struct Thing {
     /// How much it adds or takes away, on average.
     size: f64,
     points: u64,
-    without: u64,
     /// The values that count as low and as high for the colours.
     ends: Option<(f64, f64)>,
 }
@@ -101,14 +100,6 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             false => format!("at most {MOST_POINTS} points shown in each row"),
         });
     }
-    match things.iter().map(|one| one.without).sum() {
-        0 => {}
-        1 => left_out.push("1 point has no value and is grey".to_owned()),
-        many => left_out.push(format!(
-            "{} have no value and are grey",
-            counted(many, "", "points")
-        )),
-    }
 
     // By chance, and always the same ones.
     let quoted: Vec<String> = names.iter().map(|name| quote(name)).collect();
@@ -146,6 +137,15 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             strength,
         });
     }
+    let points = swarms.iter().flat_map(|swarm| &swarm.points);
+    match points.filter(|point| point.value.is_none()).count() {
+        0 => {}
+        1 => left_out.push("1 point has no value and is grey".to_owned()),
+        many => left_out.push(format!(
+            "{} have no value and are grey",
+            counted(many as u64, "", "points")
+        )),
+    }
     Ok(Figure {
         about: format!("how much each {} adds to a guess, or takes away", by.name),
         left_out,
@@ -169,14 +169,14 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
 /// The strongest ones, the first one on top. What is low and high is as in the package `shap`.
 fn things(reading: &Reading<'_>, rows: &str) -> Result<Vec<Thing>, Failure> {
     let sql = format!(
-        "SELECT g, avg(abs(n)) AS size, count(*), count(*) - count(v),
+        "SELECT g, avg(abs(n)) AS size, count(*),
                 quantile_cont(v, 0.05), quantile_cont(v, 0.95),
                 quantile_cont(v, 0.01), quantile_cont(v, 0.99), min(v), max(v)
          FROM ({rows}) GROUP BY g ORDER BY size DESC, g LIMIT {MOST}"
     );
     reading.all(&sql, |row| {
         let mut ends = None;
-        for at in [4, 6, 8] {
+        for at in [3, 5, 7] {
             let both: (Option<f64>, Option<f64>) = (row.get(at)?, row.get(at + 1)?);
             if let (Some(low), Some(high)) = both
                 && low < high
@@ -189,7 +189,6 @@ fn things(reading: &Reading<'_>, rows: &str) -> Result<Vec<Thing>, Failure> {
             name: row.get(0)?,
             size: row.get(1)?,
             points: row.get(2)?,
-            without: row.get(3)?,
             ends,
         })
     })
@@ -207,10 +206,10 @@ fn strongest(reading: &Reading<'_>, rows: &str, thing: &Thing) -> Result<Vec<Sai
     let (low, high): (Option<f64>, Option<f64>) = reading.one(
         &format!(
             "WITH own AS ({own}), tenths AS (
+                 SELECT quantile_cont(v, 0.1) AS low, quantile_cont(v, 0.9) AS high FROM own
              ), ends AS (
                  SELECT CASE WHEN low < high THEN low ELSE {least:?}::DOUBLE END AS low,
                         CASE WHEN low < high THEN high ELSE {most:?}::DOUBLE END AS high FROM tenths
-                 SELECT quantile_cont(v, 0.1) AS low, quantile_cont(v, 0.9) AS high FROM own
              )
              SELECT avg(n) FILTER (v <= low), avg(n) FILTER (v >= high) FROM own, ends"
         ),
@@ -284,6 +283,7 @@ mod tests {
             ]
         );
     }
+
     /// Both ends of nearly all rows are 0, so they say nothing about the rows with 1.
     #[test]
     fn a_rare_yes_is_the_high_value() {
@@ -299,7 +299,6 @@ mod tests {
             ]
         );
     }
-
 
     #[test]
     fn a_thing_without_values_or_with_the_same_ones_is_in_the_middle() {
@@ -343,5 +342,18 @@ mod tests {
             ]
         );
         assert_eq!(figure(sql, SHOW).expect("again"), got);
+    }
+
+    #[test]
+    fn only_points_that_are_shown_are_counted_as_grey() {
+        let sql = "SELECT 'a' AS g, NULL::DOUBLE AS v, i AS n FROM range(1000) AS r(i)";
+        let got = figure(sql, SHOW).expect("points");
+        assert_eq!(
+            got.left_out,
+            [
+                "300 of 1,000 points shown in each row",
+                "300 points have no value and are grey"
+            ]
+        );
     }
 }
