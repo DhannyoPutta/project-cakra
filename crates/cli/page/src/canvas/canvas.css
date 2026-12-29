@@ -46,8 +46,19 @@
 }
 
 /* Layers of their own, but only while something moves. */
-.canvas[data-changing] :is(.grid, .world, .above, .wires.held, .card[data-held]) {
+.canvas[data-changing] :is(.grid, .world, .above, .wires.held, .card[data-held], .chart-card[data-held]) {
   will-change: transform;
+}
+
+.layers {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+
+.layers[data-lifts] .world {
+  z-index: 1;
+  pointer-events: none;
 }
 
 .glass {
@@ -102,6 +113,8 @@
   position: absolute;
   z-index: 2;
   display: grid;
+  gap: var(--gaps-m);
+  justify-items: start;
   width: 280px;
   max-width: calc(100% - 2 * var(--gaps-s));
   max-height: calc(100% - 2 * var(--gaps-s));
@@ -113,6 +126,15 @@
   box-shadow: 0 6px 18px var(--colours-shadow);
   font-size: var(--fonts-calm);
   user-select: text;
+}
+
+/* Such as the menu with all charts. What is long in it scrolls by itself. */
+.on-board[data-wide] {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  width: 420px;
+  overflow: hidden;
 }
 
 /* Its lower edge is in the middle above the wire. */

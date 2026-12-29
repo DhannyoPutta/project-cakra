@@ -185,7 +185,7 @@ export const KnobsOnTop = memo(function KnobsOnTop({ card, at, turn, onMore }: K
   );
 });
 
-function Point({ port, x, y }: { port: Port; x: number; y: number }) {
+export function Point({ port, x, y }: { port: Pick<Port, "shape">; x: number; y: number }) {
   const { solid, line } = theme.icons[port.shape];
   const start = `M${x - HALF} ${y - HALF}`;
   return (

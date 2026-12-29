@@ -1,5 +1,5 @@
 // Measures how evenly the canvas moves with 200 cards, without and with values that can be
-// changed on them, all open: `npm run speed`. Not one of the
+// changed on them, all open, and with a chart on every third: `npm run speed`. Not one of the
 // tests, because the answer depends on what else the computer does.
 //
 // Target, set before the first measurement: 95 of 100 frames under 20 ms, none over 50 ms.
@@ -11,7 +11,7 @@ import { serve } from "./page.ts";
 const server = await serve();
 const STEPS = 180;
 
-for (const { name, start } of browsers) for (const more of ["", "&knobs&open"]) {
+for (const { name, start } of browsers) for (const more of ["", "&knobs&open", "&charts"]) {
   const browser = await start();
   await browser.open(`${server.address}?cards=200${more}`, 1440, 900);
   await nap(1500);
@@ -26,7 +26,7 @@ for (const { name, start } of browsers) for (const more of ["", "&knobs&open"]) 
     const more = picture?.getExtension("WEBGL_debug_renderer_info");
     return more ? picture.getParameter(more.UNMASKED_RENDERER_WEBGL) : "no graphics card";
   })()`);
-  console.log(`${name}${more && ", all open"}, painted by ${card3d}`);
+  console.log(`${name}${{ "": "", "&knobs&open": ", all open", "&charts": ", every third a chart" }[more]}, painted by ${card3d}`);
   await measure("rest", () => Promise.resolve());
   const card = await browser.js<{ x: number; y: number }>(`(({ x, y, width }) =>
     ({ x: x + width / 2, y: y + 6 }))(

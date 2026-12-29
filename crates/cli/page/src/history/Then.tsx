@@ -18,7 +18,7 @@ import { howItWent, type Then } from "./history.ts";
 type Props = { step: Seen; state: Then };
 
 /** Its parts ask the server for what they were in that run. */
-function InThen({ state, children }: { state: Then; children: ReactNode }) {
+export function InThen({ state, children }: { state: Then; children: ReactNode }) {
   const server = useServer();
   const { id } = state.past;
   return <Here value={useMemo(() => server.asOf(id), [server, id])}>{children}</Here>;

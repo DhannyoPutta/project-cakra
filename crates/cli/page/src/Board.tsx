@@ -10,11 +10,16 @@ import { useOpened, type Opened } from "./knobs/opened.ts";
 import { useTurns } from "./knobs/turns.ts";
 import { useChanges, type Change, type From, type Send } from "./change.ts";
 import { Canvas, type Editing } from "./canvas/Canvas.tsx";
+import { ChartFace } from "./charts/ChartFace.tsx";
+import { cardsOf as cardsOfCharts, drawable, heightFor, idOf, stepOfChart, titleOf as titleOfChart, wiresOf as wiresOfCharts } from "./charts/charts.ts";
+import { NewChart } from "./charts/NewChart.tsx";
+import { useCharts } from "./charts/useCharts.ts";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
 import { Named } from "./Named.tsx";
 import { onBoard } from "./names.ts";
 import { Button } from "./parts/Button.tsx";
+import { OneOf } from "./parts/Choice.tsx";
 import { Message } from "./parts/Message.tsx";
 import { Toast, useToast } from "./parts/Toast.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "./react.ts";
@@ -25,7 +30,7 @@ import { isChoice } from "./panel/setup.ts";
 import { placesOf, usePlaces } from "./places.ts";
 import { isThen, type Then } from "./history/history.ts";
 import { HistoryTab } from "./history/HistoryTab.tsx";
-import { ViewsThen } from "./history/Then.tsx";
+import { InThen, ViewsThen } from "./history/Then.tsx";
 import { AskBack, Top } from "./history/Top.tsx";
 import { useHistory, type History } from "./history/useHistory.ts";
 import { marksOf } from "./proposals/proposals.ts";
@@ -40,6 +45,9 @@ import { Scratchpad } from "./scratch/Scratchpad.tsx";
 import { useTries } from "./scratch/useTries.ts";
 import { useViews } from "./views/useViews.ts";
 import { Views } from "./views/Views.tsx";
+import { CardForm } from "./views/CardForm.tsx";
+import type { PartKind } from "./views/making.ts";
+import { EMPTY, isThere as isResultThere, sourceOf, type View } from "./views/views.ts";
 import { Summary } from "./Summary.tsx";
 import { Closing, type Open as Undecided } from "./tabs/Closing.tsx";
 import { endsOf, type Row, type Tab as ProjectTab } from "./tabs/row.ts";
@@ -332,6 +340,7 @@ function Whole({ state, arranging, hasTerminal, leave }: WholeProps) {
           looks={state.looks}
           tries={state.tries}
           views={state.views}
+          charts={state.charts}
           stories={state.stories}
           isOld={state.steps === null}
           arranging={arranging}
@@ -394,6 +403,7 @@ type FlowProps = {
   looks: number;
   tries: State["tries"];
   views: State["views"];
+  charts: State["charts"];
   stories: State["stories"];
   /** Whether the project has mistakes since then. */
   isOld: boolean;
@@ -415,11 +425,11 @@ type FlowProps = {
 
 /** What is open on the board. `from` is the card where a wire was pulled. */
 type Menu =
-  | { is: "step"; from: { step: string; result: string } | null; at: Point | null }
+  | { is: "step" | "chart"; from: { step: string; result: string } | null; at: Point | null }
   | { is: "data" }
   | { is: "when"; from: { step: string; result: string }; to: string; at: Point };
 
-function Flow({ state: seenState, looks, runs, edits, telling, tries, views, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, toStep, savingTries, settling, opened }: FlowProps) {
+function Flow({ state: seenState, looks, runs, edits, telling, tries, views, charts, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, toStep, savingTries, settling, opened }: FlowProps) {
   const { then } = history;
   const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [said, say] = useToast();
@@ -431,8 +441,15 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   const stepsNow = turns.apply(seenState.steps ?? NO_STEPS);
   const state = stepsNow === seenState.steps ? seenState : { ...seenState, steps: stepsNow };
   const marks = useMemo(() => marksOf(proposals.all), [proposals]);
-  const now = useCards(state, useServer(), opened.names, marks);
-  const old = useCards(then, history.server, opened.names);
+  const charting = useCharts(charts, say);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
+  const setHeight = useMemo(() => (id: string, pixels: number) => {
+    const height = heightFor(pixels);
+    // Nothing on a board that does not show has a size.
+    if (height > 0) setHeights((heights) => (heights.get(id) === height ? heights : new Map(heights).set(id, height)));
+  }, []);
+  const now = useCards(state, useServer(), opened.names, { charts, parts: charting.parts, heights }, marks);
+  const old = useCards(then, history.server, opened.names, { charts: then?.charts ?? NO_CHARTS, parts: charting.parts, heights });
   /** What the cards and the tabs of a step show. */
   const { byName, cards, wires } = then ? old : now;
   const placing = usePlaces(state, now.cards, now.wires);
@@ -445,11 +462,16 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   );
   const [clicked, choose] = useState<string | null>(null);
   /** A step that is on its way: a new one, or one that gets another name. */
-  const [next, setNext] = useState<{ name: string; tab: OfStep } | null>(null);
-  const isThere = next !== null && byName.has(next.name);
+  const [next, setNext] = useState<{ name: string; tab: OfStep | null } | null>(null);
+  const chartNamed = (id: string | null) => (then?.charts ?? charts).find(({ name }) => idOf(name) === id);
+  const isThere = next !== null && (byName.has(next.name) || chartNamed(next.name) !== undefined);
   const chosen = isThere ? next.name : clicked;
+  /** The panel is about the step that feeds it. */
+  const chart = chartNamed(chosen);
+  const fed = useRef<string | null>(null);
+  fed.current = (chart ? stepOfChart(chart, steps) : chosen) ?? fed.current;
   const [menu, setMenu] = useState<Menu | null>(null);
-  const step = byName.get(chosen ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
+  const step = byName.get(fed.current ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
   const isFree = !then && !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);
   const words = step && isFree ? runWords(state, step.name) : null;
   const runThis = words === null
@@ -523,7 +545,38 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
         const { from, at } = menu;
         const isAnswer = from !== null && isChoice(byName.get(from.step) ?? { results: [] });
         const place = from && at && { from: from.step, at };
-        return <NewStep from={from} isAnswer={isAnswer} folder={state.folder} add={add("Code", place)} />;
+        return (
+          <>
+            {from && sourceAt(from) && orChart(menu)}
+            <NewStep from={from} isAnswer={isAnswer} folder={state.folder} add={add("Code", place)} />
+          </>
+        );
+      }
+      case "chart": {
+        const { from, at } = menu;
+        const place = from && at && placing.beside(from.step, at, true);
+        return (
+          <>
+            {from && orChart(menu)}
+            <NewChart
+              from={from && (sourceAt(from)?.name ?? null)}
+              chosen={step?.name ?? null}
+              parts={charting.parts}
+              state={state}
+              add={async (shows) => {
+                const done = await charting.add({ ...EMPTY, ...shows }, place);
+                if ("why" in done) return done.why;
+                setNext({ name: done.id, tab: null });
+                setMenu(null);
+                return null;
+              }}
+              ask={(show) => {
+                charting.begin({ show }, place);
+                setMenu(null);
+              }}
+            />
+          </>
+        );
       }
       case "data":
         return <NewData add={add("Result")} />;
@@ -538,23 +591,40 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
       }
     }
   };
+  /** What a chart can draw of the result where a wire was pulled. */
+  const sourceAt = ({ step, result }: { step: string; result: string }) => {
+    const { results } = byName.get(step) ?? { results: [] };
+    const name = results.length === 1 ? step : `${step}.${result}`;
+    return drawable(steps).find((source) => source.name === name);
+  };
+  /** A pulled wire can lead to either. */
+  const orChart = (menu: Menu & { from: unknown; is: "step" | "chart" }) => (
+    <OneOf words="What it leads to" isLow all={WHAT} value={menu.is} onPick={(is) => setMenu({ ...menu, is } as Menu)} />
+  );
   const editing: Editing = {
     onConnect: (from, to, at) => {
       if (isChoice(byName.get(from.step)!)) setMenu({ is: "when", from, to, at });
       else void tell(connect(to, from));
     },
-    onPull: (from, at) => setMenu({ is: "step", from, at }),
+    // What is there can be looked at. Of a step that did not run, nobody knows the columns.
+    onPull: (from, at) => {
+      const source = sourceAt(from);
+      const own = source && sourceOf(source.name, steps);
+      setMenu({ is: own && isResultThere(own) ? "chart" : "step", from, at });
+    },
     onCut: ({ from, to, result, input, label }) =>
       void tell({ do: "disconnect", step: to, input, from: { step: from, result: input === null ? label : result } }),
     buttons: (
       <>
         <Button isLow isOpen={menu?.is === "step" && menu.from === null} onClick={() => setMenu({ is: "step", from: null, at: null })}>+ Step</Button>
         <Button isLow isOpen={menu?.is === "data"} onClick={() => setMenu({ is: "data" })}>+ Data</Button>
+        <Button isLow isOpen={menu?.is === "chart" && menu.from === null} onClick={() => setMenu({ is: "chart", from: null, at: null })}>+ Chart</Button>
       </>
     ),
     menu: menu && {
       at: "at" in menu ? menu.at : null,
       from: "from" in menu ? menu.from : null,
+      isWide: menu.is === "chart",
       content: content(),
     },
     onCloseMenu: () => setMenu(null),
@@ -565,9 +635,33 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
   // Going back to an earlier run is what helps most then.
   if (isBare) order.push("History");
   const shown = step ? { ...step, times: then ? `run ${then.past.id}` : state.looks, timesOfCode: looks } : null;
+  const { draft } = charting;
+  const isDrafting = draft !== null && !then && (draft.chart === null || chosen === idOf(draft.chart));
+  const form = isDrafting && (
+    <section className="panel" aria-label={draft.chart === null ? "New chart" : "Change the chart"}>
+      <CardForm
+        form={{
+          shows: draft.shows,
+          isNew: draft.chart === null,
+          isSending: charting.isSending,
+          write: charting.write,
+          save: async () => {
+            const done = await charting.save();
+            if ("why" in done) return done.why;
+            setNext({ name: done.id, tab: null });
+            return null;
+          },
+          drop: charting.drop,
+        }}
+        state={state}
+        chosen={step?.name ?? null}
+      />
+    </section>
+  );
   const question = history.asked ? <AskBack back={history.asked} history={history} />
     : runs.open ? <Asking open={runs.open} runs={runs} />
     : trying.open ? <Asking open={trying.open} runs={trying.answering} />
+    : form ? form
     : null;
   const area = (bar: Bar) => (
     <Panel
@@ -599,6 +693,21 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
       open={open}
     />
   );
+  const acts = useRef(charting);
+  acts.current = charting;
+  const change = useRef((_: View) => {});
+  change.current = (chart) => {
+    charting.change(chart);
+    setNext({ name: idOf(chart.name), tab: null });
+  };
+  const { isSending } = charting;
+  const faces = useMemo(() => {
+    const own = then ? undefined : { onChange: (chart: View) => change.current(chart), onDelete: (chart: View) => void acts.current.delete(chart), isSending };
+    return new Map((then?.charts ?? charts).map((chart) => {
+      const face = <ChartFace chart={chart} title={titleOfChart(chart, charting.parts)} state={then ?? state} onHeight={setHeight} acts={own} />;
+      return [idOf(chart.name), then ? <InThen state={then}>{face}</InThen> : face];
+    }));
+  }, [then, charts, state, charting.parts, isSending]);
   const wasThen = useRef(false);
   if (then) wasThen.current = true;
   if (isBare) {
@@ -636,8 +745,10 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, sto
                 onTurn: setTelling,
                 onOpen: (name) => showTab(name, "Story"),
               }}
-              chosen={step?.name ?? null}
+              faces={faces}
+              chosen={chart ? chosen : step?.name ?? null}
               onChoose={(name) => {
+                if (draft?.chart === null) charting.drop();
                 // Going somewhere else is no answer, so nothing runs.
                 if (runs.open) runs.close();
                 terminal.takesFocus.current = false;
@@ -685,7 +796,7 @@ function Bare({ wasThen, children }: { wasThen: { current: boolean }; children: 
 
 /** The cards and wires of a state, which is nothing while no earlier run shows. `server` has
  * its pictures. */
-function useCards(state: State | Then | null, server: Server, open: ReadonlySet<string>, marks: ReadonlyMap<string, string> = NO_MARKS) {
+function useCards(state: State | Then | null, server: Server, open: ReadonlySet<string>, { charts, parts, heights }: OfCharts, marks: ReadonlyMap<string, string> = NO_MARKS) {
   const steps = state?.steps ?? NO_STEPS;
   const byName = useMemo(() => new Map(steps.map((step) => [step.name, step])), [steps]);
   const pictures = usePictures(steps, server);
@@ -699,10 +810,18 @@ function useCards(state: State | Then | null, server: Server, open: ReadonlySet<
     const mark = marks.get(step.name);
     return mark === undefined ? card : { ...card, mark };
   });
-  return { byName, cards: same.cards(cards), wires: same.wires(state ? wiresOf(state) : []) };
+  return {
+    byName,
+    cards: same.cards([...cards, ...cardsOfCharts(charts, parts, heights)]),
+    wires: same.wires(state ? [...wiresOf(state), ...wiresOfCharts(charts, steps)] : []),
+  };
 }
 
+type OfCharts = { charts: View[]; parts: PartKind[]; heights: ReadonlyMap<string, number> };
+
 const NO_STEPS: Step[] = [];
+const NO_CHARTS: View[] = [];
+const WHAT: ["chart" | "step", string][] = [["chart", "Chart"], ["step", "Step"]];
 const NO_MARKS: ReadonlyMap<string, string> = new Map();
 
 /** Keeps every card and wire that did not change, so that only the others are drawn again. */

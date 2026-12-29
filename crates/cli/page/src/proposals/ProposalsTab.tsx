@@ -184,7 +184,7 @@ function Whole({ about, proposing, state }: { about: About; proposing: Proposing
         </Step>
       ))}
       {steps.some(({ name }) => kindOf(name).kind !== "step") && (
-        <p className="soft">A view and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.</p>
+        <p className="soft">A view, a chart and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.</p>
       )}
       {rest.map((file) => <Box key={file.file} title={<FileName file={file} />}><Changed file={file} /></Box>)}
       {more.length > 0 && (

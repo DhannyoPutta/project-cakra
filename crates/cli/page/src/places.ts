@@ -1,7 +1,7 @@
 // Where the cards are, and what the user did about it. A card moves at once, and the server
 // is told afterwards. It keeps the places in small files of the project.
 
-import type { Card, Wire } from "./canvas/cards.ts";
+import { CHART_POINT, type Card, type Wire } from "./canvas/cards.ts";
 import type { Point } from "./canvas/grid.ts";
 import {
   beside, isOnGrid, layoutOf, placing, snapping, type Changes, type Place, type Saved,
@@ -15,8 +15,8 @@ import type { State } from "./state.ts";
 export type Placing = {
   places: ReadonlyMap<string, Point>;
   put: (name: string, at: Point) => void;
-  /** Where a new card goes that this one feeds. */
-  beside: (from: string, at: Point) => Place;
+  /** Where a new card goes that this one feeds, with its connection point here. */
+  beside: (from: string, at: Point, isChart?: boolean) => Place;
   isSnapping: boolean;
   snap: (isSnapping: boolean) => void;
   /** Whether tidying was the last thing, so that it can be taken back. */
@@ -106,7 +106,7 @@ export function usePlaces(state: State, cards: Card[], wires: Wire[]): Placing {
       setBefore(null);
       change(placing(layout, name, at));
     },
-    beside: (from, at) => beside(layout, from, at, isSnapping),
+    beside: (from, at, isChart = false) => beside(layout, from, at, isSnapping, isChart ? CHART_POINT : undefined),
     isSnapping,
     snap: (isSnapping) => {
       setWantsSnap(isSnapping);

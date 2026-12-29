@@ -160,6 +160,8 @@ export type State = {
   tries: Try[];
   /** The pages of cards that explain the results. */
   views: View[];
+  /** The charts that stand on the canvas. Each has one card. */
+  charts: View[];
   /** How the story of each step begins, by its name. */
   stories: { [step: string]: Beginning };
   /** What agents want to change. */

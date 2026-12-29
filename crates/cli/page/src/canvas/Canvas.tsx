@@ -16,6 +16,7 @@ import {
 import type { Turn } from "../knobs/knobs.ts";
 import { Button } from "../parts/Button.tsx";
 import { CardFace, KnobsOnTop } from "./CardFace.tsx";
+import { ChartCard } from "./ChartCard.tsx";
 import { bendOf, endsOf, foldOf, middleOf as middleOfWay, resultPoint, sizeOf, type Card, type Wire } from "./cards.ts";
 import { detourOf, pointsOf, type Detour } from "./detour.ts";
 import {
@@ -51,6 +52,8 @@ type Props = {
   turning?: Turning;
   /** Opens the settings of a card, or folds them. */
   onFold?: (name: string) => void;
+  /** What is on the cards of charts, by their names. */
+  faces?: ReadonlyMap<string, ReactNode>;
 };
 
 /** What to do when somebody changes a value on a card. */
@@ -87,6 +90,8 @@ export type Menu = {
   at: Point | null;
   /** The wire to it stays while it is open. */
   from: Start | null;
+  /** It has more on it than a few fields. */
+  isWide?: boolean;
   content: ReactNode;
 };
 
@@ -146,7 +151,7 @@ const DOUBLE_CLICK = 400;
 
 export function Canvas({
   cards, wires, places, onPlace, chosen, onChoose, isSnapping, onSnap, tidyWords, onTidy,
-  telling, editing, turning, onFold,
+  telling, editing, turning, onFold, faces,
 }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const glass = useRef<HTMLDivElement>(null);
@@ -178,6 +183,7 @@ export function Canvas({
   const letGo = useRef<(() => void) | null>(null);
 
   const byName = useMemo(() => new Map(cards.map((card) => [card.name, card])), [cards]);
+  const steps = useMemo(() => cards.filter(({ chart }) => !chart), [cards]);
   const boxes = useMemo(() => {
     const box = (card: Card): [string, Box] => [
       card.name,
@@ -188,6 +194,15 @@ export function Canvas({
 
   const stories = telling?.isOn ? telling.stories : null;
   const notes = useMemo(() => (stories ? notesOf(stories, boxes) : NO_NOTES), [stories, boxes]);
+
+  /** What the wire of each chart carries. */
+  const shapes = useMemo(() => {
+    const shapeOf = ({ from, result }: Wire) => byName.get(from)?.results.find(({ name }) => name === result)?.shape;
+    return new Map(wires.flatMap((wire) => {
+      const shape = byName.get(wire.to)?.chart && shapeOf(wire);
+      return shape ? [[wire.to, shape] as const] : [];
+    }));
+  }, [wires, byName]);
 
   const lanes = useMemo(() => lanesOf(wires, byName), [wires, byName]);
   const detours = useMemo(() => {
@@ -219,6 +234,8 @@ export function Canvas({
   };
   const wireNear = (at: Point): Wire | null => {
     const ways = wires.flatMap((wire): [Wire, Point[]][] => {
+      // Without its wire, a chart would be about nothing.
+      if (byName.get(wire.to)?.chart) return [];
       const ends = endsOf(wire, byName, (name) => boxes.get(name) ?? NOWHERE);
       return ends ? [[wire, pointsOf(...ends, detours.get(wire) ?? null, lanes.get(wire))]] : [];
     });
@@ -339,23 +356,39 @@ export function Canvas({
   // not have to be looked for: the one that feeds it stays, and the new one is where the wire
   // was let go.
   const known = useRef(boxes);
+  /** New cards that nobody chose yet: where all were before, and how far the board moved along since
+   * then. The board can hear of a card before it is chosen. */
+  const fresh = useRef(new Map<string, { before: ReadonlyMap<string, Point>; along: Point }>());
+  /** The one that somebody chose here. */
+  const pressed = useRef<string | null>(null);
+  const pick = (name: string) => {
+    pressed.current = name;
+    onChoose(name);
+  };
   useLayoutEffect(() => {
     const before = known.current;
     known.current = boxes;
+    const isSame = before.size === boxes.size && [...boxes.keys()].every((name) => before.has(name));
+    for (const name of boxes.keys()) if (!before.has(name)) fresh.current.set(name, { before, along: NOWHERE });
     const box = chosen === null ? undefined : boxes.get(chosen);
+    const own = box && fresh.current.get(chosen!);
+    if (own) fresh.current.delete(chosen!);
     if (showsAll.current) return;
-    if (!box || before.has(chosen!)) {
+    if (!own) {
       // Whoever drags a card wants it to move.
-      if (before.size === boxes.size && [...boxes.keys()].every((name) => before.has(name))) return;
+      if (isSame) return;
       const { x, y } = shiftOfMost(before, boxes);
+      for (const [name, { before, along }] of fresh.current) fresh.current.set(name, { before, along: { x: along.x + x, y: along.y + y } });
       if (x !== 0 || y !== 0) setView((view) => moved(view, { x: x * view.zoom, y: y * view.zoom }));
       return;
     }
-    const from = wires.find(({ from, to }) => to === chosen && before.has(from))?.from;
-    const [old, now] = from === undefined ? [NOWHERE, NOWHERE] : [before.get(from)!, boxes.get(from)!];
+    // Whoever pressed on it sees it.
+    if (pressed.current === chosen) return;
+    const from = wires.find(({ from, to }) => to === chosen && own.before.has(from))?.from;
+    const [old, now] = from === undefined ? [own.along, NOWHERE] : [own.before.get(from)!, boxes.get(from)!];
     setView((view) => {
-      const by = { x: (old.x - now.x) * view.zoom, y: (old.y - now.y) * view.zoom };
-      return revealing(moved(view, by), box, sizeAbove());
+      const by = { x: (old.x - now.x - own.along.x) * view.zoom, y: (old.y - now.y - own.along.y) * view.zoom };
+      return revealing(moved(view, by), box!, sizeAbove());
     });
   }, [boxes, chosen]);
 
@@ -463,7 +496,7 @@ export function Canvas({
         setTurnedAt(start);
       } else if (takesCard && !isDrag) {
         setClicked(null);
-        onChoose(name);
+        pick(name);
       } else if (!isDrag && event.button === 0) {
         const note = noteAt(start);
         const wire = editing && note === null ? wireNear(start) : null;
@@ -526,6 +559,8 @@ export function Canvas({
       const x = { left: PER_KEY, right: -PER_KEY, up: 0, down: 0 }[direction];
       const y = { left: 0, right: 0, up: PER_KEY, down: -PER_KEY }[direction];
       look((view) => moved(view, { x, y }));
+    } else if (event.key === "Enter" && name !== null && byName.get(name)?.chart) {
+      pick(name);
     } else if (picked && (event.key === "Delete" || event.key === "Backspace")) {
       editing?.onCut(picked);
     } else if (picked && event.key === "Escape") {
@@ -557,7 +592,8 @@ export function Canvas({
   /** From Enter, and from programs that read the screen. */
   const choose = (event: Clicked) => {
     const name = nameAt(event.target);
-    if (name !== null) onChoose(name);
+    // A press on a chart was heard before, and what is on it can be pressed too.
+    if (name !== null && !byName.get(name)?.chart) pick(name);
   };
 
   // While the view changes, the browser moves the picture it has. Afterwards it paints again,
@@ -600,7 +636,7 @@ export function Canvas({
           picked={picked}
           held={held && held.name}
         />
-        {cards.map((card) => {
+        {steps.map((card) => {
           const { x, y } = placeOf(card.name);
           const isHeld = heldAt !== undefined && card.name === held?.name;
           return (
@@ -643,7 +679,8 @@ export function Canvas({
       data-changing={isChanging || held !== null || undefined}
       onKeyDown={(event) => {
         // What is typed into a menu or a field is not for the board.
-        if (!(event.target as Element).closest(".on-board, .above")) press(event);
+        const from = event.target as Element;
+        if (from.matches(".chart-card") || !from.closest(".on-board, .above")) press(event);
       }}
       onFocus={reveal}
       onClick={choose}
@@ -656,54 +693,80 @@ export function Canvas({
         Plus and minus zoom, 0 is the real size, and F shows all cards.
       </p>
       <div className="grid" data-far={square < SQUARE / 2 || undefined} style={grid} />
-      <div
-        className="world"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
-      >
-        {drag && <Landing box={drag.landing} others={drag.others} />}
-        {content}
-        {[...notes].map(([name, { x, y, width, height }]) => (
-          // The one of a card that is dragged would be in the way.
-          held?.name !== name && (
-            <div key={name} className="note" data-note={name} style={{ left: x, top: y, width, height }}>
-              <b className="cut">{name}</b>
-              <span>{stories!.get(name)}</span>
-            </div>
-          )
-        ))}
-        {menu?.at && menu.from && <Pulling start={startOf(menu.from)} end={menu.at} />}
-        {pulled && aim && <Pulling start={startOf(pulled.from)} end={aim.at} />}
-      </div>
-      <div
-        ref={glass}
-        className="glass"
-        aria-hidden="true"
-        data-over={(pulled ? "point" : over) ?? undefined}
-        data-holds={held !== null || isMoving || undefined}
-        onPointerDown={takeHold}
-        onPointerMove={(event) => {
-          if (letGo.current) return;
-          setOver(whatIsAt(inFrame(event)));
-          setOverFold(foldAt(inFrame(event)));
-          seeNear(inFrame(event));
-        }}
-        onPointerLeave={() => setOverFold(null)}
-        // Or the browser takes the focus away again, or scrolls with the middle button.
-        onMouseDown={(event) => event.preventDefault()}
-      />
-      <div
-        ref={above}
-        className="above"
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
-        onPointerDown={() => editing?.onCloseMenu()}
-        onFocus={(event) => setTypedIn(knobsAt(event.target))}
-        onBlur={(event) => setTypedIn(knobsAt(event.relatedTarget))}
-      >
-        {/* What is held moves away from under them. */}
-        {turning && !isHolding && !turnedAt && cards.map((card) =>
-          (card.name === near || card.name === typedIn) && card.isOpen && card.knobs.length > 0 && (
-            <KnobsOnTop key={card.name} card={card} at={boxes.get(card.name)!} turn={turning.onTurn} onMore={turning.onMore} />
+      {/* So that a card that is dragged can be above the charts and still below the buttons. */}
+      <div className="layers" data-lifts={(held !== null && !byName.get(held.name)?.chart) || undefined}>
+        <div
+          className="world"
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+        >
+          {drag && <Landing box={drag.landing} others={drag.others} />}
+          {content}
+          {[...notes].map(([name, { x, y, width, height }]) => (
+            // The one of a card that is dragged would be in the way.
+            held?.name !== name && (
+              <div key={name} className="note" data-note={name} style={{ left: x, top: y, width, height }}>
+                <b className="cut">{name}</b>
+                <span>{stories!.get(name)}</span>
+              </div>
+            )
           ))}
+          {menu?.at && menu.from && <Pulling start={startOf(menu.from)} end={menu.at} />}
+          {pulled && aim && <Pulling start={startOf(pulled.from)} end={aim.at} />}
+        </div>
+        <div
+          ref={glass}
+          className="glass"
+          aria-hidden="true"
+          data-over={(pulled ? "point" : over) ?? undefined}
+          data-holds={held !== null || isMoving || undefined}
+          onPointerDown={takeHold}
+          onPointerMove={(event) => {
+            if (letGo.current) return;
+            setOver(whatIsAt(inFrame(event)));
+            setOverFold(foldAt(inFrame(event)));
+            seeNear(inFrame(event));
+          }}
+          onPointerLeave={() => setOverFold(null)}
+          // Or the browser takes the focus away again, or scrolls with the middle button.
+          onMouseDown={(event) => event.preventDefault()}
+        />
+        <div
+          ref={above}
+          className="above"
+          style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}
+          data-holds={isHolding || isMoving || undefined}
+          onPointerDown={(event) => {
+            editing?.onCloseMenu();
+            if (isOnChart(event.target)) takeHold(event);
+          }}
+          onFocus={(event) => setTypedIn(knobsAt(event.target))}
+          onBlur={(event) => setTypedIn(knobsAt(event.relatedTarget))}
+        >
+          {cards.map((card) => {
+            if (!card.chart) return null;
+            const { x, y } = placeOf(card.name);
+            const shape = shapes.get(card.name);
+            return (
+              <ChartCard
+                key={card.name}
+                card={card}
+                x={x}
+                y={y}
+                {...(shape && { shape })}
+                isChosen={card.name === chosen}
+                isHeld={card.name === held?.name}
+                isClosed={closed.has(card.name)}
+              >
+                {faces?.get(card.name)}
+              </ChartCard>
+            );
+          })}
+          {/* What is held moves away from under them. */}
+          {turning && !isHolding && !turnedAt && cards.map((card) =>
+            (card.name === near || card.name === typedIn) && card.isOpen && card.knobs.length > 0 && (
+              <KnobsOnTop key={card.name} card={card} at={boxes.get(card.name)!} turn={turning.onTurn} onMore={turning.onMore} />
+            ))}
+        </div>
       </div>
       <div className="corner">
         {editing && <span className="left">{editing.buttons}</span>}
@@ -739,7 +802,7 @@ export function Canvas({
         <CutHere at={toWindow(view, middleOf(picked))} onCut={() => editing.onCut(picked)} />
       )}
       {menu && (
-        <OnBoard at={menu.at && toWindow(view, menu.at)} onClose={editing!.onCloseMenu}>
+        <OnBoard at={menu.at && toWindow(view, menu.at)} isWide={menu.isWide} onClose={editing!.onCloseMenu}>
           {menu.content}
         </OnBoard>
       )}
@@ -784,22 +847,32 @@ const EDGE = 8;
 const inside = (wanted: number, own: number, space: number) =>
   `${Math.max(EDGE, Math.min(wanted, space - own - EDGE))}px`;
 
-type OnBoardProps = { at: Point | null; onClose: () => void; children: ReactNode };
+type OnBoardProps = { at: Point | null; isWide?: boolean | undefined; onClose: () => void; children: ReactNode };
 
 /** A menu that stands at a point of the board and never outside of what can be seen. */
-function OnBoard({ at, onClose, children }: OnBoardProps) {
+function OnBoard({ at, isWide, onClose, children }: OnBoardProps) {
   const place = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
+  const put = () => {
     const menu = place.current!;
     const { clientWidth, clientHeight } = menu.parentElement!;
     const { x, y } = at ?? { x: 12, y: clientHeight - BUTTONS - 12 - menu.offsetHeight };
     menu.style.left = inside(x, menu.offsetWidth, clientWidth);
     menu.style.top = inside(y, menu.offsetHeight, clientHeight);
-  });
+  };
+  const latest = useRef(put);
+  latest.current = put;
+  useLayoutEffect(put);
+  // What is on it can come a moment later.
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(() => latest.current());
+    watch.observe(place.current!);
+    return () => watch.disconnect();
+  }, []);
   return (
     <div
       ref={place}
       className="on-board"
+      data-wide={isWide || undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         onClose();
@@ -831,6 +904,11 @@ function Landing({ box, others }: { box: Box; others: Box[] }) {
     </>
   );
 }
+
+/** Whether a press there is for the card of a chart, and not for something on it that is pressed or
+ * read. */
+const isOnChart = (target: EventTarget): boolean =>
+  target instanceof Element && target.closest(".chart-card") !== null && !target.closest("button, a, input, [popover], .acts, .part-tip");
 
 /** The card whose values these are. */
 const knobsAt = (target: EventTarget | null): string | null =>

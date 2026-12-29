@@ -106,9 +106,9 @@ export function placing(layout: Layout, name: string, at: Point): Changes {
   return changes;
 }
 
-/** What to save for a new card that is fed by another one. Its first connection point comes to
- * this point. */
-export function beside(layout: Layout, from: string, at: Point, isSnapping: boolean): Place {
+/** What to save for a new card that is fed by another one. Its first connection point, which is so
+ * `low` on it, comes to this point. */
+export function beside(layout: Layout, from: string, at: Point, isSnapping: boolean, low = heightOf(0)): Place {
   const other = layout.cards.get(from)!;
   const place = layout.places.get(from)!;
   const squares = (pixels: number) => {
@@ -116,7 +116,7 @@ export function beside(layout: Layout, from: string, at: Point, isSnapping: bool
     return (isSnapping ? Math.round(far) : Math.round(100 * far) / 100) + 0;
   };
   const across = at.x - place.x - sizeOf(other).width;
-  return { after: from, before: null, by: [squares(across), squares(at.y - heightOf(0) - place.y)] };
+  return { after: from, before: null, by: [squares(across), squares(at.y - low - place.y)] };
 }
 
 /** What to save so that every card stands on the grid again. */
@@ -174,5 +174,6 @@ function neighbourOf({ cards, wires, saved }: Layout, name: string): Neighbour |
     }
     return false;
   };
-  return all.find((one) => cards.has(one.name) && !leadsBack(one.name)) ?? null;
+  // No step follows a chart, which can go at any time.
+  return all.find((one) => cards.has(one.name) && !cards.get(one.name)!.chart && !leadsBack(one.name)) ?? null;
 }

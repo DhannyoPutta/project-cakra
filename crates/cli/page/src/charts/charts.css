@@ -1,0 +1,47 @@
+/* The menu that adds a chart. */
+.new-chart {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--gaps-s);
+  width: 100%;
+  min-height: 0;
+}
+
+.new-chart > * {
+  flex: none;
+}
+
+.new-chart p {
+  margin: 0;
+}
+
+.new-chart .of {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+}
+
+.new-chart .search {
+  width: 100%;
+}
+
+.new-chart > .choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: 0 1 auto;
+  gap: var(--gaps-s);
+  min-height: 0;
+  max-height: 300px;
+  padding-right: var(--gaps-xs);
+  overflow: auto;
+}
+
+.new-chart .tile[aria-disabled="true"] {
+  border-color: var(--colours-edge);
+  cursor: default;
+}
+
+.new-chart .tile[aria-disabled="true"] > :not(.small) {
+  opacity: 0.5;
+}

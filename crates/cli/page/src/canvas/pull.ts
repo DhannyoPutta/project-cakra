@@ -45,7 +45,7 @@ export function closedTo(
   wires: readonly Wire[],
 ): ReadonlySet<string> {
   const needs = needsOf(wires, step);
-  return new Set(cards.filter(({ name, isData }) => isData || needs.has(name)).map(({ name }) => name));
+  return new Set(cards.filter(({ name, isData, chart }) => isData || chart || needs.has(name)).map(({ name }) => name));
 }
 
 /** Each bend is looked at in so many places. */

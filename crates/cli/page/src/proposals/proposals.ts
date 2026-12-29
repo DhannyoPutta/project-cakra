@@ -183,13 +183,14 @@ export function workWords(before: Weight, now: Weight): string | null {
   return large(words);
 }
 
-type Kind = "step" | "view" | "story";
+type Kind = "step" | "view" | "chart" | "story";
 
 /** What it is, and its name for people. No step has a slash in its name. */
 export function kindOf(name: string): { kind: Kind; title: string } {
   const [folder, file] = name.split("/");
   if (file === undefined) return { kind: "step", title: name };
   if (folder === "views") return { kind: "view", title: file.replace(/\.toml$/, "") };
+  if (folder === "charts") return { kind: "chart", title: file.replace(/\.toml$/, "") };
   // The dash is there where Windows does not take the name of the step alone.
   return { kind: "story", title: file.replace(/-?\.md$/, "") };
 }
@@ -197,10 +198,11 @@ export function kindOf(name: string): { kind: Kind; title: string } {
 /** Such as `2 steps and 1 view`. */
 export function counted(names: string[]): string {
   const many = (kind: Kind) => names.filter((name) => kindOf(name).kind === kind).length;
-  const [steps, views, stories] = [many("step"), many("view"), many("story")];
+  const [steps, views, charts, stories] = [many("step"), many("view"), many("chart"), many("story")];
   const all = [
     ...(steps > 0 ? [count(steps, "step")] : []),
     ...(views > 0 ? [count(views, "view")] : []),
+    ...(charts > 0 ? [count(charts, "chart")] : []),
     ...(stories > 0 ? [stories === 1 ? "1 story" : `${stories.toLocaleString("en")} stories`] : []),
   ];
   return all.join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -209,7 +211,7 @@ export function counted(names: string[]): string {
 /** How one names it in a sentence. */
 function calledOf(name: string): string {
   const { kind, title } = kindOf(name);
-  return kind === "step" ? coded(name) : kind === "view" ? `the view ${coded(title)}` : `the story of ${coded(title)}`;
+  return kind === "step" ? coded(name) : kind === "view" ? `the view ${coded(title)}` : kind === "chart" ? `the chart ${coded(title)}` : `the story of ${coded(title)}`;
 }
 
 function viewWords({ before, now }: { before: View | null; now: View }): string {
@@ -229,6 +231,7 @@ function viewWords({ before, now }: { before: View | null; now: View }): string 
 
 /** What happens to a step, behind its name. */
 export function stepWords({ name, is, files, used_by, view }: StepOf): string {
+  if (kindOf(name).kind === "chart") return is === "new" ? "a new chart on the canvas" : is === "gone" ? "goes away" : "chart changed";
   if (view) return viewWords(view);
   if (kindOf(name).kind === "story") return is === "new" ? "a new story" : "story changed";
   const what = is === "new" ? "a new step"

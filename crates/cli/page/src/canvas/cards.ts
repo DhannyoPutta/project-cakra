@@ -34,6 +34,8 @@ export type Card = {
   mark?: string;
   /** Nothing leads into data. */
   isData?: boolean;
+  /** Of a chart. What is on it is drawn by the page, so only it knows how large that is. */
+  chart?: Size;
 };
 
 /** What a card shows of its result: a single value, or a picture once it is there. One from an
@@ -118,6 +120,7 @@ export const isLong = {
 export const isLongValue = (value: string, width: number) => wideOfValue(value) > width - SIDES;
 
 export function sizeOf(card: Card): Size {
+  if (card.chart) return card.chart;
   const head = card.name.length + (card.grade === null ? 0 : card.grade.word.length + 2);
   const points = [...card.inputs, ...card.results];
   const longest = Math.max(
@@ -271,10 +274,13 @@ export const heightOfLook = (look: Look | null): number =>
 /** How far a connection point is below the top of the card. Results come after inputs. */
 export const heightOf = (index: number): number => FIRST_POINT + index * SQUARE;
 
+/** The only connection point of a chart, below its top. */
+export const CHART_POINT = SQUARE;
+
 /** Where a wire ends. If the card has no such input, at its top. */
 export function inputPoint(card: Card, at: Point, input: string | null): Point {
   const index = card.inputs.findIndex((port) => port.name === input);
-  return { x: at.x, y: at.y + (index < 0 ? SQUARE : heightOf(index)) };
+  return { x: at.x, y: at.y + (index < 0 ? CHART_POINT : heightOf(index)) };
 }
 
 /** Where a wire starts. If the card has no such result, at its top. */

@@ -1,8 +1,8 @@
 // Small projects on the real board, started from the source of the program.
 //
 // BOARD_SMALL, BOARD_ASKING, BOARD_HEAVY, BOARD_PAGE, BOARD_EDIT, BOARD_BUILD, BOARD_KNOBS, BOARD_TRY,
-// BOARD_VIEW, BOARD_PAST, BOARD_OFFER, BOARD_STORY, BOARD_TABLE, BOARD_CHARTS and BOARD_LOOKS can name ones that
-// are served already, for browsers on another system.
+// BOARD_VIEW, BOARD_PAST, BOARD_OFFER, BOARD_STORY, BOARD_TABLE, BOARD_CHARTS, BOARD_LOOKS and BOARD_PINS can name
+// ones that are served already, for browsers on another system.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { usual, type Part } from "../../src/panel/areas.ts";
+import type { Change } from "../../src/change.ts";
+import type { State } from "../../src/state.ts";
 import { nap } from "./browser.ts";
 import { CHARTS, HOSTILE, IMAGES } from "./gallery.ts";
 import { LOOKS } from "./looks.ts";
@@ -480,7 +482,42 @@ save = true
   "large.sql": "SELECT 1 AS a, 'x' AS b, range AS c FROM range(40000000)\n",
 };
 
-const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY, TABLE, CHARTS, LOOKS };
+/** Its results are drawn on the canvas. */
+const PINS: Files = {
+  "cakrawala.toml": `[project]
+name = "pins"
+format = 1
+
+[nodes.sales]
+data = "sales.csv"
+
+[nodes.daily]
+code = "daily.sql"
+inputs = ["sales"]
+save = true
+
+[nodes.good]
+code = "good.sql"
+inputs = ["daily"]
+gives = "choice"
+
+[nodes.never]
+code = "never.sql"
+inputs = ["daily"]
+after = ["good.no"]
+
+[nodes.weekly]
+code = "weekly.sql"
+inputs = ["daily"]
+`,
+  "sales.csv": `day,cups\n${Array.from({ length: 28 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")},${i + 1}\n`).join("")}`,
+  "daily.sql": "SELECT day, cups, strftime(day, '%d') AS name FROM sales ORDER BY day\n",
+  "good.sql": "SELECT count(*) > 7 FROM daily\n",
+  "never.sql": "SELECT * FROM daily\n",
+  "weekly.sql": "SELECT week(day) AS week, sum(cups) AS cups FROM daily GROUP BY 1\n",
+};
+
+const PROJECTS = { SMALL, ASKING, HEAVY, PAGE, EDIT, BUILD, KNOBS, TRY, VIEW, PAST, OFFER, STORY, TABLE, CHARTS, LOOKS, PINS };
 
 export type Served = {
   address: string;
@@ -625,6 +662,9 @@ export const codeOf = async (address: string, step: string): Promise<string> =>
 export const storyOf = async (address: string, step: string): Promise<string> =>
   (await asker(address)(`/api/at/1/steps/${step}/story`)).text;
 
+/** What the board says about the project now. */
+export const stateOf = (address: string): Promise<State> => asker(address)("/api/at/1/state");
+
 /** Changes it like another editor. */
 export const writeStory = (address: string, step: string, text: string) => write(address, `${step}/story`, text);
 
@@ -641,6 +681,9 @@ async function write(address: string, what: string, text: string): Promise<void>
   // The page can still be saving.
   while ((await ask(path, { text, before: (await ask(path)).version })).version === null);
 }
+
+/** Changes the project file, as the board does it. */
+export const changeSteps = (address: string, change: Change) => asker(address)("/api/at/1/change", { change, place: null });
 
 /** The areas as they are at first. They are kept for the user, so a test before can have moved
  * them. */

@@ -33,7 +33,7 @@ const KNOBS: Knob[] = ([
 const PER_COLUMN = 10;
 const AIR = 3 * SQUARE;
 
-export function madeUp(count: number, hasKnobs = false): {
+export function madeUp(count: number, hasKnobs = false, hasCharts = false): {
   cards: Card[];
   wires: Wire[];
   places: Map<string, Point>;
@@ -57,7 +57,7 @@ export function madeUp(count: number, hasKnobs = false): {
     const inputs: Port[] = [];
     // About three wires for two cards.
     for (let n = before.length === 0 ? 0 : 1 + random(3); n > 0; n -= 1) {
-      const from = pick(before);
+      const from = pick(before.filter(({ chart }) => !chart));
       const result = pick(from.results);
       const input = `${result.name}_${n}`;
       inputs.push({ name: input, shape: result.shape });
@@ -75,6 +75,7 @@ export function madeUp(count: number, hasKnobs = false): {
       knobs: hasKnobs && !isData ? KNOBS : [],
       look: !isData && random(5) === 0 ? { value: String(random(100)), isOld: false } : null,
       foot: { mark: "✓", tone: "light", text: `${random(9000)} rows` },
+      ...(hasCharts && !isData && i % 3 === 2 && { results: [], chart: { width: 300, height: 200 } }),
     };
     const { width, height } = sizeOf(card);
     places.set(name, { x, y });
