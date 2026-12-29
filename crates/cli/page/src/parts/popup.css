@@ -5,7 +5,7 @@
   z-index: 3;
   width: max-content;
   min-width: 190px;
-  max-width: min(340px, 100%);
+  max-width: min(480px, 100%);
   max-height: min(70vh, 100%);
   padding: var(--gaps-xs);
   overflow: auto;
@@ -30,6 +30,7 @@
 }
 
 .part-popup > p {
+  max-width: 320px;
   margin: 0;
   padding: var(--gaps-xs) var(--gaps-s);
   font-size: var(--fonts-small);

@@ -4,10 +4,10 @@
 import "./section.css";
 import type { ReactNode } from "../react.ts";
 
-type BoxProps = { title?: ReactNode; about?: string; role?: "status"; isOff?: boolean; children: ReactNode };
+type BoxProps = { title?: ReactNode; about?: string; role?: "status"; isOff?: boolean; ref?: { current: HTMLElement | null }; children: ReactNode };
 
-export const Box = ({ title, about, role, isOff, children }: BoxProps) => (
-  <section className="part-section" aria-label={about} role={role} data-off={isOff || undefined}>
+export const Box = ({ title, about, role, isOff, ref, children }: BoxProps) => (
+  <section ref={ref} className="part-section" aria-label={about} role={role} data-off={isOff || undefined}>
     {title && <h3>{title}</h3>}
     {children}
   </section>

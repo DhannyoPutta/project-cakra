@@ -12,6 +12,16 @@
   user-select: none;
 }
 
+.part-bar[data-is="loose"] {
+  cursor: grab;
+  touch-action: none;
+}
+
+.part-bar[data-is="closed"] {
+  border-bottom: 0;
+  cursor: pointer;
+}
+
 .part-name {
   max-width: 100%;
   /* As high as the tabs. In a narrow area it stands above them. */

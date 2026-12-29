@@ -137,7 +137,8 @@ export const Item = ({ onClick, children, role, isOff, isApart, more, below }: I
     onClick={() => isOff || onClick()}
   >
     <span>{children}</span>
-    {more !== undefined && <span className="part-more">{more}</span>}
+    {/* The space is for whoever hears it. */}
+    {more !== undefined && <>{" "}<span className="part-more">{more}</span></>}
     {below !== undefined && <span className="part-below">{below}</span>}
   </button>
 );

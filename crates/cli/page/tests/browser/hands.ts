@@ -75,6 +75,15 @@ export async function choose(browser: Browser, list: string, value: string) {
   await until(browser, `document.querySelector(${JSON.stringify(list)})?.dataset.value === ${JSON.stringify(value)}`, `${value} chosen in ${list}`);
 }
 
+/** The same by what the line says, where the value of it is of no interest. */
+export async function chooseWords(browser: Browser, list: string, words: string) {
+  await click(browser, list);
+  const line = `[...document.querySelectorAll(".part-lines [role=option]")].find((one) => one.textContent === ${JSON.stringify(words)})`;
+  await until(browser, line, `${words} in ${list}`);
+  const id = await browser.js<string>(`${line}.id`);
+  await click(browser, `[id="${id}"]`);
+}
+
 export const tab = (name: string) => `[role="tab"][id$="${name}"]`;
 
 /** Goes to one value of a chart with the arrow keys, counted from 1, and the box beside it says this. */

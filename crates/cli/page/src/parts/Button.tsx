@@ -58,7 +58,7 @@ export function Button({
       onClick={(event) => (isStill ? event.preventDefault() : onClick?.(event))}
     >
       {isWorking ? <i className="part-working" /> : sign && <Shape of={sign} />}
-      {children}
+      <span>{children}</span>
     </button>
   );
 }
@@ -67,10 +67,12 @@ type SignProps = Both & {
   /** What it does. Shows under the pointer. */
   words: string;
   sign: string;
+  /** For screen readers, where the words do not say what it is about. */
+  about?: string;
   onClick: (event: ClickedButton) => void;
 };
 
-export const Sign = ({ words, sign, isOn, onClick, className = "", isLow, isOff = false, isOpen, isFirst, ref }: SignProps) => (
+export const Sign = ({ words, sign, about = words, isOn, onClick, className = "", isLow, isOff = false, isOpen, isFirst, ref }: SignProps) => (
   <button
     ref={ref}
     type="button"
@@ -79,7 +81,7 @@ export const Sign = ({ words, sign, isOn, onClick, className = "", isLow, isOff 
     data-low={isLow || undefined}
     title={words}
     autoFocus={isFirst}
-    aria-label={words}
+    aria-label={about}
     aria-disabled={isOff || undefined}
     aria-expanded={isOpen}
     aria-pressed={isOn}

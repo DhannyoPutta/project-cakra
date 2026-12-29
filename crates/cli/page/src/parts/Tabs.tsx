@@ -7,11 +7,15 @@ import type { Clicked, Pointed, Pressed, ReactNode } from "../react.ts";
 type BarProps = {
   /** For a row that is taken to move all of its tabs. */
   onPointerDown?: (event: Pointed) => void;
+  /** Only the row is left, and a click on it opens what belongs to it. */
+  isClosed?: boolean;
   onClick?: (event: Clicked) => void;
   children: ReactNode;
 };
 
-export const Bar = ({ children, ...hands }: BarProps) => <header className="part-bar" {...hands}>{children}</header>;
+export const Bar = ({ isClosed, children, ...hands }: BarProps) => (
+  <header className="part-bar" data-is={isClosed ? "closed" : hands.onPointerDown && "loose"} {...hands}>{children}</header>
+);
 
 /** What the area is about. It has an edge of its own, or it would look like a tab. A quiet one is
  * for where another place says it already. */
