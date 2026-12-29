@@ -1728,7 +1728,8 @@ fn closing_a_tab_stops_nothing_and_ctrl_c_ends_all() {
     let run = board.post("/api/at/2/run", &json!({}));
     assert_eq!(run.status, 200, "{}", run.text());
     until_tabs(&board, "running", |tabs| tabs["tabs"][1]["is"] == "running");
-    board.post("/api/close", &json!({ "at": 2 }));
+    let close = board.post("/api/close", &json!({ "at": 2 }));
+    assert_eq!(close.status, 200, "{}", close.text());
     assert_eq!(names(&board), ["demo"]);
     std::thread::sleep(std::time::Duration::from_millis(600));
     // The same one, and it still runs.
