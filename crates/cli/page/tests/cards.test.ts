@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockOf, hasRoom, inputPoint, isCalm, isLongValue, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
+import { clockOf, hasRoom, inputPoint, isCalm, isLongValue, resultPoint, simpleOf, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 
 const table = (name: string) => ({ name, shape: "table" as const });
@@ -59,6 +59,29 @@ test("with a card chosen, only the wires of others are calm", () => {
   // One that somebody clicked is what they look at.
   assert.deepEqual(calm("daily", other), [false, false, false]);
   assert.deepEqual(calm("chart-days", null), [true, true, false]);
+});
+
+test("far away, a name is as large as fits into its card, and only a very long one is cut", () => {
+  const SIZES = { name: 38, word: 28, title: 32, least: 24 };
+  const named = (name: string, more: Partial<Card> = {}) => {
+    const one = { ...card, name, ...more };
+    return { ...simpleOf(one, SIZES), ...sizeOf(one) };
+  };
+  assert.deepEqual([named("a").name, named("a").isLong], [38, false]);
+  const [short, long] = [named("shopping"), named("x".repeat(40))];
+  assert(short.name > SIZES.least && short.name < SIZES.name && !short.isLong, JSON.stringify(short));
+  assert.deepEqual([long.name, long.isLong], [SIZES.least, true]);
+  for (const grade of ["Light", "\u25b2 Extreme", "Unknown"]) {
+    const { name, word, width, height } = named("a", { grade: { word: grade, tone: "note" }, inputs: [], growth: null, work: null });
+    assert(word * grade.length * 0.5 < width && name + word < height, grade);
+  }
+  // Those words need two lines on a small card.
+  const wrong = named("a", { isWrong: true, inputs: [], results: [table("cups")] });
+  assert(1.1 * (wrong.name + 2 * wrong.word) <= wrong.height && wrong.word >= 18, JSON.stringify(wrong));
+  // The title of a chart stands above its picture.
+  const chart = (kind: string) => simpleOf({ ...card, kind, chart: { width: 300, height: 200 } }, SIZES);
+  assert.deepEqual([chart("Next week").name, chart("Next week").isLong], [32, false]);
+  assert.deepEqual([chart("x".repeat(60)).name, chart("x".repeat(60)).isLong], [24, true]);
 });
 
 const ARROW = { length: 6, width: 10 };

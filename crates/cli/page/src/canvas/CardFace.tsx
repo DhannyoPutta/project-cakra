@@ -5,14 +5,14 @@
 // connection points are one drawing without a scale, the signs of its values are another, and
 // only a held card has a transform.
 
-import { memo } from "../react.ts";
+import { memo, type CSSProperties } from "../react.ts";
 import { theme } from "../theme.ts";
 import { Press } from "../parts/Button.tsx";
 import { KnobLine } from "../parts/Value.tsx";
 import { isChanged, shownOf, type Turn } from "../knobs/knobs.ts";
 import { Clock } from "./Clock.tsx";
 import {
-  changedWords, foldOf, foldWords, hasRoom, heightOf, heightOfLook, isLong, isLongKnob, isLongValue, SIGN, signsOf, sizeOf, topOfKnobs, widthOfKnob,
+  changedWords, foldOf, foldWords, HAS_MISTAKE, hasRoom, heightOf, heightOfLook, isLong, isLongKnob, isLongValue, SIGN, signsOf, simpleOf, sizeOf, topOfKnobs, widthOfKnob,
   type Card, type Port,
 } from "./cards.ts";
 import type { Point as At } from "./grid.ts";
@@ -38,6 +38,7 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
   const { width, height } = sizeOf(card);
   const { name, kind, grade, growth, work, inputs, results, look, foot, mark } = card;
   const fold = foldOf(card);
+  const simple = simpleOf(card, theme.simple);
   const cut = (line: keyof typeof isLong, text: string, more = 0) =>
     isLong[line](text.length + more, width) ? "cut" : "";
   const ports = [
@@ -60,75 +61,80 @@ export const CardFace = memo(function CardFace({ card, x, y, isChosen, isHeld, i
       }
     >
       {mark && <span className="mark tone-note"><span className="cut">{mark}</span></span>}
-      <span className="head">
-        <span className={`name ${cut("head", name, grade ? grade.word.length + 2 : 0)}`}>
+      <span className="head" style={{ "--name": `${simple.name}px`, "--word": `${simple.word}px` } as CSSProperties}>
+        <span className={`name ${cut("head", name, grade ? grade.word.length + 2 : 0)}`} data-long={simple.isLong || undefined}>
           {name}
         </span>
-        {grade && <span className={`grade tone-${grade.tone}`}>{grade.word}</span>}
+        {grade && <span className={`grade tone-${grade.tone}`} data-wrong={card.isWrong}>{grade.word}</span>}
+        {/* Only far away, where the last line of the card does not show. */}
+        {card.isWrong && <span className="has-mistake" aria-hidden="true">{HAS_MISTAKE}</span>}
       </span>
-      <span className="kind">
-        <span className={cut("kind", kind, growth ? growth.length + 2 : 0)}>{kind}</span>
-        {growth && <span className="growth">{growth}</span>}
-      </span>
-      {ports.map(({ port, side }, index) => (
-        <span key={side + port.name} className={`port ${side}`} style={{ top: heightOf(index) }}>
-          <span className={cut("point", port.name)}>{port.name}</span>
+      {/* All that does not show far away. */}
+      <span className="whole">
+        <span className="kind">
+          <span className={cut("kind", kind, growth ? growth.length + 2 : 0)}>{kind}</span>
+          {growth && <span className="growth">{growth}</span>}
         </span>
-      ))}
-      <svg className="points" aria-hidden="true">
-        {ports.map(({ port, side, at }, index) => (
-          <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
+        {ports.map(({ port, side }, index) => (
+          <span key={side + port.name} className={`port ${side}`} style={{ top: heightOf(index) }}>
+            <span className={cut("point", port.name)}>{port.name}</span>
+          </span>
         ))}
-      </svg>
-      {fold && (
-        <span className="fold" data-over={isOverFold || undefined} style={fold}>
-          <span>{foldWords(card.knobs)}</span>
-          <span className="fold-changed">{changedWords(card.knobs.filter(isChanged).length)}</span>
-        </span>
-      )}
-      {fold && card.isOpen && (
-        <span className="knobs" aria-hidden="true" style={{ top: topOfKnobs(card) }}>
-          <Knobs card={card} />
-        </span>
-      )}
-      {card.knobs.length > 0 && (
-        <svg className="knob-signs" aria-hidden="true">
-          {signsOf(card).map(({ is, isChanged, x, y }) => (
-            <path key={`${x} ${y}`} data-is={is} data-changed={isChanged || undefined} d={`M${x} ${y}${SMALLER[is]}`} />
+        <svg className="points" aria-hidden="true">
+          {ports.map(({ port, side, at }, index) => (
+            <Point key={side + port.name} port={port} x={at} y={heightOf(index)} />
           ))}
         </svg>
-      )}
-      {look && "value" in look && (
-        <span
-          className={`look ${isLongValue(look.value, width) ? "cut" : ""}`}
-          data-old={look.isOld || undefined}
-        >
-          {look.value}
-        </span>
-      )}
-      {look && "picture" in look && (
-        <span
-          className="look picture"
-          data-old={look.isOld || undefined}
-          style={{ height: heightOfLook(look) - 6 }}
-        >
-          {look.picture !== null && <img src={look.picture} alt="" draggable={false} />}
-        </span>
-      )}
-      <span className="foot">
-        <span className={cut("kind", foot.text, 2)}>
-          {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
-          <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>
-            {foot.seconds === undefined ? (
-              foot.text
-            ) : (
-              <Clock seconds={foot.seconds} text={foot.text} />
-            )}
+        {fold && (
+          <span className="fold" data-over={isOverFold || undefined} style={fold}>
+            <span>{foldWords(card.knobs)}</span>
+            <span className="fold-changed">{changedWords(card.knobs.filter(isChanged).length)}</span>
           </span>
-        </span>
-        {work && hasRoom(card) && (
-          <span className={work.isGuess ? "tone-note" : ""}>{work.text}</span>
         )}
+        {fold && card.isOpen && (
+          <span className="knobs" aria-hidden="true" style={{ top: topOfKnobs(card) }}>
+            <Knobs card={card} />
+          </span>
+        )}
+        {card.knobs.length > 0 && (
+          <svg className="knob-signs" aria-hidden="true">
+            {signsOf(card).map(({ is, isChanged, x, y }) => (
+              <path key={`${x} ${y}`} data-is={is} data-changed={isChanged || undefined} d={`M${x} ${y}${SMALLER[is]}`} />
+            ))}
+          </svg>
+        )}
+        {look && "value" in look && (
+          <span
+            className={`look ${isLongValue(look.value, width) ? "cut" : ""}`}
+            data-old={look.isOld || undefined}
+          >
+            {look.value}
+          </span>
+        )}
+        {look && "picture" in look && (
+          <span
+            className="look picture"
+            data-old={look.isOld || undefined}
+            style={{ height: heightOfLook(look) - 6 }}
+          >
+            {look.picture !== null && <img src={look.picture} alt="" draggable={false} />}
+          </span>
+        )}
+        <span className="foot">
+          <span className={cut("kind", foot.text, 2)}>
+            {foot.mark && <span className={`tone-${foot.tone}`}>{foot.mark} </span>}
+            <span className={foot.mark || !foot.tone ? "" : `tone-${foot.tone}`}>
+              {foot.seconds === undefined ? (
+                foot.text
+              ) : (
+                <Clock seconds={foot.seconds} text={foot.text} />
+              )}
+            </span>
+          </span>
+          {work && hasRoom(card) && (
+            <span className={work.isGuess ? "tone-note" : ""}>{work.text}</span>
+          )}
+        </span>
       </span>
     </Press>
   );

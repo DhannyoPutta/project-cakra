@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  LARGEST, revealing, shiftOfMost, showingAll, showsEach, SMALLEST, toBoard, toWindow, zoomed,
+  isSimple, LARGEST, revealing, shiftOfMost, showingAll, showsEach, SMALLEST, toBoard, toWindow, zoomed,
 } from "../src/canvas/view.ts";
 import { turned, type Turn } from "../src/canvas/wheel.ts";
 import { chance } from "./chance.ts";
@@ -95,4 +95,8 @@ test("pinching zooms smoothly", () => {
   const view = turned(START, turn({ deltaY: -10, wheelDeltaY: 30, ctrlKey: true }), AT);
   assert(view.zoom > 1.05 && view.zoom < 1.15);
   assert.deepEqual(toWindow(view, toBoard(START, AT)), AT);
+});
+
+test("cards are simple only below half of the real size", () => {
+  assert.deepEqual([0.1, 0.49, 0.5, 1, 2].map((zoom) => isSimple({ x: 0, y: 0, zoom })), [true, true, false, false, false]);
 });

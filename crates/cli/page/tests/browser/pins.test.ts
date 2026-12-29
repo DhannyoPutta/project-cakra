@@ -227,6 +227,50 @@ for (const { name, start } of browsers) {
     assert.deepEqual(await ran(), before);
   });
 
+  test(`${name}: far away a chart shows its title and its picture, or that it has a mistake`, async () => {
+    const one = chart("line_chart");
+    const see = (zoom: number) => browser.js(`(async () => {
+      const [glass, world] = [${is(".glass")}, () => new DOMMatrix(getComputedStyle(${is(".world")}).transform).a];
+      const { x, y } = glass.getBoundingClientRect();
+      for (let i = 0; i < 80 && Math.abs(world() - ${zoom}) > 0.03; i += 1) {
+        glass.dispatchEvent(new WheelEvent("wheel", { deltaY: world() > ${zoom} ? 4 : -4, ctrlKey: true, clientX: x + 200, clientY: y + 200, bubbles: true, cancelable: true }));
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      }
+      return world();
+    })()`).then(() => until(browser, `${is(".canvas")}.hasAttribute("data-simple") === ${zoom < 0.5}`));
+    const shows = (selector: string) => browser.js<boolean>(`[...document.querySelectorAll(${JSON.stringify(selector)})].some((one) => one.checkVisibility({ visibilityProperty: true }))`);
+    const frame = () => browser.js(`(({ offsetLeft, offsetTop, offsetWidth, offsetHeight }) => [offsetLeft, offsetTop, offsetWidth, offsetHeight])(${is(one)})`);
+    await see(0.7);
+    await still(browser);
+    const before = await frame();
+    assert(await shows(`${one} text`) && await shows(`${one} path.part-line`) && await shows(`${one} h3`));
+    await see(0.4);
+    assert(!(await shows(`${one} text`)) && !(await shows(`${one} .part-about`)) && !(await shows(`${one} button`)));
+    assert(await shows(`${one} path.part-line`));
+    const title = await browser.js<string[]>(`((style) => [style.content, style.fontSize])(getComputedStyle(${is(one)}, "::before"))`);
+    assert.deepEqual(title, ['"Line chart"', "32px"]);
+    await still(browser);
+    assert.deepEqual(await frame(), before);
+    // The keyboard finds nothing in it that nobody sees.
+    await browser.js(`(${is(one)}.focus(), 1)`);
+    await browser.key("Tab");
+    assert.equal(await browser.js(`document.activeElement.closest(${JSON.stringify(one)})`), null);
+    const send = (change: object) => browser.js(`(async () => {
+      const [start, key] = ${JSON.stringify(served.address)}.split("/#key=");
+      const headers = { "Cakrawala-Key": key, "Content-Type": "application/json" };
+      return (await fetch(start + "/api/at/1/charts", { method: "POST", headers, body: ${JSON.stringify(JSON.stringify({ change }))} })).status;
+    })()`);
+    await send({ do: "add", shows: { title: "mugs", draw: [], show: { part: "histogram", settings: { from: "daily", of: "mugs" } } } });
+    await until(browser, is(`${chart("mugs")} .wrong`));
+    assert.equal(await browser.js(`getComputedStyle(${is(`${chart("mugs")} .wrong`)}, "::after").content`), '"has a mistake"');
+    assert(!(await shows(`${chart("mugs")} .wrong`)));
+    const { version } = (await charts()).find(({ name }) => name === "mugs")!;
+    await send({ do: "delete", chart: "mugs", version });
+    await until(browser, `!${is(chart("mugs"))}`);
+    await see(0.7);
+    assert(await shows(`${one} text`));
+  });
+
   test(`${name}: a file can call it anything, and that is only text`, async () => {
     const [{ name: own, version, cards }] = (await charts()) as [Awaited<ReturnType<typeof charts>>[number]];
     const { line: _, mistake: __, ...shows } = cards[0]!;

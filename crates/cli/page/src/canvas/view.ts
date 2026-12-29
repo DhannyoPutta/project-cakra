@@ -8,6 +8,10 @@ export type View = Point & { zoom: number };
 export const SMALLEST = 0.1;
 export const LARGEST = 2;
 
+/** Below this, the small words on a card cannot be read, and it shows only a few large ones. */
+const WHOLE = 0.5;
+export const isSimple = ({ zoom }: View): boolean => zoom < WHOLE;
+
 /** Air around the cards if all are shown, in pixels of the window. */
 const EDGE = 20;
 

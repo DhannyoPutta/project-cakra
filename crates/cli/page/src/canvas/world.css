@@ -456,3 +456,90 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+
+/* Far away, the small words cannot be read, so a card shows only a few large ones. Everything keeps
+   its place and its size, and `opacity` lets screen readers go on reading all of it. Each rule names what it is
+   about: with `*` or `span`, the browser would look at everything on 200 cards again. */
+.card .has-mistake {
+  display: none;
+}
+
+.canvas[data-simple] :is(.card .whole, .card .mark .cut) {
+  opacity: 0;
+}
+
+.canvas[data-simple] .card .head {
+  inset: 0;
+  flex-direction: column;
+  gap: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  font-size: var(--word);
+  line-height: 1.1;
+  text-align: center;
+}
+
+.canvas[data-simple] .card .name {
+  max-width: 100%;
+  font-size: var(--name);
+}
+
+.canvas[data-simple] .chart-card[data-long]::before,
+.canvas[data-simple] .card .name[data-long] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.canvas[data-simple] .card .grade[data-wrong] {
+  position: absolute;
+  opacity: 0;
+}
+
+.canvas[data-simple] .card .has-mistake {
+  display: block;
+  color: var(--colours-wrong);
+  white-space: normal;
+}
+
+/* What is on it can be pressed or has the keyboard only while one sees it. */
+.canvas[data-simple] .chart-card :is(.views, .points) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.canvas[data-simple] .chart-card::before {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  left: 10px;
+  content: attr(data-title);
+  font-size: var(--name);
+  font-weight: var(--fonts-strong);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.canvas[data-simple] .chart-card .wrong::after {
+  position: absolute;
+  top: 46px;
+  left: 10px;
+  visibility: visible;
+  color: var(--colours-wrong);
+  content: "has a mistake";
+  font-size: var(--word);
+  line-height: 1.2;
+}
+
+/* The rest that a card of a view can have. There is no line between it and the title, which is
+   larger here. */
+.canvas[data-simple] .chart-card :is(.few, .picture, .large b) {
+  visibility: visible;
+  transform: translateY(12px);
+}
+
+.canvas[data-simple] .chart-card .large b {
+  display: inline-block;
+  transform: translateY(12px) scale(1.75);
+  transform-origin: 0 0;
+}

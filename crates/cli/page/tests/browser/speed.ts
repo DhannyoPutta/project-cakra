@@ -37,6 +37,12 @@ for (const { name, start } of browsers) for (const more of ["", "&knobs&open", "
   await measure("move", (i) => browser.wheel(700, 400, { x: Math.round(wave(i) / 10), y: 7 - (i % 15) }));
   await measure("zoom", (i) =>
     browser.wheel(700, 400, { y: i % 60 < 30 ? -4 : 4, ctrl: true }));
+  // Past half of the real size and back, where cards become simple or whole as soon as the zoom rests.
+  const zoom = "new DOMMatrix(getComputedStyle(document.querySelector('.world')).transform).a";
+  while ((await browser.js<number>(zoom)) < 0.55) await browser.wheel(700, 400, { y: -4, ctrl: true });
+  await nap(500);
+  await measure("half", (i) =>
+    browser.wheel(700, 400, { y: i % 60 < 30 ? 1 : -1, ctrl: true }));
   await browser.close();
 }
 await server.close();

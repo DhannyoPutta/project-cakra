@@ -32,6 +32,8 @@ export type Card = {
   foot: Foot;
   /** What stands above it, in a frame around it. */
   mark?: string;
+  /** Its step has a mistake, so nobody knows its grade. */
+  isWrong?: boolean;
   /** Nothing leads into data. */
   isData?: boolean;
   /** Of a chart. What is on it is drawn by the page, so only it knows how large that is. */
@@ -147,6 +149,34 @@ export function sizeOf(card: Card): Size {
     width: Math.max(isPicture ? NARROWEST_PICTURE : NARROWEST, wide, wideOfKnobs, wideOfFold),
     height: FIRST_POINT + points.length * SQUARE + heightOfKnobs(card) + heightOfLook(card.look) + BELOW_POINTS,
   };
+}
+
+/** The words on a card far away: how large they may be. */
+export type Simple = { name: number; title: number; word: number; least: number };
+
+/** What a card says of a step with a mistake, far away. */
+export const HAS_MISTAKE = "has a mistake";
+
+/** The width of a strong and of a plain letter, about, for each pixel of its size. */
+const STRONG = 0.6;
+const PLAIN = 0.56;
+/** From one line to the next there, as in `world.css`. */
+const SIMPLE_LINE = 1.1;
+/** Beside these words. */
+const BESIDE_SIMPLE = 8;
+
+/** How large the name and the word below it are far away, as large as fits. The title of a chart is
+ * its name. `isLong` is whether the name has to be cut all the same. */
+export function simpleOf(card: Card, most: Simple): { name: number; word: number; isLong: boolean } {
+  const { width, height } = sizeOf(card);
+  const room = width - 2 * BESIDE_SIMPLE;
+  const letters = STRONG * (card.chart ? card.kind : card.name).length;
+  const name = Math.max(most.least, Math.min(card.chart ? most.title : most.name, Math.floor(room / letters)));
+  const said = card.isWrong ? HAS_MISTAKE : (card.grade?.word ?? "");
+  const word = Math.min(most.word, Math.floor(room / (PLAIN * Math.max(1, said.length))));
+  // On two lines, those words are larger.
+  const below = (height - BESIDE_SIMPLE / 2) / SIMPLE_LINE - name;
+  return { name, word: card.isWrong ? Math.max(word, Math.min(most.word, Math.floor(below / 2))) : word, isLong: name * letters > room };
 }
 
 /** How wide the part with the value is. It has room for a few more digits, so that the card does

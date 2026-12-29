@@ -538,6 +538,7 @@ export function cardOf(
     look: lookOf(step, pictures),
     foot: footOf(step),
     ...(step.kind === "data" && { isData: true }),
+    ...(step.mistake && { isWrong: true }),
   };
 }
 

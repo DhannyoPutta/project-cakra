@@ -425,3 +425,21 @@
 .part-small {
   max-width: 280px;
 }
+
+/* On a canvas that is far away, only the picture shows, without what one cannot read there. What has
+   no picture shows what it is about, such as a table. */
+[data-simple] :is(.part-answers > :is(svg, canvas):not(.part-over), .part-table, .part-words, .part-grid img, .part-alone) {
+  visibility: visible;
+}
+
+/* A number without a picture is all there is. Larger, and below the title that is larger too. */
+[data-simple] .part-large:not(:has(~ .part-small)) b {
+  display: inline-block;
+  visibility: visible;
+  transform: translateY(12px) scale(1.75);
+  transform-origin: 0 0;
+}
+
+[data-simple] .part-answers :is(text, .part-across) {
+  visibility: hidden;
+}
