@@ -1,5 +1,7 @@
+/* With the space between it and a word, this makes 8 pixels. */
 .part-tag {
   display: inline-block;
+  margin-inline: var(--gaps-xs);
   padding: 0 6px;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   border-radius: var(--shapes-roundTag);

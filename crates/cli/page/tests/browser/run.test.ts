@@ -97,6 +97,24 @@ for (const { name, start } of browsers) {
         .map((where) => document.querySelector(where).getBoundingClientRect().toJSON())`);
       assert(Math.abs(word!.right - mark!.right) <= 4, JSON.stringify([word, mark]));
       assert(word!.top >= mark!.bottom && word!.right <= panel!.right && word!.bottom <= panel!.bottom);
+
+      // A box in a line of words keeps away from them.
+      const gaps = (line: string) => browser.js<number[]>(`(() => {
+        const [line, tag] = ["${line}", "${line} .part-tag"].map((one) => document.querySelector(one));
+        const all = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        const [words, box] = [document.createRange(), tag.getBoundingClientRect()];
+        let left = -Infinity;
+        for (let one = all.nextNode(); one && !tag.contains(one); one = all.nextNode()) {
+          if (one.data.trim() === "") continue;
+          words.setStart(one, 0);
+          words.setEnd(one, one.data.trimEnd().length);
+          left = words.getBoundingClientRect().right;
+        }
+        return [box.left - left];
+      })()`);
+      await click(browser, `[data-card="daily"]`);
+      await until(browser, `document.querySelector(".about .part-tag")`);
+      for (const line of [".overall", ".about"]) for (const gap of await gaps(line)) assert(Math.abs(gap - 8) < 1, `${line}: ${gap}`);
     } finally {
       served.close();
     }
