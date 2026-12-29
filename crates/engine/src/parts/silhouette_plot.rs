@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::bar_chart::NOTHING;
+use super::correlation_matrix::some_of;
 use super::figure::{Axis, Body, Chart, Figure, Mark, Rule, Said, Series};
 use super::finding::Fit;
 use super::reading::{Reading, counted, listed};
@@ -32,10 +33,10 @@ pub(super) const PART: Part = Part {
 
 /// Each row is held against each other one, so twice as many take four times as long.
 const MOST_ROWS: u64 = 5_000;
-const MOST_GROUPS: usize = 12;
 /// That is done in each column. With more columns than this, fewer rows are counted, so that it
 /// takes no longer.
 const FULL_COLUMNS: u64 = 10;
+const MOST_GROUPS: usize = 12;
 /// The page has no room for more bars of one group.
 const MOST_BARS: usize = 200;
 /// Of more columns, the names would hide everything else.
@@ -47,13 +48,33 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let called = visible(&table.called);
     let own = table.columns.iter();
     let own = own.filter(|column| column.name != by.name && is_number(&column.kind));
-    let names: Vec<String> = own.map(|column| column.name.clone()).collect();
+    let mut names: Vec<String> = own.map(|column| column.name.clone()).collect();
     if names.is_empty() {
         return Err(Failure::new(format!(
             "`{called}` has no column with numbers besides `{}`, and they say how far two rows are \
              apart",
             visible(&by.name)
         )));
+    }
+    // One that is empty everywhere would take all rows away.
+    let mut empty = Vec::new();
+    let each = names.iter().map(|name| table.numbers(name));
+    let each = each.map(|sql| Ok(format!("count({})", sql?)));
+    let each = each.collect::<Result<Vec<_>, Failure>>()?.join(", ");
+    let there: Vec<u64> = reading
+        .one(&format!("SELECT {each} FROM {}", reading.from()), |row| {
+            (0..names.len()).map(|i| row.get(i)).collect()
+        })?;
+    let mut there = there.into_iter();
+    names.retain(|name| {
+        let has_any = there.next().is_some_and(|rows| rows > 0);
+        if !has_any {
+            empty.push(name.clone());
+        }
+        has_any
+    });
+    if names.is_empty() {
+        return Ok(Figure::nothing(NOTHING));
     }
     let numbers = names.iter().enumerate();
     let numbers = numbers.map(|(i, name)| Ok(format!("{} AS c{i}", table.numbers(name)?)));
@@ -77,6 +98,10 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         return Ok(Figure::nothing(NOTHING));
     }
     let mut left_out = Vec::new();
+    if !empty.is_empty() {
+        let empty: Vec<&str> = empty.iter().map(|name| &name[..]).collect();
+        left_out.push(format!("{} not used, without a number", some_of(&empty)));
+    }
     if all > full {
         let empty = counted(all - full, "row", "rows");
         left_out.push(format!("{empty} without a value left out"));
@@ -181,6 +206,13 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
+fn most_rows(columns: u64) -> u64 {
+    match columns > FULL_COLUMNS {
+        true => (MOST_ROWS * MOST_ROWS * FULL_COLUMNS / columns).isqrt(),
+        false => MOST_ROWS,
+    }
+}
+
 /// The silhouette of each row, the best one of a group first, as scikit-learn counts it: how much
 /// closer the rows of its own group are on average than those of the nearest other one, as a part of
 /// the larger of both.
@@ -206,13 +238,6 @@ fn fits(rows: Vec<(String, Vec<f64>)>) -> Groups {
     for (own, point) in &points {
         far.fill(0.0);
         for (group, other) in &points {
-fn most_rows(columns: u64) -> u64 {
-    match columns > FULL_COLUMNS {
-        true => (MOST_ROWS * MOST_ROWS * FULL_COLUMNS / columns).isqrt(),
-        false => MOST_ROWS,
-    }
-}
-
             let squares = point.iter().zip(other).map(|(a, b)| (a - b) * (a - b));
             far[*group] += squares.sum::<f64>().sqrt();
         }
@@ -341,6 +366,24 @@ mod tests {
         assert_eq!(got.now[1], Said::share("Below 0 in b", 1, 3, "b"));
     }
 
+    /// Each row is held against each other one in each column.
+    #[test]
+    fn of_more_columns_fewer_rows_are_counted() {
+        let columns: Vec<String> = (0..1000)
+            .map(|c| format!("i % {} AS c{c}", c + 2))
+            .collect();
+        let sql = format!(
+            "SELECT i % 2 AS g, {} FROM range(2000) AS r(i)",
+            columns.join(", ")
+        );
+        let got = figure(&sql, SHOW).expect("groups");
+        assert_eq!(
+            got.left_out,
+            ["500 of 2,000 rows counted, picked by chance, because of so many columns"]
+        );
+        assert_eq!(fits(&got).iter().map(|one| one.rows).sum::<u64>(), 500);
+    }
+
     #[test]
     fn without_groups_or_numbers_it_says_what_to_do() {
         let one = figure("SELECT 'a' AS g, i AS n FROM range(9) AS r(i)", SHOW);
@@ -366,24 +409,6 @@ mod tests {
         let got = figure(sql, SHOW).expect("groups");
         assert_eq!(fits(&got).len(), 12);
         assert!(
-    /// Each row is held against each other one in each column.
-    #[test]
-    fn of_more_columns_fewer_rows_are_counted() {
-        let columns: Vec<String> = (0..1000)
-            .map(|c| format!("i % {} AS c{c}", c + 2))
-            .collect();
-        let sql = format!(
-            "SELECT i % 2 AS g, {} FROM range(2000) AS r(i)",
-            columns.join(", ")
-        );
-        let got = figure(&sql, SHOW).expect("groups");
-        assert_eq!(
-            got.left_out,
-            ["500 of 2,000 rows counted, picked by chance, because of so many columns"]
-        );
-        assert_eq!(fits(&got).iter().map(|one| one.rows).sum::<u64>(), 500);
-    }
-
             fits(&got)
                 .iter()
                 .all(|one| one.values.len() <= 200 && one.average > 0.8)
@@ -395,5 +420,16 @@ mod tests {
                 "2 more groups not shown"
             ]
         );
+    }
+
+    #[test]
+    fn a_column_without_numbers_is_left_out_and_named() {
+        let sql = "SELECT * FROM (VALUES (1, 0, NULL::DOUBLE), (1, 1, NULL), (2, 10, NULL), (2, 11, 'nan')) AS t(g, n, note)";
+        let got = figure(sql, SHOW).expect("groups");
+        assert_eq!(got.left_out, ["`note` not used, without a number"]);
+        assert_eq!(got.about, "how well each row fits its group, by n");
+        assert!(close(fits(&got)[0].values[0], 9.5 / 10.5));
+        let none = "SELECT 1 AS g, NULL::DOUBLE AS n";
+        assert_eq!(why_nothing(&figure(none, SHOW).expect("nothing")), NOTHING);
     }
 }
