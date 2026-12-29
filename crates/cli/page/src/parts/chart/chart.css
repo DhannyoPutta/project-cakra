@@ -411,7 +411,6 @@
 .part-legend i[data-is="dashes"] {
   width: 14px;
   height: 3px;
-  border-radius: 0;
   --dashes: linear-gradient(90deg, currentcolor 0 5px, transparent 5px 9px, currentcolor 9px);
   background: var(--dashes);
   vertical-align: middle;
