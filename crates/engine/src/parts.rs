@@ -27,14 +27,18 @@ mod bubbles;
 mod calendar;
 mod calibration;
 mod candlestick;
+mod column_profile;
 mod compare_models;
+mod compare_tables;
 mod comparing;
 mod confusion_matrix;
 mod correlations;
+mod crossed;
 mod cumulative_share;
 mod curves;
 mod density;
 mod every_point;
+mod facts;
 mod figure;
 mod funnel;
 mod heatmap;
@@ -44,6 +48,7 @@ mod importance;
 mod learning_curve;
 mod line;
 pub mod look;
+mod missing;
 mod numbers;
 mod ordered;
 mod pair_plot;
@@ -84,7 +89,13 @@ pub const ALL: &[Part] = &[
     shares::DONUT,
     shares::TREEMAP,
     funnel::PART,
+    facts::PART,
     ranking::BAR_TABLE,
+    crossed::COLOURED,
+    crossed::PIVOT,
+    column_profile::PART,
+    missing::PART,
+    compare_tables::PART,
     line::PART,
     area::PART,
     small_multiples::PART,

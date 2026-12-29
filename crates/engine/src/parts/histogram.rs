@@ -175,6 +175,30 @@ pub(super) fn even_bins(
     Ok(bins.with(&bins.count(reading, rows)?, all))
 }
 
+/// At most so many bars for a small picture, from the smallest number to the largest. `rows` has
+/// the numbers as `n`, and each bar says its share of them.
+pub(super) fn few(
+    reading: &Reading<'_>,
+    rows: &str,
+    (least, most): (f64, f64),
+    is_whole: bool,
+    bars: u64,
+) -> Result<Vec<Bin>, Failure> {
+    // A few whole numbers get a bar each, because there is nothing between them.
+    let bins = match is_whole && most - least < bars as f64 {
+        true => Bins {
+            edges: (0..=(most - least) as u64 + 1)
+                .map(|i| least + i as f64)
+                .collect(),
+            is_whole,
+        },
+        false => Bins::even((least, most), bars),
+    };
+    let counts = bins.count(reading, rows)?;
+    let all = counts.iter().sum();
+    Ok(bins.with(&counts, all))
+}
+
 impl Bins {
     /// The bars themselves, each with its share of all rows.
     fn with(&self, counts: &[u64], all: u64) -> Vec<Bin> {

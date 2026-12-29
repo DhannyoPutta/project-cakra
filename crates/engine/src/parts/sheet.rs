@@ -3,6 +3,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::figure::{Axis, Bin, Said, Val};
+use crate::duck::draw::Across;
+use crate::duck::table::Column;
+
+/// So many rows are easy to look through. Nobody reads more on a card.
+pub(super) const MOST_ROWS: usize = 50;
 
 /// The first column says what each row is.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -143,6 +148,37 @@ impl From<Shows> for SheetCell {
     }
 }
 
+/// Two columns of SQL for a value of any kind: its number, and its words where a number would not
+/// say it exactly. [`value_of`] puts them together again.
+pub(super) fn value_sql(column: &Column) -> [String; 2] {
+    let (name, words) = (column.sql(), column.words());
+    let (place, is_there) = column.place();
+    let number = match column.across() {
+        Across::Word => "NULL::DOUBLE".to_owned(),
+        // Longer ones can be the number of an order, which a DOUBLE rounds.
+        Across::Number if !matches!(&column.kind[..], "FLOAT" | "DOUBLE") => {
+            format!("CASE WHEN abs({place}) < 1e15 THEN {place} END")
+        }
+        _ => format!("CASE WHEN {is_there} THEN {place} END"),
+    };
+    [
+        number,
+        format!("CASE WHEN {name} IS NOT NULL THEN {words} END"),
+    ]
+}
+
+pub(super) fn value_of(column: &Column, number: Option<f64>, words: Option<String>) -> Option<Val> {
+    match (number, column.across()) {
+        (Some(time), Across::Day) => Some(Val::When { time, is_day: true }),
+        (Some(time), Across::Time) => Some(Val::When {
+            time,
+            is_day: false,
+        }),
+        (Some(number), _) => Some(Val::Number(number)),
+        (None, _) => words.map(Val::Words),
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -172,6 +208,16 @@ pub(super) mod tests {
             }
             | Shows::Amount { value: number, .. } => Some(*number),
             Shows::Empty | Shows::None => None,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn words(cell: &SheetCell) -> &str {
+        match &cell.shows {
+            Shows::Value {
+                value: Val::Words(words),
+                ..
+            } => words,
             other => panic!("{other:?}"),
         }
     }

@@ -146,10 +146,10 @@ export const usedBy = ({ value, picture, table, draw, show, style }: Shows): str
   ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? tablesOf(show) : []), typeof style === "string" ? style : null].filter((name) => name !== null && name !== "") as string[]),
 ];
 
-/** The results that a part reads. No other setting of any part is called like this, and a test of
- * the engine checks that. */
+/** The results that a part reads. A part without `from` compares two of them. A test of the engine
+ * checks that every part keeps to these names. */
 export const tablesOf = ({ settings }: Show): string[] =>
-  [settings.from, settings.with].filter((name) => typeof name === "string" && name !== "") as string[];
+  ("from" in settings ? [settings.from, settings.with] : [settings.before, settings.after]).filter((name) => typeof name === "string" && name !== "") as string[];
 
 /** Changes whenever the result of the step can be another one. A run that goes on changes
  * nothing yet. */

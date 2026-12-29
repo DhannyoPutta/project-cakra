@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY, finished, fillColumns, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, usedBy, valueOf, versionOf, type Shows,
+  EMPTY, finished, fillColumns, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, tablesOf, usedBy, valueOf, versionOf, type Shows,
 } from "../src/views/views.ts";
 import { cafeState } from "./cafe.ts";
 
@@ -80,4 +80,11 @@ test("a column that somebody wrote is never replaced on its own", () => {
   // Somebody chose another table: what is not in it goes.
   assert.deepEqual(fillColumns(line, known, true).columns, ["High"]);
   assert.deepEqual(fillColumns({ ...line, columns: ["gone"] }, known, true).columns, ["cups"]);
+});
+
+test("a part reads what its settings name, and one that compares reads two", () => {
+  const settings = (settings: Record<string, string>) => tablesOf({ part: "any", settings } as Parameters<typeof tablesOf>[0]);
+  assert.deepEqual(settings({ from: "sales", with: "events" }), ["sales", "events"]);
+  assert.deepEqual(settings({ from: "shops", before: "old_menu", after: "new_menu" }), ["shops"]);
+  assert.deepEqual(settings({ before: "yesterday", after: "today", by: "id" }), ["yesterday", "today"]);
 });

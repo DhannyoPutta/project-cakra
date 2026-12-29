@@ -65,6 +65,11 @@ pub fn figure_with(sql: &str, other: &str, show: &str) -> Result<Figure, String>
     on(&[("t", sql), ("e", other)], show, count)
 }
 
+/// For a part whose two results have names of their own. Each has the name of its setting.
+pub fn compared(both: &[(&str, &str); 2], show: &str) -> Result<Figure, String> {
+    on(both, show, count)
+}
+
 fn on<T>(
     all: &[(&str, &str)],
     show: &str,
@@ -87,10 +92,14 @@ fn on<T>(
         };
         (key.to_owned(), given)
     });
-    let from = ("from".to_owned(), Given::Text("t".to_owned()));
+    let named = |(name, _): &(&str, &str)| ((*name).to_owned(), Given::Text((*name).to_owned()));
+    let from = match all {
+        [("t", _), ..] => vec![("from".to_owned(), Given::Text("t".to_owned()))],
+        _ => all.iter().map(named).collect(),
+    };
     let show = Show {
         part: part.to_owned(),
-        settings: settings.chain([from]).collect(),
+        settings: settings.chain(from).collect(),
         line: 0,
     };
     let duckdb = duckdb::Connection::open_in_memory().expect("open");

@@ -225,4 +225,38 @@ add(
     within=[float(np.quantile(waits, one / 100, method="inverted_cdf")) for one in percents],
 )
 
+sold = pd.DataFrame({
+    "shop": random.choice(["Harbour", "Market", "Airport"], 200, p=[0.5, 0.3, 0.2]),
+    "day": random.choice(["Weekday", "Weekend"], 200),
+    "cups": np.round(random.gamma(4.0, 2.0, 200), 1),
+})
+first = lambda name: list(dict.fromkeys(sold[name]))
+crossed = {
+    ours: pd.pivot_table(sold, index="shop", columns="day", values="cups", aggfunc=taken[ours], margins=True, margins_name="All")
+    for ours in ("sum", "average", "median")
+}
+add(
+    "pivot",
+    {name: sold[name].tolist() for name in sold},
+    **{ours: listed_rows for ours, table in crossed.items()
+       for listed_rows in [{shop: table.loc[shop].reindex([*first("day"), "All"]).tolist() for shop in table.index}]},
+)
+
+visits = pd.DataFrame({
+    "minutes": np.round(random.gamma(3.0, 1.5, 250), 2),
+    "guests": random.integers(1, 40, 250),
+    "shop": random.choice(["Harbour", "Market", "Airport", "Kiosk"], 250, p=[0.4, 0.3, 0.2, 0.1]),
+}).astype({"guests": float})
+for name, share in {"minutes": 0.1, "shop": 0.3}.items():
+    visits[name] = visits[name].mask(random.random(250) < share)
+often = visits["shop"].value_counts()
+add(
+    "profile",
+    {name: [None if pd.isna(one) else one for one in visits[name]] for name in visits},
+    median=visits[["minutes", "guests"]].median().to_dict(),
+    empty=visits.isna().sum().to_dict(),
+    counts=np.histogram(visits["minutes"].dropna(), bins=14)[0],
+    words=f"{visits['shop'].nunique()} words, most: {often.index[0]}",
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

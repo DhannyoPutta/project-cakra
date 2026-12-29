@@ -203,6 +203,13 @@ struct Column {
     now: String,
 }
 
+/// Whether the values of a column are different, as SQL for a row `b` of the table from before and
+/// a row `n` of the one now. `before` and `now` are its types there.
+pub(crate) fn differs(name: &str, before: &str, now: &str) -> String {
+    let [name, before, now] = [name, before, now].map(str::to_owned);
+    Column { name, before, now }.differs()
+}
+
 impl<'a> Comparing<'a> {
     pub fn new(
         store: &'a Store,

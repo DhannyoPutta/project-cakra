@@ -186,12 +186,56 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Facts",
+    show: `{ part = "facts", from = "best" }`,
+    table: ["cups|42", `drink|${HOSTILE}`, "rain|empty"].join("\n"),
+  },
+  {
     title: "Table with bars",
     show: `{ part = "bar_table", from = "sales", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: "Coffeecups 27 of 42 (64.3%)",
     table: ["drink||cups", "Coffee||27", `${HOSTILE}||15`].join("\n"),
     points: [[0.98, 0.8, `${HOSTILE}, cupscups15 of 42Share of all35.7%`]],
+  },
+  {
+    title: "Table with colours",
+    show: `{ part = "coloured_table", from = "sales", by = "drink", across = "day", of = "cups" }`,
+    about: "cups by drink and day",
+    now: "Most Coffee, 2026-01-02cups 12",
+    table: ["|2026-01-01|2026-01-02|2026-01-03", "Coffee|6|12|9", `${HOSTILE}|4|8|3`].join("\n"),
+    points: [[0.95, 0.8, `${HOSTILE}, 2026-01-03cups3`]],
+  },
+  {
+    title: "Pivot table",
+    show: `{ part = "pivot_table", from = "sales", by = "drink", across = "day", of = "cups" }`,
+    about: "cups by drink and day",
+    now: "Allcups 42",
+    table: ["|2026-01-01|2026-01-02|2026-01-03|All", "Coffee|6|12|9|27", `${HOSTILE}|4|8|3|15`, "All|10|20|12|42"].join("\n"),
+    points: [[0.5, 0.95, "All, 2026-01-01cups10"]],
+  },
+  {
+    title: "Column profile",
+    show: `{ part = "column_profile", from = "stock" }`,
+    about: "4 rows",
+    table: ["Column|Spread|Middle|Empty", `item|3 words, most: ${HOSTILE}||0`, "price||2|1"].join("\n"),
+    points: [[0.3, 0.4, `item, SpreadMost frequent${HOSTILE}Rows2 of 4Share of those with a word50%`], [0.25, 0.9, "price 2Rows1 of 3Share of all33.3%"]],
+  },
+  {
+    title: "Missing values",
+    show: `{ part = "missing", from = "stock" }`,
+    about: "each line is a row, from the first to the last",
+    legend: "ThereEmpty",
+    now: "priceEmpty 1 of 4 (25%)",
+    points: [[0.8, 0.3, "price, row 1Empty0 of 1Share of this row0%"], [0.8, 0.8, "price, row 4Empty1 of 1Share of this row100%"]],
+  },
+  {
+    title: "Two results",
+    show: `{ part = "compare_tables", before = "yesterday", after = "today", by = "drink" }`,
+    about: "yesterday and today, matched by drink",
+    now: "Different 3 of 4 (75%)Changed 1Gone 1New 1",
+    table: ["drink|cups, yesterday|cups, today|", "Coffee|9|12|changed", `${HOSTILE}|3||gone`, "Milk||4|new", "Tea|5|5|same"].join("\n"),
+    points: [[0.78, 0.28, "Coffee, cups, todayBefore9After12More3"]],
   },
   {
     title: "Correlations",
@@ -470,6 +514,18 @@ data = "changes.csv"
 
 [nodes.path]
 data = "path.csv"
+
+[nodes.best]
+data = "best.csv"
+
+[nodes.stock]
+data = "stock.csv"
+
+[nodes.yesterday]
+data = "yesterday.csv"
+
+[nodes.today]
+data = "today.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -482,6 +538,10 @@ data = "path.csv"
   "money.csv": table("what,amount,is_whole", [["Start", 100, "true"], ["Coffee", 40, "false"], [HOSTILE, -30, "false"], ["End", 110, "true"]]),
   "changes.csv": table("what,amount", [["Coffee", 40], [HOSTILE, -30], ["Tea", 15]]),
   "path.csv": table("step,people", [["Came", 200], [HOSTILE, 120], ["Paid", 90]]),
+  "best.csv": table("cups,drink,rain", [[42, HOSTILE, ""]]),
+  "stock.csv": table("item,price", [[HOSTILE, 1], [HOSTILE, 2], ["Tea", 3], ["Milk", ""]]).replace('""\n', "\n"),
+  "yesterday.csv": table("drink,cups", [["Coffee", 9], [HOSTILE, 3], ["Tea", 5]]),
+  "today.csv": table("drink,cups", [["Coffee", 12], ["Milk", 4], ["Tea", 5]]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
