@@ -27,7 +27,10 @@ fn shop() -> Demo {
 
 /// How often the board looked at the project, once it is done with what the first look made.
 fn quiet(board: &Board) -> Value {
-    let looks = board.state()["looks"].clone();
+    // The first look counts the rows of the data. Its record is new, so there is a second look,
+    // which comes late on a busy computer.
+    let state = board.until("the second look", |state| state["looks"].as_u64() > Some(1));
+    let looks = state["looks"].clone();
     thread::sleep(Duration::from_secs(3));
     match board.state()["looks"] == looks {
         true => looks,
