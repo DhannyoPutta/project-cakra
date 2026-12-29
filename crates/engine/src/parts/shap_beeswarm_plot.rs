@@ -195,17 +195,21 @@ fn things(reading: &Reading<'_>, rows: &str) -> Result<Vec<Thing>, Failure> {
     })
 }
 
-/// What the lowest and the highest tenth of the values do, of the thing that counts most.
+/// What the lowest and the highest tenth of the values do, of the thing that counts most. If nearly
+/// all are the same, such as with a rare yes, low and high are those of the colours.
 fn strongest(reading: &Reading<'_>, rows: &str, thing: &Thing) -> Result<Vec<Said>, Failure> {
     let name = visible(&thing.name);
     let average = vec![Said::number(&format!("{name}, on average"), thing.size)];
-    if thing.ends.is_none() {
+    let Some((least, most)) = thing.ends else {
         return Ok(average);
-    }
+    };
     let own = format!("SELECT n, v FROM ({rows}) WHERE g = {}", quote(&thing.name));
     let (low, high): (Option<f64>, Option<f64>) = reading.one(
         &format!(
-            "WITH own AS ({own}), ends AS (
+            "WITH own AS ({own}), tenths AS (
+             ), ends AS (
+                 SELECT CASE WHEN low < high THEN low ELSE {least:?}::DOUBLE END AS low,
+                        CASE WHEN low < high THEN high ELSE {most:?}::DOUBLE END AS high FROM tenths
                  SELECT quantile_cont(v, 0.1) AS low, quantile_cont(v, 0.9) AS high FROM own
              )
              SELECT avg(n) FILTER (v <= low), avg(n) FILTER (v >= high) FROM own, ends"
@@ -280,6 +284,22 @@ mod tests {
             ]
         );
     }
+    /// Both ends of nearly all rows are 0, so they say nothing about the rows with 1.
+    #[test]
+    fn a_rare_yes_is_the_high_value() {
+        let sql =
+            "SELECT 'card' AS g, (i < 4)::INTEGER AS v, CASE WHEN i < 4 THEN 10 ELSE -1 END AS n
+                   FROM range(100) AS r(i)";
+        let got = figure(sql, SHOW).expect("points");
+        assert_eq!(
+            got.now,
+            [
+                Said::number("card, low values", -1.0),
+                Said::number("high values", 10.0)
+            ]
+        );
+    }
+
 
     #[test]
     fn a_thing_without_values_or_with_the_same_ones_is_in_the_middle() {
