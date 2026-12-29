@@ -25,6 +25,12 @@ export function linePath(points: [number, number | null][], xOf: Scale, yOf: Sca
     .join("");
 }
 
+/** The same if each value holds until the next place. The first one comes up from nothing. */
+export function stepsPath(points: [number, number | null][], xOf: Scale, yOf: Scale): string {
+  const [first, ...rest] = points.map(([at, value]) => [short(xOf(at)), short(yOf(value ?? 0))]);
+  return first === undefined ? "" : `M${first[0]},${short(yOf(0))}V${first[1]}${rest.map(([x, y]) => `H${x}V${y}`).join("")}`;
+}
+
 export const areaPath = (points: [number, number | null, number | null][], xOf: Scale, yOf: Scale) =>
   runsOf(points, ([, low, high]) => low !== null && high !== null)
     .map((run) => {

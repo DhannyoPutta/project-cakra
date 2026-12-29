@@ -64,12 +64,21 @@ pub struct Chart {
     /// What the pointer means.
     #[serde(default)]
     pub answers: Answers,
-    /// Whether both axes are in percent.
-    #[serde(default, skip_serializing_if = "is_no")]
-    pub is_percent: bool,
+    /// Which numbers are percentages, and are written so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<Percent>,
     /// Each has its place in the legend.
     pub series: Vec<Series>,
     pub marks: Vec<Mark>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Percent {
+    /// Those that go up.
+    Up,
+    /// Those on both axes.
+    Both,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -491,7 +500,7 @@ impl Chart {
             up,
             bars: Stand::default(),
             answers: Answers::default(),
-            is_percent: false,
+            percent: None,
             series,
             marks: Vec::new(),
         }

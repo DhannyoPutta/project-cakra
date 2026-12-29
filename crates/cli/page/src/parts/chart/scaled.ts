@@ -1,13 +1,14 @@
 // A chart between two scales: one from left to right, and one with numbers that goes up.
 
 import { acrossOf, belowOf, placed, upOf, WIDEST_BAR, wordsAt } from "./axes.ts";
+import { boxShapes, frameOf } from "./boxes.ts";
 import { circleHit, circleNames, circlesOf, circleShapes } from "./bubbles.ts";
 import { numberAt, type Part } from "./closer.ts";
 import { cssOf, inkOn } from "./colours.ts";
-import type { Axis, Chart, Mark, MarkOf, Point, Sign, Spread } from "./figure.ts";
+import type { Axis, Chart, Mark, MarkOf, Point, Sign } from "./figure.ts";
 import { numberFormat, type Written } from "./format.ts";
 import { heightOf, hexagonHit, hexagonShapes, middleOf as roundOf, ofAll, widthOf } from "./hexagons.ts";
-import { areaPath, between, block, dotsPath, least, linePath, most, short, type Scale } from "./paths.ts";
+import { areaPath, between, block, dotsPath, least, linePath, most, short, stepsPath, type Scale } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
 import { isHollow, signPath } from "./signs.ts";
 import { countWords, numberWords, placeWords, rowsOf, valueWords } from "./words.ts";
@@ -22,19 +23,24 @@ const TOP_NAMED = 24;
 const WIDEST_SAYING = 34;
 /** Between the words below and the name of that axis. */
 const LINE = 18;
-const WIDEST_BOX = 20;
 /** Of an axis, in letters, to have room beside the chart. */
 const LONGEST_NAME = 12;
 /** A line with dashes that is one of the data, and not only a help. */
 const OWN_DASHES = 1.8;
+/** The edge between two areas that stand on each other, in the colour behind them. */
+const SEAM = { is: "line", colour: "var(--colours-card)", thick: 1.2 } as const;
 /** Outside of every chart. */
 const FAR = 1e6;
 /** Of more points, single ones cannot be told apart, and a canvas is quicker. */
 const MOST_DOTS = 1000;
 
+/** One beside others above the same word. */
+const CROWDED = 3.6;
+
 const NOTHING_BETWEEN = "There is nothing between these two ends.";
 
 type Layer = MarkOf<"line" | "bars" | "dots" | "area">;
+type Standing = MarkOf<"line" | "bars">;
 /** One bar of a series, and the ends of it as numbers. */
 type Bar = { at: number; from: number; to: number };
 
@@ -45,19 +51,25 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const isIn = (at: number) => at >= (ends.from ?? -Infinity) && at <= (ends.to ?? Infinity);
   const layers = marks.filter((mark): mark is Layer => "points" in mark);
   const bins = marks.flatMap((mark) => (mark.is === "bins" ? mark.bins : []));
-  const boxes = marks.flatMap((mark) => (mark.is === "boxes" ? mark.boxes : []));
+  const boxMarks = marks.filter((mark) => mark.is === "boxes");
+  const boxes = boxMarks.flatMap(({ boxes }) => boxes);
   const rules = marks.filter((mark) => mark.is === "rule");
   const zones = marks.filter((mark) => mark.is === "zone");
   const notes = marks.filter((mark) => mark.is === "note");
+  const corners = marks.filter((mark) => mark.is === "corner");
   const bars = layers.filter((mark) => mark.is === "bars");
   // These have a size, and all of it has to be inside.
   const circles = circlesOf(marks.filter((mark) => mark.is === "bubbles"));
   const hives = marks.filter((mark) => mark.is === "hexagons");
   const sized = [...circles, ...hives.flatMap(({ hexagons }) => hexagons)];
-  const stand = bars.length > 0 ? (chart.bars ?? "beside") : "beside";
-  const standing = standingOf(bars, stand);
+  const filled = layers.filter((mark) => mark.is === "line").filter(({ is_filled }) => is_filled);
+  const stand = bars.length + filled.length > 0 ? (chart.bars ?? "beside") : "beside";
+  /** What stands on each other, and what begins at nothing. */
+  const standers: Standing[] = bars.length > 0 || stand === "beside" ? bars : filled;
+  const standing = standingOf(standers, stand);
+  const isStanding = (mark: Layer) => standers.includes(mark as Standing);
   const values = [
-    ...layers.flatMap((mark) => (mark.is === "bars" ? [] : (mark.points as (number | null)[][]).flatMap(([at, ...all]) => (isIn(at!) ? all : [])))).filter((one) => one !== null),
+    ...layers.flatMap((mark) => (isStanding(mark) ? [] : (mark.points as (number | null)[][]).flatMap(([at, ...all]) => (isIn(at!) ? all : [])))).filter((one) => one !== null),
     ...standing.flat().flatMap(({ from, to }) => [from, to]),
     ...bins.map(({ value }) => value),
     ...sized.filter(({ at }) => isIn(at)).map(({ value }) => value),
@@ -66,7 +78,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   // Somebody can have chosen a part without anything in it.
   if (values.length === 0) return (ends.from ?? ends.to ?? null) === null ? NOTHING : NOTHING_BETWEEN;
   // A bar says how much by how long it is, so it begins at nothing.
-  if (bins.length > 0 || bars.length > 0) values.push(0);
+  if (bins.length > 0 || bars.length > 0 || filled.length > 0) values.push(0);
   const [lowest, highest] = [least(values), most(values)];
   // So near to nothing that one expects to see it.
   if (boxes.length > 0 && lowest > 0 && lowest < highest / 3) values.push(0);
@@ -75,8 +87,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   values.push(...notes.map(({ up }) => up));
   const isShare = stand === "shares";
   const { ticks, words: plain, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0);
-  const inPercent = (axis: Axis, words: string) => (chart.is_percent && !axis.format ? `${words}%` : words);
-  const words = plain.map((one) => inPercent(up, one));
+  const words = chart.percent && !up.format ? plain.map((word) => `${word}%`) : plain;
   // A short name stands between the numbers, and a long one above them.
   const isShort = up.name !== null && up.name.length <= LONGEST_NAME;
   const beside = isShort && up.is_named ? [...words, up.name!] : words;
@@ -107,7 +118,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const columns = stand === "beside" ? bars.length : 1;
   // Alone, one would become as wide as the chart.
   const edges = isCut || ats.length === 1 ? [] : hives.flatMap(({ hexagons, wide }) => hexagons.flatMap((one) => widthOf(one, wide)));
-  const { xOf, slot, from, to } = acrossOf(across, [...ats, ...edges], right, bars, columns, bins, Math.max(3, ...circles.map(({ r }) => r + 1)));
+  const wide = [...bars.map(({ points }) => points.map(([at]) => at)), ...boxMarks.map(({ boxes }) => boxes.map(({ at }) => at))];
+  const { xOf, slot, from, to } = acrossOf(across, [...ats, ...edges], right, wide, Math.max(1, columns), bins, Math.max(3, ...circles.map(({ r }) => r + 1)));
   // A whole number is in the middle of its own bar, and not where that begins.
   const middleOf = (at: number) => xOf(at + (across.is === "number" && across.is_whole && bins.length > 0 ? 0.5 : 0));
   const [widest, share] = finish.values ? [WIDEST_SAYING, 0.88] : [WIDEST_BAR, 0.62];
@@ -141,15 +153,18 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     return is_upright ? { ...between(0, 0, top, bottom), x: Math.min(one, other), wide: Math.abs(other - one) } : between(0, right, one, other);
   };
 
+  /** Only a median lies on its points. */
+  const isMiddle = boxMarks.some(({ style }) => style === "middle");
   // Behind everything the wide ones, and on top what is thin.
-  const order: Mark["is"][] = ["zone", "hexagons", "area", "bins", "bars", "boxes", "dots", "line", "rule"];
+  const order: Mark["is"][] = ["zone", "hexagons", "area", "bins", "bars", ...(isMiddle ? ["dots", "boxes"] as const : ["boxes", "dots"] as const), "line", "corner", "rule"];
   const drawn = order.flatMap((is) => marks.filter((mark) => mark.is === is)).flatMap((mark): Shape[] => {
     if (mark.is === "rule") {
       return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, bottom), ...(mark.colour && { colour: cssOf(mark.colour) }) }];
     }
     if (mark.is === "zone") return [{ is: "zone", colour: cssOf(mark.colour), path: block(zoneBox(mark), 0) }];
-    if (mark.is === "cells" || mark.is === "lengths" || mark.is === "reaches" || mark.is === "pairs" || mark.is === "bubbles" || mark.is === "note") return [];
+    if (mark.is === "corner") return [{ is: "rule", path: `M0,${short(yIn(mark.up))}H${short(xOf(mark.at))}V${short(bottom)}` }];
     if (mark.is === "hexagons") return hexagonShapes(mark, finish.amounts, xOf, yOf);
+    if (!("series" in mark)) return [];
     const colour = colourOf(mark.series);
     switch (mark.is) {
       case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn))).join("") }];
@@ -159,18 +174,32 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
         const is = mark.is_dashed || is_dashed ? "dashes" : "line";
         // One that only helps to read the others stays thin.
         const thick = mark.is_guide ? undefined : finish.thick ?? (is_dashed ? OWN_DASHES : undefined);
-        const line = { is, colour, path: linePath(mark.points, xOf, yOf), ...(thick !== undefined && { thick }) } as const;
-        return sign === undefined || mark.is_guide ? [line] : [line, signs(sign, mark.points, colour)];
+        const own = standers.indexOf(mark);
+        if (own >= 0) {
+          const tops = new Map(standing[own]!.map((bar) => [bar.at, bar]));
+          const top = (at: number) => tops.get(at)?.to ?? null;
+          return [
+            { is: "bars", colour, path: areaPath(mark.points.map(([at]) => [at, tops.get(at)?.from ?? null, top(at)]), xOf, yIn) },
+            { ...SEAM, path: linePath(mark.points.map(([at]) => [at, top(at)]), xOf, yOf) },
+          ];
+        }
+        const line = { is, colour, path: (mark.is_steps ? stepsPath : linePath)(mark.points, xOf, yOf), ...(thick !== undefined && { thick }) } as const;
+        const area = mark.is_filled ? [{ is: "area", colour, path: areaPath(mark.points.map(([at, value]) => [at, value === null ? null : 0, value]), xOf, yIn) } as const] : [];
+        return [...area, line, ...(sign === undefined || mark.is_guide ? [] : [signs(sign, mark.points, colour)])];
       }
-      case "dots": return [isCloud
-        ? { is: "cloud", colour, spots: spotsOf(mark.points).filter(({ x, y }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) }
-        : signs(series[mark.series]!.sign ?? "dot", mark.points, colour)];
+      // A word can have a colour of its own.
+      case "dots": return [...Map.groupBy(mark.points, ([at]) => colourOf(mark.series, Math.round(at)))].map(([colour, points]): Shape => (isCloud
+        ? { is: "cloud", colour, spots: spotsOf(points).filter(({ x, y }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) }
+        : isMiddle && !series[mark.series]!.sign ? { is: "far", colour, thick: CROWDED, path: dotsPath(spotsOf(points.filter(([at]) => isIn(at)))) }
+        : signs(series[mark.series]!.sign ?? "dot", points, colour)));
       case "boxes": return [...Map.groupBy(mark.boxes.filter(({ at }) => isIn(at)), ({ at }) => colourOf(mark.series, at))]
-        .flatMap(([colour, own]) => boxShapes(own, colour, xOf, yOf, boxWide(slot)));
+        .flatMap(([colour, own]) => boxShapes(own, mark.style, colour, xOf, yOf, slot));
       case "bars": {
         const own = bars.indexOf(mark);
         return inColours(mark.series, standing[own]!, (bar) => block(barBox(bar, own))).map((one) => ({ is: "bars", ...one }));
       }
+      // Those without two scales are drawn elsewhere.
+      default: return [];
     }
   });
 
@@ -181,7 +210,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const window = isCut ? { x: 0, y: top - 1, wide: right, high: bottom - top + 2 } : undefined;
   const answers = chart.answers ?? (sized.length > 0 || (layers.length > 0 && layers.every(({ is }) => is === "dots")) ? "nearest" : "place");
   const placeAt = wordsAt(across, ats);
-  const placeOf = (at: number, isFull: boolean) => inPercent(across, placeAt(at, isFull));
+  const placeOf = (at: number, isFull: boolean) => (chart.percent === "both" && !across.format ? `${placeAt(at, isFull)}%` : placeAt(at, isFull));
   const headOf = (words: string) => (across.is === "number" && across.name ? `${across.name} ${words}` : words);
   // What only helps to read the others has nothing to say itself.
   const saying = layers.filter((mark) => !(mark.is === "line" && mark.is_guide));
@@ -191,14 +220,19 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const nearestTo = (x: number) => ats.reduce((best, at) => (Math.abs(xOf(at) - x) < Math.abs(xOf(best) - x) ? at : best), ats[0]!);
   const happened = Map.groupBy(rules.filter(({ is_event, name }) => is_event && name !== ""), ({ at }) => nearestTo(xOf(at)));
   const tell = (at: number, all: ReturnType<typeof known>): Told => {
-    const together = bars.reduce((sum, { points }) => sum + (points.find(([place]) => place === at)?.[1] ?? 0), 0);
+    const together = standers.reduce((sum, { points }) => sum + (points.find(([place]) => place === at)?.[1] ?? 0), 0);
     const rows = saying.flatMap((mark, i): Told["rows"] => {
       const own = all[i]!.get(at);
       if (!own) return [];
       const { name } = series[mark.series]!;
       const colour = colourOf(mark.series, at);
       const value = own[0]!.point[1] ?? null;
-      if (isShare && mark.is === "bars" && value !== null) {
+      if (mark.is === "line" && mark.said) {
+        const said = own.flatMap(({ i }) => mark.said![i]!);
+        if (series.length === 1) return said.flatMap((one) => rowsOf(one, written));
+        return [{ name, colour, words: said.map(({ value }) => valueWords(value, written)).join(", ") }];
+      }
+      if (isShare && isStanding(mark) && value !== null) {
         return [{ name, colour, words: valueWords({ count: value, all: together, of: "all", is_amount: true }, amount) }];
       }
       const words = manyWords(own.map(({ point: [, ...all] }) => all), mark.is === "area", written);
@@ -207,7 +241,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       if (saying.length > 1) return [{ name, colour, words: `${words} (${countWords(count, "row")})` }];
       return [{ name, colour, words }, { name: "Rows", words: numberWords(count) }];
     });
-    if (stand === "stacked" && bars.length > 1) rows.push({ name: "Together", words: written(together) });
+    const isThere = standers.some(({ points }) => (points.find(([place]) => place === at)?.[1] ?? null) !== null);
+    if (stand === "stacked" && standers.length > 1 && isThere) rows.push({ name: "Together", words: written(together) });
     for (const { name } of happened.get(at) ?? []) rows.push({ name: "Event", words: name });
     return { head: headOf(placeOf(at, true)), rows };
   };
@@ -230,18 +265,6 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const end = i === ats.length - 1 ? FAR : (xOf(ats[i + 1]!) + x) / 2;
       return { x: left, y: -FAR, wide: end - left, high: 2 * FAR };
     };
-    if (boxes.length > 0) {
-      return boxes.filter(({ at }) => isIn(at)).map((one): Hit => {
-        const wide = boxWide(slot);
-        const box = between(xOf(one.at) - wide / 2, wide, yIn(one.from), yIn(one.to));
-        return {
-          area: strip(ats.indexOf(one.at)),
-          at: { x: box.x + wide / 2, y: box.y },
-          chosen: { is: "box", box },
-          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, written)) }),
-        };
-      });
-    }
     if (answers === "nearest") {
       const all = [
         ...singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf, written }),
@@ -250,11 +273,24 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const [first, last] = [xOf(from) - 0.5, xOf(to) + 0.5];
       return window ? all.filter(({ at: { x, y } }) => x >= first && x <= last && y >= top - 1 && y <= bottom + 1) : all;
     }
+    if (boxes.length > 0) {
+      return boxMarks.flatMap(({ boxes, style }) => boxes.map((one) => ({ one, style }))).filter(({ one: { at } }) => isIn(at)).sort((a, b) => a.one.at - b.one.at).map(({ one, style }): Hit => {
+        const box = frameOf(one, style, xOf, yIn, slot);
+        return {
+          area: strip(ats.indexOf(one.at)),
+          at: { x: box.x + box.wide / 2, y: box.y },
+          chosen: { is: "box", box },
+          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, written)) }),
+        };
+      });
+    }
     const all = known();
     return ats.map((at, i): Hit => {
       const x = xOf(at);
-      const spots = saying.flatMap(({ is, series: index }, j) => {
-        const own = is === "bars" ? [] : (all[j]!.get(at) ?? []).flatMap(({ point: [, ...values] }) => values);
+      const spots = saying.flatMap((mark, j) => {
+        const { is, series: index } = mark;
+        const tops = () => standing[standers.indexOf(mark as Standing)]!.filter((bar) => bar.at === at).map(({ to }) => to);
+        const own = is === "bars" ? [] : isStanding(mark) ? tops() : (all[j]!.get(at) ?? []).flatMap(({ point: [, ...values] }) => values);
         return own.flatMap((value) => (value === null || yOf(value) !== yIn(value) ? [] : [{ x, y: yOf(value), colour: colourOf(index) }]));
       });
       const highest = least([bottom, ...spots.map(({ y }) => y), ...(bars.length > 0 ? [(top + bottom) / 2] : [])]);
@@ -324,6 +360,11 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     ...(finish.values ? valueLabels() : []),
     ...circleNames(circles, round, { x: 0, y: 0, wide: right, high: bottom }),
     ...ruleLabels(rules.filter(({ is_upright, at }) => (is_upright ? isIn(at) : at >= lowEnd && at <= highEnd)), across, middleOf, yOf, right),
+    ...corners.filter(({ at, name }) => name !== "" && isIn(at)).map(({ at, name }): Label => {
+      const words = `${name} ${written(at)}`;
+      const isRight = xOf(at) + 6 + words.length * LETTER <= right;
+      return { x: xOf(at) + (isRight ? 6 : -6), y: bottom - 8, words, anchor: isRight ? "start" : "end", isClear: true, isOver: true };
+    }),
     ...notes.filter(({ at }) => isIn(at)).map(({ at, up, text }): Label => {
       const half = (text.length * LETTER) / 2;
       return { x: Math.max(half, Math.min(right - half, middleOf(at))), y: yIn(up) - 7, words: text, anchor: "middle", isClear: true, isOver: true };
@@ -337,8 +378,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     newest: () => {
       if (ats.length === 0) return [];
       const last = ats.at(-1)!;
-      const box = boxes.at(-1);
-      if (box) return [{ name: "", value: placeOf(last, false) }, ...box.said.slice(0, 2)];
+      const box = boxes.find(({ at }) => at === (isMiddle ? Math.round(last) : last));
+      if (box) return [{ name: "", value: placeOf(last, false) }, ...(boxMarks.some(({ style }) => style === "candle") ? box.said : box.said.slice(0, 2))];
       if (answers === "nearest") {
         const all = saying.reduce((all, { points }) => all + points.length, circles.length);
         const seen = window ? hits().length : all;
@@ -351,7 +392,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
 }
 
 /** Where each bar begins and ends, also if they stand on each other. What is below zero goes down. */
-function standingOf(bars: MarkOf<"bars">[], stand: NonNullable<Chart["bars"]>): Bar[][] {
+function standingOf(bars: Standing[], stand: NonNullable<Chart["bars"]>): Bar[][] {
   const heights = new Map<string, number>();
   const all = new Map<number, number>();
   for (const { points } of bars) for (const [at, value] of points) all.set(at, (all.get(at) ?? 0) + (value ?? 0));
@@ -370,7 +411,7 @@ type Naming = {
   headOf: (words: string) => string;
   placeOf: (at: number, isFull: boolean) => string;
   nameOf: (series: number) => string;
-  colourOf: (series: number) => string;
+  colourOf: (series: number, at?: number) => string;
   xOf: Scale;
   yOf: Scale;
   across: Axis;
@@ -381,8 +422,7 @@ type Naming = {
 function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written }: Naming): Hit[] {
   const hits: Hit[] = [];
   for (const mark of layers) {
-    const [name, colour] = [nameOf(mark.series), colourOf(mark.series)];
-    const chosen = { is: "dot", colour } as const;
+    const name = nameOf(mark.series);
     const said = mark.is === "line" ? mark.said : undefined;
     const names = mark.is === "dots" ? mark.names : undefined;
     (mark.points as Point[]).forEach((point, i) => {
@@ -394,27 +434,10 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
         if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
         return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
       };
-      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen, tell, ...(mark.is === "dots" && { row: point }) });
+      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen: { is: "dot", colour: colourOf(mark.series, Math.round(at)) }, tell, ...(mark.is === "dots" && { row: mark.homes?.[i] ?? point }) });
     });
   }
   return hits;
-}
-
-const boxWide = (slot: number) => Math.min(WIDEST_BOX, slot * 0.6);
-
-function boxShapes(boxes: Spread[], colour: string, xOf: Scale, yOf: Scale, wide: number): Shape[] {
-  const each = (path: (one: Spread, x: number) => string) => boxes.map((one) => path(one, xOf(one.at))).join("");
-  const far = boxes.flatMap(({ at, far }) => far.map((value) => ({ x: xOf(at), y: yOf(value) })));
-  return [
-    {
-      is: "whiskers", colour,
-      path: each(({ low, from, to, high }, x) =>
-        `M${short(x)},${short(yOf(low))}V${short(yOf(from))}M${short(x)},${short(yOf(to))}V${short(yOf(high))}`),
-    },
-    { is: "boxes", colour, path: each(({ from, to }, x) => block(between(x - wide / 2, wide, yOf(from), yOf(to)))) },
-    { is: "middles", colour, path: each(({ middle }, x) => `M${short(x - wide / 2)},${short(yOf(middle))}h${short(wide)}`) },
-    ...(far.length > 0 ? [{ is: "far", colour, path: dotsPath(far) } as const] : []),
-  ];
 }
 
 /** How the values of a chart are written. */

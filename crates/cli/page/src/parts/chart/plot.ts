@@ -3,16 +3,20 @@
 
 import type { Part } from "./closer.ts";
 import type { Chart, Point, Said } from "./figure.ts";
+import { calendarOf } from "./calendar.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
 import { pairsOf } from "./pairs.ts";
+import { panelsOf } from "./panels.ts";
+import { ridgesOf } from "./ridges.ts";
 import { scaledOf } from "./scaled.ts";
+import { timelineOf } from "./timeline.ts";
 
 export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons"; path: string; colour: string; thick?: number }
+  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -70,6 +74,8 @@ export type Plot = {
   /** What is between two places from left to right, to look at only that. Nothing if that is
    * everything or almost nothing. */
   partOf?: (one: number, other: number) => Part | null;
+  /** What nobody could see otherwise, such as where the axes end. Stands below the title. */
+  says?: string;
   /** Worked out only when somebody comes near. */
   hits: () => Hit[];
   /** So near a dot has to be to count, in pixels. */
@@ -93,5 +99,11 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
   const pairs = marks.find((mark) => mark.is === "pairs");
   if (pairs) return pairsOf(chart, pairs, width);
   if (marks.some((mark) => mark.is === "lengths")) return lengthsOf({ ...chart, marks }, width);
+  const days = marks.find((mark) => mark.is === "days");
+  if (days) return calendarOf(chart, days, width);
+  const ridges = marks.find((mark) => mark.is === "ridges");
+  if (ridges) return ridgesOf(chart, ridges, width);
+  if (marks.some((mark) => mark.is === "spans")) return timelineOf({ ...chart, marks }, width);
+  if (chart.is_split) return panelsOf(chart, width);
   return scaledOf({ ...chart, marks }, width, height);
 }

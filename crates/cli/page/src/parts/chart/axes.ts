@@ -1,6 +1,6 @@
 // The two scales of a chart: where a number or a day stands on it, and what is written beside it.
 
-import type { Axis, MarkOf } from "./figure.ts";
+import type { Axis } from "./figure.ts";
 import { numberFormat, timeFormat } from "./format.ts";
 import { cut, least, most, scaleOf, type Scale } from "./paths.ts";
 import { LETTER, type Label } from "./plot.ts";
@@ -50,7 +50,7 @@ export function placed(isLog: boolean | undefined, low: number, high: number, fr
   return (value) => own(Math.log10(value > 0 ? value : low));
 }
 
-export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<"bars">[], columns: number, bins: { from: number; to: number }[], room = 3) {
+export function acrossOf(axis: Axis, ats: number[], right: number, bars: number[][], columns: number, bins: { from: number; to: number }[], room = 3) {
   if (axis.is === "words") {
     const slot = right / Math.max(1, axis.words.length);
     return { slot, from: 0, to: axis.words.length - 1, xOf: (at: number) => (at + 0.5) * slot };
@@ -61,8 +61,8 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<
   const isLog = axis.is === "number" && axis.is_log;
   if (bins.length > 0) return { slot: right, from, to, xOf: placed(isLog, from, to, 0, right) };
   if (from === to) return { slot: right, from, to, xOf: () => right / 2 };
-  // Only between bars, because a line next to them can have many more places.
-  const own = [...new Set(bars.flatMap(({ points }) => points.map(([at]) => at / 2)))].sort((a, b) => a - b);
+  // Only between bars and boxes, because a line next to them can have many more places.
+  const own = [...new Set(bars.flat().map((at) => at / 2))].sort((a, b) => a - b);
   let gap = to / 2 - from / 2;
   for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
   // Room for half of the bars on each side, and for the end of a line.
@@ -74,7 +74,8 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<
 /** What a place from left to right is called. Without the year if `isFull` is not so and all have
  * the same one. */
 export function wordsAt(axis: Axis, ats: number[]): (at: number, isFull: boolean) => string {
-  if (axis.is === "words") return (at) => axis.words[at] ?? "";
+  // A point can stand a little beside its word.
+  if (axis.is === "words") return (at) => axis.words[Math.round(at)] ?? "";
   if (axis.is === "number") return axis.format ? numberFormat(axis.format) : placeWords;
   const hasYears = ats.length > 0 && yearOf(ats[0]!) !== yearOf(ats.at(-1)!);
   const own = axis.format === undefined ? null : timeFormat(axis.format);

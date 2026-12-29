@@ -40,7 +40,11 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "dots": return mark.points.map(([place, own], i) => ({ name: mark.names?.[i] ?? null, ...at(place), ...group(mark.series), [value]: own }));
     case "area": return mark.points.map(([place, lower, upper]) => ({ ...at(place), ...group(mark.series), lower, upper }));
     case "bins": return mark.bins.map(({ from, to, value }) => ({ from: placeOn(across, from), to: placeOn(across, to), ...group(mark.series), value }));
-    case "boxes": return mark.boxes.map(({ at: place, low, from, middle, to, high }) => ({ ...at(place), ...group(mark.series), low, from, middle, to, high }));
+    case "boxes":
+      if (mark.style === "middle") return [];
+      // Its four numbers have names of their own.
+      if (mark.style === "candle") return mark.boxes.map(({ at: place, said }) => ({ ...at(place), ...Object.fromEntries(said.map(({ name, value }) => [name, plain(value)])) }));
+      return mark.boxes.map(({ at: place, low, from, middle, to, high }) => ({ ...at(place), ...group(mark.series), low, from, middle, to, high }));
     case "lengths": return mark.lengths.map(({ up: row, value }) => ({ name: placeOn(up, row), ...group(mark.series), value }));
     case "cells": return mark.cells.map((cell) => ({ [up.name ?? "row"]: placeOn(up, cell.up), ...at(cell.across), value: cell.words[0] === undefined ? null : plain(cell.words[0]) }));
     case "rule": return mark.name === "" ? [] : [{ line: mark.name, at: placeOn(mark.is_upright ? across : up, mark.at) }];
@@ -48,6 +52,11 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => ({ ...at(place), [value]: own, rows }));
     case "pairs": return mark.rows.map((row) => Object.fromEntries(mark.columns.map(({ name }, i) => [name, row[i] ?? null])));
     case "reaches": return mark.reaches.map(({ up: row, from, to }) => ({ name: placeOn(up, row), from, to }));
+    case "days": return mark.days.map(({ at: day, value }) => ({ day: timeOf(day, true), [mark.ramp.name]: value }));
+    case "spans": return mark.spans.map(({ up: row, from, to }) => ({ name: placeOn(up, row), ...group(mark.series), from: placeOn(across, from), to: placeOn(across, to) }));
+    case "ridges": return mark.ridges.flatMap(({ up: row, points }) => points.map(([place, height]) => ({ name: placeOn(up, row), ...at(place), height })));
+    case "corner": return [{ line: mark.name, at: placeOn(across, mark.at) }];
+    case "today":
     case "zone":
     case "note": return [];
   }

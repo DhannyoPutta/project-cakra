@@ -100,9 +100,14 @@ function between(places: number[], words: string[], { from, to }: NonNullable<Lo
 
 /** The same mark where the words of an axis are now. */
 export function movedMark(mark: Mark, across: number[] | null, up: number[] | null): Mark[] {
-  const to = (places: number[] | null, at: number) => (places === null ? at : places.indexOf(at));
+  const to = (places: number[] | null, at: number) => {
+    if (places === null) return at;
+    // A point can stand a little beside its word.
+    const next = places.indexOf(Math.round(at));
+    return next < 0 ? next : next + at - Math.round(at);
+  };
   const byPlace = <T extends unknown[]>(points: T[]): T[] =>
-    points.map((point) => [to(across, point[0] as number), ...point.slice(1)] as T).filter(([at]) => (at as number) >= 0);
+    points.map((point) => [to(across, point[0] as number), ...point.slice(1)] as T).filter(([at]) => (at as number) > -0.5);
   if (across === null && up === null) return [mark];
   switch (mark.is) {
     case "area": return [{ ...mark, points: inOrder(byPlace(mark.points)) }];
@@ -110,10 +115,10 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "bars":
     case "dots": {
       // What belongs to each point goes with it.
-      const kept = mark.points.map(([at], i) => ({ i, at: to(across, at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at);
+      const kept = mark.points.map(([at], i) => ({ i, at: to(across, at) })).filter(({ at }) => at > -0.5).sort((a, b) => a.at - b.at);
       const pick = <T,>(all: T[] | undefined) => all && kept.map(({ i }) => all[i]!);
       const points = kept.map(({ i, at }): [number, number | null] => [at, mark.points[i]![1]]);
-      if (mark.is === "dots") return [{ ...mark, points, ...(mark.names && { names: pick(mark.names)! }) }];
+      if (mark.is === "dots") return [{ ...mark, points, homes: pick(mark.homes ?? mark.points)!, ...(mark.names && { names: pick(mark.names)! }) }];
       const rows = mark.rows && { rows: pick(mark.rows)! };
       return [mark.is === "bars" ? { ...mark, points, ...rows } : { ...mark, points, ...rows, ...(mark.said && { said: pick(mark.said)! }) }];
     }
@@ -121,6 +126,8 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "lengths": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
     case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
+    case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "ridges": return [{ ...mark, ridges: mark.ridges.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
     case "cells": return [{ ...mark, cells: mark.cells.map((one) => ({ ...one, across: to(across, one.across), up: to(up, one.up) })).filter(({ across, up }) => across >= 0 && up >= 0) }];
     case "rule": {
       const at = mark.is_upright ? to(across, mark.at) : mark.at;
@@ -178,6 +185,7 @@ function named<C extends Chart>(chart: C, names: Record<string, string>, missed:
       const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };
       if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
       if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
+      if (mark.is === "days") return { ...mark, ...ramp };
       return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
     }),
   };
@@ -218,18 +226,18 @@ function drawnOn<C extends Chart>(chart: C, look: Look, missed: Set<string>): { 
   ];
   const { marks, gone } = up.is_log || across.is_log ? aboveZero(chart.marks, across.is_log === true, up.is_log === true) : { marks: chart.marks, gone: 0 };
   return {
-    chart: { ...chart, across, up, marks: [...marks.map((mark) => (mark.is === "cells" || mark.is === "hexagons" ? amounts(mark, look.amounts) : mark)), ...drawn], finish: { ...chart.finish, amounts: look.amounts } },
+    chart: { ...chart, across, up, marks: [...marks.map((mark) => ("ramp" in mark ? amounts(mark, look.amounts) : mark)), ...drawn], finish: { ...chart.finish, amounts: look.amounts } },
     // There is no place for them on such a scale.
     left_out: gone === 0 ? [] : [`${countWords(gone, "value")} not above 0 left out`],
   };
 }
 
 /** The strongest and the weakest colour stand for these amounts now. */
-function amounts(mark: Mark & { is: "cells" | "hexagons" }, look: Look["amounts"]): Mark {
+function amounts(mark: Mark & { is: "cells" | "hexagons" | "days" }, look: Look["amounts"]): Mark {
   if (!mark.ramp || !look) return mark;
   const { ramp } = mark;
   const next = { ...ramp, from: look.from ?? ramp.from, to: look.to ?? ramp.to };
-  if (mark.is === "hexagons") return { ...mark, ramp: next };
+  if (mark.is !== "cells") return { ...mark, ramp: next };
   return { ...mark, ramp: next, cells: mark.cells.map((cell) => ({ ...cell, amount: ramp.from + cell.strength * (ramp.to - ramp.from) })) };
 }
 

@@ -1,6 +1,8 @@
 //! How many of the hits of a model are right, against how many it finds.
 
-use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Said, Series};
+use super::figure::{
+    Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Percent, Said, Series,
+};
 use super::reading::Reading;
 use super::scores::{self, BY, POSITIVE, SCORE, Scores, Steps, TRUTH, rounded};
 use super::{FROM, Group, NO_CLASH, Part, look};
@@ -68,7 +70,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out,
         body: Body::Chart(Chart {
             answers: Answers::Nearest,
-            is_percent: true,
+            percent: Some(Percent::Both),
             marks,
             ..Chart::new(
                 Axis::number(Some(0.0), Some(100.0)).named("found"),

@@ -1,7 +1,7 @@
 //! Whether what a model calls 70% comes true in 70 of 100.
 
 use super::figure::{
-    Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Said, Series, Sign, Val,
+    Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Percent, Said, Series, Sign, Val,
 };
 use super::reading::{Reading, counted, plain};
 use super::scores::{self, BY, POSITIVE, SCORE, Scores, TRUTH};
@@ -133,7 +133,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out: scores.rows.left_out(),
         body: Body::Chart(Chart {
             answers: Answers::Nearest,
-            is_percent: true,
+            percent: Some(Percent::Both),
             marks,
             ..Chart::new(
                 Axis::number(Some(0.0), Some(100.0)).named("said"),

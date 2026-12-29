@@ -68,8 +68,9 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
   const written = format ? numberFormat(format) : numberWords;
   return (
     <>
+      {plot !== null && typeof plot !== "string" && plot.says && <p className="soft part-about">{plot.says}</p>}
       <div className="part-with-legend" data-legend={legend}>
-        {legend !== "none" && chart.series.length > 1 && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
+        {legend !== "none" && chart.series.length > 1 && !chart.is_split && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
@@ -96,8 +97,12 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
 }
 
 /** What each colour is. A press leaves one out, and the rest gets its room. */
-function Legend({ chart: { series, marks }, hidden, onTurn }: { chart: OfChart; hidden: ReadonlySet<number>; onTurn: (index: number) => void }) {
-  const markOf = (index: number): Mark["is"] | undefined => marks.find((mark) => "series" in mark && mark.series === index)?.is;
+function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: { chart: OfChart; hidden: ReadonlySet<number>; onTurn: (index: number) => void }) {
+  const markOf = (index: number): Mark["is"] | undefined => {
+    const mark = marks.find((mark) => "series" in mark && mark.series === index);
+    // Areas on each other are as strong as bars.
+    return mark?.is === "line" && mark.is_filled && bars !== "beside" ? "bars" : mark?.is;
+  };
   return (
     <ul className="part-legend">
       {series.map(({ name, colour, note }, i) => {

@@ -18,7 +18,7 @@ export function numberFormat(format: string): Written {
   };
 }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const two = (number: number) => String(number).padStart(2, "0");
 
 /** As `strftime` of Python and DuckDB does it. */

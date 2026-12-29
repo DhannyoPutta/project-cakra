@@ -63,8 +63,16 @@ export type Spread = {
   to: number;
   high: number;
   far: number[];
+  /** Of a violin, how wide it is at which number, from 0 to 1. */
+  curve?: [number, number][];
   said: Said[];
 };
+
+/** Without a number there was no row on that day, which is not the same as 0. */
+export type Day = { at: number; value: number | null; said: Said[] };
+export type Span = { up: number; from: number; to: number; said: Said[] };
+/** Where it is from left to right, and how high. */
+export type Ridge = { up: number; points: [number, number][]; said: Said[] };
 
 export type Length = { up: number; value: number; said: Said[] };
 /** From where to where the end of the bar in this row could be. */
@@ -100,17 +108,22 @@ export type Mark =
       /** What each point says, if it is more than its value. */
       said?: Said[][];
       is_dashed?: boolean;
+      /** Down to nothing. Several of them can stand on each other, like bars. */
+      is_filled?: boolean;
+      /** Each value holds until the next place. */
+      is_steps?: boolean;
       /** Only helps to read the others, and does not answer the pointer. */
       is_guide?: boolean;
     }
   | { is: "bars"; series: number; points: Point[]; rows?: number[] }
   /** With what each one is, or nothing. */
-  | { is: "dots"; series: number; points: Point[]; names?: string[] }
+  | { is: "dots"; series: number; points: Point[]; names?: string[]; /** Where the engine has them, if somebody moved them. */ homes?: Point[] }
   /** The lower and the upper edge. */
   | { is: "area"; series: number; points: [number, number | null, number | null][] }
   /** Bars without room between them, each for a range. */
   | { is: "bins"; series: number; bins: Bin[] }
-  | { is: "boxes"; series: number; boxes: Spread[] }
+  /** A `middle` is only the median, for points that are drawn themselves. */
+  | { is: "boxes"; series: number; boxes: Spread[]; style?: "box" | "violin" | "candle" | "middle" }
   /** Lying bars, one in each row of an `up` with words, which goes down. Those of several series
    * stand below each other in it. */
   | { is: "lengths"; series: number; lengths: Length[] }
@@ -124,6 +137,16 @@ export type Mark =
   | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
   /** `wide` is from one to the next, and `high` from one to the next but one above it. */
   | { is: "hexagons"; name: string; hexagons: Hexagon[]; wide: number; high: number; all: number; ramp: Ramp }
+  /** One cell for each day, in weeks from left to right. */
+  | { is: "days"; days: Day[]; ramp: Ramp }
+  /** Lying bars from one time to another. */
+  | { is: "spans"; series: number; spans: Span[] }
+  /** Curves below each other. */
+  | { is: "ridges"; series: number; ridges: Ridge[] }
+  /** The day on which somebody looks at it. */
+  | { is: "today" }
+  /** To a place, and down from there. */
+  | { is: "corner"; series: number; at: number; up: number; name: string }
   /** `is_own` is one that somebody drew, and its name says all. */
   | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean; is_own?: boolean; colour?: Paint }
   /** A shaded range through the whole chart. Without an end, it goes on. */
@@ -168,8 +191,10 @@ export type Chart = {
   bars?: "beside" | "stacked" | "shares";
   /** Whether the pointer means all at its place, or only the nearest mark. */
   answers?: "place" | "nearest";
-  /** Whether both axes are in percent. */
-  is_percent?: boolean;
+  /** Each series has a small chart of its own, all with the same axes. */
+  is_split?: boolean;
+  /** The numbers that go up are percentages, and are written so, or those on both axes. */
+  percent?: "up" | "both";
   series: Series[];
   marks: Mark[];
   finish?: Finish;

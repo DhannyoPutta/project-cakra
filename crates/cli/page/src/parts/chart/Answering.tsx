@@ -182,7 +182,7 @@ const Picture = memo(({ plot }: { plot: Plot }) => {
       <svg className={clouds.length > 0 ? "part-front" : undefined} width={width} height={height} aria-hidden="true">
         {clouds.length === 0 && across}
         <Window box={window}>
-          {shapes.map((shape, i) => <Drawn key={i} shape={shape} opacity={opacity} />)}
+          {shapes.map((shape, i) => <Window key={i} box={"window" in shape ? shape.window : undefined}><Drawn shape={shape} opacity={opacity} /></Window>)}
         </Window>
         {labels.map(({ x, y, words, anchor, isClear, isOver, ink }, i) => (
           <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined}>{words}</text>
