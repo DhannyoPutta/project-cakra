@@ -2306,6 +2306,61 @@ fn a_ready_made_part_is_counted_for_the_page() {
     assert_eq!(ask(&nowhere).json()["error"], "no_step");
 }
 
+/// The page gets one image after the other, and nothing else from their folder.
+#[test]
+fn the_images_of_a_folder_are_shown() {
+    let demo = cafe();
+    for (name, content) in [
+        ("photos/a b.gif", "GIF89a first"),
+        ("photos/more/c.gif", "GIF89a second"),
+        ("photos/page.gif", "<script>alert(1)</script>"),
+        ("photos/.hidden.gif", "GIF89a hidden"),
+        ("photos/notes.txt", "GIF89a notes"),
+        ("outside.gif", "GIF89a outside"),
+    ] {
+        demo.write(name, content);
+    }
+    let mut file = common::read(&demo.folder.path().join("cakrawala.toml"));
+    file += "\n[nodes.photos]\ndata = \"photos\"\n\n[nodes.one]\ndata = \"outside.gif\"\n";
+    demo.write("cakrawala.toml", &file);
+    let show = json!({ "part": "image_grid", "settings": { "images": "photos" } });
+
+    let board = Board::start(&demo, true);
+    let figure = board
+        .post("/api/at/1/figure", &json!({ "show": show }))
+        .json();
+    let files = figure["images"].as_array().expect("images").iter();
+    let files: Vec<&Value> = files.map(|one| &one["file"]).collect();
+    assert_eq!(files, ["a b.gif", "more/c.gif", "page.gif"]);
+    let image = |rest: &str| board.get(&format!("/api/at/1/steps/{rest}"));
+    let shown = image("photos/image?name=a%20b.gif");
+    assert_eq!(shown.text(), "GIF89a first");
+    assert_eq!(shown.header("content-type"), Some("image/gif"));
+    let policy = shown.header("content-security-policy").expect("policy");
+    assert!(policy.contains("sandbox"), "{policy}");
+    assert_eq!(
+        image("photos/image?name=more%2Fc.gif").text(),
+        "GIF89a second"
+    );
+    assert_eq!(image("one/image").text(), "GIF89a outside");
+    for no in [
+        "photos/image",
+        "photos/image?name=",
+        "photos/image?name=page.gif",
+        "photos/image?name=.hidden.gif",
+        "photos/image?name=gone.gif",
+        "photos/image?name=..%2Foutside.gif",
+        "photos/image?name=more%2F..%2F..%2Foutside.gif",
+        "one/image?name=outside.gif",
+        "sales/image",
+        "nobody/image",
+    ] {
+        assert_eq!(image(no).status, 404, "{no}");
+    }
+    let start = "GET /api/at/1/steps/one/image";
+    assert_eq!(board.raw(start, &[("Host", &board.host)], "").status, 401);
+}
+
 /// The page has only what it draws, and asks for the rest of a row when the pointer rests on it.
 #[test]
 fn the_row_of_a_point_is_read_for_the_page() {

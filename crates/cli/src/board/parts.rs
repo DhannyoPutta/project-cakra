@@ -17,6 +17,7 @@ use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::duck::{Drawing, Duck, Listing, Showing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
+use cakrawala_engine::images::{self, Place};
 use cakrawala_engine::parts::{self as library, Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{Failure, JobInput, Source, Step};
@@ -298,6 +299,24 @@ fn asks_before(session: &Session, table: &Source, stop: &AtomicBool) -> Option<V
 }
 
 fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, No> {
+    let (at, inside) = (shown::table_at, shown::table_in);
+    place_of(scene, step, name, Type::is_table, at, inside)
+}
+
+fn images_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Place, No> {
+    let (at, inside) = (shown::images_at, shown::images_in);
+    place_of(scene, step, name, images::fits, at, inside)
+}
+
+/// Finds data with `at`, if one may look at it, and what a step gave with `inside`.
+fn place_of<T>(
+    scene: Scene<'_>,
+    step: &str,
+    name: Option<&str>,
+    fits: impl Fn(&Type) -> bool,
+    at: impl Fn(&Project, &str) -> Result<T, String>,
+    inside: impl Fn(&SavedResult) -> Result<T, String>,
+) -> Result<T, No> {
     let seen = scene.find(step)?;
     match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
@@ -307,12 +326,9 @@ fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, 
                     None => asks_first(),
                 });
             }
-            shown::table_at(project, location).map_err(no_result)
+            at(project, location).map_err(no_result)
         }
-        _ => {
-            let result = result(scene, step, name, Type::is_table)?;
-            shown::table_in(&result).map_err(no_result)
-        }
+        _ => inside(&result(scene, step, name, fits)?).map_err(no_result),
     }
 }
 
@@ -401,7 +417,7 @@ pub fn row(scene: Scene<'_>, wanted: Point, stop: &AtomicBool) -> Result<Value, 
     of_part(scene, wanted.show, ask).map(|row| json!(row))
 }
 
-/// Finds the tables of a part, and asks something about it while nothing may delete them.
+/// Finds the tables and images of a part, and asks something about it while nothing may delete them.
 fn of_part<T>(
     scene: Scene<'_>,
     show: Show,
@@ -415,12 +431,21 @@ fn of_part<T>(
     let _in_use = steps()
         .any(|(step, _)| !scene.results(step).is_empty())
         .then(|| store.in_use());
-    let mut tables = Vec::new();
-    for (_, name) in show.results() {
+    let (mut tables, mut images) = (Vec::new(), Vec::new());
+    for (_, name) in show.tables() {
         let (step, result) = step_of(name);
         tables.push((name.to_owned(), table_of(scene, step, result)?));
     }
-    ask(&scene.session.engine, Showing { show, tables }).map_err(|failure| trouble(failure.message))
+    for (_, name) in show.images() {
+        let (step, result) = step_of(name);
+        images.push((name.to_owned(), images_of(scene, step, result)?));
+    }
+    let wanted = Showing {
+        show,
+        tables,
+        images,
+    };
+    ask(&scene.session.engine, wanted).map_err(|failure| trouble(failure.message))
 }
 
 /// A step, or one of its results, such as `forecast.cups`.
@@ -567,6 +592,28 @@ pub fn file(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Found, N
             keep: None,
         }),
     }
+}
+
+/// One image of a result. Only one of our list of images gets out, whatever `name` says, and only
+/// if it is an image by what is in it.
+pub fn image(
+    scene: Scene<'_>,
+    step: &str,
+    result: Option<&str>,
+    name: Option<&str>,
+) -> Result<Found, No> {
+    let found = match (images_of(scene, step, result)?, name) {
+        (Place::Folder(folder), Some(name)) => images::find(&folder, name),
+        (Place::Alone(path), None) => images::only(&path, step),
+        (Place::Folder(_), None) => Err("this result has several images; name one".to_owned()),
+        (Place::Alone(_), Some(_)) => Err("this result is only one image".to_owned()),
+    };
+    let (path, kind) = found.map_err(no_result)?;
+    Ok(Found {
+        path,
+        kind: Type::File(kind.to_owned()),
+        keep: None,
+    })
 }
 
 /// Why nothing is known about earlier runs.

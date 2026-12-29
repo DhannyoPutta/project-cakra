@@ -22,7 +22,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
-use cakrawala_engine::stories::LARGEST_PICTURE;
+use cakrawala_engine::images::LARGEST;
 use cakrawala_engine::views;
 use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
@@ -164,6 +164,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/style", get(style))
         .route("/steps/{step}/file", get(file))
+        .route("/steps/{step}/image", get(image))
         .route(
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
@@ -174,7 +175,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         )
         .route(
             "/steps/{step}/story/pictures",
-            post(add_picture.layer(DefaultBodyLimit::max(2 * LARGEST_PICTURE))),
+            post(add_picture.layer(DefaultBodyLimit::max(2 * LARGEST))),
         )
         .route("/stories/pictures/{name}", get(picture_of_story))
         .route(
@@ -1061,6 +1062,28 @@ async fn file(
     let find = move |session: &Session| {
         past::scene(session, past, |scene| {
             parts::file(scene, &step, result.as_deref())
+        })
+    };
+    send(here.read(find).await?).await
+}
+
+#[derive(Deserialize)]
+struct WhichImage {
+    result: Option<String>,
+    /// As the list of the folder has it. Nothing if the result is one image.
+    name: Option<String>,
+    past: Option<i64>,
+}
+
+async fn image(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<WhichImage>, QueryRejection>,
+) -> Result<Response, No> {
+    let WhichImage { result, name, past } = query(given)?;
+    let find = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            parts::image(scene, &step, result.as_deref(), name.as_deref())
         })
     };
     send(here.read(find).await?).await
