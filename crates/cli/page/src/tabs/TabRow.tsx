@@ -1,9 +1,12 @@
 // The row on top: a tab for each project that is open, and the + for one that was open before.
 
 import "./tabs.css";
-import { useEffect, useLayoutEffect, useRef, useState, type Pressed } from "../react.ts";
+import { Sign } from "../parts/Button.tsx";
+import { Item } from "../parts/Menu.tsx";
+import { Popup } from "../parts/Popup.tsx";
+import { Tab as OneTab, Tabs } from "../parts/Tabs.tsx";
+import { useEffect, useRef, useState } from "../react.ts";
 import { fetchKnown, openKnown, type Known } from "../server.ts";
-import { Sign } from "../Sign.tsx";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
 import type { Moving } from "./moving.tsx";
@@ -34,30 +37,18 @@ export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay
     list.current?.querySelector(`[aria-selected="true"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [at]);
 
-  const goOn = (event: Pressed) => {
-    const by = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (by === undefined || !(event.target as Element).matches("[role=tab]")) return;
-    event.preventDefault();
-    const place = tabs.findIndex((tab) => tab.at === at);
-    const next = tabs[(place + by + tabs.length) % tabs.length]!;
-    onChoose(next.at);
-    document.getElementById(tabId(next.at))!.focus();
-  };
   return (
     <nav className="tabrow" aria-label="Open projects" style={{ gridColumn: column }} onFocusCapture={onUse} onPointerDownCapture={onUse}>
-      <div ref={list} className="projects" role="tablist" onKeyDown={goOn}>
+      <Tabs ref={list} isTop at={tabs.findIndex((tab) => tab.at === at)} count={tabs.length} onGo={(next) => onChoose(tabs[next]!.at)}>
         {tabs.map((tab) => {
           const mark = markOf(tab);
           const isOn = tab.at === at;
           return (
             <div key={tab.at} className="project-tab" role="presentation" data-on={isOn || undefined} title={tab.folder}>
-              <button
-                type="button"
-                role="tab"
+              <OneTab
                 id={tabId(tab.at)}
-                aria-selected={isOn}
-                aria-controls={bodyId(tab.at)}
-                tabIndex={isOn ? 0 : -1}
+                shows={bodyId(tab.at)}
+                isOn={isOn}
                 onClick={() => onChoose(tab.at)}
                 onPointerDown={(event) => moving.take(event, tab)}
                 onContextMenu={(event) => moving.openMenu(event, tab)}
@@ -65,12 +56,12 @@ export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay
                 <span className="project-name">{titleOf(tab)}</span>
                 {ends.has(tab.at) && <span className="tab-folder code">{ends.get(tab.at)}</span>}
                 {mark && <small className={`tone-${mark.tone}`}>{mark.word}</small>}
-              </button>
-              <Sign words={["Close", titleOf(tab), ends.get(tab.at)].filter(Boolean).join(" ")} shape={theme.signs.close} onClick={() => onClose(tab)} />
+              </OneTab>
+              <Sign isLow words={["Close", titleOf(tab), ends.get(tab.at)].filter(Boolean).join(" ")} sign={theme.signs.close} onClick={() => onClose(tab)} />
             </div>
           );
         })}
-      </div>
+      </Tabs>
       <Adder onSay={onSay} />
     </nav>
   );
@@ -78,68 +69,44 @@ export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay
 
 function Adder({ onSay }: { onSay: (said: string) => void }) {
   const [known, setKnown] = useState<Known[] | null>(null);
-  const place = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const isOpen = known !== null;
-  const close = () => {
-    setKnown(null);
-    place.current!.querySelector("button")!.focus();
-  };
-  useLayoutEffect(() => {
-    if (!isOpen) return;
-    const menu = place.current!.querySelector<HTMLElement>(".menu")!;
-    // It begins under the +, unless that is too far to the right.
-    const over = menu.getBoundingClientRect().right - place.current!.parentElement!.getBoundingClientRect().right;
-    if (over > 0) menu.style.left = `${-over}px`;
-    menu.focus();
-    const click = (event: PointerEvent) => {
-      if (!place.current!.contains(event.target as Node)) setKnown(null);
-    };
-    window.addEventListener("pointerdown", click);
-    return () => window.removeEventListener("pointerdown", click);
-  }, [isOpen]);
+  const close = () => setKnown(null);
   const fail = (error: Error) => {
-    setKnown(null);
+    close();
     onSay(error.message);
   };
+  const { offsetLeft = 0, offsetTop = 0, offsetHeight = 0 } = opener.current ?? {};
   return (
-    <div
-      ref={place}
-      className="adder"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && isOpen) close();
-      }}
-      onBlur={(event) => {
-        if (isOpen && !event.currentTarget.contains(event.relatedTarget)) setKnown(null);
-      }}
-    >
+    <div className="adder">
       <Sign
+        ref={opener}
         words="Open another project"
-        shape={theme.signs.add}
+        sign={theme.signs.add}
         isOpen={isOpen}
         onClick={() => (isOpen ? close() : fetchKnown().then(setKnown, fail))}
       />
       {known && (
-        <div className="menu" role="group" aria-label="Projects you opened before" tabIndex={-1}>
-          <h2>Projects you opened before</h2>
+        <Popup title="Projects you opened before" x={offsetLeft} y={offsetTop + offsetHeight + 4} opener={opener.current!} onClose={close}>
           {known.map(({ id, name, folder }) => (
-            <button
+            <Item
               key={id}
-              type="button"
+              below={folder}
               onClick={() => {
                 close();
+                opener.current!.focus();
                 openKnown(id).catch(fail);
               }}
             >
               {name}
-              <span className="soft code small">{folder}</span>
-            </button>
+            </Item>
           ))}
           {known.length === 0 && <p className="soft">None besides those that are open.</p>}
-          <p className="soft small">
+          <p className="soft">
             For any other folder, type <span className="code">cakrawala board FOLDER</span> in a
             terminal. It opens here as a tab.
           </p>
-        </div>
+        </Popup>
       )}
     </div>
   );

@@ -2,7 +2,8 @@
 // it.
 
 import { UNSTEADY, useHold } from "../hold.ts";
-import { Popup } from "../Popup.tsx";
+import { Item } from "../parts/Menu.tsx";
+import { Popup } from "../parts/Popup.tsx";
 import { useRef, useState, useLayoutEffect, type Clicked, type Pointed, type ReactNode } from "../react.ts";
 import { titleOf } from "../state.ts";
 import type { Tab } from "./row.ts";
@@ -83,9 +84,7 @@ export function useMoving(
       {menu && (
         <Popup title={titleOf(menu.tab)} x={menu.x} y={menu.y} opener={menu.opener} onClose={() => setMenu(null)}>
           {ways.map((to) => (
-            <button key={to} type="button" onClick={() => move(menu.tab.at, to)}>
-              Show on the {to}
-            </button>
+            <Item key={to} onClick={() => move(menu.tab.at, to)}>Show on the {to}</Item>
           ))}
         </Popup>
       )}

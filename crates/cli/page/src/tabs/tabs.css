@@ -1,27 +1,20 @@
 /* It stands on the panel below, and the tab that is open belongs to it. */
 .tabrow {
   display: flex;
-  gap: 4px;
+  gap: var(--gaps-xs);
   align-items: flex-end;
   grid-row: 1;
   min-width: 0;
 }
 
-.projects {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
 .project-tab {
   display: flex;
   flex: 0 1 auto;
+  gap: var(--gaps-s);
   align-items: center;
   min-width: 96px;
-  height: 34px;
-  padding: 0 4px 0 14px;
+  height: calc(var(--heights-row) + var(--gaps-xs));
+  padding: 0 var(--gaps-xs) 0 var(--gaps-l);
   border-radius: var(--shapes-roundPanel) var(--shapes-roundPanel) 0 0;
   color: var(--colours-soft);
 }
@@ -33,23 +26,6 @@
 .project-tab[data-on] {
   background: var(--colours-panel);
   color: var(--colours-text);
-}
-
-.project-tab [role="tab"] {
-  display: flex;
-  flex: 1;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: var(--fonts-calm);
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .project-tab small {
@@ -71,90 +47,9 @@
   text-overflow: ellipsis;
 }
 
-.project-tab .sign {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  margin-left: 6px;
-}
-
-.project-tab .sign svg {
-  width: 13px;
-  height: 13px;
-}
-
-.tabrow .sign:hover {
-  background: var(--colours-edge);
-}
-
-.project-tab :focus-visible {
-  outline-offset: -2px;
-}
-
 .adder {
-  position: relative;
+  display: flex;
   flex: none;
-  padding-bottom: 2px;
-}
-
-.menu {
-  position: absolute;
-  top: 36px;
-  left: 0;
-  z-index: 3;
-  width: 340px;
-  max-width: calc(100vw - 32px);
-  max-height: 70vh;
-  padding: 8px;
-  overflow: auto;
-  border: var(--shapes-line) solid var(--colours-edge);
-  border-radius: var(--shapes-roundPanel);
-  outline: none;
-  background: var(--colours-card);
-  box-shadow: 0 8px 24px var(--colours-shadow);
-}
-
-.menu h2 {
-  margin: 4px 8px 6px;
-  color: var(--colours-soft);
-  font-size: var(--fonts-small);
-  font-weight: var(--fonts-medium);
-}
-
-.menu button {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--shapes-roundButton);
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: var(--fonts-calm);
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.menu button:hover {
-  background: var(--colours-tabHover);
-}
-
-.menu button:focus-visible {
-  outline-offset: -2px;
-}
-
-.menu button span {
-  display: block;
-}
-
-.menu p {
-  margin: 0;
-  padding: 6px 8px;
-}
-
-.menu p:last-child {
-  margin-top: 6px;
-  padding: 8px;
-  border-top: var(--shapes-line) solid var(--colours-edge);
+  align-items: center;
+  height: calc(var(--heights-row) + var(--gaps-xs));
 }

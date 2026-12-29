@@ -101,24 +101,24 @@ for (const { name, start } of browsers) {
       await until(browser, `document.querySelectorAll(".project-tab").length === 1`);
       assert.equal(await browser.js(on), "<b>small</b>");
       await click(browser, `[aria-label="Open another project"]`);
-      await until(browser, `document.querySelector(".menu button")`);
-      assert.equal(await text(browser, ".menu button"), `Other${folder}`);
-      await assertInside(browser, ".menu", 1440);
+      await until(browser, `document.querySelector(".part-popup button")`);
+      assert.equal(await text(browser, ".part-popup button"), `Other${folder}`);
+      await assertInside(browser, ".part-popup", 1440);
       await browser.key("Escape");
-      await until(browser, `document.querySelector(".menu") === null`);
+      await until(browser, `document.querySelector(".part-popup") === null`);
       assert.equal(await browser.js("document.activeElement.getAttribute('aria-label')"), "Open another project");
       await click(browser, `[aria-label="Open another project"]`);
-      await until(browser, `document.querySelector(".menu button")`);
-      await click(browser, ".menu button");
+      await until(browser, `document.querySelector(".part-popup button")`);
+      await click(browser, ".part-popup button");
       await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
 
       // Without any, the + is still there.
-      await click(browser, `.project-tab[data-on] .sign`);
+      await click(browser, `.project-tab[data-on] .part-button`);
       await until(browser, `${on} === "<b>small</b>"`);
-      await click(browser, `.project-tab[data-on] .sign`);
+      await click(browser, `.project-tab[data-on] .part-button`);
       await until(browser, `document.querySelector(".board").textContent.includes("No project is open")`);
       await click(browser, `[aria-label="Open another project"]`);
-      await until(browser, `document.querySelectorAll(".menu button").length === 2`);
+      await until(browser, `document.querySelectorAll(".part-popup button").length === 2`);
     } finally {
       served.close();
     }
@@ -134,7 +134,7 @@ for (const { name, start } of browsers) {
       await browser.js(`(document.querySelector('[aria-label="Close <b>small</b>"]').click(), 1)`);
     };
     const press = async (words: string) => {
-      const button = `[...document.querySelectorAll(".closing button")].find((one) => one.textContent === ${JSON.stringify(words)} && !one.disabled)`;
+      const button = `[...document.querySelectorAll(".closing button")].find((one) => one.textContent === ${JSON.stringify(words)} && one.ariaDisabled !== "true")`;
       await until(browser, button, words);
       await browser.js(`(${button}.click(), 1)`);
     };
@@ -202,12 +202,12 @@ for (const { name, start } of browsers) {
     if (!served.openAlso) return;
     const close = () => browser.js(`(document.querySelector('[aria-label="Close <b>small</b>"]').click(), 1)`);
     const says = (words: string) =>
-      until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.includes(${JSON.stringify(words)}))`, words);
+      until(browser, `[...document.querySelectorAll(".part-toast")].some((one) => one.textContent.includes(${JSON.stringify(words)}))`, words);
     try {
       await open(served.address);
       // What stands in the scratchpad counts too.
       await click(browser, tab("Scratchpad"));
-      await browser.js(`(document.querySelector(".tries .more").click(), 1)`);
+      await browser.js(`(document.querySelector(".tries > .part-button").click(), 1)`);
       await until(browser, `document.activeElement?.closest(".try")`);
       await refusing(browser, "code|tries/[0-9]+$", "The disk is full.");
       await browser.key("a");
@@ -303,9 +303,9 @@ for (const { name, start } of browsers) {
       await until(browser, `${both}.length === 2 && ${both}.every((one) => one.querySelector("[data-card]"))`);
       // Without a mouse, the menu of the tab brings it back.
       await browser.js(`(document.querySelector('${tabOf("2")}').focus(), document.activeElement.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`);
-      await until(browser, `document.activeElement.matches(".popup")`);
-      assert.equal(await text(browser, ".popup button"), "Show on the left");
-      await browser.js(`(document.querySelector(".popup button").focus(), 1)`);
+      await until(browser, `document.activeElement.matches(".part-popup")`);
+      assert.equal(await text(browser, ".part-popup button"), "Show on the left");
+      await browser.js(`(document.querySelector(".part-popup button").focus(), 1)`);
       await browser.key("Enter");
       await until(browser, `${both}.length === 1 && ${on} === "Other"`);
       assert.equal(await browser.js("document.activeElement.id"), "tab-2");
@@ -326,30 +326,30 @@ for (const { name, start } of browsers) {
       await until(browser, `${on} === "Other" && ${shown(`[data-card="first"]`)}`);
       const menu = `(document.querySelector('${tabOf("2")}').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`;
       await browser.js(menu);
-      await until(browser, `document.querySelector(".popup")`);
-      await browser.js(`(document.querySelectorAll(".popup button")[1].click(), 1)`);
+      await until(browser, `document.querySelector(".part-popup")`);
+      await browser.js(`(document.querySelectorAll(".part-popup button")[1].click(), 1)`);
       await until(browser, `document.querySelectorAll(".tabrow").length === 2`);
       // The question of the other one is no reason that P does nothing here.
-      await click(browser, "#project-1 .top .go");
-      await until(browser, `document.querySelector("#project-1 .ask .body")`);
+      await click(browser, "#project-1 .top [data-kind=main]");
+      await until(browser, `document.querySelector("#project-1 .ask .part-asked")`);
       await browser.js(`(document.querySelector('#project-2 [data-tab="Why"]').focus(), 1)`);
       await browser.key("p");
       await until(browser, `document.querySelector("#project-2 .room[data-hidden]")`);
-      assert(await browser.js(`document.querySelector("#project-1 .ask .body") !== null`));
+      assert(await browser.js(`document.querySelector("#project-1 .ask .part-asked") !== null`));
       await browser.key("p");
       await until(browser, `!document.querySelector("#project-2 .room[data-hidden]")`);
 
-      await click(browser, "#project-2 .top .go");
+      await click(browser, "#project-2 .top [data-kind=main]");
       await until(browser, `document.querySelector("#project-2 .ask .wants")`);
-      await until(browser, `document.querySelector("#project-2 .ask .go:not([disabled])")`);
-      await click(browser, "#project-2 .ask .go");
+      await until(browser, `document.querySelector("#project-2 .ask [data-kind=main]:not([aria-disabled])")`);
+      await click(browser, "#project-2 .ask [data-kind=main]");
       await until(browser, `document.querySelector('${tabOf("2")}').textContent.includes("running")`);
       await browser.js(menu);
-      await until(browser, `document.querySelector(".popup")`);
+      await until(browser, `document.querySelector(".part-popup")`);
       await browser.js(`(document.querySelector('[aria-label="Close Other"]').click(), 1)`);
       await until(browser, `document.querySelectorAll(".tabrow").length === 1`);
-      await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.startsWith("Other is still running"))`);
-      assert.equal(await browser.js(`document.querySelector(".popup")`), null);
+      await until(browser, `[...document.querySelectorAll(".part-toast")].some((one) => one.textContent.startsWith("Other is still running"))`);
+      assert.equal(await browser.js(`document.querySelector(".part-popup")`), null);
     } finally {
       served.close();
     }
@@ -391,13 +391,13 @@ for (const { name, start } of browsers) {
       });
       await until(browser, `${on} === "Same" && ${shown(`[data-card="first"]`)}`);
       const press = async () => {
-        await until(browser, shown(".tag"));
+        await until(browser, shown(".part-tag"));
         await browser.js(`([...document.querySelectorAll(".project:not([hidden]) button")].find((button) => button.textContent === "Run 2 steps").click(), 1)`);
         await until(browser, shown(".wants"));
       };
       await press();
       const wants = shown(".wants");
-      assert((await browser.js<string>(`${wants}.querySelector(".place").textContent`)).endsWith("/other"));
+      assert((await browser.js<string>(`${wants}.querySelector("p").textContent`)).endsWith("/other"));
       const words = await browser.js<[string, string][]>(
         `[...${wants}.querySelectorAll('[role="listitem"]')[0].querySelectorAll(".code span")].map((word) => [word.textContent, getComputedStyle(word).color])`,
       );
@@ -469,8 +469,8 @@ for (const { name, start } of browsers) {
       await until(browser, shown("[data-card]"));
       assert.equal(await browser.js(over), 0);
       await click(browser, `[aria-label="Open another project"]`);
-      await until(browser, `document.querySelector(".menu")`);
-      await assertInside(browser, ".menu", 700);
+      await until(browser, `document.querySelector(".part-popup")`);
+      await assertInside(browser, ".part-popup", 700);
     } finally {
       served.close();
     }

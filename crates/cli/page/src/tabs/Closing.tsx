@@ -5,7 +5,8 @@ import { Named } from "../Named.tsx";
 import { coded } from "../names.ts";
 import { Trouble } from "../code/Code.tsx";
 import type { Edit } from "../code/edits.ts";
-import { useAsking } from "../Question.tsx";
+import { Button } from "../parts/Button.tsx";
+import { Question } from "../parts/Question.tsx";
 import { useEffect, useRef, useState } from "../react.ts";
 
 /** What waits for an answer. */
@@ -20,8 +21,6 @@ type Props = {
 };
 
 export function Closing({ open: { step, edit }, onKept, onCompare, onStay }: Props) {
-  // No button has the focus, so that nobody decides by pressing Enter once too often.
-  const place = useAsking();
   const [isSending, setSending] = useState(false);
   const isAnswering = useRef(false);
   const stay = useRef(onStay);
@@ -39,27 +38,24 @@ export function Closing({ open: { step, edit }, onKept, onCompare, onStay }: Pro
     if (edit.standing.is !== "changed") onKept();
   };
   return (
-    <section
-      ref={place}
-      className="panel closing"
-      role="group"
-      aria-label="A question before this tab closes"
-      tabIndex={-1}
-      onKeyDown={(event) => event.key === "Escape" && onStay()}
+    <Question
+      className="closing"
+      about="A question before this tab closes"
+      title={<Named text={`Before this tab closes: which version of ${coded(edit.last?.file ?? step)} should stay?`} />}
+      acts={(
+        <>
+          <Button kind="main" isOff={isSending} onClick={() => void keep("mine")}>Keep mine and close</Button>
+          <Button isOff={isSending} onClick={() => void keep("theirs")}>Keep the one in the file and close</Button>
+          <Button onClick={onCompare}>Compare them</Button>
+          <Button onClick={onStay}>Do not close</Button>
+        </>
+      )}
+      onLeave={onStay}
     >
-      <p className="tone-note">
-        <Named text={`Before this tab closes: which version of ${coded(edit.last?.file ?? step)} should stay?`} />
-      </p>
       <p className="soft">
         You typed in it here, and it was also changed outside of the board. The other version goes into the history.
       </p>
       <Trouble standing={edit.standing} />
-      <div className="buttons">
-        <button type="button" className="go" disabled={isSending} onClick={() => void keep("mine")}>Keep mine and close</button>
-        <button type="button" className="plain" disabled={isSending} onClick={() => void keep("theirs")}>Keep the one in the file and close</button>
-        <button type="button" className="plain" onClick={onCompare}>Compare them</button>
-        <button type="button" className="plain" onClick={onStay}>Do not close</button>
-      </div>
-    </section>
+    </Question>
   );
 }
