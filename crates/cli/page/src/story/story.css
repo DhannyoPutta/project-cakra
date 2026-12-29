@@ -16,45 +16,20 @@
 .writing > p {
   flex: none;
   margin: 0;
-  padding: 6px 14px 0;
+  padding: var(--gaps-s) var(--gaps-l) 0;
 }
 
 .story-form {
-  padding: 4px 14px 14px;
+  padding: 0 var(--gaps-l) var(--gaps-l);
 }
 
 .tools {
-  position: relative;
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 14px 10px;
+  gap: var(--gaps-xs) var(--gaps-s);
+  padding: 0 var(--gaps-l) var(--gaps-s);
   border-bottom: var(--shapes-line) solid var(--colours-edge);
-}
-
-.tools > button {
-  min-width: 30px;
-  padding: 3px 10px;
-  border: var(--shapes-line) solid var(--colours-tagEdge);
-  border-radius: var(--shapes-roundButton);
-  background: var(--colours-tag);
-  color: inherit;
-  font: inherit;
-  font-size: var(--fonts-point);
-  cursor: pointer;
-}
-
-.tools > button:hover {
-  background: var(--colours-off);
-}
-
-.values {
-  max-height: 180px;
-  margin: 0;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
 }
 
 .story .is-bold {
@@ -71,7 +46,7 @@
 }
 
 .story :is(.is-code, .value) {
-  padding: 1px 5px;
+  padding: 0 var(--gaps-xs);
   border-radius: var(--shapes-roundWell);
   background: var(--colours-tag);
 }
@@ -95,13 +70,13 @@
 }
 
 .story .is-heading-1 {
-  padding-block: 8px 4px;
+  padding-block: var(--gaps-s) var(--gaps-xs);
   font-size: var(--fonts-heading);
   font-weight: var(--fonts-strong);
 }
 
 .story .is-heading-2 {
-  padding-block: 6px 2px;
+  padding-block: var(--gaps-xs) 0;
   font-size: var(--fonts-title);
   font-weight: var(--fonts-strong);
 }
@@ -122,7 +97,7 @@
 .story .is-rule::after {
   content: "";
   position: absolute;
-  inset: 50% 14px auto;
+  inset: 50% var(--gaps-l) auto;
   border-top: var(--shapes-line) solid var(--colours-edge);
 }
 
@@ -132,11 +107,11 @@
 }
 
 .story .inset.block {
-  padding: 4px 14px;
+  padding: var(--gaps-xs) var(--gaps-l);
 }
 
 .story .inset.block:has(.equation) {
-  padding-block: 8px;
+  padding-block: var(--gaps-s);
   text-align: center;
 }
 
@@ -149,7 +124,7 @@
 
 .story .equation .katex-display {
   margin: 0;
-  padding-block: 4px;
+  padding-block: var(--gaps-xs);
 }
 
 /* As wide as the text. */

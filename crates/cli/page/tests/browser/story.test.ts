@@ -61,7 +61,7 @@ for (const { name, start } of browsers) {
       return 1;
     })()`);
   const press = async (where: string, words: string) => {
-    const button = `[...document.querySelectorAll(${JSON.stringify(`${where} button`)})].find((one) => (one.ariaLabel ?? one.textContent) === ${JSON.stringify(words)} && !one.disabled && !one.ariaDisabled)`;
+    const button = `[...document.querySelectorAll(${JSON.stringify(`${where} button`)})].find((one) => (one.ariaLabel ?? one.textContent) === ${JSON.stringify(words)} && one.ariaDisabled !== "true" && !one.ariaDisabled)`;
     await until(browser, button, `${words} in ${where}`);
     await browser.js(`(${button}.id = "pressed", ${button}.scrollIntoView({ block: "center" }), 1)`);
     await nap(100);
@@ -113,7 +113,7 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector("${STORY} .is-heading-1")?.textContent === "Sum"`);
     await until(browser, `document.querySelector("${STORY} .is-italic")?.textContent === "all"`);
     await press(".tools", "Value");
-    await press(".popup", "total 406");
+    await press(".part-popup", "total 406");
     await has(`${STORY} .cm-line:last-child`, "{total}");
     await type(" cups");
     await has(`${STORY} .cm-line:last-child .value`, "406");

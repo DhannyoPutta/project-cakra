@@ -1,7 +1,10 @@
 // The buttons above a story. Whoever knows the signs of Markdown needs none of them.
 
 import type { Drawn } from "../code/codemirror.ts";
-import { Popup } from "../Popup.tsx";
+import { Button } from "../parts/Button.tsx";
+import { PickFiles } from "../parts/Field.tsx";
+import { Item } from "../parts/Menu.tsx";
+import { Popup } from "../parts/Popup.tsx";
 import { useRef, useState, type ReactNode } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { sourceOf, sourcesFor, valueOf } from "../views/views.ts";
@@ -19,8 +22,8 @@ const KINDS = "image/png,image/jpeg,image/gif,image/webp";
 export function Tools({ state, onChange, onChart, onPictures }: Props) {
   const files = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; opener: HTMLElement } | null>(null);
-  const button = (words: ReactNode, title: string, act: () => void) => (
-    <button type="button" title={title} aria-label={typeof words === "string" ? undefined : title} onClick={act}>{words}</button>
+  const button = (words: ReactNode, hint: string, act: () => void) => (
+    <Button isLow hint={hint} about={typeof words === "string" ? undefined : hint} onClick={act}>{words}</Button>
   );
   return (
     // The text keeps the cursor, so that one sees what a click is about.
@@ -31,32 +34,20 @@ export function Tools({ state, onChange, onChart, onPictures }: Props) {
       {button("List", "Dots in front of the lines", () => onChange(write.list))}
       {button("Link", "A link (Ctrl-K)", () => onChange(write.link))}
       {button("Equation", "An equation, written as in LaTeX", () => onChange(write.equation))}
-      <button
-        type="button"
-        title="The newest value of a result"
-        aria-expanded={menu !== null}
+      <Button
+        isLow
+        hint="The newest value of a result"
+        isOpen={menu !== null}
         onClick={({ currentTarget: opener }) => {
           const { offsetLeft: x, offsetTop, offsetHeight } = opener;
           setMenu(menu ? null : { x, y: offsetTop + offsetHeight + 4, opener });
         }}
       >
         Value
-      </button>
+      </Button>
       {button("Chart", "A chart, a table or a picture of your results", onChart)}
       {button("Picture", "A picture from this computer. You can also paste one", () => files.current!.click())}
-      <input
-        ref={files}
-        type="file"
-        accept={KINDS}
-        multiple
-        hidden
-        onChange={({ target }) => {
-          const all = [...(target.files ?? [])];
-          // The same one can be chosen again.
-          target.value = "";
-          if (all.length > 0) onPictures(all);
-        }}
-      />
+      <PickFiles kinds={KINDS} onPick={onPictures} ref={files} />
       {menu && (
         <Popup title="Which value?" {...menu} onClose={() => setMenu(null)}>
           <Values
@@ -80,15 +71,7 @@ function Values({ steps, onPick }: { steps: Step[]; onPick: (name: string) => vo
     return [{ name, value: found === "soon" ? "no result yet" : (found.value ?? "empty") }];
   });
   if (all.length === 0) return <p className="soft">No step gives a single value.</p>;
-  return (
-    <ul className="values">
-      {all.map(({ name, value }) => (
-        <li key={name}>
-          <button type="button" onClick={() => onPick(name)}>
-            <span className="code">{name}</span> <span className="soft">{value}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
+  return all.map(({ name, value }) => (
+    <Item key={name} more={value} onClick={() => onPick(name)}><span className="code">{name}</span></Item>
+  ));
 }
