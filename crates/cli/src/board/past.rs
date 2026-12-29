@@ -411,7 +411,7 @@ impl Side {
         let steps = self.seen.project.iter().flat_map(|project| &project.nodes);
         let steps = steps.map(|node| {
             let past = self.is_past.then_some(&self.seen);
-            let results = parts::Scene { session, past }.results(&node.name);
+            let results = parts::Scene::new(session, past).results(&node.name);
             (node.name.clone(), results)
         });
         steps.filter(|(_, results)| !results.is_empty()).collect()
@@ -680,5 +680,5 @@ pub fn scene<T>(
 ) -> Result<T, No> {
     let looked = past.map(|id| open(session, id)).transpose()?;
     let past = looked.as_ref().map(|looked| &looked.seen);
-    read(parts::Scene { session, past })
+    read(parts::Scene::new(session, past))
 }

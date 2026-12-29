@@ -905,7 +905,9 @@ async fn drawn(
     let layer = query(given)?;
     let past = layer.past;
     let read = move |session: &Session| {
-        past::scene(session, past, |scene| parts::drawn(scene, &step, layer))
+        past::scene(session, past, |scene| {
+            parts::drawn(scene, &step, layer).map(|drawn| json!(drawn))
+        })
     };
     here.read(read).await.map(Json)
 }
@@ -915,7 +917,9 @@ async fn figure(here: Here, given: Result<Json<parts::Part>, JsonRejection>) -> 
     let wanted = body(given)?;
     let past = wanted.past;
     let read = move |session: &Session, stop: &AtomicBool| {
-        past::scene(session, past, |scene| parts::figure(scene, wanted, stop))
+        past::scene(session, past, |scene| {
+            parts::figure(scene, wanted.show, stop).map(|figure| json!(figure))
+        })
     };
     here.read_or_stop(read).await.map(Json)
 }

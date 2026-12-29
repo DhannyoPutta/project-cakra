@@ -19,6 +19,7 @@ use cakrawala_engine::ledger::{How, Ledger, PastStep, Run};
 use cakrawala_engine::preflight::{Preflight, Unknown};
 use cakrawala_engine::progress::Progress;
 use cakrawala_engine::project::{self, Kind, Node, Project};
+use cakrawala_engine::recipe::Recipes;
 use cakrawala_engine::shown;
 use cakrawala_engine::status::{Standing, Why};
 use cakrawala_engine::store::{SavedResult, Store};
@@ -58,18 +59,26 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Instead of a look that ended in a mistake of ours.
-    pub fn broken(folder: &Path, is_trusted: bool) -> Self {
+    fn empty() -> Self {
         Self {
-            shape: without_steps(folder, &[], Some(BROKEN)),
+            shape: Value::Null,
             project: None,
             standings: None,
             results: BTreeMap::new(),
             older: BTreeMap::new(),
             light: BTreeSet::new(),
             question: None,
-            is_trusted,
+            is_trusted: false,
             changed_data: BTreeSet::new(),
+        }
+    }
+
+    /// Instead of a look that ended in a mistake of ours.
+    pub fn broken(folder: &Path, is_trusted: bool) -> Self {
+        Self {
+            shape: without_steps(folder, &[], Some(BROKEN)),
+            is_trusted,
+            ..Self::empty()
         }
     }
 
@@ -93,17 +102,7 @@ impl Seen {
     }
 
     pub fn new(folder: &Path, engine: &Duck, stop: &AtomicBool) -> Self {
-        let mut seen = Self {
-            shape: Value::Null,
-            project: None,
-            standings: None,
-            results: BTreeMap::new(),
-            older: BTreeMap::new(),
-            light: BTreeSet::new(),
-            question: None,
-            is_trusted: false,
-            changed_data: BTreeSet::new(),
-        };
+        let mut seen = Self::empty();
         let mut project = match project::load(folder) {
             Ok(project) => project,
             Err(problems) => {
@@ -112,19 +111,8 @@ impl Seen {
             }
         };
         use_logins(&mut project);
-        let mut trouble = None;
-        let is_open = match ask::asks(&project) {
-            Ok(Asks::This(question)) => {
-                seen.question = Some(question);
-                true
-            }
-            Ok(Asks::Nothing | Asks::Approved) => false,
-            Err(message) => {
-                trouble = Some(message);
-                true
-            }
-        };
-        seen.is_trusted = !is_open;
+        let mut trouble = seen.ask(&project);
+        let is_open = !seen.is_trusted;
         let approved = ask::approval(&project, false).ok();
         let store = Store::new(folder);
         // Nothing may be deleted while it is looked at. Before the yes nothing is, and then
@@ -141,12 +129,7 @@ impl Seen {
                 recipes,
                 ..
             }) => {
-                for (step, _) in standings {
-                    if let Ok(Some(saved)) = shown::saved(&project, &store, recipes, step) {
-                        seen.results.insert(step.clone(), saved.results);
-                    }
-                }
-                seen.older = older(&project, &store, standings, &seen.results);
+                seen.find_results(&project, &store, recipes, standings);
                 shape(&project, found, Some(standings), &seen)
             }
             None => {
@@ -169,6 +152,31 @@ impl Seen {
         seen.shape["trouble"] = json!(trouble.map(|message| plain(&message)));
         seen.project = Some(project);
         seen
+    }
+
+    /// Finds out what there is to ask the user, or why nobody knows.
+    fn ask(&mut self, project: &Project) -> Option<String> {
+        match ask::asks(project) {
+            Ok(Asks::This(question)) => self.question = Some(question),
+            Ok(Asks::Nothing | Asks::Approved) => self.is_trusted = true,
+            Err(message) => return Some(message),
+        }
+        None
+    }
+
+    fn find_results(
+        &mut self,
+        project: &Project,
+        store: &Store,
+        recipes: &Recipes,
+        standings: &[(String, Standing)],
+    ) {
+        for (step, _) in standings {
+            if let Ok(Some(saved)) = shown::saved(project, store, recipes, step) {
+                self.results.insert(step.clone(), saved.results);
+            }
+        }
+        self.older = older(project, store, standings, &self.results);
     }
 
     /// By the name of the step.

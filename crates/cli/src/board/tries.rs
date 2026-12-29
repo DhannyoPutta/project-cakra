@@ -452,7 +452,8 @@ pub fn rows(session: &Session, id: u32, from: usize, most: Option<usize>) -> Res
     };
     let table = ran.outcome.table.clone().ok_or_else(gone)?;
     let page = (from, most);
-    parts::rows_of(session, table, page, Sift::default(), &session.is_over)
+    let stop = &session.is_over;
+    parts::rows_of(&session.engine, table, page, Sift::default(), stop)
 }
 
 /// The picture with this number, from 1 on. It stays until it is sent.

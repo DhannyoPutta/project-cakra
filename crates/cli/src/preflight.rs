@@ -87,6 +87,35 @@ pub struct Compared<'a> {
     last_time: Option<String>,
 }
 
+/// Where each step stands, and what that depends on.
+pub struct Known {
+    data: Data,
+    pub recipes: Recipes,
+    ledger: Ledger,
+    pub standings: Vec<(String, Standing)>,
+}
+
+/// Reads all data, but does not find out how heavy anything is.
+pub fn known(
+    project: &Project,
+    approved: &Approved,
+    store: &Store,
+    engine: &Duck,
+    stop: &AtomicBool,
+) -> Result<Known, String> {
+    let problem = |error| format!("could not use the saved results: {error}");
+    let data = progress::look(project, store, engine, approved, stop, None);
+    let recipes = recipe::recipes(project, &data, store).map_err(problem)?;
+    let ledger = Ledger::open(store).map_err(problem)?;
+    let standings = status::all(project, &data, store, &ledger).map_err(problem)?;
+    Ok(Known {
+        data,
+        recipes,
+        ledger,
+        standings,
+    })
+}
+
 /// How heavy everything is and where it stands. Reads all data.
 pub fn compared<'a>(
     project: &'a Project,
@@ -95,10 +124,12 @@ pub fn compared<'a>(
     engine: &Duck,
     stop: &AtomicBool,
 ) -> Result<Compared<'a>, String> {
-    let problem = |error| format!("could not use the saved results: {error}");
-    let data = progress::look(project, store, engine, approved, stop, None);
-    let recipes = recipe::recipes(project, &data, store).map_err(problem)?;
-    let mut ledger = Ledger::open(store).map_err(problem)?;
+    let Known {
+        data,
+        recipes,
+        mut ledger,
+        standings,
+    } = known(project, approved, store, engine, stop)?;
     if let Some(computer) = ask::computer() {
         ledger = ledger.on(computer);
     }
@@ -112,7 +143,6 @@ pub fn compared<'a>(
     };
     let found = preflight::look(project, Some(approved), true, Some(before), engine, stop);
     let found = found.with_guesses();
-    let standings = status::all(project, &data, store, &ledger).map_err(problem)?;
     Ok(Compared {
         last_time: last_time(&Now::new(&standings), &standings, &ledger),
         found,

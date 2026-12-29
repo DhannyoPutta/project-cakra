@@ -14,11 +14,11 @@ use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
-use cakrawala_engine::duck::{Drawing, Duck, Listing, Showing, Sift, Start, Wanted};
+use cakrawala_engine::duck::{Drawing, Drawn, Duck, Listing, Showing, Sift, Start, Wanted};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::images::{self, Place};
-use cakrawala_engine::parts::{self as library, Show, look};
+use cakrawala_engine::parts::{self as library, Figure, Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{Failure, JobInput, Source, Step};
 use cakrawala_engine::shown;
@@ -125,24 +125,52 @@ fn trouble(message: impl Into<String>) -> No {
     conflict("trouble", plain(&message.into()))
 }
 
-/// What of the project the page shows: how it is now, or how it was in an earlier run.
+/// What of the project somebody looks at, and what reads it.
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
-    pub session: &'a Session,
-    pub past: Option<&'a Arc<Seen>>,
+    pub folder: &'a Path,
+    pub engine: &'a Duck,
+    /// Ends what is read.
+    pub stop: &'a AtomicBool,
+    pub of: Of<'a>,
 }
 
-impl Scene<'_> {
+#[derive(Clone, Copy)]
+pub enum Of<'a> {
+    /// How it is now, also after the last look.
+    Now(&'a Session),
+    /// How it was in an earlier run.
+    Past(&'a Arc<Seen>),
+}
+
+impl<'a> Scene<'a> {
+    pub fn new(session: &'a Session, past: Option<&'a Arc<Seen>>) -> Self {
+        Self {
+            folder: &session.folder,
+            engine: &session.engine,
+            stop: &session.is_over,
+            of: past.map_or(Of::Now(session), Of::Past),
+        }
+    }
+
     pub fn seen(&self) -> Option<Arc<Seen>> {
-        self.past.cloned().or_else(|| self.session.seen())
+        match self.of {
+            Of::Now(session) => session.seen(),
+            Of::Past(seen) => Some(Arc::clone(seen)),
+        }
     }
 
     pub fn results(&self, step: &str) -> BTreeMap<String, SavedResult> {
-        let Some(past) = self.past else {
-            return self.session.results(step);
+        let seen = match self.of {
+            Of::Now(session) => return session.results(step),
+            Of::Past(seen) => seen,
         };
-        let results = past.results.get(step).or_else(|| past.older.get(step));
+        let results = seen.results.get(step).or_else(|| seen.older.get(step));
         results.cloned().unwrap_or_default()
+    }
+
+    fn is_past(&self) -> bool {
+        matches!(self.of, Of::Past(_))
     }
 
     /// The step as it was seen last.
@@ -154,8 +182,7 @@ impl Scene<'_> {
 
 /// The same for what only the project of now has.
 fn find(session: &Session, step: &str) -> Result<Arc<Seen>, No> {
-    let past = None;
-    Scene { session, past }.find(step)
+    Scene::new(session, None).find(step)
 }
 
 fn node<'a>(seen: &'a Seen, step: &str) -> Option<(&'a Project, &'a Node)> {
@@ -197,12 +224,12 @@ pub fn rows(
     from: usize,
     most: Option<usize>,
 ) -> Result<Value, No> {
-    let store = Store::new(&scene.session.folder);
+    let store = Store::new(scene.folder);
     // Nothing may be deleted while it is read. Data is not ours.
     let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
     let table = table_of(scene, step, name)?;
-    let stop = &scene.session.is_over;
-    rows_of(scene.session, table, (from, most), Sift::default(), stop)
+    let page = (from, most);
+    rows_of(scene.engine, table, page, Sift::default(), scene.stop)
 }
 
 /// Which rows of a table somebody wants to see, and in which order.
@@ -227,16 +254,16 @@ pub fn sifted(
     wanted: Sifting,
     stop: &AtomicBool,
 ) -> Result<Value, No> {
-    let store = Store::new(&scene.session.folder);
+    let store = Store::new(scene.folder);
     let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
     let table = table_of(scene, step, wanted.result.as_deref())?;
     if !wanted.knows
-        && let Some(asks) = asks_before(scene.session, &table, stop)
+        && let Some(asks) = asks_before(scene.engine, &table, stop)
     {
         return Ok(json!({ "asks": asks }));
     }
     let page = (wanted.from, wanted.most);
-    rows_of(scene.session, table, page, wanted.sift, stop)
+    rows_of(scene.engine, table, page, wanted.sift, stop)
 }
 
 /// A column whose values somebody wants to choose from.
@@ -255,11 +282,11 @@ pub fn values(
     wanted: Column,
     stop: &AtomicBool,
 ) -> Result<Value, No> {
-    let store = Store::new(&scene.session.folder);
+    let store = Store::new(scene.folder);
     let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
     let table = table_of(scene, step, wanted.result.as_deref())?;
     if !wanted.knows
-        && let Some(asks) = asks_before(scene.session, &table, stop)
+        && let Some(asks) = asks_before(scene.engine, &table, stop)
     {
         return Ok(json!({ "asks": asks }));
     }
@@ -269,13 +296,13 @@ pub fn values(
         most: MOST_VALUES,
         characters: LONGEST_VALUE,
     };
-    let listed = scene.session.engine.list(listing, stop);
+    let listed = scene.engine.list(listing, stop);
     let listed = listed.map_err(|failure| trouble(failure.message))?;
     Ok(json!({ "values": listed }))
 }
 
 /// How heavy it is to read all of a table and sort it, unless that is light.
-fn asks_before(session: &Session, table: &Source, stop: &AtomicBool) -> Option<Value> {
+fn asks_before(engine: &Duck, table: &Source, stop: &AtomicBool) -> Option<Value> {
     let input = JobInput {
         name: "t".to_owned(),
         source: table.clone(),
@@ -286,7 +313,7 @@ fn asks_before(session: &Session, table: &Source, stop: &AtomicBool) -> Option<V
         inputs: vec![input],
         is_saved: false,
     };
-    let weighed = session.engine.weigh_and_describe(&[step], stop).remove(0);
+    let weighed = engine.weigh_and_describe(&[step], stop).remove(0);
     match weighed {
         Ok(weighed) if weighed.work.amount().grade() == Grade::Light => None,
         Ok(weighed) => Some(json!({
@@ -298,7 +325,7 @@ fn asks_before(session: &Session, table: &Source, stop: &AtomicBool) -> Option<V
     }
 }
 
-fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, No> {
+pub fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Source, No> {
     let (at, inside) = (shown::table_at, shown::table_in);
     place_of(scene, step, name, Type::is_table, at, inside)
 }
@@ -321,9 +348,9 @@ fn place_of<T>(
     match node(&seen, step) {
         Some((project, node)) if let Kind::Data(location) = &node.kind => {
             if !seen.may_show(step) {
-                return Err(match scene.past {
-                    Some(_) => no_result(OTHER_DATA),
-                    None => asks_first(),
+                return Err(match scene.is_past() {
+                    true => no_result(OTHER_DATA),
+                    false => asks_first(),
                 });
             }
             at(project, location).map_err(no_result)
@@ -335,17 +362,17 @@ fn place_of<T>(
 /// Which layer of a chart to read from a table.
 #[derive(Deserialize)]
 pub struct Layer {
-    result: Option<String>,
-    way: Way,
-    across: String,
-    column: String,
+    pub result: Option<String>,
+    pub way: Way,
+    pub across: String,
+    pub column: String,
     /// The upper one of a band.
-    upper: Option<String>,
+    pub upper: Option<String>,
     /// The number of an earlier run.
     pub past: Option<i64>,
 }
 
-pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
+pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Drawn, No> {
     let Layer {
         result,
         way,
@@ -358,7 +385,7 @@ pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
         let message = "only a band has two columns".to_owned();
         return Err(No(StatusCode::BAD_REQUEST, "bad_question", message));
     }
-    let store = Store::new(&scene.session.folder);
+    let store = Store::new(scene.folder);
     let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
     let drawing = Drawing {
         source: table_of(scene, step, result.as_deref())?,
@@ -370,16 +397,14 @@ pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Value, No> {
         across,
         columns: [Some(column), upper].into_iter().flatten().collect(),
     };
-    let drawn = scene.session.engine.draw(drawing, &scene.session.is_over);
-    drawn
-        .map(|drawn| json!(drawn))
-        .map_err(|failure| trouble(failure.message))
+    let drawn = scene.engine.draw(drawing, scene.stop);
+    drawn.map_err(|failure| trouble(failure.message))
 }
 
 /// A ready-made part (`crates/engine/src/parts.rs`) with its settings.
 #[derive(Deserialize)]
 pub struct Part {
-    show: Show,
+    pub show: Show,
     /// The number of an earlier run.
     pub past: Option<i64>,
 }
@@ -407,9 +432,8 @@ pub struct Point {
     pub past: Option<i64>,
 }
 
-pub fn figure(scene: Scene<'_>, wanted: Part, stop: &AtomicBool) -> Result<Value, No> {
-    let ask = |duck: &Duck, showing| duck.show(showing, stop);
-    of_part(scene, wanted.show, ask).map(|figure| json!(figure))
+pub fn figure(scene: Scene<'_>, show: Show, stop: &AtomicBool) -> Result<Figure, No> {
+    of_part(scene, show, |duck, showing| duck.show(showing, stop))
 }
 
 pub fn row(scene: Scene<'_>, wanted: Point, stop: &AtomicBool) -> Result<Value, No> {
@@ -426,7 +450,7 @@ fn of_part<T>(
     if let Err(message) = show.check() {
         return Err(No(StatusCode::BAD_REQUEST, "bad_question", plain(&message)));
     }
-    let store = Store::new(&scene.session.folder);
+    let store = Store::new(scene.folder);
     let steps = || show.results().map(|(_, name)| step_of(name));
     let _in_use = steps()
         .any(|(step, _)| !scene.results(step).is_empty())
@@ -445,11 +469,11 @@ fn of_part<T>(
         tables,
         images,
     };
-    ask(&scene.session.engine, wanted).map_err(|failure| trouble(failure.message))
+    ask(scene.engine, wanted).map_err(|failure| trouble(failure.message))
 }
 
 /// A step, or one of its results, such as `forecast.cups`.
-fn step_of(name: &str) -> (&str, Option<&str>) {
+pub fn step_of(name: &str) -> (&str, Option<&str>) {
     match name.split_once('.') {
         Some((step, result)) => (step, Some(result)),
         None => (name, None),
@@ -458,7 +482,7 @@ fn step_of(name: &str) -> (&str, Option<&str>) {
 
 /// Some rows of a table. Nothing may delete it meanwhile.
 pub fn rows_of(
-    session: &Session,
+    engine: &Duck,
     source: Source,
     (from, most): (usize, Option<usize>),
     sift: Sift,
@@ -473,7 +497,7 @@ pub fn rows_of(
         characters: LONGEST_VALUE,
         sift,
     };
-    let start = session.engine.peek(wanted, stop);
+    let start = engine.peek(wanted, stop);
     let start = start.map_err(|failure| trouble(failure.message))?;
     let columns = start.columns.iter();
     let columns = columns.map(|(name, kind)| json!({ "name": name, "type": kind }));
@@ -645,9 +669,9 @@ pub fn code(scene: Scene<'_>, step: &str) -> Result<Value, No> {
         }
         _ => None,
     });
-    let own = match scene.past {
-        Some(_) => Err(THEN.to_owned()),
-        None => edit::read_code(&scene.session.folder, step),
+    let own = match scene.is_past() {
+        true => Err(THEN.to_owned()),
+        false => edit::read_code(scene.folder, step),
     };
     let why = match own {
         Ok(edit::CodeText {
@@ -875,7 +899,7 @@ fn look_at(name: &str, result: &SavedResult, engine: &Duck, stop: &AtomicBool) -
 }
 
 /// A table with one row and one column is a single value. Nothing if it could not be read.
-fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option<Value> {
+pub fn table(name: &str, source: Source, engine: &Duck, stop: &AtomicBool) -> Option<Value> {
     let wanted = Wanted {
         source,
         columns: Vec::new(),
