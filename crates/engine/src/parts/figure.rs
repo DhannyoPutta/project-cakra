@@ -64,6 +64,9 @@ pub struct Chart {
     /// What the pointer means.
     #[serde(default)]
     pub answers: Answers,
+    /// Whether both axes are in percent.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_percent: bool,
     /// Each has its place in the legend.
     pub series: Vec<Series>,
     pub marks: Vec<Mark>,
@@ -125,6 +128,15 @@ pub struct Series {
     /// What stands beside the name, such as how good a model is.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// Stands at each point of a line, if there are only a few.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<Sign>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sign {
+    Dot,
 }
 
 /// The names that people write too. The theme says how each one looks.
@@ -319,6 +331,14 @@ pub enum Val {
     },
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "Serde asks with a reference"
+)]
+fn is_no(value: &bool) -> bool {
+    !value
+}
+
 impl Said {
     pub fn number(name: &str, value: f64) -> Self {
         Self {
@@ -381,6 +401,7 @@ impl Series {
             name: name.into(),
             colour,
             note: String::new(),
+            sign: None,
         }
     }
 
@@ -403,6 +424,7 @@ impl Chart {
             up,
             bars: Stand::default(),
             answers: Answers::default(),
+            is_percent: false,
             series,
             marks: Vec::new(),
         }

@@ -67,7 +67,9 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   values.push(...zones.flatMap(({ is_upright, from, to }) => (is_upright ? [] : [from, to].filter((at) => at !== null))));
   values.push(...notes.map(({ up }) => up));
   const isShare = stand === "shares";
-  const { ticks, words, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0);
+  const { ticks, words: plain, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0);
+  const inPercent = (axis: Axis, words: string) => (chart.is_percent && !axis.format ? `${words}%` : words);
+  const words = plain.map((one) => inPercent(up, one));
   // A short name stands between the numbers, and a long one above them.
   const isShort = up.name !== null && up.name.length <= LONGEST_NAME;
   const beside = isShort && up.is_named ? [...words, up.name!] : words;
@@ -158,7 +160,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const isCut = [across, up].some((axis) => axis.is !== "words" && (axis.from ?? axis.to ?? null) !== null);
   const window = isCut ? { x: 0, y: top - 1, wide: right, high: bottom - top + 2 } : undefined;
   const answers = chart.answers ?? (layers.length > 0 && layers.every(({ is }) => is === "dots") ? "nearest" : "place");
-  const placeOf = wordsAt(across, ats);
+  const placeAt = wordsAt(across, ats);
+  const placeOf = (at: number, isFull: boolean) => inPercent(across, placeAt(at, isFull));
   const headOf = (words: string) => (across.is === "number" && across.name ? `${across.name} ${words}` : words);
   // What only helps to read the others has nothing to say itself.
   const saying = layers.filter((mark) => !(mark.is === "line" && mark.is_guide));

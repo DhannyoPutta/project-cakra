@@ -21,6 +21,7 @@ use crate::similar::{did_you_mean, similar};
 
 mod bars;
 mod box_plot;
+mod calibration;
 mod confusion_matrix;
 mod figure;
 mod heatmap;
@@ -29,10 +30,12 @@ mod line;
 pub mod look;
 mod numbers;
 mod points;
+mod precision_recall;
 mod ranking;
 mod reading;
 mod roc_curve;
 mod rows;
+mod scores;
 #[cfg(test)]
 mod testing;
 
@@ -53,6 +56,8 @@ pub const ALL: &[Part] = &[
     heatmap::PART,
     confusion_matrix::PART,
     roc_curve::PART,
+    precision_recall::PART,
+    calibration::PART,
 ];
 
 /// The one that messages take as an example.

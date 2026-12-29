@@ -123,6 +123,22 @@ export const EXAMPLES: Example[] = [
     points: [[0.02, 0.5, "scoreScore from0.9Found1 of 2Share of came50%False alarms0 of 2Share of the others0%"]],
   },
   {
+    title: "Precision and recall",
+    show: `{ part = "precision_recall", from = "scores", truth = "came", score = "score" }`,
+    about: "came, how many hits are right against how many are found",
+    legend: "score 0.83Guessing",
+    now: "Average precisionscore 0.833",
+    points: [[0.43, 0.45, "scoreScore from0.8Right1 of 2Share of its hits50%Found1 of 2Share of came50%"]],
+  },
+  {
+    title: "Calibration",
+    show: `{ part = "calibration", from = "scores", truth = "came", score = "score", bins = 2 }`,
+    about: "came, how often it came true against what was said",
+    legend: "scorePerfect",
+    now: "Farthest off 50 to 100%Came true 2 of 3 (66.7%)",
+    points: [[0.7, 0.4, "scoreSaid50 to 100%On average80%Came true2 of 3Share of these66.7%"]],
+  },
+  {
     title: "Histogram",
     show: `{ part = "histogram", from = "visits", of = "minutes", bins = 4 }`,
     about: "minutes, 10 rows",

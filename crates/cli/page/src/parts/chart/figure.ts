@@ -143,6 +143,8 @@ export type Chart = {
   bars?: "beside" | "stacked" | "shares";
   /** Whether the pointer means all at its place, or only the nearest mark. */
   answers?: "place" | "nearest";
+  /** Whether both axes are in percent. */
+  is_percent?: boolean;
   series: Series[];
   marks: Mark[];
   finish?: Finish;
