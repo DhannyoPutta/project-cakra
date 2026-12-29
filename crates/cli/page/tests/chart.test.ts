@@ -421,3 +421,14 @@ test("thousands of cells are a few shapes", () => {
   const xs = found.labels.filter(({ anchor }) => anchor === "middle").map(({ x }) => x);
   assert(xs.length > 5 && xs.every((x, i) => i === 0 || x - xs[i - 1]! > 14));
 });
+
+test("groups keep their names below, cut where there is little room", () => {
+  const bars = (words: string[]) => below(drawn({
+    across: { is: "words", name: null, words }, up: { is: "number", name: null, from: null, to: null, is_whole: false },
+    series: [{ name: "trips", colour: "blue" }], marks: [{ is: "bars", series: 0, points: words.map((_, i) => [i, i + 1]) }],
+  }));
+  assert.deepEqual(bars(["Museum", "Harbour", "Station Square", "Park"]), ["Museum", "Harbour", "Station…", "Park"]);
+  // The same words twice would be worse than none.
+  assert.deepEqual(bars(["Station Square", "Station North", "Park", "Pier"]), ["Station Square", "Pier"]);
+  assert.deepEqual(bars(Array.from({ length: 20 }, (_, i) => `Group ${i}`)), ["Group 0", "Group 19"]);
+});

@@ -58,7 +58,7 @@ export function block({ x, y, wide, high }: Box, round = ROUND.bar): string {
   return `M${spot(x + r, y)}h${w}${turn(r, r)}v${h}${turn(-r, r)}h${-w!}${turn(-r, -r)}v${-h!}${turn(r, -r)}Z`;
 }
 
-export const cut = (words: string, most: number) => (words.length > most ? `${words.slice(0, Math.max(1, most - 1))}…` : words);
+export const cut = (words: string, most: number) => (words.length > most ? `${words.slice(0, Math.max(1, most - 1)).trimEnd()}…` : words);
 export const least = (all: number[]) => all.reduce((a, b) => Math.min(a, b));
 export const most = (all: number[]) => all.reduce((a, b) => Math.max(a, b));
 export const short = (pixels: number) => Number(pixels.toFixed(1));

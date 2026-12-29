@@ -7,6 +7,8 @@ import { LETTER, type Label } from "./plot.ts";
 import { numberWords, placeWords, ticksFrom, ticksIn, ticksOf, tickWords, timeWords, yearOf } from "./words.ts";
 
 export const WIDEST_BAR = 24;
+/** A name is not cut to fewer letters than this. */
+const SHORTEST = 6;
 
 export type Up = { ticks: number[]; words: string[]; from: number; to: number };
 
@@ -107,8 +109,13 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     const own = axis.is_whole ? ticks.filter((tick) => tick < to) : ticks;
     if (own.length > 1) return own.map((tick) => inside(middleOf(tick), placeOf(tick, false)));
   }
-  if (axis.is === "words" && axis.words.every((word) => word.length * LETTER < slot - 4)) {
-    return axis.words.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
+  if (axis.is === "words") {
+    // Cut words are enough to tell the groups apart, and the box beside the pointer has all of them.
+    const room = Math.ceil((slot - 4) / LETTER) - 1;
+    const all = axis.words.map((word) => (room < SHORTEST ? word : cut(word, room)));
+    if (all.every((word) => word.length <= room) && new Set(all).size === new Set(axis.words).size) {
+      return all.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
+    }
   }
   const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];
   if (first === last) return [inside(middleOf(first), placeOf(first, false))];
