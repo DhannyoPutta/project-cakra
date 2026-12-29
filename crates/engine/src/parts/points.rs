@@ -212,7 +212,7 @@ pub(super) fn row(reading: &Reading<'_>, (at, value): (f64, f64)) -> Result<Vec<
         format!("abs(({own}) - {number:?}::DOUBLE) <= {near:?}::DOUBLE")
     };
     let is_it = format!("{} AND {}", is_it(&place.0, at), is_it(&number, value));
-    let known = ["across", "of", "name"].into_iter();
+    let known = ["across", "of", "by", "name"].into_iter();
     let known = known.filter(|setting| reading.has(setting));
     let known = known.map(|setting| Ok(&reading.column(setting)?.name));
     let known = known.collect::<Result<Vec<_>, Failure>>()?;
@@ -482,6 +482,9 @@ mod tests {
         let words = "FROM (VALUES ('a', 1, 'x'), ('b', 1, 'y')) AS t(x, y, z)";
         let got = row(words, show, (1.0, 1.0)).expect("a row");
         assert_eq!(got, [Said::words("z", "y")]);
+        // The group is the name of the point already.
+        let grouped = "points, across = \"x\", of = \"y\", by = \"z\"";
+        assert_eq!(row(words, grouped, (1.0, 1.0)).expect("a row"), []);
         let bars = row(sql, "histogram, of = \"y\"", (1.0, 2.0)).expect("nothing");
         assert_eq!(bars, []);
     }
