@@ -11,6 +11,7 @@ import type { Figure, Point, Said as Told } from "./parts/chart/figure.ts";
 import type { Grade, RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
+import type { PartKind } from "./views/making.ts";
 import type { Card, Show, Shows } from "./views/views.ts";
 import type { Said, Size, Spot } from "./terminal/shell.ts";
 
@@ -57,6 +58,8 @@ export const keepArrangement = (arrangement: Arrangement) => post("/api/areas", 
 export type Known = { id: string; name: string; folder: string };
 
 export const fetchKnown = async (): Promise<Known[]> => (await ask("/api/known")).json();
+/** Every part that can be on a card, the same for all projects. */
+export const fetchParts = async (): Promise<PartKind[]> => (await ask("/api/parts")).json();
 export const openKnown = (id: string) => post<{ at: number }>("/api/open", { id });
 export const closeTab = (at: number) => post("/api/close", { at });
 

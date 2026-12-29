@@ -171,6 +171,8 @@ export const theme = {
     lineScale: "2px",
     mark: "9px",
     lineMark: "2px",
+    // In the small picture of a part, which is 90 wide.
+    linePicture: "1.4px",
     lineSeries: "1.8px",
     point: "5px",
     roundMark: "50%",

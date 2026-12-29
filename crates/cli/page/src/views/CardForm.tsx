@@ -1,21 +1,22 @@
 // A new card, or one that will be another one. What it will look like stands next to it and
 // changes at once. Every field can stay empty.
 
-import { useServer } from "../at.ts";
-import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { sentence } from "../panel/Panel.tsx";
-import type { Rows } from "../panel/Table.tsx";
 import { Button, Sign } from "../parts/Button.tsx";
 import { LongField, NumberField, TextField } from "../parts/Field.tsx";
 import { hueOf } from "../parts/chart/colours.ts";
-import { List, type Choice } from "../parts/List.tsx";
-import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
+import { List } from "../parts/List.tsx";
+import { useEffect, useState } from "../react.ts";
+import { fetchParts } from "../server.ts";
 import type { State } from "../state.ts";
 import { theme } from "../theme.ts";
+import { ColumnOf, Row, Select, useColumns, useFill } from "./fields.tsx";
+import { begin, isWholeShow, type PartKind } from "./making.ts";
+import { PartSettings, PickPart } from "./Making.tsx";
 import { colourOf, ROWS, ViewCard } from "./ViewCard.tsx";
 import {
-  COLOURS, fillColumns, finished, firstColumns, isThere, saysNothing, sourceOf, sourcesFor, valueOf, versionOf, WAYS,
+  COLOURS, fillColumns, finished, firstColumns, saysNothing, sourceOf, sourcesFor, valueOf, WAYS,
   type Colour, type Column, type Fits, type Layer, type Shows, type Way,
 } from "./views.ts";
 
@@ -39,15 +40,23 @@ type Props = { form: Form; state: State; chosen: string | null };
 export function CardForm({ form, state, chosen }: Props) {
   const { shows } = form;
   const [why, setWhy] = useState<string | null>(null);
+  const [isPicking, setPicking] = useState(false);
+  const [parts, setParts] = useState<PartKind[] | null>(null);
+  // The board says that it does not answer by itself.
+  useEffect(() => void fetchParts().then(setParts, () => {}), []);
   const steps = state.steps ?? [];
   const set = (some: Partial<Shows>) => form.write((shows) => ({ ...shows, ...some }));
   const setLayer = (at: number, how: (layer: Layer) => Layer) =>
     form.write((shows) => ({ ...shows, draw: shows.draw.map((layer, i) => (i === at ? how(layer) : layer)) }));
   const tables = sourcesFor("table", steps);
   const pictures = sourcesFor("picture", steps);
-  const isNothing = saysNothing(finished(shows));
-  const addLayer = () => {
-    const last = shows.draw.at(-1);
+  const { show } = shows;
+  const part = parts?.find(({ name }) => name === show?.part);
+  const isHalf = show !== null && !isWholeShow(show);
+  const seen = { ...finished(shows), ...(isHalf && { show: null }) };
+  const isNothing = saysNothing(seen);
+  /** What a new chart begins with. */
+  const firstTable = () => {
     // A single number makes no line.
     const isSingle = (table: string) => {
       const found = valueOf(sourceOf(table, steps)!);
@@ -56,17 +65,26 @@ export function CardForm({ form, state, chosen }: Props) {
     const own = tables.find((table) => (table === chosen || table.startsWith(`${chosen}.`)) && !isSingle(table));
     // What a step made says more than the data that came in.
     const made = tables.find((table) => sourceOf(table, steps)?.step.kind !== "data");
-    const from = last?.from ?? own ?? made ?? tables[0] ?? "";
+    return own ?? made ?? tables[0] ?? "";
+  };
+  const addLayer = () => {
+    const last = shows.draw.at(-1);
+    const from = last?.from ?? firstTable();
     set({ draw: [...shows.draw, { way: last?.way ?? "line", columns: [], from, name: null, colour: null }] });
+  };
+  const pickPart = (picked: PartKind) => {
+    set({ show: begin(picked, firstTable(), show, part) });
+    setPicking(false);
   };
   return (
     <div className="views two">
-      <form
+      {isPicking && parts && <PickPart parts={parts} chosen={show?.part ?? null} onPick={pickPart} onBack={() => setPicking(false)} />}
+      {!isPicking && <form
         className="card-form"
         aria-label={form.isNew ? "New card" : "Change the card"}
         onSubmit={(event) => {
           event.preventDefault();
-          if (isNothing || form.isSending) return;
+          if (isNothing || isHalf || form.isSending) return;
           void form.save().then(setWhy);
         }}
       >
@@ -78,7 +96,19 @@ export function CardForm({ form, state, chosen }: Props) {
           <Text words="What it says" hint="what it says" value={shows.note} onType={(note) => set({ note })} />
         </Row>
         {/* A card has either layers or a ready-made part. */}
-        {shows.show === null && <Row words="Chart">
+        {show !== null && !part && <Row words="Chart"><code>{show.part}</code></Row>}
+        {show !== null && part && (
+          <PartSettings
+            show={show}
+            part={part}
+            tables={tables}
+            state={state}
+            write={(how) => form.write((shows) => (shows.show ? { ...shows, show: how(shows.show) } : shows))}
+            onAnother={() => setPicking(true)}
+            onDelete={() => set({ show: null })}
+          />
+        )}
+        {show === null && <Row words="Chart">
           {shows.draw.map((layer, at) => (
             <OneLayer
               key={at}
@@ -99,6 +129,9 @@ export function CardForm({ form, state, chosen }: Props) {
           <Button kind="text" isOff={tables.length === 0} onClick={addLayer}>
             {shows.draw.length === 0 ? "+ Line, bars, points or band" : "+ Another line, bars, points or band"}
           </Button>
+          {shows.draw.length === 0 && (
+            <Button kind="text" isOff={tables.length === 0 || parts === null} onClick={() => setPicking(true)}>+ Ready-made chart or table</Button>
+          )}
         </Row>}
         {shows.draw.length > 0 && (
           <Row words="Across">
@@ -120,25 +153,18 @@ export function CardForm({ form, state, chosen }: Props) {
           <LongField className="wide" words="Text" value={shows.text ?? ""} onType={(text) => set({ text: text || null })} />
         </Row>
         <Row words="">
-          <Button kind="main" isSend isOff={isNothing || form.isSending}>{form.isNew ? "Add card" : "Save card"}</Button>
+          <Button kind="main" isSend isOff={isNothing || isHalf || form.isSending}>{form.isNew ? "Add card" : "Save card"}</Button>
           <Button onClick={form.drop}>Cancel</Button>
           {why && <p className="tone-note" role="alert"><Named text={sentence(why)} /></p>}
         </Row>
-      </form>
+      </form>}
       <section className="view-card" aria-label="What it looks like">
-        <ViewCard shows={{ ...finished(shows), title: shows.title }} state={state} />
-        {isNothing && <p className="soft">What you choose shows here.</p>}
+        <ViewCard shows={{ ...seen, title: shows.title }} state={state} />
+        {isNothing && <p className="soft">{isHalf ? "It shows here when it has all that it needs." : "What you choose shows here."}</p>}
       </section>
     </div>
   );
 }
-
-const Row = ({ words, children }: { words: string; children: ReactNode }) => (
-  <div className="row">
-    <span className="soft">{words}</span>
-    <div>{children}</div>
-  </div>
-);
 
 type TextProps = { words: string; hint?: string; value: string | null; onType: (text: string | null) => void; isFirst?: boolean };
 
@@ -146,43 +172,11 @@ const Text = ({ words, hint, value, onType, isFirst }: TextProps) => (
   <TextField className="text" words={words} hint={hint} value={value ?? ""} isFirst={isFirst} onType={(text) => onType(text || null)} />
 );
 
-type SelectProps = {
-  words: string;
-  value: string | null;
-  all: readonly string[];
-  /** What stands there if nothing is chosen. Without it, something has to be. */
-  none?: string;
-  onPick: (one: string | null) => void;
-};
-
-/** What was chosen stays, also if it is not there now. */
-function Select({ words, value, all, none, onPick }: SelectProps) {
-  const choices: Choice[] = all.map((one) => ({ value: one }));
-  if (value !== null && value !== "" && !all.includes(value)) choices.unshift({ value });
-  if (none !== undefined) choices.unshift({ value: "", words: none });
-  return <List isCode words={words} value={value ?? ""} all={choices} onPick={(one) => onPick(one || null)} />;
-}
-
 type ChooseProps = { words: string; fits: Fits; state: State; value: string | null; onPick: (one: string | null) => void };
 
 const Choose = ({ fits, state, ...rest }: ChooseProps) => (
   <Select {...rest} all={sourcesFor(fits, state.steps ?? [])} none="none" />
 );
-
-/** The columns of a table. Nothing as long as nobody knows them. */
-function useColumns(from: string, state: State): Column[] | null {
-  const { read } = useServer();
-  const source = sourceOf(from, state.steps ?? []);
-  const isKnown = source !== null && isThere(source);
-  const what = JSON.stringify([from, isKnown && versionOf(source.step, state)]);
-  const { value } = useLoad(what, async (signal) => {
-    if (!isKnown) return null;
-    const { step, result } = source;
-    const { columns } = await read<Rows>(step.name, "rows", { most: 1, ...(result && { result }) }, signal);
-    return { from, columns };
-  });
-  return value?.from === from ? value.columns : null;
-}
 
 type LayerProps = {
   layer: Layer;
@@ -197,15 +191,9 @@ type LayerProps = {
 
 function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: LayerProps) {
   const { way, columns, from, name } = layer;
-  const known = useColumns(from, state);
-  const isOther = useRef(false);
-  useEffect(() => {
-    if (!known) return;
-    onColumns(known, isOther.current);
-    isOther.current = false;
-  }, [known, way]);
+  const { known, isOtherNow } = useFill(from, state, way, onColumns);
   const pickTable = (from: string | null) => {
-    isOther.current = true;
+    isOtherNow();
     onChange((layer) => ({ ...layer, from: from ?? "" }));
   };
   const colour = colourOf(layer, at);
@@ -214,7 +202,7 @@ function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: L
       words={words}
       value={columns[i] ?? ""}
       known={known}
-      onPick={(name) => onChange((layer) => ({ ...layer, columns: Object.assign([...layer.columns], { [i]: name }) }))}
+      onPick={(name) => onChange((layer) => ({ ...layer, columns: Object.assign([...layer.columns], { [i]: name ?? "" }) }))}
     />
   );
   return (
@@ -241,15 +229,7 @@ function OneLayer({ layer, at, tables, state, onChange, onColumns, onDelete }: L
   );
 }
 
-type ColumnProps = { words: string; value: string; known: Column[] | null; onPick: (name: string) => void };
-
-/** Before the first run nobody knows the columns, and one can type the name. */
-const ColumnOf = ({ words, value, known, onPick }: ColumnProps) =>
-  known
-    ? <Select words={words} value={value} all={known.map(({ name }) => name)} onPick={(name) => onPick(name ?? "")} />
-    : <TextField isCode className="short" words={words} hint="column" value={value} onType={onPick} />;
-
 function Across({ from, state, value, onPick }: { from: string; state: State; value: string | null; onPick: (name: string | null) => void }) {
   const known = useColumns(from, state);
-  return <ColumnOf words="Column from left to right" value={value ?? ""} known={known} onPick={(name) => onPick(name || null)} />;
+  return <ColumnOf words="Column from left to right" value={value ?? ""} known={known} onPick={onPick} />;
 }

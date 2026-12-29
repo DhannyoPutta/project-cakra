@@ -189,10 +189,11 @@ export function sourcesFor(fits: Fits, steps: Step[]): string[] {
 
 export type Column = { name: string; type: string };
 
+export const isTime = ({ type }: Column) => /^(DATE|TIMESTAMP)/.test(type);
+export const isNumber = ({ type }: Column) => kindOf(type).isNumber;
+
 /** The columns to begin with: time from left to right, and the first number that is not it. */
 export function firstColumns(columns: Column[]): { across: string | null; number: string | null } {
-  const isTime = ({ type }: Column) => /^(DATE|TIMESTAMP)/.test(type);
-  const isNumber = ({ type }: Column) => kindOf(type).isNumber;
   const across = columns.find(isTime) ?? columns.find((one) => !isNumber(one)) ?? columns[0];
   const number = columns.find((one) => one !== across && isNumber(one)) ?? columns.find(isNumber);
   return { across: across?.name ?? null, number: number?.name ?? null };

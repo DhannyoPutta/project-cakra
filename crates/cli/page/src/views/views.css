@@ -162,7 +162,7 @@
 
 .card-form .row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 104px minmax(0, 1fr);
 }
 
 /* On one line with the fields beside it, also where these need several rows. */
@@ -192,6 +192,15 @@
 .card-form .text {
   flex: 1 1 96px;
   max-width: 320px;
+}
+
+.card-form .setting {
+  width: 150px;
+}
+
+/* What a setting does, below its field. */
+.card-form .does {
+  flex-basis: 100%;
 }
 
 .card-form .short {

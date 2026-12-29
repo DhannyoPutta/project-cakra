@@ -162,6 +162,51 @@ for (const { name, start } of browsers) {
     await has(".views .bar", HOSTILE);
   });
 
+  test(`${name}: a ready-made part is found by a word, and its settings go into the file`, async () => {
+    await open();
+    await press(".views", "+ View");
+    await until(browser, `document.activeElement?.matches(".new-view input")`);
+    await type(`Made ${name}`);
+    await browser.key("Enter");
+    await has(".views", "This view is empty.");
+    await press(".views", "+ Card");
+    await press(".card-form", "+ Ready-made chart or table");
+    await until(browser, `document.activeElement?.matches(".pick-one input")`);
+    assert.equal(await browser.js(`[...document.querySelectorAll(".tile")].filter((one) => !one.querySelector("path")).length`), 0);
+    await type("histogram");
+    await until(browser, `document.querySelectorAll(".tile").length === 1`);
+    await browser.key("Enter");
+    // The columns come by themselves, and the chart shows at once.
+    await until(browser, `document.querySelector(".two .view-card path.part-bars")`);
+    const bins = '.card-form input[aria-label="Bars"]';
+    assert.equal(await browser.js(`document.querySelector('${bins}').placeholder`), "by itself");
+    await click(browser, bins);
+    await type("4");
+    await press(".card-form", "Another part");
+    await until(browser, `document.querySelector('.tile[aria-pressed="true"]')?.textContent === "Histogram"`);
+    await browser.key("Escape");
+    await until(browser, `document.querySelector('${bins}')?.value === "4"`);
+    await press(".card-form", "Add card");
+    await until(browser, `!document.querySelector(".card-form")`);
+    await until(browser, `document.querySelector("${LAST} path.part-bars")`);
+    if (served.folder) {
+      const file = readFileSync(join(served.folder, `views/made_${name.toLowerCase()}.toml`), "utf8");
+      assert.equal(file, `title = "Made ${name}"\n\n[[card]]\nshow = { part = "histogram", from = "daily", of = "cups", bins = 4 }\n`);
+    }
+    await see(`${LAST} .more`);
+    await press(LAST, "Change");
+    await until(browser, `document.querySelector('${bins}')?.value === "4"`);
+    await press(".card-form", "Without it");
+    await until(browser, `document.querySelector(".card-form")?.textContent.includes("+ Ready-made chart or table")`);
+    await press(".card-form", "Cancel");
+    await see(`${LAST} .more`);
+    await press(LAST, "Delete");
+    await has(LAST, "Delete this card?");
+    await press(LAST, "Delete");
+    await press(".views", "Delete this view");
+    await until(browser, `![...document.querySelectorAll(".views .bar h2")].some((one) => one.textContent.startsWith("Made"))`);
+  });
+
   test(`${name}: what another editor changes shows without a click`, async () => {
     // Not where the files are on another system.
     if (!served.change) return;

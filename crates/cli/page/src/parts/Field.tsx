@@ -89,16 +89,28 @@ export const PickFiles = ({ kinds, onPick, ref }: FilesProps) => (
   />
 );
 
-type NumberProps = Both & { value: number; onType: (value: number) => void; from?: number; to?: number; step?: number };
+type NumberProps = Both & {
+  /** Nothing only if there is an `onEmpty`. */
+  value: number | null;
+  onType: (value: number) => void;
+  /** It can stay empty. */
+  onEmpty?: () => void;
+  /** In the empty field. */
+  hint?: string;
+  from?: number;
+  to?: number;
+  step?: number;
+};
 
 /** Always gives a number from `from` to `to`. While somebody types, it can be empty. */
-export function NumberField({ value, onType, from = -Infinity, to = Infinity, step = 1, ...both }: NumberProps) {
+export function NumberField({ value, onType, onEmpty, hint, from = -Infinity, to = Infinity, step = 1, ...both }: NumberProps) {
   const own = useOwn(both);
   const [typed, setTyped] = useState<string | null>(null);
   const give = (next: number) => onType(Math.max(from, Math.min(to, next)));
   const turn = (by: number) => {
     setTyped(null);
-    give(value + by);
+    // The first press shows where it begins.
+    give(value === null ? (Number.isFinite(from) ? from : 0) : value + by);
   };
   return (
     <Around
@@ -106,21 +118,24 @@ export function NumberField({ value, onType, from = -Infinity, to = Infinity, st
       own={own}
       after={!both.isOff && (
         <span className="part-turns">
-          <Sign isLow words={`Less: ${both.words}`} sign={theme.signs.less} isOff={value <= from} onClick={() => turn(-step)} />
-          <Sign isLow words={`More: ${both.words}`} sign={theme.signs.greater} isOff={value >= to} onClick={() => turn(step)} />
+          <Sign isLow words={`Less: ${both.words}`} sign={theme.signs.less} isOff={value !== null && value <= from} onClick={() => turn(-step)} />
+          <Sign isLow words={`More: ${both.words}`} sign={theme.signs.greater} isOff={value !== null && value >= to} onClick={() => turn(step)} />
         </span>
       )}
     >
       <input
         {...own.input}
         type="number"
-        value={typed ?? value}
+        value={typed ?? value ?? ""}
+        placeholder={hint}
         min={Number.isFinite(from) ? from : undefined}
         max={Number.isFinite(to) ? to : undefined}
         step={step}
         onChange={({ target }) => {
           setTyped(target.value);
           if (!Number.isNaN(target.valueAsNumber)) give(target.valueAsNumber);
+          // Half a number, such as only a minus, is not empty.
+          else if (!target.validity.badInput) onEmpty?.();
         }}
         onBlur={() => setTyped(null)}
       />

@@ -1,0 +1,35 @@
+.part-picture {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke-width: var(--shapes-linePicture);
+}
+
+.part-picture .part-main {
+  fill: var(--colours-seriesBlue);
+}
+
+.part-picture .part-soft {
+  fill: var(--colours-seriesBlue);
+  fill-opacity: 0.4;
+}
+
+.part-picture .part-other {
+  fill: var(--colours-seriesOrange);
+}
+
+.part-picture .part-grey {
+  fill: var(--colours-seriesGrey);
+}
+
+.part-picture .part-line {
+  stroke: var(--colours-seriesBlue);
+}
+
+.part-picture .part-otherLine {
+  stroke: var(--colours-seriesOrange);
+}
+
+.part-picture .part-greyLine {
+  stroke: var(--colours-seriesGrey);
+}
