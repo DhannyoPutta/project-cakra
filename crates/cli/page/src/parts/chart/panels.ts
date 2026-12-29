@@ -4,14 +4,15 @@ import { acrossOf, placed, upOf, wordsAt } from "./axes.ts";
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { numberFormat, percentFormat } from "./format.ts";
-import { cut, linePath } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { APART, cutTo, wideOf, widestOf } from "./letters.ts";
+import { linePath } from "./paths.ts";
+import { NOTHING, REACH, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { countWords, numberWords } from "./words.ts";
 
 /** From one chart to the next. */
 const ROOM = { wide: 14, high: 10 };
-/** So wide a chart is at least. */
-const NARROW = 90;
+/** So wide a chart is at least, and so wide it becomes if its name needs that. */
+const NARROW = { least: 90, most: 150 };
 /** Its name, and the chart below. */
 const NAME = 20;
 const HIGH = 58;
@@ -31,7 +32,10 @@ export function panelsOf(chart: Chart, width: number): Plot | string {
   const written = format ? (chart.percent ? percentFormat : numberFormat)(format) : numberWords;
   const ats = [...new Set(lines.flatMap(({ points }) => points.map(([at]) => at)))].filter(isIn).sort((a, b) => a - b);
   const placeOf = wordsAt(across, ats);
-  const columns = Math.max(1, Math.min(lines.length, Math.floor((width + ROOM.wide) / (NARROW + ROOM.wide))));
+  const newestOf = ({ points }: MarkOf<"line">) => points.findLast(([at, value]) => value !== null && isIn(at));
+  const headOf = (mark: MarkOf<"line">) => series[mark.series]!.name + written(newestOf(mark)?.[1] ?? 0);
+  const least = Math.min(NARROW.most, Math.max(NARROW.least, widestOf(lines.map(headOf)) + APART));
+  const columns = Math.max(1, Math.min(lines.length, Math.floor((width + ROOM.wide) / (least + ROOM.wide))));
   const wide = (width - (columns - 1) * ROOM.wide) / columns;
   const { xOf } = acrossOf(across, ats, wide, [], 1, []);
   const rows = Math.ceil(lines.length / columns);
@@ -40,7 +44,7 @@ export function panelsOf(chart: Chart, width: number): Plot | string {
     const [x, y] = [(i % columns) * (wide + ROOM.wide), Math.floor(i / columns) * high];
     const yOf = placed(up.is === "number" && up.is_log, from, to, y + NAME + HIGH, y + NAME);
     const points = mark.points.filter(([at]) => isIn(at));
-    return { mark, points, x, y, yOf, xOf: (at: number) => x + xOf(at), newest: points.findLast(([, value]) => value !== null) };
+    return { mark, points, x, y, yOf, xOf: (at: number) => x + xOf(at), newest: newestOf(mark) };
   });
   // With ends that somebody chose, some of it can be outside.
   const isCut = up.is === "number" && (up.from !== null || up.to !== null);
@@ -60,9 +64,9 @@ export function panelsOf(chart: Chart, width: number): Plot | string {
     ],
     labels: panels.flatMap(({ mark, x, y, newest }): Label[] => {
       const value = newest ? written(newest[1]!) : "";
-      const room = Math.floor((wide - (value.length + 1) * LETTER) / LETTER);
+      const room = wide - wideOf(value) - APART;
       return [
-        { x, y: y + 12, words: cut(series[mark.series]!.name, Math.max(2, room)), anchor: "start", isClear: true },
+        { x, y: y + 12, words: cutTo(series[mark.series]!.name, room), anchor: "start", isClear: true },
         { x: x + wide, y: y + 12, words: value, anchor: "end" },
       ];
     }),

@@ -4,8 +4,9 @@ import { belowOf, wordsAt } from "./axes.ts";
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { numberFormat, type Written } from "./format.ts";
-import { cut, linePath, most, scaleOf } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, widestOf } from "./letters.ts";
+import { linePath, most, scaleOf } from "./paths.ts";
+import { NOTHING, REACH, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
 /** From one row to the next, and how high the highest curve is. */
@@ -17,7 +18,7 @@ const THICK = 1.5;
 export function ridgesOf({ across, up, series, finish = {} }: Chart, { series: index, ridges }: MarkOf<"ridges">, width: number): Plot | string {
   if (up.is !== "words" || across.is !== "number" || ridges.length === 0) return NOTHING;
   const written: Written = finish.format ? numberFormat(finish.format) : numberWords;
-  const left = Math.min(width * 0.35, Math.max(32, Math.max(...up.words.map((word) => word.length)) * LETTER + 12));
+  const left = Math.min(width * 0.35, Math.max(32, widestOf(up.words) + 12));
   const ats = ridges[0]!.points.map(([at]) => at);
   const [from, to] = [ats[0]!, ats.at(-1)!];
   const xOf = scaleOf(from, to, left, width);
@@ -38,7 +39,7 @@ export function ridgesOf({ across, up, series, finish = {} }: Chart, { series: i
       ];
     }),
     labels: [
-      ...up.words.map((words, i): Label => ({ x: 0, y: baseOf(i), words: cut(words, Math.floor((left - 8) / LETTER)), anchor: "start" })),
+      ...up.words.map((words, i): Label => ({ x: 0, y: baseOf(i), words: cutTo(words, left - 8), anchor: "start" })),
       ...belowOf(across, ats, { from, to, slot: width - left, right: width - left, y: bottom + BELOW - 4 }, (at) => xOf(at) - left, placeOf)
         .map((label) => ({ ...label, x: label.x + left })),
     ],

@@ -3,8 +3,9 @@
 import { amountOf, cssOf, inkOn } from "./colours.ts";
 import type { Chart, MarkOf, Tile } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf } from "./letters.ts";
+import { block } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
 /** How much wider strong letters are. */
@@ -29,14 +30,14 @@ export function tilesOf({ up, series, finish = {} }: Chart, { series: index, til
   const all = placed(sorted, { x: 0, y: 0, wide: width + ROOM, high: height + ROOM })
     .map(({ tile, box }) => ({ tile, box: { ...box, wide: Math.max(1, box.wide - ROOM), high: Math.max(1, box.high - ROOM) }, ...paintOf(tile) }));
   const labels = all.flatMap(({ tile, box, ink }): Label[] => {
-    const room = Math.floor((box.wide - 16) / (LETTER * BOLD));
+    const room = (box.wide - 16) / BOLD;
     const [name, amount] = [up.words[tile.up] ?? "", written(tile.value)];
     // Fewer letters say nothing. The box beside the pointer has the whole name.
-    if (box.high < 22 || room < Math.min(name.length, 4)) return [];
+    if (box.high < 22 || room < wideOf(name.length <= 4 ? name : `${name.slice(0, 3)}…`)) return [];
     const x = box.x + 8;
     return [
-      { x, y: box.y + 18, words: cut(name, room), anchor: "start", ink },
-      ...(box.high >= 40 && amount.length <= room ? [{ x, y: box.y + 34, words: amount, anchor: "start", ink, isCalm: true } as const] : []),
+      { x, y: box.y + 18, words: cutTo(name, room), anchor: "start", ink },
+      ...(box.high >= 40 && wideOf(amount) <= room ? [{ x, y: box.y + 34, words: amount, anchor: "start", ink, isCalm: true } as const] : []),
     ];
   });
   return {

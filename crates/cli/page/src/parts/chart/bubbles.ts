@@ -2,8 +2,9 @@
 
 import { cssOf } from "./colours.ts";
 import type { Bubble, MarkOf, Paint } from "./figure.ts";
+import { wideOf } from "./letters.ts";
 import type { Scale } from "./paths.ts";
-import { LETTER, type Box, type Hit, type Label, type Shape, type Spot } from "./plot.ts";
+import { type Box, type Hit, type Label, type Shape, type Spot } from "./plot.ts";
 import { circlePath } from "./signs.ts";
 
 /** Half as wide as the largest circle, and as one for nothing, which one still has to find. */
@@ -38,7 +39,7 @@ export function circleNames(circles: Circle[], { xOf, yOf }: Drawn, room: Box): 
   return circles.flatMap(({ name }, i): Label[] => {
     const { x, y, r } = spots[i]!;
     if (name === "") return [];
-    const wide = name.length * LETTER;
+    const wide = wideOf(name);
     const own = (from: number): Box => ({ x: from, y: y - TALL / 2, wide, high: TALL });
     const isFree = (box: Box) =>
       box.x >= room.x && box.x + wide <= room.x + room.wide && box.y >= room.y && box.y + TALL <= room.y + room.high

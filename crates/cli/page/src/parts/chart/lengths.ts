@@ -3,8 +3,9 @@
 import { cssOf } from "./colours.ts";
 import type { Chart, Length } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut, scaleOf, short, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, widestOf } from "./letters.ts";
+import { block, scaleOf, short, spot } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
 import { round } from "./signs.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
@@ -21,7 +22,7 @@ export const DOT = 5;
 export const THIN = "var(--colours-tagEdge)";
 /** For the names on the left. */
 export const roomFor = (words: string[], width: number) =>
-  Math.min(width * 0.4, Math.max(48, Math.max(...words.map((word) => word.length)) * LETTER + 14));
+  Math.min(width * 0.4, Math.max(48, widestOf(words) + 14));
 
 export function lengthsOf({ across, up, series, marks, finish = {} }: Chart, width: number): Plot | string {
   const bars = marks.filter((mark) => mark.is === "lengths" || mark.is === "drops");
@@ -38,7 +39,7 @@ export function lengthsOf({ across, up, series, marks, finish = {} }: Chart, wid
   const thick = isAlone ? Math.round(row * 0.67) : SEVERAL.thick;
   const values = all.map(({ value }) => value);
   const left = roomFor(up.words, width);
-  const behind = Math.max(...values.map((value) => written(value).length)) * LETTER + 10 + (isDots ? DOT : 0);
+  const behind = widestOf(values.map((value) => written(value))) + 10 + (isDots ? DOT : 0);
   const ends = [0, ...values, ...reaches.flatMap(({ from, to }) => [from, to]), ...(across.is === "number" ? [across.from ?? 0, across.to ?? 0] : [])];
   const [low, high] = [Math.min(...ends), Math.max(...ends)];
   const xOf = scaleOf(low, high, left, Math.max(left + 20, width - behind));
@@ -51,7 +52,7 @@ export function lengthsOf({ across, up, series, marks, finish = {} }: Chart, wid
   const dotOf = (one: { up: number; value: number }) => ({ x: low === high ? left : xOf(one.value), y: middleOf(one.up) });
   const labels = [
     ...[...new Set(all.map(({ up }) => up))].map((at): Label => (
-      { x: 0, y: middleOf(at) + 4.5, words: cut(up.words[at] ?? "", Math.floor((left - 8) / LETTER)), anchor: "start" })),
+      { x: 0, y: middleOf(at) + 4.5, words: cutTo(up.words[at] ?? "", left - 8), anchor: "start" })),
     ...all.map((one): Label => {
       const box = boxOf(one);
       const end = Math.max(box.x + box.wide, ...reaches.filter(({ up }) => up === one.up).map(({ to }) => xOf(to)));

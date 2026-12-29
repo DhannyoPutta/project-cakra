@@ -4,8 +4,9 @@ import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { DOT, roomFor, rowOf, THIN } from "./lengths.ts";
-import { cut, least, most, scaleOf, short, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Label, type Plot, type Spot } from "./plot.ts";
+import { cutTo, wideOf } from "./letters.ts";
+import { least, most, scaleOf, short, spot } from "./paths.ts";
+import { NOTHING, REACH, type Label, type Plot, type Spot } from "./plot.ts";
 import { round } from "./signs.ts";
 import { numberWords, rowsOf, ticksIn, tickWords } from "./words.ts";
 
@@ -34,13 +35,13 @@ export function movesOf({ up, series, finish = {} }: Chart, { moves }: MarkOf<"m
   const ticks = low === high ? [low] : ticksIn(low, high, 4, false);
   const own = finish.format ? ticks.map(written) : tickWords(ticks);
   const labels = ticks.map((tick, i): Label => {
-    const half = (own[i]!.length * LETTER) / 2;
+    const half = wideOf(own[i]!) / 2;
     return { x: Math.min(width - half, Math.max(left + half, xOf(tick))), y: bottom + 16, words: own[i]!, anchor: "middle" };
   });
   return {
     width, height: bottom + BELOW, right: width, top: 0, bottom, lines: [], reach: REACH.dot, newest: () => [],
     labels: [
-      ...up.words.map((word, i): Label => ({ x: 0, y: middleOf(i) + 4.5, words: cut(word, Math.floor((left - 8) / LETTER)), anchor: "start" })),
+      ...up.words.map((word, i): Label => ({ x: 0, y: middleOf(i) + 4.5, words: cutTo(word, left - 8), anchor: "start" })),
       ...labels,
     ],
     shapes: [

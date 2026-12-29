@@ -4,8 +4,9 @@ import { acrossOf, belowOf, upOf } from "./axes.ts";
 import { cssOf } from "./colours.ts";
 import type { Chart, Fall, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { between, block, cut, most, scaleOf, short, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
+import { between, block, scaleOf, short, spot } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
 import { THIN } from "./lengths.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
@@ -21,19 +22,19 @@ export function fallsOf(chart: Chart, { falls }: MarkOf<"falls">, width: number,
   if (across.is !== "words" || falls.length === 0) return NOTHING;
   const written = finish.format ? numberFormat(finish.format) : numberWords;
   const { ticks, words, from, to } = upOf(chart.up, [0, ...falls.flatMap(({ from, to }) => [from, to])], false, true);
-  const right = width - Math.max(38, ...words.map((word) => word.length * LETTER + 8));
+  const right = width - Math.max(38, widestOf(words) + 8);
   const { xOf, slot } = acrossOf(across, [], right, [], 1, []);
 
-  const longest = most(across.words.map((word) => word.length)) * LETTER;
-  const room = Math.floor((2 * slot - 4) / LETTER);
+  const longest = widestOf(across.words);
+  const room = 2 * slot - 4;
   // Side by side, or else every second one a line lower.
   const isOneLine = longest <= slot - 4;
-  const isTwoLines = !isOneLine && room >= SHORTEST;
+  const isTwoLines = !isOneLine && room >= SHORTEST * wideOf("n");
   const bottom = height - 22;
   const names: Label[] = isOneLine || isTwoLines
     ? across.words.map((word, i) => {
-        const own = cut(word, isOneLine ? word.length : room);
-        const half = (own.length * LETTER) / 2;
+        const own = cutTo(word, isOneLine ? longest : room);
+        const half = wideOf(own) / 2;
         const x = Math.min(width - half, Math.max(half, xOf(i)));
         return { x, y: bottom + 18 + (isTwoLines && i % 2 === 1 ? LINE : 0), words: own, anchor: "middle" };
       })
@@ -54,7 +55,7 @@ export function fallsOf(chart: Chart, { falls }: MarkOf<"falls">, width: number,
   });
   const wordsOf = (one: Fall) => (isWhole(one) ? written(one.to) : `${one.to > one.from ? "+" : ""}${written(one.to - one.from)}`);
   // All or none, or only small changes would have one. The box beside the pointer has them too.
-  const isRoom = falls.every((one) => wordsOf(one).length * LETTER <= slot + 4);
+  const isRoom = falls.every((one) => wideOf(wordsOf(one)) <= slot + 4);
   const numbers = (isRoom ? falls : []).map((one): Label =>
     ({ x: xOf(one.at), y: boxOf(one).y - 5, words: wordsOf(one), anchor: "middle", isClear: true, isOver: true }));
   return {

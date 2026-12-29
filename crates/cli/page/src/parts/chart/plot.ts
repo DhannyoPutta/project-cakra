@@ -96,8 +96,6 @@ export type Plot = {
   newest: () => Said[];
 };
 
-/** About as wide as a letter. */
-export const LETTER = 6.6;
 /** Points of a line stand farther apart than those of a cloud. */
 export const REACH = { dot: 14, line: 40 };
 export const NOTHING = "There is nothing to draw yet, because no row has a number.";

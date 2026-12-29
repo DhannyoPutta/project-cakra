@@ -3,8 +3,9 @@
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { timeFormat } from "./format.ts";
-import { block, cut, least, most, scaleOf, short } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
+import { block, least, most, scaleOf, short } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { rowsOf, timeWords } from "./words.ts";
 
 const MINUTE = 60_000;
@@ -25,7 +26,7 @@ export function timelineOf({ across, up, series, marks, finish = {} }: Chart, wi
   const [low, high] = [least(all.map(({ from }) => from)), most(all.map(({ to }) => to))];
   const row = rowOf(up.words.length);
   const thick = Math.min(THICK, row - 4);
-  const left = Math.min(width * 0.4, Math.max(48, Math.max(...up.words.map((word) => word.length)) * LETTER + 14));
+  const left = Math.min(width * 0.4, Math.max(48, widestOf(up.words) + 14));
   const xOf = scaleOf(low, high === low ? low + HOUR : high, left, width - 4);
   const bottom = TOP + up.words.length * row;
   const colourOf = ({ up, series: index }: { up: number; series: number }) => cssOf(finish.tints?.get(up) ?? series[index]!.colour);
@@ -40,7 +41,7 @@ export function timelineOf({ across, up, series, marks, finish = {} }: Chart, wi
   const wantsToday = marks.some((mark) => mark.is === "today");
   const isToday = wantsToday && today >= low && today <= high;
   const x = xOf(today);
-  const isRight = x + 5 + 5 * LETTER <= width;
+  const isRight = x + 5 + wideOf("today") <= width;
   return {
     width, height: bottom + BELOW, right: width, top: 4, bottom, lines: [], reach: REACH.dot,
     ...(wantsToday && !isToday && { says: today < low ? "today is before all of them" : "today is after all of them" }),
@@ -50,9 +51,9 @@ export function timelineOf({ across, up, series, marks, finish = {} }: Chart, wi
       ...(isToday ? [{ is: "rule", path: `M${short(x)},4V${bottom}` } as const] : []),
     ],
     labels: [
-      ...up.words.map((words, i): Label => ({ x: 0, y: TOP + (i + 0.5) * row + 4.5, words: cut(words, Math.floor((left - 8) / LETTER)), anchor: "start" })),
+      ...up.words.map((words, i): Label => ({ x: 0, y: TOP + (i + 0.5) * row + 4.5, words: cutTo(words, left - 8), anchor: "start" })),
       ...ticks.flatMap((tick, i): Label[] => {
-        const half = (words[i]!.length * LETTER) / 2;
+        const half = wideOf(words[i]!) / 2;
         return [{ x: Math.min(width - half, xOf(tick)), y: bottom + BELOW - 6, words: words[i]!, anchor: "middle" }];
       }),
       ...(isToday ? [{ x: isRight ? x + 5 : x - 5, y: 10, words: "today", anchor: isRight ? "start" : "end", isClear: true } as const] : []),

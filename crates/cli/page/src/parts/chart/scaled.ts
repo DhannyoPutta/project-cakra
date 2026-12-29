@@ -8,8 +8,9 @@ import { cssOf, inkOn } from "./colours.ts";
 import type { Axis, Chart, Mark, MarkOf, Point, Sign } from "./figure.ts";
 import { numberFormat, percentFormat, type Written } from "./format.ts";
 import { heightOf, hexagonHit, hexagonShapes, middleOf as roundOf, ofAll, widthOf } from "./hexagons.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
 import { areaPath, between, block, dotsPath, least, linePath, most, short, stairs, stepsPath, type Scale } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
 import { isHollow, signPath } from "./signs.ts";
 import { countWords, numberWords, placeWords, rowsOf, valueWords } from "./words.ts";
 
@@ -19,6 +20,8 @@ const BELOW = 22;
 const TOP = 10;
 /** The same with the name of a line above everything. */
 const TOP_NAMED = 24;
+/** From one row of names above to the next. */
+const LOWER = 16;
 /** With its value on it. */
 const WIDEST_SAYING = 34;
 /** Between the words below and the name of that axis. */
@@ -93,9 +96,12 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   // A short name stands between the numbers, and a long one above them.
   const isShort = up.name !== null && up.name.length <= LONGEST_NAME;
   const beside = isShort && up.is_named ? [...words, up.name!] : words;
-  const right = width - Math.max(RIGHT, ...beside.map((word) => word.length * LETTER + 8));
-  const isAbove = (up.name !== null && !isShort) || notes.length > 0 || rules.some(({ is_upright, name }) => is_upright && name !== "");
-  const top = isAbove ? TOP_NAMED : TOP;
+  const right = width - Math.max(RIGHT, widestOf(beside) + 8);
+  const hasNameAbove = up.name !== null && !isShort;
+  const hasRulesAbove = rules.some(({ is_upright, name }) => is_upright && name !== "");
+  /** The names of the lines stand below that of the axis, or they would cover each other. */
+  const lower = hasNameAbove && hasRulesAbove ? LOWER : 0;
+  const top = (hasNameAbove || hasRulesAbove || notes.length > 0 ? TOP_NAMED : TOP) + lower;
   const bottom = height - BELOW - (across.is_named ? LINE : 0);
   const place = (from: number, to: number) => placed(up.is === "number" && up.is_log, lowEnd, highEnd, from, to);
   const plainly = place(bottom, top);
@@ -161,7 +167,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const order: Mark["is"][] = ["zone", "hexagons", "area", "bins", "bars", ...(isMiddle ? ["dots", "boxes"] as const : ["boxes", "dots"] as const), "line", "corner", "rule"];
   const drawn = order.flatMap((is) => marks.filter((mark) => mark.is === is)).flatMap((mark): Shape[] => {
     if (mark.is === "rule") {
-      return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, bottom), ...(mark.colour && { colour: cssOf(mark.colour) }) }];
+      return [{ is: mark.is_event ? "event" : "rule", path: rulePath(mark, middleOf, yOf, right, TOP + 6 + lower, bottom), ...(mark.colour && { colour: cssOf(mark.colour) }) }];
     }
     if (mark.is === "zone") return [{ is: "zone", colour: cssOf(mark.colour), path: block(zoneBox(mark), 0) }];
     if (mark.is === "corner") return [{ is: "rule", path: `M0,${short(yIn(mark.up))}H${short(xOf(mark.at))}V${short(bottom)}` }];
@@ -346,9 +352,9 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const valueLabels = (): Label[] => {
     const one = (box: Box, value: number, paint: string, isBelow: boolean): Label[] => {
       const words = written(value);
-      if (words.length * LETTER > Math.max(box.wide, slot / Math.max(1, columns)) - 2) return [];
+      if (wideOf(words) > Math.max(box.wide, slot / Math.max(1, columns)) - 2) return [];
       const x = box.x + box.wide / 2;
-      const isOn = box.high >= 18 && words.length * LETTER <= box.wide + 2;
+      const isOn = box.high >= 18 && wideOf(words) <= box.wide + 2;
       if (isOn) return [{ x, y: (stand === "beside" ? (isBelow ? box.y + box.high - 7 : box.y + 14) : box.y + box.high / 2 + 4.5), words, anchor: "middle", ink: inkOn(paint) }];
       // Between two that stand on each other, there is no place above.
       return stand === "beside" ? [{ x, y: isBelow ? box.y - 5 : box.y + box.high + 14, words, anchor: "middle", isClear: true }] : [];
@@ -380,23 +386,26 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
 
   const labels: Label[] = [
     ...ticks.map((tick, i): Label => ({ x: width, y: yOf(tick) + 4.5, words: words[i]!, anchor: "end" })),
-    ...(up.name ? [{ x: width, y: isShort ? Math.min(top + 26, (yOf(ticks.at(-1)!) + yOf(ticks.at(-2) ?? lowEnd)) / 2 + 4.5) : 12, words: up.name, anchor: "end" } as Label] : []),
+    ...(up.name ? [{ x: width, y: isShort ? Math.min(yOf(ticks.at(-1)!) + 26, (yOf(ticks.at(-1)!) + yOf(ticks.at(-2) ?? lowEnd)) / 2 + 4.5) : 12, words: up.name, anchor: "end" } as Label] : []),
     ...belowOf(across, ats, { from, to, slot, right, y: bottom + BELOW - 4 }, middleOf, placeOf),
     ...(across.is_named && across.name ? [{ x: right / 2, y: height - 4, words: across.name, anchor: "middle" } as Label] : []),
     ...zones.flatMap((zone): Label[] => {
-      const { x, y } = zoneBox(zone);
-      return zone.name === "" ? [] : [{ x: x + 6, y: y + 14, words: zone.name, anchor: "start" }];
+      const { x, y, wide } = zoneBox(zone);
+      if (zone.name === "") return [];
+      // A narrow one at the right edge has its name on the left.
+      const [isRight, end] = [x + 6 + wideOf(zone.name) <= right, Math.min(right, x + wide) - 6];
+      return [isRight ? { x: x + 6, y: y + 14, words: zone.name, anchor: "start" } : { x: end, y: y + 14, words: cutTo(zone.name, end), anchor: "end" }];
     }),
     ...(finish.values ? valueLabels() : []),
     ...circleNames(circles, round, { x: 0, y: 0, wide: right, high: bottom }),
-    ...ruleLabels(rules.filter(({ is_upright, at }) => (is_upright ? isIn(at) : at >= lowEnd && at <= highEnd)), across, middleOf, yOf, right),
+    ...ruleLabels(rules.filter(({ is_upright, at }) => (is_upright ? isIn(at) : at >= lowEnd && at <= highEnd)), across, middleOf, yOf, right, 20 + lower),
     ...corners.filter(({ at, name }) => name !== "" && isIn(at)).map(({ at, name }): Label => {
       const words = `${name} ${across.format ? placeOf(at, false) : (finish.format ? numberFormat(finish.format) : numberWords)(at)}`;
-      const isRight = xOf(at) + 6 + words.length * LETTER <= right;
+      const isRight = xOf(at) + 6 + wideOf(words) <= right;
       return { x: xOf(at) + (isRight ? 6 : -6), y: bottom - 8, words, anchor: isRight ? "start" : "end", isClear: true, isOver: true };
     }),
     ...notes.filter(({ at }) => isIn(at)).map(({ at, up, text }): Label => {
-      const half = (text.length * LETTER) / 2;
+      const half = wideOf(text) / 2;
       return { x: Math.max(half, Math.min(right - half, middleOf(at))), y: yIn(up) - 7, words: text, anchor: "middle", isClear: true, isOver: true };
     }),
   ];
@@ -494,23 +503,32 @@ function manyWords(all: (number | null)[][], isRange: boolean, written: Written)
 
 type Rule = MarkOf<"rule">;
 
-const rulePath = ({ is_upright, at }: Rule, xOf: Scale, yOf: Scale, right: number, bottom: number) =>
-  is_upright ? `M${short(xOf(at))},${TOP + 6}V${short(bottom)}` : `M0,${short(yOf(at))}H${short(right)}`;
+const rulePath = ({ is_upright, at }: Rule, xOf: Scale, yOf: Scale, right: number, top: number, bottom: number) =>
+  is_upright ? `M${short(xOf(at))},${top}V${short(bottom)}` : `M0,${short(yOf(at))}H${short(right)}`;
 
 /** The names beside the lines, as far as they do not cover each other. The pointer says the others. */
-function ruleLabels(rules: Rule[], across: Axis, xOf: Scale, yOf: Scale, right: number): Label[] {
+function ruleLabels(rules: Rule[], across: Axis, xOf: Scale, yOf: Scale, right: number, y: number): Label[] {
   const taken: [number, number][] = [];
   return rules.flatMap(({ is_upright, at, name, is_own }): Label[] => {
     if (name === "") return [];
     if (!is_upright) return [{ x: right, y: yOf(at) - 5, words: name, anchor: "end", isClear: true, isOver: true }];
     const words = across.is === "number" && !is_own ? `${name} ${numberWords(at)}` : name;
-    const wide = words.length * LETTER;
+    const wide = wideOf(words);
     const x = xOf(at);
     const sides = [{ from: x + 6, anchor: "start" }, { from: x - 6 - wide, anchor: "end" }] as const;
-    const fits = sides.find(({ from }) => from >= 0 && from + wide <= right && taken.every(([a, b]) => from > b + 6 || from + wide < a - 6));
-    if (!fits) return [];
+    const isFree = (from: number, wide: number) => taken.every(([a, b]) => from > b + 6 || from + wide < a - 6);
+    const fits = sides.find(({ from }) => from >= 0 && from + wide <= right && isFree(from, wide));
+    if (!fits) {
+      // Somebody wrote it, so a part of it is better than nothing.
+      const [isRight, room] = [right - x > x, Math.max(right - x, x) - 6];
+      const own = cutTo(words, room);
+      const from = isRight ? x + 6 : x - 6 - wideOf(own);
+      if (!is_own || wideOf(own) > room || !isFree(from, wideOf(own))) return [];
+      taken.push([from, from + wideOf(own)]);
+      return [{ x: isRight ? x + 6 : x - 6, y, words: own, anchor: isRight ? "start" : "end", isClear: true }];
+    }
     taken.push([fits.from, fits.from + wide]);
-    return [{ x: fits.anchor === "start" ? x + 6 : x - 6, y: 20, words, anchor: fits.anchor, isClear: true }];
+    return [{ x: fits.anchor === "start" ? x + 6 : x - 6, y, words, anchor: fits.anchor, isClear: true }];
   });
 }
 

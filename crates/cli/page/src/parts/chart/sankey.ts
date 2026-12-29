@@ -5,8 +5,9 @@ import { numberAt } from "./closer.ts";
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf, Place } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut, least, most, short, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Spot } from "./plot.ts";
+import { cutTo, wideOf as textWide } from "./letters.ts";
+import { block, least, most, short, spot } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Spot } from "./plot.ts";
 import { numberWords, rowsOf } from "./words.ts";
 
 /** Unless somebody wants it higher. */
@@ -70,7 +71,7 @@ export function sankeyOf({ up, finish = {} }: Chart, { places: all, streams }: M
   const last = stages.length - 1;
   const isRight = (column: number) => column < last || last === 0;
   /** As wide as the name or the amount below it. */
-  const wideOf = ({ up, value }: Place) => Math.max(nameOf(up).length, highOf(value) > TWO_LINES ? written(value).length : 0) * LETTER;
+  const wideOf = ({ up, value }: Place) => Math.max(textWide(nameOf(up)), highOf(value) > TWO_LINES ? textWide(written(value)) : 0);
   const labels = [...boxes.values()].flatMap(({ place, box, column }): Label[] => {
     const middle = box.y + box.high / 2;
     // Between the last two stages there are names from both sides, and some are at the same height.
@@ -80,7 +81,7 @@ export function sankeyOf({ up, finish = {} }: Chart, { places: all, streams }: M
     const gap = (last === 0 ? width : step) - WIDE - 2 * BESIDE;
     const room = others.length === 0 ? gap : Math.max((gap - BESIDE) / 2, gap - BESIDE - most(others));
     const own = isRight(column) ? { x: box.x + WIDE + BESIDE, anchor: "start" as const } : { x: box.x - BESIDE, anchor: "end" as const };
-    const name = { ...own, words: cut(nameOf(place.up), Math.floor(room / LETTER)), isClear: true, isOver: true };
+    const name = { ...own, words: cutTo(nameOf(place.up), room), isClear: true, isOver: true };
     if (box.high <= TWO_LINES) return [{ ...name, y: middle + 4.5 }];
     return [{ ...name, y: middle - 3 }, { ...own, y: middle + 12, words: written(place.value), isOver: true }];
   });

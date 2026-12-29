@@ -80,11 +80,15 @@ test("small charts have the same axes, and each says its newest value", () => {
     "Harbour, 1 January 1970, cups 10", "Harbour, 2 January 1970, cups 20", `${LONG}, 1 January 1970, cups 20`, `${LONG}, 2 January 1970, cups 20`, "Kiosk, 1 January 1970, cups 30",
   ]);
   // The same value is as high in each of them.
-  const hits = plot.hits();
+  const wide = checked(plotOf(chart, 600, 150));
+  const hits = wide.hits();
   assert.equal(hits[1]!.at.y, hits[3]!.at.y);
-  const [name, value] = plot.labels.slice(2, 4);
+  const [name, value] = wide.labels.slice(2, 4);
   assert(name!.words.endsWith("…") && name!.x + name!.words.length * 7 < value!.x);
   assert.deepEqual(plot.newest().map(({ value }) => value), ["2 January", 20, 20]);
+  // Names that need the room get wider charts, and so fewer beside each other.
+  const short = made(chart.marks, { ...chart, series: ["A", "B", "C"].map((name) => ({ name, colour: "blue" })) });
+  assert(checked(plotOf(short, 330, 150)).height < checked(plotOf(chart, 330, 150)).height);
   // Many of them go on below, and a narrow card has fewer beside each other.
   const many = made(Array.from({ length: 12 }, (_, series): Mark => ({ is: "line", series, points: [[0, 1], [DAY, 2]] })), {
     is_split: true, series: Array.from({ length: 12 }, (_, i) => ({ name: `Shop ${i}`, colour: "blue" })),

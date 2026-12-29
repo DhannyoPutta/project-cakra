@@ -6,8 +6,9 @@ import { cssOf } from "./colours.ts";
 import type { Chart, Estimate, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { roomFor } from "./lengths.ts";
-import { block, cut, least, most, short, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
+import { block, least, most, short, spot } from "./paths.ts";
+import { NOTHING, REACH, type Label, type Plot, type Shape } from "./plot.ts";
 import { numberWords, rowsOf, ticksIn, tickWords } from "./words.ts";
 
 const TOP = 4;
@@ -28,7 +29,7 @@ export function forestOf({ up, series, finish = {} }: Chart, { series: index, es
   const same = is_ratio ? 1 : 0;
   const wordsOf = ({ value }: Estimate) => `${!is_ratio && value > 0 ? "+" : ""}${written(value)}`;
   const left = roomFor(up.words, width);
-  const behind = most(estimates.map((one) => wordsOf(one).length)) * LETTER + 12;
+  const behind = widestOf(estimates.map(wordsOf)) + 12;
   const right = Math.max(left + 20, width - behind);
   const [low, high] = [least([same, ...estimates.map(({ from }) => from)]), most([same, ...estimates.map(({ to }) => to)])];
   const xOf = low === high ? () => (left + right) / 2 : placed(is_ratio, low, high, left + HALF.square, right - HALF.square);
@@ -51,7 +52,7 @@ export function forestOf({ up, series, finish = {} }: Chart, { series: index, es
   // The words for no difference come first, and a number that has no room beside them is left out.
   const below = [{ at: same, words: SAME }, ...ticks.map((at, i) => ({ at, words: numbers[i]! })).filter(({ at }) => at !== same)]
     .reduce<(Label & { half: number })[]>((all, { at, words }) => {
-      const half = (words.length * LETTER) / 2;
+      const half = wideOf(words) / 2;
       const x = Math.min(width - half, Math.max(half, xOf(at)));
       const fits = all.every((one) => Math.abs(one.x - x) >= one.half + half + 6);
       return fits ? [...all, { x, y: height + 18, words, anchor: "middle", half }] : all;
@@ -64,7 +65,7 @@ export function forestOf({ up, series, finish = {} }: Chart, { series: index, es
         const ink = one.is_overall ? { ink: CLEAR } : {};
         const y = middleOf(one) + 4.5;
         return [
-          { x: 0, y, words: cut(up.words[one.up] ?? "", Math.floor((left - 8) / LETTER)), anchor: "start", ...ink },
+          { x: 0, y, words: cutTo(up.words[one.up] ?? "", left - 8), anchor: "start", ...ink },
           { x: width, y, words: wordsOf(one), anchor: "end", isClear: true, ...ink },
         ];
       }),

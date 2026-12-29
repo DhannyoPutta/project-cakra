@@ -3,8 +3,9 @@
 import { amountOf, cssOf } from "./colours.ts";
 import type { Chart, Length, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut, most } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
+import { APART, cutTo, wideOf } from "./letters.ts";
+import { block, most } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Label, type Plot, type Shape } from "./plot.ts";
 import { numberWords, rowsOf, shortPercentWords } from "./words.ts";
 
 /** For the shares on the right. */
@@ -29,7 +30,7 @@ export function stagesOf({ up, series, finish = {} }: Chart, { series: index, le
     const share = one.said[0]?.value;
     const words = typeof share === "object" && "count" in share ? (share.all === 0 ? "none" : shortPercentWords((share.count / share.all) * 100)) : null;
     return [
-      { x: 0, y: y + 14, words: cut(up.words[one.up] ?? "", Math.floor(width / LETTER) - value.length - 5), anchor: "start", isClear: true },
+      { x: 0, y: y + 14, words: cutTo(up.words[one.up] ?? "", width - wideOf(value) - APART), anchor: "start", isClear: true },
       { x: width, y: y + 14, words: value, anchor: "end", isClear: true },
       ...(words === null ? [] : [{ x: width, y: y + 20 + thick / 2 + 4.5, words, anchor: "end" } as const]),
     ];

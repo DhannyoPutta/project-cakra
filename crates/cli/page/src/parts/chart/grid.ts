@@ -3,8 +3,9 @@
 import { amountOf, amountOn } from "./colours.ts";
 import type { Cell, Chart, MarkOf, Val } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
+import { block } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { rowsOf, shortPercentWords, valueWords } from "./words.ts";
 
 /** Between two cells. */
@@ -19,7 +20,6 @@ const plainRowOf = (rows: number) => (rows <= 4 ? 30 : 20);
 const STEPS = 60;
 
 
-const cutTo = (words: string, room: number) => cut(words, Math.max(1, Math.floor(room / LETTER)));
 
 export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp }: MarkOf<"cells">, width: number): Plot | string {
   if (across.is !== "words" || up.is !== "words" || cells.length === 0) return NOTHING;
@@ -40,7 +40,7 @@ export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp
     return amountOf(tone, tone === "main" ? 0.15 + 0.5 * strength : 0.1 + 2.2 * strength, isOwn ? own : undefined);
   };
   const isPlain = ramp !== undefined && !finish.values && !hasMiddle;
-  const longest = Math.max(...up.words.map((word) => word.length)) * LETTER + 12;
+  const longest = widestOf(up.words) + 12;
   const left = Math.min(width * 0.35, Math.max(32, longest));
   const [wide, high] = [(width - left) / across.words.length, (isPlain ? plainRowOf : (rows: number) => Math.min(rowOf(rows), ramp ? 28 : Infinity))(up.words.length)];
   const top = ramp ? 2 : across.name ? 41 : 20;
@@ -75,7 +75,7 @@ export function gridOf({ across, up, series, finish = {} }: Chart, { cells, ramp
 function cellShape(box: Box, { fill, ink }: { fill: string; ink: string }, said: string[]): Shape {
   // The first ones matter most. What does not fit is in the box beside the pointer.
   const lines = said.slice(0, Math.floor((box.high - 2) / LINE));
-  const words = lines.filter((words) => words.length * LETTER < box.wide - 4);
+  const words = lines.filter((words) => wideOf(words) < box.wide - 4);
   return { is: "cell", box, fill, ink, words: words.length === lines.length ? words : words.slice(0, 1) };
 }
 
@@ -89,8 +89,13 @@ function plainShapes(cells: Cell[], boxOf: (cell: Cell) => Box, colourOf: (cell:
 
 /** Every one, or every second one, and so on, so that they do not touch each other. */
 function below(words: string[], left: number, wide: number, y: number): Label[] {
-  const longest = Math.max(...words.map((word) => word.length)) * LETTER + 8;
+  const longest = widestOf(words) + 8;
   const every = Math.ceil(Math.min(longest, 90) / wide);
-  return words.flatMap((word, i): Label[] =>
-    i % every === 0 ? [{ x: left + (i + 0.5) * wide - 1, y, words: cutTo(word, every * wide - 4), anchor: "middle" }] : []);
+  return words.flatMap((word, i): Label[] => {
+    if (i % every !== 0) return [];
+    const own = cutTo(word, every * wide - 4);
+    // The last one can be wider than its cells.
+    const x = Math.min(left + words.length * wide - wideOf(own) / 2, left + (i + 0.5) * wide - 1);
+    return [{ x, y, words: own, anchor: "middle" }];
+  });
 }

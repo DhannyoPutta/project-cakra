@@ -3,8 +3,9 @@
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { cut, spot } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Label, type Plot, type Shape, type Spot } from "./plot.ts";
+import { APART, cutTo, wideOf, widestOf } from "./letters.ts";
+import { spot } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Label, type Plot, type Shape, type Spot } from "./plot.ts";
 import { round } from "./signs.ts";
 import { numberWords, rowsOf, shortPercentWords, write } from "./words.ts";
 
@@ -16,13 +17,18 @@ const THICK = 0.35;
 /** Between two parts, as an angle. */
 const GAP = 0.02;
 const ROW = 28;
+const SMALLEST = 46;
+/** All that is neither ring nor name: its edge, the dots, the shares and what is between them. */
+const BESIDE = 17 + 32 + 12 + 34 + 18;
 const FULL = 2 * Math.PI;
 
 export function ringOf({ series, finish = {} }: Chart, { slices, all, name }: MarkOf<"slices">, width: number, usual: number): Plot | string {
   if (slices.length === 0 || all <= 0) return NOTHING;
   const written = finish.format ? numberFormat(finish.format) : numberWords;
   const height = Math.max(finish.height === undefined ? HEIGHT : usual, slices.length * ROW);
-  const outer = Math.min(height / 2 - EDGE, width * 0.2);
+  // Smaller if the names need the room, but not so small that nobody can compare the parts.
+  const names = widestOf(slices.map((slice) => series[slice.series]?.name ?? ""));
+  const outer = Math.min(height / 2 - EDGE, width * 0.2, Math.max(SMALLEST, (width - names - BESIDE) / 2));
   const inner = outer * (1 - THICK);
   const middle = { x: outer + 17, y: height / 2 };
   const left = middle.x + outer + Math.min(47, width * 0.1);
@@ -40,13 +46,13 @@ export function ringOf({ series, finish = {} }: Chart, { slices, all, name }: Ma
   };
   const total = written(all);
   // In the middle there is room for a few letters.
-  const room = Math.floor((inner * 1.7) / LETTER);
-  const short = total.length > room ? write(all, { notation: "compact", maximumFractionDigits: 1 }) : total;
+  const room = inner * 1.7;
+  const short = wideOf(total) > room ? write(all, { notation: "compact", maximumFractionDigits: 1 }) : total;
   const labels = parts.flatMap(({ slice, row, name }): Label[] => {
     const share = shortPercentWords((slice.value / all) * 100);
     const y = row.y + ROW / 2 + 4.5;
     return [
-      { x: left + 12, y, words: cut(name, Math.floor((width - left - 18) / LETTER) - share.length - 3), anchor: "start" },
+      { x: left + 12, y, words: cutTo(name, width - left - 18 - wideOf(share) - APART), anchor: "start" },
       { x: width - 6, y, words: share, anchor: "end", isClear: true },
     ];
   });
@@ -54,7 +60,7 @@ export function ringOf({ series, finish = {} }: Chart, { slices, all, name }: Ma
     width, height, right: width, top: 0, bottom: height, lines: [], reach: REACH.dot, newest: () => [],
     labels: [
       { x: middle.x, y: middle.y - 2, words: short, anchor: "middle", ink: "var(--colours-text)" },
-      { x: middle.x, y: middle.y + 14, words: cut(name, room), anchor: "middle" },
+      { x: middle.x, y: middle.y + 14, words: cutTo(name, room), anchor: "middle" },
       ...labels,
     ],
     shapes: parts.map((one): Shape => ({ is: "bars", colour: one.colour, path: pathOf(one) + round(5)({ x: left, y: one.row.y + ROW / 2 }) })),

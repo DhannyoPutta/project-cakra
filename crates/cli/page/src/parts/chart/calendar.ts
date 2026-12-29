@@ -3,8 +3,9 @@
 import { amountIn } from "./colours.ts";
 import type { Chart, Day, MarkOf } from "./figure.ts";
 import { DAYS, numberFormat } from "./format.ts";
+import { wideOf } from "./letters.ts";
 import { block } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { MONTHS, rowsOf, timeWords, yearOf } from "./words.ts";
 
 const DAY = 86_400_000;
@@ -80,9 +81,9 @@ function monthsOf(days: Day[], xOf: (at: number) => number, width: number): Labe
     const x = xOf(at);
     // The first one can have only a few days, and then the next one matters more.
     const next = begins[i + 1];
-    const isCut = i === 0 && next !== undefined && xOf(next.at) < x + words.length * LETTER + 4;
-    if (isCut || x < end + 4 || x + words.length * LETTER > width) return [];
-    end = x + words.length * LETTER;
+    const isCut = i === 0 && next !== undefined && xOf(next.at) < x + wideOf(words) + 4;
+    if (isCut || x < end + 4 || x + wideOf(words) > width) return [];
+    end = x + wideOf(words);
     return [{ x, y: 11, words, anchor: "start" }];
   });
 }

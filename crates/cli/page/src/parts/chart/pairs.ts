@@ -4,8 +4,9 @@
 import { cssOf } from "./colours.ts";
 import type { Bin, Chart, MarkOf } from "./figure.ts";
 import { numberFormat } from "./format.ts";
-import { block, cut, dotsPath, scaleOf } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Spot } from "./plot.ts";
+import { cutTo } from "./letters.ts";
+import { block, dotsPath, scaleOf } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Spot } from "./plot.ts";
 import { placeWords, rowsOf } from "./words.ts";
 
 /** Of one small chart, and from one to the next. */
@@ -58,7 +59,7 @@ export function pairsOf({ up, series, finish = {} }: Chart, { series: index, col
     ],
     labels: names.map((name, i): Label => {
       const { x, y } = boxOf(i, i);
-      return { x: x + EDGE, y: y + 14, words: cut(name, Math.floor((wide - 2 * EDGE) / LETTER)), anchor: "start", isClear: true };
+      return { x: x + EDGE, y: y + 14, words: cutTo(name, wide - 2 * EDGE), anchor: "start", isClear: true };
     }),
     // From one small chart to the next, and in each from left to right.
     hits: () => places.flatMap(({ up, across, box }): Hit[] => {

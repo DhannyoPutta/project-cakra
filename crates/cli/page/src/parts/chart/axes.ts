@@ -2,8 +2,9 @@
 
 import type { Axis } from "./figure.ts";
 import { numberFormat, percentFormat, timeFormat } from "./format.ts";
-import { cut, least, most, scaleOf, type Scale } from "./paths.ts";
-import { LETTER, type Label } from "./plot.ts";
+import { cutTo, wideOf, widestOf } from "./letters.ts";
+import { least, most, scaleOf, type Scale } from "./paths.ts";
+import { type Label } from "./plot.ts";
 import { numberWords, placeWords, ticksFrom, ticksIn, ticksOf, tickWords, timeWords, yearOf } from "./words.ts";
 
 export const WIDEST_BAR = 24;
@@ -98,7 +99,7 @@ type Room = { from: number; to: number; slot: number; right: number; y: number }
 
 /** Round numbers, each of a few words, or only the first and the last. */
 export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }: Room, middleOf: Scale, placeOf: (at: number, isFull: boolean) => string): Label[] {
-  const half = (words: string) => (words.length * LETTER) / 2;
+  const half = (words: string) => wideOf(words) / 2;
   const inside = (x: number, words: string): Label => {
     if (x - half(words) < 0) return { x: 0, y, words, anchor: "start" };
     return x + half(words) > right ? { x: right, y, words, anchor: "end" } : { x, y, words, anchor: "middle" };
@@ -123,7 +124,7 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     };
     // The ends themselves can have many more digits than what is written.
     const finest = axis.is_log ? [from, to] : ticksIn(from, to, 6, axis.is_whole);
-    const longest = Math.max(...wordsOf(finest).map(({ length }) => length), 3) * LETTER + 16;
+    const longest = widestOf([...wordsOf(finest), "000"]) + 16;
     const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
     // A whole number stands below the middle of its own bar, and the last edge has none.
     const own = ticks.filter((tick) => middleOf(tick) <= right);
@@ -132,18 +133,18 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
   }
   if (axis.is === "words") {
     // Cut words are enough to tell the groups apart, and the box beside the pointer has all of them.
-    const room = Math.ceil((slot - 4) / LETTER) - 1;
-    const all = axis.words.map((word) => (room < SHORTEST ? word : cut(word, room)));
-    if (all.every((word) => word.length <= room) && new Set(all).size === new Set(axis.words).size) {
+    const room = slot - 4;
+    const all = axis.words.map((word) => (room < SHORTEST * wideOf("n") ? word : cutTo(word, room)));
+    if (all.every((word) => wideOf(word) <= room) && new Set(all).size === new Set(axis.words).size) {
       return all.map((words, i) => ({ x: middleOf(i), y, words, anchor: "middle" }));
     }
   }
   const [first, last] = [axis.is === "words" ? 0 : ats[0] ?? from, axis.is === "words" ? to : ats.at(-1) ?? to];
   if (first === last) return [inside(middleOf(first), placeOf(first, false))];
-  const fits = Math.floor(right / 2 / LETTER) - 1;
+  const fits = right / 2 - 6;
   return [
-    { x: 0, y, words: cut(placeOf(first, false), fits), anchor: "start" },
-    { x: right, y, words: cut(placeOf(last, false), fits), anchor: "end" },
+    { x: 0, y, words: cutTo(placeOf(first, false), fits), anchor: "start" },
+    { x: right, y, words: cutTo(placeOf(last, false), fits), anchor: "end" },
   ];
 }
 

@@ -17,6 +17,8 @@ export type Example = {
   show: string;
   /** What somebody wrote below the title. */
   note?: string;
+  /** The look, as lines below `[card.style]`. */
+  style?: string;
   about?: string;
   now?: string;
   /** What the colours are. */
@@ -532,6 +534,26 @@ export const EXAMPLES: Example[] = [
       [0.8, 0.8, `Only looked to ${HOSTILE}visitors70 of 70Share of Only looked100%`],
     ],
   },
+  // Wide letters and little room. None of the words may cover another one.
+  {
+    title: "Wide names in a heatmap",
+    show: `{ part = "heatmap", from = "long_days", across = "hall", by = "weekday", of = "metres" }`,
+  },
+  {
+    title: "Wide names in small charts",
+    show: `{ part = "small_multiples", from = "long_days", across = "week", by = "hall", of = "metres", take = "sum" }`,
+  },
+  {
+    title: "Wide names beside a ring",
+    show: `{ part = "donut_chart", from = "long_days", by = "hall", of = "metres" }`,
+  },
+  {
+    title: "Names above a line",
+    show: `{ part = "line_chart", from = "long_days", across = "week", of = "metres", take = "sum" }`,
+    style: `up = { name = "metres swum by all swimmers" }
+lines = [{ across = 5, name = "a new warm swimming pool" }]
+areas = [{ across = [7, 8], name = "winter months without warm water" }]`,
+  },
 ];
 
 /** An image with rectangles on it, as the bytes of a PNG file. */
@@ -592,6 +614,9 @@ data = "weights.csv"
 
 [nodes.judged]
 data = "judged.csv"
+
+[nodes.long_days]
+data = "long_days.csv"
 
 [nodes.days]
 data = "days.csv"
@@ -704,6 +729,9 @@ data = "ways.csv"
   "judged.csv": table("came,new,old", [["yes", "yes", "yes"], ["yes", "yes", "no"], ["yes", "yes", "no"], ["no", "yes", "no"], ["no", "no", "yes"]]),
   // The correlation of cups and guests is 1.5 / √(5 × 4.75), and the last column is exactly the opposite of cups.
   "days.csv": table(`day,cups,guests,${quoted(HOSTILE)}`, [["Mon", 1, 2, -1], ["Tue", 2, 1, -2], ["Wed", 3, 4, -3], ["Thu", 4, 2, -4]]),
+  "long_days.csv": table("week,weekday,hall,metres", [1, 2, 3, 4, 5, 6, 7, 8].flatMap((week) =>
+    ["Swimming pool", "Womens gym room", "Warm water basin", "Mammoth hall"].map((hall, i) =>
+      [week, ["Monday", "Wednesday", "Friday"][week % 3]!, hall, 1111 * (i + 1) + 777 * week]))),
   "rounds.csv": table("round,old_loss,new_loss", [[1, 0.8, 0.9], [2, 0.5, 0.6], [3, 0.3, 0.4], [4, 0.2, 0.5], [5, 0.1, 0.7]]),
   "runs.csv": table("right,depth,note", [[0.6, 2, "plain"], [0.5, 4, "plain"], [0.8, 6, HOSTILE], [0.7, 8, "plain"]]),
   "plan.csv": table("task,start,end,who", [
@@ -716,5 +744,5 @@ data = "ways.csv"
   "guesses.csv": table("drink,guess", [
     ...times(6, [HOSTILE, HOSTILE]), ...times(2, [HOSTILE, "Tea"]), ...times(3, ["Tea", "Tea"]), ["Tea", HOSTILE],
   ]),
-  "views/all.toml": EXAMPLES.map(({ title, show, note }) => `[[card]]\ntitle = "${title}"\n${note ? `note = "${note}"\n` : ""}show = ${show}\n`).join("\n"),
+  "views/all.toml": EXAMPLES.map(({ title, show, note, style }) => `[[card]]\ntitle = "${title}"\n${note ? `note = "${note}"\n` : ""}show = ${show}\n${style ? `\n[card.style]\n${style}\n` : ""}`).join("\n"),
 };

@@ -67,6 +67,21 @@ for (const { name, start } of browsers) {
     });
   });
 
+  test(`${name}: no words of a chart cover each other or stick out`, async () => {
+    const found = await browser.js<string>(`[...document.querySelectorAll(".views .view-card")].flatMap((card) => {
+      const chart = card.querySelector(".part-answers")?.getBoundingClientRect();
+      const all = [...card.querySelectorAll(".part-answers text")].map((one) => ({ words: one.textContent, box: one.getBoundingClientRect() }));
+      const shared = (a, b, from, to) => Math.min(a.box[to], b.box[to]) - Math.max(a.box[from], b.box[from]);
+      const wrong = all.flatMap((one, i) => [
+        ...(one.box.left < chart.left - 2 || one.box.right > chart.right + 2 ? [one.words + " sticks out"] : []),
+        // The boxes are higher than the letters.
+        ...all.slice(i + 1).filter((other) => shared(one, other, "left", "right") > 1 && shared(one, other, "top", "bottom") > 8).map((other) => one.words + " and " + other.words),
+      ]);
+      return wrong.map((words) => card.querySelector(".card-title, h3, h4")?.textContent + ": " + words);
+    }).join("\\n")`);
+    assert.equal(found, "");
+  });
+
   test(`${name}: only a pointer that rests asks for the row of a point`, async () => {
     const chart = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "What else a point has") + 1}) .part-answers`;
     await until(browser, `document.querySelector("${chart}")`);

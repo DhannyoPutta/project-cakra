@@ -2,8 +2,9 @@
 
 import { cssOf, paintBetween } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
-import { block, cut } from "./paths.ts";
-import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
+import { cutTo, wideOf } from "./letters.ts";
+import { block } from "./paths.ts";
+import { NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { countWords, numberWords, rowsOf, shortPercentWords } from "./words.ts";
 
 /** For the names above and the shares below. */
@@ -23,7 +24,7 @@ export function bandsOf({ across, series }: Chart, { bands }: MarkOf<"bands">, w
   // Few of them stay apart. Many would be mostly gaps.
   const gap = high >= 4 ? 1 : 0;
   const boxOf = (column: number, from: number, to: number): Box => ({ x: column * wide, wide: wide - room, y: TOP + from * high, high: (to - from) * high - gap });
-  const letters = Math.floor((wide - room) / LETTER);
+  const free = wide - room;
   const shareOf = (column: number, band: number) => bands[band]!.empty[column]! / bands[band]!.rows;
 
   const shapes = across.words.flatMap((_, column): Shape[] => {
@@ -41,9 +42,9 @@ export function bandsOf({ across, series }: Chart, { bands }: MarkOf<"bands">, w
     const [all, gone] = bands.reduce(([all, gone], { rows, empty }) => [all + rows, gone + empty[column]!], [0, 0]);
     const share = shortPercentWords((gone / all) * 100);
     return [
-      { x: column * wide, y: 12, words: cut(name, letters), anchor: "start", isClear: true },
+      { x: column * wide, y: 12, words: cutTo(name, free), anchor: "start", isClear: true },
       // The box beside the pointer has those that do not fit.
-      ...(share.length > letters ? [] : [{ x: column * wide, y: bottom + 16, words: gone === 0 && letters >= 4 ? "none" : share, anchor: "start" } as const]),
+      ...(wideOf(share) > free ? [] : [{ x: column * wide, y: bottom + 16, words: gone === 0 && wideOf("none") <= free ? "none" : share, anchor: "start" } as const]),
     ];
   });
   return {
