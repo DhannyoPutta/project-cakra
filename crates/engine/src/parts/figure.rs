@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::sheet::Sheet;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Figure {
     /// What is measured. Stands below the title, unless the card has a note.
@@ -20,6 +23,7 @@ pub struct Figure {
 pub enum Body {
     Chart(Chart),
     Number(Large),
+    Table(Sheet),
     /// Why there is nothing to see, although nothing is wrong.
     Nothing {
         why: String,
@@ -166,6 +170,8 @@ pub enum Colour {
     Purple,
     /// What something is compared with.
     Grey,
+    /// So calm that what is missing beside it stands out. Nobody can choose it.
+    Calm,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -222,6 +228,38 @@ pub enum Mark {
     Lengths {
         series: usize,
         lengths: Vec<Length>,
+    },
+    /// The same with a dot at the end of a thin line.
+    Drops {
+        series: usize,
+        lengths: Vec<Length>,
+    },
+    /// The same, one after the other. The first thing that each says is its share of the one before.
+    Stages {
+        series: usize,
+        lengths: Vec<Length>,
+    },
+    /// Of the two series, the first one is before and the second one after.
+    Moves {
+        moves: Vec<Move>,
+    },
+    Falls {
+        falls: Vec<Fall>,
+    },
+    /// A ring. What is in its middle is `all` of `name`.
+    Slices {
+        slices: Vec<Slice>,
+        all: f64,
+        name: String,
+    },
+    /// One in each row of an `up` with words. The page finds a place for them.
+    Tiles {
+        series: usize,
+        tiles: Vec<Tile>,
+    },
+    /// How much is empty, from the first row of a table to its last.
+    Bands {
+        bands: Vec<Band>,
     },
     /// From where to where the ends of lying bars could be.
     Reaches {

@@ -394,12 +394,17 @@ impl Rows {
 
 /// What DuckDB calls it. A number that is too large for a number is none.
 pub(super) fn number_of(take: &str) -> String {
+    number_in(take, "n")
+}
+
+/// The same for another column.
+pub(super) fn number_in(take: &str, n: &str) -> String {
     let number = match take {
-        "average" => "avg(n)",
-        "median" => "quantile_cont(n, 0.5)",
-        "smallest" => "min(n)",
-        "largest" => "max(n)",
-        _ => "sum(n)",
+        "average" => format!("avg({n})"),
+        "median" => format!("quantile_cont({n}, 0.5)"),
+        "smallest" => format!("min({n})"),
+        "largest" => format!("max({n})"),
+        _ => format!("sum({n})"),
     };
     format!("CASE WHEN isfinite({number}) THEN {number} END")
 }

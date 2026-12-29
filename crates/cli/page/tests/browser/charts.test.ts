@@ -25,10 +25,11 @@ for (const { name, start } of browsers) {
     served.close();
   });
 
-  EXAMPLES.forEach(({ title, about, now, legend, says, points = [] }, i) => {
+  EXAMPLES.forEach(({ title, about, now, legend, says, table, points = [] }, i) => {
     test(`${name}: ${title} says what is under the pointer`, async () => {
       const card = `.views .view-card:nth-child(${i + 1})`;
-      const chart = `${card} .part-answers`;
+      // A table has its cells instead of a picture.
+      const chart = `${card} ${table === undefined ? ".part-answers" : ".part-scroll"}`;
       if (says !== undefined) {
         await until(browser, `document.querySelector("${card} .part-large")`, `${title}: ${await text(browser, card)}`);
         assert.equal(await browser.js(`document.querySelector("${card} .part-figure").textContent`), says);
@@ -38,6 +39,11 @@ for (const { name, start } of browsers) {
       if (about !== undefined) assert.equal(await text(browser, `${card} .part-about`), about);
       if (legend !== undefined) assert.equal(await text(browser, `${card} .part-legend`), legend);
       if (now !== undefined) assert.equal(await text(browser, `${card} .part-now`), now);
+      if (table !== undefined) {
+        const cells = `[...document.querySelectorAll("${card} .part-table tr")].map(({ children }) => [...children].map(({ textContent }) => textContent).join("|")).join("\\n")`;
+        assert.equal(await browser.js(cells), table);
+        if (points.length === 0) return;
+      }
       await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
       await nap(150);
       const box = await browser.js<{ x: number; y: number; width: number; height: number }>(
@@ -55,7 +61,7 @@ for (const { name, start } of browsers) {
       await browser.js(`(document.querySelector("${chart}").focus(), 1)`);
       await browser.key("ArrowRight");
       await until(browser, `document.querySelector("${card} .part-tip")`);
-      assert.notEqual(await browser.js(`document.querySelector("${chart}").ariaValueText`), "");
+      assert(table === undefined ? await browser.js(`document.querySelector("${chart}").ariaValueText`) : await text(browser, `${card} [role="status"]`));
       await browser.js("(document.activeElement.blur(), 1)");
       assert.equal(await browser.js("window.isHtml"), undefined);
     });

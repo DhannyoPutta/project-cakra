@@ -19,6 +19,8 @@ export type Example = {
   legend?: string;
   /** All of a card with one large number. */
   says?: string;
+  /** All cells of a table, with a line for each row. */
+  table?: string;
   /** Where the pointer goes, as a part of how wide and how high the chart is, and what the box says. */
   points?: [across: number, down: number, says: string][];
 };
@@ -128,6 +130,68 @@ export const EXAMPLES: Example[] = [
     about: "cups by drink and day",
     now: "Most Coffee, 2026-01-02cups 12",
     points: [[0.97, 0.5, `${HOSTILE}, 2026-01-03cups3`]],
+  },
+  {
+    title: "Dots",
+    show: `{ part = "dots", from = "sales", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: "Coffeecups 27 of 42 (64.3%)",
+    points: [[0.5, 0.75, `${HOSTILE}cups15 of 42Share of all35.7%`]],
+  },
+  {
+    title: "Before and after",
+    show: `{ part = "before_after", from = "shops", by = "shop", before = "old_menu", after = "new_menu" }`,
+    about: "old_menu and new_menu by shop",
+    legend: "BeforeAfter",
+    now: "Centre 20 to 30More 10In percent 50%",
+    points: [[0.5, 0.15, "CentreBefore20After30More10In percent50%"], [0.5, 0.5, `${HOSTILE}Before25After18Less7In percent28%`]],
+  },
+  {
+    title: "Waterfall",
+    show: `{ part = "waterfall", from = "money", by = "what", of = "amount", whole = "is_whole" }`,
+    about: "amount by what",
+    legend: "MoreLessWhole",
+    now: "Endamount 110More than Start 10In percent 10%",
+    points: [[0.3, 0.5, "CoffeeMore40Comes to140"], [0.55, 0.5, `${HOSTILE}Less30Comes to110`], [0.8, 0.5, "Endamount110"]],
+  },
+  {
+    title: "Waterfall of changes",
+    show: `{ part = "waterfall", from = "changes", by = "what", of = "amount" }`,
+    now: "All togetheramount 25",
+    points: [[0.75, 0.5, "All togetheramount25"]],
+  },
+  {
+    title: "Donut",
+    show: `{ part = "donut", from = "sales", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: "Coffeecups 27 of 42 (64.3%)",
+    points: [[0.8, 0.4, "Coffeecups27 of 42Share of all64.3%"], [0.8, 0.6, `${HOSTILE}cups15 of 42Share of all35.7%`]],
+  },
+  {
+    title: "Treemap",
+    show: `{ part = "treemap", from = "sales", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: "Coffeecups 27 of 42 (64.3%)",
+    points: [[0.2, 0.5, "Coffeecups27 of 42Share of all64.3%"], [0.9, 0.5, `${HOSTILE}cups15 of 42Share of all35.7%`]],
+  },
+  {
+    title: "Funnel",
+    show: `{ part = "funnel", from = "path", by = "step", of = "people" }`,
+    about: "people by step",
+    now: "Paidpeople 90 of 200 (45%)",
+    points: [
+      [0.2, 0.15, "Camepeople200"],
+      [0.2, 0.5, `${HOSTILE}people120 of 200Share of Came60%`],
+      [0.2, 0.85, `Paidpeople90 of 120Share of ${HOSTILE}75%people90 of 200Share of Came45%`],
+    ],
+  },
+  {
+    title: "Table with bars",
+    show: `{ part = "bar_table", from = "sales", by = "drink", of = "cups" }`,
+    about: "cups by drink",
+    now: "Coffeecups 27 of 42 (64.3%)",
+    table: ["drink||cups", "Coffee||27", `${HOSTILE}||15`].join("\n"),
+    points: [[0.98, 0.8, `${HOSTILE}, cupscups15 of 42Share of all35.7%`]],
   },
   {
     title: "Correlations",
@@ -394,6 +458,18 @@ data = "plan.csv"
 
 [nodes.beans]
 data = "beans.csv"
+
+[nodes.shops]
+data = "shops.csv"
+
+[nodes.money]
+data = "money.csv"
+
+[nodes.changes]
+data = "changes.csv"
+
+[nodes.path]
+data = "path.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -402,6 +478,10 @@ data = "beans.csv"
     ["2026-01-03", "Coffee", 9], ["2026-01-03", HOSTILE, 3],
   ]),
   "events.csv": table("day,what", [["2026-01-02", HOSTILE]]),
+  "shops.csv": table("shop,old_menu,new_menu", [["Centre", 20, 30], [HOSTILE, 25, 18]]),
+  "money.csv": table("what,amount,is_whole", [["Start", 100, "true"], ["Coffee", 40, "false"], [HOSTILE, -30, "false"], ["End", 110, "true"]]),
+  "changes.csv": table("what,amount", [["Coffee", 40], [HOSTILE, -30], ["Tea", 15]]),
+  "path.csv": table("step,people", [["Came", 200], [HOSTILE, 120], ["Paid", 90]]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),

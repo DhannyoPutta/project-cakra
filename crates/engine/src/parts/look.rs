@@ -387,6 +387,10 @@ pub(super) const SPLIT: &[&str] = &[
     "colours", "names", "order", "up", "across", "format", "grid", "thick", "opacity",
 ];
 pub(super) const DAYS: &[&str] = &["names", "amounts", "format"];
+/// What the page of a table can change.
+pub(super) const TABLE: &[&str] = &["names", "order", "format"];
+pub(super) const FALLS: &[&str] = &["colours", "names", "format", "legend", "grid", "height"];
+pub(super) const SHARES: &[&str] = &["colours", "names", "order", "format", "height"];
 pub(super) const CLASSES: &[&str] = &["colours", "names", "order", "legend"];
 pub(super) const NUMBER: &[&str] = &["format"];
 

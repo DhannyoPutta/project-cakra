@@ -21,12 +21,14 @@ use crate::similar::{did_you_mean, similar};
 
 mod area;
 mod bars;
+mod before_after;
 mod box_plot;
 mod bubbles;
 mod calendar;
 mod calibration;
 mod candlestick;
 mod compare_models;
+mod comparing;
 mod confusion_matrix;
 mod correlations;
 mod cumulative_share;
@@ -34,6 +36,7 @@ mod curves;
 mod density;
 mod every_point;
 mod figure;
+mod funnel;
 mod heatmap;
 mod hexbin;
 mod histogram;
@@ -42,6 +45,7 @@ mod learning_curve;
 mod line;
 pub mod look;
 mod numbers;
+mod ordered;
 mod pair_plot;
 mod points;
 mod precision_recall;
@@ -52,15 +56,20 @@ mod ridges;
 mod roc_curve;
 mod rows;
 mod scores;
+mod shares;
+mod sheet;
 mod small_multiples;
 #[cfg(test)]
 mod testing;
 mod timeline;
 mod tuning;
 mod violin;
+mod waterfall;
 
+pub use comparing::*;
 pub use figure::*;
 pub(crate) use reading::Reading;
+pub use sheet::*;
 
 /// Every part, in the order in which people see them.
 pub const ALL: &[Part] = &[
@@ -69,6 +78,13 @@ pub const ALL: &[Part] = &[
     numbers::PROGRESS,
     bars::PART,
     ranking::PART,
+    ranking::DOTS,
+    before_after::PART,
+    waterfall::PART,
+    shares::DONUT,
+    shares::TREEMAP,
+    funnel::PART,
+    ranking::BAR_TABLE,
     line::PART,
     area::PART,
     small_multiples::PART,
@@ -133,6 +149,7 @@ const NO_CLASH: fn(&Show) -> Option<&'static str> = |_| None;
 pub enum Group {
     Number,
     Compare,
+    Table,
     Time,
     Spread,
     Relation,
@@ -248,6 +265,7 @@ impl Group {
         match self {
             Self::Number => "One number",
             Self::Compare => "Compare",
+            Self::Table => "Tables",
             Self::Time => "Over time",
             Self::Spread => "How numbers spread",
             Self::Relation => "How two things go together",
@@ -428,10 +446,14 @@ mod tests {
                     part.name,
                     setting.name
                 );
-                // The page finds the results that a card needs by these two names.
+                // The page finds the results that a card needs by these names.
+                let names = match part.setting("from") {
+                    Some(_) => ["from", "with"],
+                    None => ["before", "after"],
+                };
                 assert_eq!(
                     setting.takes == Takes::Table,
-                    ["from", "with"].contains(&setting.name),
+                    names.contains(&setting.name),
                     "{} {}",
                     part.name,
                     setting.name
