@@ -25,7 +25,7 @@ for (const { name, start } of browsers) {
     served.close();
   });
 
-  EXAMPLES.forEach(({ title, about, now, says, points = [] }, i) => {
+  EXAMPLES.forEach(({ title, about, now, legend, says, points = [] }, i) => {
     test(`${name}: ${title} says what is under the pointer`, async () => {
       const card = `.views .view-card:nth-child(${i + 1})`;
       const chart = `${card} .part-answers`;
@@ -36,6 +36,7 @@ for (const { name, start } of browsers) {
       }
       await until(browser, `document.querySelector("${chart}")`, `${title}: ${await text(browser, card)}`);
       if (about !== undefined) assert.equal(await text(browser, `${card} .part-about`), about);
+      if (legend !== undefined) assert.equal(await text(browser, `${card} .part-legend`), legend);
       if (now !== undefined) assert.equal(await text(browser, `${card} .part-now`), now);
       await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
       await nap(150);

@@ -13,6 +13,8 @@ export type Example = {
   show: string;
   about?: string;
   now?: string;
+  /** What the colours are. */
+  legend?: string;
   /** All of a card with one large number. */
   says?: string;
   /** Where the pointer goes, as a part of how wide and how high the chart is, and what the box says. */
@@ -114,6 +116,7 @@ export const EXAMPLES: Example[] = [
     title: "ROC curve",
     show: `{ part = "roc_curve", from = "scores", truth = "came", score = "score" }`,
     about: "came, found against false alarms, in percent",
+    legend: "score 0.75Guessing",
     now: "Area under the curvescore 0.75",
     points: [[0.02, 0.5, "scoreScore from0.9Found1 of 2Share of came50%False alarms0 of 2Share of the others0%"]],
   },

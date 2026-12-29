@@ -119,8 +119,12 @@ pub enum Kind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Series {
+    /// The page finds it by this, so nothing else belongs in here.
     pub name: String,
     pub colour: Colour,
+    /// What stands beside the name, such as how good a model is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 /// The names that people write too. The theme says how each one looks.
@@ -372,13 +376,21 @@ impl Colour {
 }
 
 impl Series {
+    pub fn new(name: impl Into<String>, colour: Colour) -> Self {
+        Self {
+            name: name.into(),
+            colour,
+            note: String::new(),
+        }
+    }
+
     /// One for each name, in the order of the colours.
     pub fn all(names: &[String]) -> Vec<Self> {
         let colours = Colour::ALL.into_iter().cycle();
-        let all = names.iter().zip(colours).map(|(name, colour)| Self {
-            name: name.clone(),
-            colour,
-        });
+        let all = names
+            .iter()
+            .zip(colours)
+            .map(|(name, colour)| Self::new(name, colour));
         all.collect()
     }
 }

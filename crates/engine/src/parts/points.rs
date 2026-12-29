@@ -125,10 +125,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             // The only one has a colour of its own, and each of several that of its points.
             let own = match rows.groups.is_empty() {
                 true => {
-                    series.push(Series {
-                        name: "Trend".to_owned(),
-                        colour: Colour::Orange,
-                    });
+                    series.push(Series::new("Trend", Colour::Orange));
                     series.len() - 1
                 }
                 false => trend.group,

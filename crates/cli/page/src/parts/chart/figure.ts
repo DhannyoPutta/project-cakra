@@ -110,7 +110,14 @@ export type MarkOf<Is extends Mark["is"]> = Extract<Mark, { is: Is }>;
 /** A colour of the theme by its name, or one with six digits that a person chose. */
 export type Paint = string;
 export type Sign = "dot" | "ring" | "square" | "triangle" | "cross";
-export type Series = { name: string; colour: Paint; sign?: Sign; is_dashed?: boolean };
+export type Series = {
+  name: string;
+  colour: Paint;
+  /** What stands beside the name, such as how good a model is. */
+  note?: string;
+  sign?: Sign;
+  is_dashed?: boolean;
+};
 
 /** Colours for amounts. With `middle`, what is far below it has the colour `below`. */
 export type Amounts = { colour?: Paint; below?: Paint; middle?: number };

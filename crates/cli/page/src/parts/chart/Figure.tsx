@@ -81,9 +81,9 @@ function Legend({ chart: { series, marks }, hidden, onTurn }: { chart: OfChart; 
   const markOf = (index: number): Mark["is"] | undefined => marks.find((mark) => "series" in mark && mark.series === index)?.is;
   return (
     <ul className="part-legend">
-      {series.map(({ name, colour }, i) => {
+      {series.map(({ name, colour, note }, i) => {
         const is = markOf(i);
-        const words = <><i data-is={is} style={{ background: cssOf(colour) }} />{name}</>;
+        const words = <><i data-is={is} style={{ background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
         return (
           <li key={i}>
             {is === undefined ? <span>{words}</span> : (

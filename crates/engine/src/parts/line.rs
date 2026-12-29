@@ -102,14 +102,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut marks = Vec::new();
     if reading.has("low") {
         marks.push(range(reading, series.len(), ends)?);
-        series.push(Series {
-            name: format!(
-                "{} to {}",
-                reading.column("low")?.name,
-                reading.column("high")?.name
-            ),
-            colour: Colour::Grey,
-        });
+        let [low, high] = [reading.column("low")?, reading.column("high")?];
+        let name = format!("{} to {}", low.name, high.name);
+        series.push(Series::new(name, Colour::Grey));
     }
     for (index, _) in names.iter().enumerate() {
         let (points, counts) = points(reading, &rows, index, take, ends)?;

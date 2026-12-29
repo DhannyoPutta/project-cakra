@@ -156,14 +156,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 Axis::words(words.clone()).named("predicted"),
                 Axis::words(words),
                 vec![
-                    Series {
-                        name: "Right".to_owned(),
-                        colour: Colour::Blue,
-                    },
-                    Series {
-                        name: "Wrong".to_owned(),
-                        colour: Colour::Orange,
-                    },
+                    Series::new("Right", Colour::Blue),
+                    Series::new("Wrong", Colour::Orange),
                 ],
             )
         }),

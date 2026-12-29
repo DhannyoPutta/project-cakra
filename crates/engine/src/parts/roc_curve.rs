@@ -108,8 +108,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         };
         curve.line.series = series.len();
         series.push(Series {
-            name: name.clone(),
-            colour,
+            note: format!("{:.2}", curve.area),
+            ..Series::new(name, colour)
         });
         marks.push(Mark::Line(curve.line));
         now.push(Said::number(name, (curve.area * 1000.0).round() / 1000.0));
@@ -125,10 +125,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         is_guide: true,
         ..Line::default()
     }));
-    series.push(Series {
-        name: "Guessing".to_owned(),
-        colour: Colour::Grey,
-    });
+    series.push(Series::new("Guessing", Colour::Grey));
     Ok(Figure {
         about: format!("{}, found against false alarms, in percent", truth.name),
         left_out,
@@ -297,7 +294,11 @@ mod tests {
             assert!(close(*x, across * 100.0) && close(y.expect("a number"), up * 100.0));
         }
         let area = says["area"].as_f64().expect("an area");
-        assert_eq!(chart(&got).series[0].name, "score");
+        let one = &chart(&got).series[0];
+        assert_eq!(
+            (&one.name[..], &one.note[..]),
+            ("score", &format!("{area:.2}")[..])
+        );
         let Val::Number(ours) = got.now[1].value else {
             panic!("no number")
         };
@@ -358,7 +359,7 @@ mod tests {
         }
     }
 
-    /// So `colours = { new = … }` finds it. The area stands below the chart.
+    /// So `colours = { new = … }` finds it. The area only stands beside the name.
     #[test]
     fn a_curve_is_called_like_its_model() {
         let sql = "SELECT i % 2 AS t, (i * 7) % 5 AS s, 'm' || i // 20 AS m FROM range(80) AS r(i)";
@@ -366,6 +367,7 @@ mod tests {
         let series = &chart(&got).series;
         let names: Vec<&str> = series.iter().map(|one| &one.name[..]).collect();
         assert_eq!(names, ["m0", "m1", "m2", "m3", "Guessing"]);
+        assert_eq!((&series[0].note[..], &series[4].note[..]), ("0.50", ""));
         for (i, one) in series.iter().enumerate() {
             assert!(series[..i].iter().all(|other| other.colour != one.colour));
         }
