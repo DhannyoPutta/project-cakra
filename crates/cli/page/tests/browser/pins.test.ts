@@ -358,6 +358,27 @@ for (const { name, start } of browsers) {
     await browser.js(`(${is(chart("histogram"))}.focus(), 1)`);
     await browser.key("Enter");
     await until(browser, is(`${chart("histogram")}[data-chosen]`));
+    // With one press it is back, where it was.
+    const all = await charts();
+    await still(browser);
+    /** From another card on, because the board can move as a whole. */
+    const place = async () => {
+      const [own, daily] = [await boxOf(chart("histogram")), await boxOf(card("daily"))];
+      return [own.x - daily.x, own.y - daily.y].map(Math.round);
+    };
+    const before = await place();
+    await act("histogram", "Delete");
+    await until(browser, is(`${chart("histogram")} .acts`));
+    await click(browser, `${chart("histogram")} .acts [data-kind=main]`);
+    await until(browser, `!${is(chart("histogram"))}`);
+    const toast = is(".project .part-toast:not([data-empty])");
+    await until(browser, `/^Deleted the chart .+\\.Undo$/.test(${toast}?.textContent)`);
+    await click(browser, ".part-toast [data-kind=plain]");
+    await until(browser, is(chart("histogram")));
+    await until(browser, `${toast}?.textContent.endsWith(" is back.")`);
+    assert.deepEqual(await charts(), all);
+    await still(browser);
+    assert.deepEqual(await place(), before);
     for (const name of ["histogram", "line_chart"]) {
       await act(name, "Delete");
       await until(browser, is(`${chart(name)} .acts`));

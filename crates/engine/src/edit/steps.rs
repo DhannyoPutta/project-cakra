@@ -149,8 +149,15 @@ pub struct From {
     pub result: Option<String>,
 }
 
+/// What the project file said, and what it says now.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Changed {
+    pub before: String,
+    pub after: String,
+}
+
 /// Does it, or says why not. Then nothing is different.
-pub fn change(folder: &Path, change: &Change) -> Result<(), String> {
+pub fn change(folder: &Path, change: &Change) -> Result<Changed, String> {
     write_with(folder, Some(change), |edit| edit.apply(change))
 }
 
@@ -185,13 +192,14 @@ pub(crate) fn add_tried(folder: &Path, tried: Tried<'_>) -> Result<(), String> {
         edit.code = Some(NewCode { name: file, text });
         edit.add(name, &what)
     })
+    .map(drop)
 }
 
 fn write_with(
     folder: &Path,
     change: Option<&Change>,
     work: impl FnOnce(&mut Edit) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<Changed, String> {
     let old = manifest_of(folder)?;
     let file = old.parse::<DocumentMut>();
     let file = file.map_err(|_| format!("{FILE} cannot be read as it is now. Correct it first"))?;
@@ -219,7 +227,10 @@ fn write_with(
     {
         made.take_back();
     }
-    written
+    written.map(|()| Changed {
+        before: old,
+        after: new,
+    })
 }
 
 /// Whether the project has more mistakes with the new text than with the old one.

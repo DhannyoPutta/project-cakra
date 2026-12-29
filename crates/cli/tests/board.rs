@@ -2221,6 +2221,93 @@ fn the_project_is_changed_from_the_page() {
     );
 }
 
+/// What the last delete took away comes back as it was, and only if nobody changed it since then.
+#[test]
+fn a_delete_can_be_taken_back_once() {
+    let demo = only_sql(
+        "# Counts.\n[nodes.a]\ncode = \"a.sql\"\n\n# Reads it.\n[nodes.b]\ncode = \"b.sql\" # mine\ninputs = [\"a\"]\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("b.sql", "SELECT * FROM a"),
+            ("stories/b.md", "# Why\n"),
+            ("charts/rows.toml", "# My chart\ntable = \"b\"\n"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let change = |new: Value| {
+        let answer = board.post("/api/at/1/change", &json!({ "change": new }));
+        assert_eq!(answer.status, 200, "{new}: {}", answer.json());
+        answer.json()["undo"].clone()
+    };
+    let undo = |id: &Value| board.post("/api/at/1/undo", &json!({ "id": id }));
+    let folder = demo.folder.path();
+    let all = || {
+        let files = [
+            "cakrawala.toml",
+            "layout/b.toml",
+            "layout/chart-rows.toml",
+            "charts/rows.toml",
+            "stories/b.md",
+            "b.sql",
+        ];
+        files.map(|file| std::fs::read_to_string(folder.join(file)).ok())
+    };
+    let cards = json!({ "cards": { "b": { "after": "a", "by": [4, 9] }, "chart-rows": { "after": "b", "by": [4, 0] } } });
+    until_seen(&board, "the steps", |state| state["order"].is_array());
+    assert_eq!(board.post("/api/at/1/places", &cards).status, 200);
+    let before = all();
+    assert!(before.iter().all(Option::is_some));
+
+    // A wire, and then the step.
+    let wire = json!({ "do": "disconnect", "step": "b", "input": "a", "from": { "step": "a" } });
+    demo.write("b.sql", "SELECT 2 AS n");
+    let id = change(wire.clone());
+    assert_ne!(all()[0], before[0]);
+    assert_eq!(undo(&id).status, 200);
+    assert_eq!(all()[..5], before[..5]);
+    let first = change(json!({ "do": "delete", "step": "b" }));
+    assert_eq!(all()[1], None);
+    assert_eq!(undo(&first).status, 200);
+    assert_eq!(all()[..5], before[..5]);
+    let state = until_seen(&board, "that it is back", |state| {
+        state["order"].as_array().map(Vec::len) == Some(2)
+    });
+    assert_eq!(state["places"]["b"]["by"], json!([4.0, 9.0]));
+    assert_eq!(state["run"], Value::Null);
+    // Only once.
+    assert_eq!(undo(&first).status, 409);
+
+    // A chart.
+    let version = state["charts"][0]["version"].clone();
+    let delete = json!({ "change": { "do": "delete", "chart": "rows", "version": version } });
+    let answer = board.post("/api/at/1/charts", &delete).json();
+    assert_eq!((&all()[2], &all()[3]), (&None, &None));
+    assert_eq!(undo(&answer["undo"]).status, 200);
+    assert_eq!(all()[..5], before[..5]);
+    assert_eq!(board.state()["charts"][0]["name"], "rows");
+
+    // Only the last one, and nothing that somebody changed.
+    let old = change(wire);
+    let last = change(json!({ "do": "delete", "step": "b" }));
+    assert_eq!(undo(&old).status, 409);
+    let text = common::read(&folder.join("cakrawala.toml"));
+    demo.write("cakrawala.toml", &format!("{text}# more\n"));
+    let now = all();
+    let refused = undo(&last);
+    assert_eq!(refused.status, 409);
+    assert_eq!(
+        refused.json()["message"],
+        "Nothing was brought back: `cakrawala.toml` changed after that"
+    );
+    assert_eq!(all(), now);
+
+    // What takes nothing away has nothing to undo.
+    assert_eq!(
+        change(json!({ "do": "rename", "step": "a", "name": "c" })),
+        Value::Null
+    );
+}
+
 /// A step can say how a chart looks. The page gets only what can be set.
 #[test]
 fn the_look_of_a_chart_comes_from_a_step() {

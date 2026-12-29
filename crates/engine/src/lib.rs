@@ -82,6 +82,7 @@ mod toll;
 pub mod trial;
 mod turn;
 mod undeclared;
+pub mod undo;
 mod usage;
 mod uv_files;
 mod uv_places;

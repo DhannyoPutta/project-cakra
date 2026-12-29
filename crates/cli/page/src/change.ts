@@ -34,31 +34,26 @@ export type Send = (change: Change, place?: Place | null) => Promise<string | nu
 
 export type Changes = {
   send: Send;
+  /** Brings back what the last delete took away. Gives why that is not possible, or nothing. */
+  undo: (id: number) => Promise<string | null>;
   /** When all that is on its way is done. Gives why something of it was refused, or nothing. */
   settled: () => Promise<string | null>;
   /** How the last one went. */
   is: "saved" | "saving" | "refused";
 };
 
-/** `edits` is all that somebody types about steps. */
-export function useChanges(edits: Edits[]): Changes {
-  const { change } = useServer();
+/** `edits` is all that somebody types about steps. `onGone` hears of each delete, with the number
+ * that takes it back. */
+export function useChanges(edits: Edits[], onGone: (change: Change, id: number) => void): Changes {
+  const { change, undo } = useServer();
   const [is, setIs] = useState<Changes["is"]>("saved");
   // One after the other, so that each is about what the one before left.
   const last = useRef<Promise<string | null>>(Promise.resolve(null));
   const waiting = useRef(0);
-  const send: Send = async (what, place = null) => {
+  const next = async (work: () => Promise<string | null>) => {
     waiting.current += 1;
     setIs("saving");
-    const done = last.current.then(async () => {
-      // What is typed belongs to the step that has the name now.
-      const isGone = what.do === "rename" || what.do === "delete";
-      const why = isGone ? await saveAll(edits, (step) => step === what.step) : null;
-      if (why !== null) return why;
-      await change(what, place);
-      if (isGone) for (const one of edits) one.forget(what.step);
-      return null;
-    });
+    const done = last.current.then(work);
     const answer = done.catch((error: unknown) => (error instanceof Error ? error.message : String(error)));
     last.current = answer;
     const why = await answer;
@@ -66,10 +61,30 @@ export function useChanges(edits: Edits[]): Changes {
     if (waiting.current === 0) setIs(why === null ? "saved" : "refused");
     return why;
   };
+  const send: Send = (what, place = null) =>
+    next(async () => {
+      // What is typed belongs to the step that has the name now.
+      const isGone = what.do === "rename" || what.do === "delete";
+      const why = isGone ? await saveAll(edits, (step) => step === what.step) : null;
+      if (why !== null) return why;
+      const id = await change(what, place);
+      if (isGone) for (const one of edits) one.forget(what.step);
+      if (id !== null) onGone(what, id);
+      return null;
+    });
   const settled = async () => {
     let refused: string | null = null;
     while (waiting.current > 0) refused = (await last.current) ?? refused;
     return refused;
   };
-  return { send, is, settled };
+  return {
+    send,
+    undo: (id) =>
+      next(async () => {
+        await undo(id);
+        return null;
+      }),
+    is,
+    settled,
+  };
 }
