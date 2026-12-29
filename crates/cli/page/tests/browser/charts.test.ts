@@ -92,4 +92,15 @@ for (const { name, start } of browsers) {
     assert.equal(signs[0], signs[1]);
     assert(isApart);
   });
+
+  test(`${name}: a long note goes on below, also in a narrow panel`, async () => {
+    const at = EXAMPLES.findIndex(({ note }) => note !== undefined);
+    const fits = `(({ height, right }, card) => height > 30 && right <= card.right)(
+      document.querySelector(".views .view-card:nth-child(${at + 1}) .card-note").getBoundingClientRect(),
+      document.querySelector(".views .view-card:nth-child(${at + 1})").getBoundingClientRect())`;
+    assert(await browser.js(fits));
+    await browser.open(served.address, 560, 1500);
+    await until(browser, `document.querySelector(".views .card-note")`);
+    assert(await browser.js(fits));
+  });
 }

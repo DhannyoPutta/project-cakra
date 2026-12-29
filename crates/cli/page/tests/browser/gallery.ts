@@ -11,6 +11,8 @@ const times = <T,>(many: number, one: T): T[] => Array.from({ length: many }, ()
 export type Example = {
   title: string;
   show: string;
+  /** What somebody wrote below the title. */
+  note?: string;
   about?: string;
   now?: string;
   /** What the colours are. */
@@ -63,7 +65,7 @@ export const EXAMPLES: Example[] = [
   {
     title: "Averages",
     show: `{ part = "bars", from = "visits", by = "guests", of = "minutes", take = "average" }`,
-    about: "average minutes by guests",
+    note: "Rain keeps people away, but not on Saturdays, when they come early and stay for longer than usual.",
     now: "3average minutes 6.17Rows 3",
     points: [[0.05, 0.5, "1average minutes0.75Rows4"]],
   },
@@ -186,5 +188,5 @@ data = "scores.csv"
   "guesses.csv": table("drink,guess", [
     ...times(6, [HOSTILE, HOSTILE]), ...times(2, [HOSTILE, "Tea"]), ...times(3, ["Tea", "Tea"]), ["Tea", HOSTILE],
   ]),
-  "views/all.toml": EXAMPLES.map(({ title, show }) => `[[card]]\ntitle = "${title}"\nshow = ${show}\n`).join("\n"),
+  "views/all.toml": EXAMPLES.map(({ title, show, note }) => `[[card]]\ntitle = "${title}"\n${note ? `note = "${note}"\n` : ""}show = ${show}\n`).join("\n"),
 };

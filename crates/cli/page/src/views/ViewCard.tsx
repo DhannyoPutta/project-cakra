@@ -50,7 +50,7 @@ export function ViewCard({ shows, state, acts, coming = NONE }: Props) {
       </div>
       {value !== null
         ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
-        : note && <p className="soft about">{note}</p>}
+        : note && <p className="soft card-note">{note}</p>}
       {isSoon && <div className="no-chart" />}
       {!isSoon && layers.length > 0 && across !== null && <Layers layers={layers} across={across} {...about} />}
       {!isSoon && show !== null && <Part show={show} {...about} />}
