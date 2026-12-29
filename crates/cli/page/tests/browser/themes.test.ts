@@ -111,6 +111,8 @@ for (const { name, start } of browsers) {
     await pick(browser, "Same as this computer");
     const isLight = await browser.js<boolean>(`matchMedia("(prefers-color-scheme: light)").matches`);
     await until(browser, `${panel} === "${rgb((isLight ? themes.light : themes.dark).colours.panel)}"`);
-    await kept(served, 'data-theme="computer"');
+    // It is kept too if the page goes away at once.
+    await open();
+    await kept(served, 'data-theme="computer" data-dark="Navy" data-light="#24403a"');
   });
 }

@@ -47,16 +47,21 @@ async function ask(path: string, options: RequestInit = {}): Promise<Response> {
   throw new Refusal(no.error ?? "trouble", no.message ?? `the board answered ${answer.status}`);
 }
 
-async function post<T>(path: string, body: object, signal?: AbortSignal): Promise<T> {
+/** With `keepalive`, it also arrives if the page goes away. */
+async function post<T>(path: string, body: object, signal?: AbortSignal, keepalive = false): Promise<T> {
   const headers = { "Content-Type": "application/json" };
-  return (await ask(path, { method: "POST", headers, body: JSON.stringify(body), signal })).json();
+  return (await ask(path, { method: "POST", headers, body: JSON.stringify(body), signal, keepalive })).json();
 }
 
 /** Remembers where the areas are, for all projects. */
 export const keepArrangement = (arrangement: Arrangement) => post("/api/areas", arrangement);
 
-/** Remembers how the board looks, for all projects. */
-export const keepLooks = ({ theme, canvas }: Looks) => post("/api/look", { theme, ...canvas });
+/** Remembers what changed of how the board looks, for all projects. Also if the page closes now. */
+export function keepLooks(now: Looks, before: Looks) {
+  const theme = now.theme !== before.theme && { theme: now.theme };
+  const canvas = Object.entries(now.canvas).filter(([side, one]) => one !== before.canvas[side as keyof Looks["canvas"]]);
+  return post("/api/look", { ...theme, ...Object.fromEntries(canvas) }, undefined, true);
+}
 
 /** A project that was open before. Only the server knows which folder `id` stands for. */
 export type Known = { id: string; name: string; folder: string };

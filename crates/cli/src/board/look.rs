@@ -40,6 +40,21 @@ pub struct Look {
     light: String,
 }
 
+/// What somebody chose just now. The rest stays, because another page can have changed that since.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Choice {
+    theme: Option<Theme>,
+    #[serde(deserialize_with = "some_colour")]
+    dark: Option<String>,
+    #[serde(deserialize_with = "some_colour")]
+    light: Option<String>,
+}
+
+fn some_colour<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    colour(from).map(Some)
+}
+
 /// A name, or `#` with six digits. Nothing else, because it stands in the page as it is.
 fn colour<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
     let text = String::deserialize(from)?;
@@ -67,6 +82,14 @@ impl Look {
         fs::create_dir_all(home)
             .and_then(|()| replace(home, &file, &text))
             .map_err(|error| format!("could not write {}: {error}", file.display()))
+    }
+
+    pub fn with(&self, choice: Choice) -> Self {
+        Self {
+            theme: choice.theme.unwrap_or(self.theme),
+            dark: choice.dark.unwrap_or_else(|| self.dark.clone()),
+            light: choice.light.unwrap_or_else(|| self.light.clone()),
+        }
     }
 
     /// The page with this written at its first tag, where its script reads it.

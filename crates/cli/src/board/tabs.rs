@@ -16,7 +16,7 @@ use super::areas::Arrangement;
 use super::calls::No;
 use super::follow;
 use super::known;
-use super::look::Look;
+use super::look::{Choice, Look};
 use super::session::{Session, conflict, lock};
 use crate::ask;
 use crate::proposal;
@@ -230,8 +230,9 @@ impl Tabs {
     }
 
     /// Remembers how the board looks, for all projects. A page that is open already stays as it is.
-    pub fn put_look(&self, look: Look) -> Result<(), No> {
+    pub fn put_look(&self, choice: Choice) -> Result<(), No> {
         let mut now = lock(&self.look);
+        let look = now.with(choice);
         let written = ask::home().and_then(|home| look.write(&home));
         written.map_err(|message| conflict("trouble", plain(&message)))?;
         *now = look;

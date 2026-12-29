@@ -93,7 +93,7 @@ export function wear(next: Looks): void {
 /** Wears it, and goes along when the computer changes between light and dark. */
 export function begin(first: Looks): void {
   wear(first);
-  isLight().addEventListener("change", () => looks.theme === "computer" && wear(looks));
+  isLight().addEventListener("change", () => looks.theme === "computer" && wear({ ...looks }));
 }
 
 /** Calls `tell` after each change, until the answer is called. */

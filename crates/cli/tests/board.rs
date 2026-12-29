@@ -1328,6 +1328,17 @@ fn the_look_is_remembered_for_all_projects_and_comes_with_the_page() {
     }
     let now = r##"<html data-theme="light" data-dark="Navy" data-light="#c3ccd8" lang="en">"##;
     assert!(board.get("/").text().contains(now));
+    // Another page that is still open knows nothing of that, and only says what it changes.
+    assert_eq!(
+        board.post("/api/look", &json!({ "dark": "Forest" })).status,
+        200
+    );
+    assert_eq!(
+        board.post("/api/look", &json!({ "dark": null })).status,
+        422
+    );
+    let now = r##"<html data-theme="light" data-dark="Forest" data-light="#c3ccd8" lang="en">"##;
+    assert!(board.get("/").text().contains(now));
     drop(board);
     let board = Board::start_as_it_is(&demo, false);
     assert!(board.get("/").text().contains(now));

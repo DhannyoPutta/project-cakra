@@ -22,14 +22,25 @@ export function LookMenu({ onSay }: { onSay: (said: string) => void }) {
   const latest = useRef(onSay);
   latest.current = onSay;
   const kept = useRef(looks);
+  const now = useRef(looks);
+  now.current = looks;
   useEffect(() => {
-    if (looks === kept.current) return;
-    const later = setTimeout(() => {
-      kept.current = looks;
-      keepLooks(looks).catch((error: Error) => latest.current(error.message));
-    }, PAUSE);
+    const later = setTimeout(keep, PAUSE);
     return () => clearTimeout(later);
   }, [looks]);
+  useEffect(() => {
+    // The page or this row can go away before the pause is over.
+    window.addEventListener("pagehide", keep);
+    return () => {
+      window.removeEventListener("pagehide", keep);
+      keep();
+    };
+  }, []);
+  function keep() {
+    const [is, was] = [now.current, kept.current];
+    kept.current = is;
+    if (JSON.stringify(is) !== JSON.stringify(was)) keepLooks(is, was).catch((error: Error) => latest.current(error.message));
+  }
 
   const change = (part: Partial<Looks>) => wear({ ...looks, ...part });
   const side = sideOf(looks);

@@ -31,7 +31,7 @@ use tokio::sync::Semaphore;
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
-use super::look::Look;
+use super::look::Choice;
 use super::parts;
 use super::past;
 use super::places::Place;
@@ -623,10 +623,10 @@ async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonReject
     Ok(Json(json!({ "put": true })))
 }
 
-async fn keep_look(State(board): Shared, given: Result<Json<Look>, JsonRejection>) -> Answer {
-    let look = body(given)?;
+async fn keep_look(State(board): Shared, given: Result<Json<Choice>, JsonRejection>) -> Answer {
+    let choice = body(given)?;
     let tabs = Arc::clone(&board.tabs);
-    work(move || tabs.put_look(look)).await?;
+    work(move || tabs.put_look(choice)).await?;
     Ok(Json(json!({ "put": true })))
 }
 
