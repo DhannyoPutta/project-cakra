@@ -108,10 +108,14 @@ const Soon = ({ name, why }: { name: string; why?: string }) => (
   </p>
 );
 
+/** Steps of a database cannot have `save`. */
+const KEEPS = "Add a chart of it on the canvas. Then it keeps its result, and this card can show it too.";
+
 function None({ names, steps, coming = NONE }: { names: string[]; steps: Step[]; coming?: ReadonlySet<string> }) {
   const next = names.find((name) => sourceOf(name, steps) === null && isComing(name, coming));
   if (next !== undefined) return <Soon name={next} />;
   const inner = names.filter((name) => sourceOf(name, steps)?.step.standing.is === "inside");
+  const isOfDatabase = inner.some((name) => sourceOf(name, steps)!.step.kind === "database");
   const all = inner.length > 0 ? inner : names;
   const listed = all.map((name) => `\`${name}\``).join(" and ");
   const [has, runs, its, it] = all.length > 1 ? ["have", "run", "their", "them"] : ["has", "runs", "its", "it"];
@@ -120,7 +124,7 @@ function None({ names, steps, coming = NONE }: { names: string[]; steps: Step[];
       <Named
         text={inner.length > 0
           // No run ever gives it one.
-          ? `${listed} ${runs} inside other steps and ${has} no result of ${its} own. To show ${it} here, add \`save = true\` to ${it} in \`cakrawala.toml\`.`
+          ? `${listed} ${runs} inside other steps and ${has} no result of ${its} own. ${isOfDatabase ? KEEPS : `To show ${it} here, add \`save = true\` to ${it} in \`cakrawala.toml\`.`}`
           : `${listed} ${has} no result yet.`}
       />
     </p>

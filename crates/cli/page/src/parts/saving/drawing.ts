@@ -30,7 +30,7 @@ export function drawingOf(card: HTMLElement): { svg: string; width: number; heig
   const from = { left: seen.left, top: seen.top, zoom: isReal ? 1 : seen.width / card.offsetWidth };
   const { width, height } = on(from, seen);
   const svg = make("svg", { width, height, viewBox: `0 0 ${width} ${height}` });
-  svg.append(make("rect", { width, height, fill: getComputedStyle(card).backgroundColor }));
+  svg.append(make("rect", { width, height, fill: paperOf(card) }));
   const last = { bottom: 0 };
   for (const child of card.childNodes) add(svg, child, from, last);
   // The cards beside it can be higher, and the room for that is not needed here.
@@ -38,6 +38,12 @@ export function drawingOf(card: HTMLElement): { svg: string; width: number; heig
   svg.setAttribute("height", String(own));
   svg.setAttribute("viewBox", `0 0 ${width} ${own}`);
   return { svg: new XMLSerializer().serializeToString(svg), width, height: own };
+}
+
+/** What is behind the card. On the canvas, that is its frame. */
+function paperOf(card: HTMLElement): string {
+  const { backgroundColor } = getComputedStyle(card);
+  return CLEAR.test(backgroundColor) && card.parentElement ? paperOf(card.parentElement) : backgroundColor;
 }
 
 function make(name: string, about: Record<string, string | number>): SVGElement {

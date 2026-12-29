@@ -2515,6 +2515,15 @@ fn a_chart_stands_beside_its_step_and_runs_nothing() {
     );
     let folder = demo.folder.path();
     let of_second = folder.join("layout/chart-bar_chart_2.toml");
+
+    // One with a wrong name has no place, and holds up no other.
+    demo.write("charts/My-Chart.toml", "table = \"daily\"\n");
+    let all = json!({ "cards": { "chart-My-Chart": { "by": [1, 1] }, "chart-bar_chart_2": { "after": "daily", "by": [4, 12] } } });
+    assert_eq!(board.post("/api/at/1/places", &all).status, 200);
+    let places = board.state()["places"].clone();
+    assert_eq!(places["chart-bar_chart_2"]["by"], json!([4.0, 12.0]));
+    assert!(!folder.join("layout/chart-My-Chart.toml").exists());
+    std::fs::remove_file(folder.join("charts/My-Chart.toml")).expect("removed");
     assert!(of_second.exists());
 
     // It goes along when its step gets another name, and so does its place.

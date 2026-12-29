@@ -35,6 +35,9 @@ const ROWS: usize = 5;
 /// What the page says itself about a chart made of layers (`page/src/views/layers.ts` and
 /// `page/src/parts/chart/plot.ts`).
 const DIFFERENT: &str = "These do not fit into one chart, because one has dates or numbers from left to right, and another one has something else.";
+/// Steps of a database cannot have `save`.
+const KEEPS: &str =
+    "Add a chart of it on the canvas. Then it keeps its result, and this card can show it too.";
 const NOTHING: &str = "There is nothing to draw yet, because no row has a number.";
 
 /// What drawing the cards found out.
@@ -70,6 +73,7 @@ fn draw_in(
     if cards.is_empty() {
         return found;
     }
+    let own = cards[0].0.folder;
     let mut warn = |file: &str, line: Option<usize>, message: String| {
         let warning = Problem::new(file, line, format!("warning: {message}"));
         found.warnings.push(warning);
@@ -82,7 +86,7 @@ fn draw_in(
     let engine = match engine() {
         Ok(engine) => engine,
         Err(why) => {
-            warn(views::FOLDER, None, format!("no card was drawn: {why}"));
+            warn(own, None, format!("no card was drawn: {why}"));
             return found;
         }
     };
@@ -90,12 +94,12 @@ fn draw_in(
     let seen = match in_time(for_all, look) {
         Some(Ok(seen)) => Arc::new(seen),
         Some(Err(why)) => {
-            warn(views::FOLDER, None, format!("no card was drawn: {why}"));
+            warn(own, None, format!("no card was drawn: {why}"));
             return found;
         }
         None => {
             let why = "no card was drawn, because reading the data takes too long";
-            warn(views::FOLDER, None, why.to_owned());
+            warn(own, None, why.to_owned());
             return found;
         }
     };
@@ -110,7 +114,7 @@ fn draw_in(
                 "{rest} of {} cards were not drawn, because all of them together take too long",
                 cards.len()
             );
-            warn(views::FOLDER, None, why);
+            warn(own, None, why);
             break;
         }
         let look = |stop: &AtomicBool| {
@@ -280,10 +284,16 @@ fn are_there(scene: Scene<'_>, seen: &Seen, names: &[&str]) -> Result<bool, Stri
         let results = scene.results(step);
         let is_there = result.map_or(!results.is_empty(), |result| results.contains_key(result));
         if !is_there && is_inside(project, seen, step) {
+            let mut nodes = project.nodes.iter();
+            let is_of_database =
+                nodes.any(|node| node.name == step && matches!(node.kind, Kind::Remote(_)));
+            let help = match is_of_database {
+                true => KEEPS,
+                false => "To show it here, add `save = true` to it in `cakrawala.toml`.",
+            };
             let name = visible(name);
             return Err(format!(
-                "`{name}` runs inside other steps and has no result of its own. To show it here, \
-                 add `save = true` to it in `cakrawala.toml`."
+                "`{name}` runs inside other steps and has no result of its own. {help}"
             ));
         }
         are_there &= is_there;

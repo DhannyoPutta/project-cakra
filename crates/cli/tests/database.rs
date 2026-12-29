@@ -611,6 +611,30 @@ fn a_database_can_answer_yes_or_no() {
     );
 }
 
+/// `save = true` cannot stand beside `connection`, so nobody should be told to add it.
+#[test]
+fn a_card_of_a_step_that_runs_inside_another_one_of_the_database_says_what_helps() {
+    let server = Server::start("SELECT 5::INTEGER AS n");
+    let demo = demo(&server);
+    let both = TWO.replace("inputs", "connection = \"shop\"\ninputs");
+    let file = format!("[project]\nname = \"demo\"\nformat = 1\n{SHOP}{both}");
+    demo.write("cakrawala.toml", &file);
+    demo.write("views/week.toml", "[[card]]\ntable = \"sales\"\n");
+    let folder = demo.folder.path().display().to_string();
+    let ended = cakrawala(&demo, &["check", &folder], "", false);
+    let errors = ended.errors;
+    assert!(errors.contains("runs inside other steps"), "{errors}");
+    assert!(
+        errors.contains("Add a chart of it on the canvas"),
+        "{errors}"
+    );
+    assert!(!errors.contains("save = true"), "{errors}");
+
+    demo.write("charts/sales.toml", "table = \"sales\"\n");
+    let ended = cakrawala(&demo, &["check", &folder], "", false);
+    assert_eq!((ended.code, &ended.errors[..]), (Some(0), ""));
+}
+
 /// Then a run does not fit, although the wallet has enough for it.
 #[test]
 fn an_agent_hears_that_a_step_would_not_start() {

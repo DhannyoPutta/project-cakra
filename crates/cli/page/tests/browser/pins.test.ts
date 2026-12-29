@@ -194,6 +194,19 @@ for (const { name, start } of browsers) {
     }
   });
 
+  test(`${name}: a chart that is saved has the colour of its card behind it`, async () => {
+    await browser.js(`((real) => {
+      URL.createObjectURL = (blob) => { window.blob_ = blob; return real.call(URL, blob); };
+      HTMLAnchorElement.prototype.click = function () { window.given_ = window.blob_; };
+      return 1;
+    })(URL.createObjectURL)`);
+    await act("histogram", "Save as drawing (SVG)");
+    await until(browser, "window.given_");
+    const [paper, card] = await browser.js<string[]>(`(async () => [
+      /<rect [^>]*fill="([^"]*)"/.exec(await window.given_.text())[1], getComputedStyle(${is(chart("histogram"))}).backgroundColor])()`);
+    assert.equal(paper, card);
+  });
+
   test(`${name}: a chart becomes another one, and no step runs for it`, async () => {
     const before = await ran();
     await act("histogram", "Change");
@@ -291,16 +304,23 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`${is(`${chart("line_chart")} path.part-line`)} !== null`), true);
     await act("day_of_all", "Delete");
     await until(browser, is(`${chart("day_of_all")} .acts`));
+    // The cards still make room for the new one.
+    await still(browser);
     await click(browser, `${chart("day_of_all")} .acts [data-kind=main]`);
     await until(browser, `!${is(chart("day_of_all"))}`);
   });
 
   test(`${name}: a chart goes away with its file, and nothing else does`, async () => {
+    await browser.js(`(${is(chart("histogram"))}.focus(), 1)`);
+    await browser.key("Enter");
+    await until(browser, is(`${chart("histogram")}[data-chosen]`));
     for (const name of ["histogram", "line_chart"]) {
       await act(name, "Delete");
       await until(browser, is(`${chart(name)} .acts`));
       await click(browser, `${chart(name)} .acts [data-kind=main]`);
       await until(browser, `!${is(chart(name))}`);
+      // The panel stays with the step that fed it.
+      assert.equal(await text(browser, ".step h2"), "daily");
     }
     assert.deepEqual(await charts(), []);
     assert.equal((await stateOf(served.address)).steps!.length, 5);

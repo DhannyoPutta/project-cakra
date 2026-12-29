@@ -368,6 +368,8 @@ export function Canvas({
   useLayoutEffect(() => {
     const before = known.current;
     known.current = boxes;
+    // A new card can have the name of one that is gone.
+    if (pressed.current !== null && !boxes.has(pressed.current)) pressed.current = null;
     const isSame = before.size === boxes.size && [...boxes.keys()].every((name) => before.has(name));
     for (const name of boxes.keys()) if (!before.has(name)) fresh.current.set(name, { before, along: NOWHERE });
     const box = chosen === null ? undefined : boxes.get(chosen);

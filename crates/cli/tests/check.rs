@@ -331,6 +331,7 @@ fn the_page_says_the_same() {
     let page = [
         include_str!("../page/src/views/layers.ts"),
         include_str!("../page/src/views/views.ts"),
+        include_str!("../page/src/views/ViewCard.tsx"),
         include_str!("../page/src/parts/chart/plot.ts"),
     ]
     .concat();
@@ -338,6 +339,7 @@ fn the_page_says_the_same() {
         "These do not fit into one chart, because one has dates or numbers from left to right, and another one has something else.",
         "There is nothing to draw yet, because no row has a number.",
         "is a table. A large value needs one row with one column",
+        "Add a chart of it on the canvas. Then it keeps its result, and this card can show it too.",
     ] {
         assert!(check.contains(sentence), "{sentence}");
         assert!(page.contains(sentence), "{sentence}");

@@ -20,7 +20,9 @@ type Props = {
   acts?: { onChange: (chart: View) => void; onDelete: (chart: View) => void; isSending: boolean } | undefined;
 };
 
-export function ChartFace({ chart, title, state, onHeight, acts }: Props) {
+export function ChartFace({ chart, title, state, onHeight, acts: all }: Props) {
+  // Nothing can be done with a file that nobody could read, or whose name is none of a chart.
+  const acts = chart.version === "" ? undefined : all;
   const place = useRef<HTMLElement>(null);
   const id = idOf(chart.name);
   useLayoutEffect(() => {

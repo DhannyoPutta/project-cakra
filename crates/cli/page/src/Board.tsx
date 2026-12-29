@@ -469,7 +469,9 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, cha
   /** The panel is about the step that feeds it. */
   const chart = chartNamed(chosen);
   const fed = useRef<string | null>(null);
-  fed.current = (chart ? stepOfChart(chart, steps) : chosen) ?? fed.current;
+  // After a chart is gone, the panel stays with the step that fed it.
+  const own = chosen !== null && byName.has(chosen) ? chosen : null;
+  fed.current = (chart ? stepOfChart(chart, steps) : own) ?? fed.current;
   const [menu, setMenu] = useState<Menu | null>(null);
   const step = byName.get(fed.current ?? "") ?? byName.get(firstOf(state) ?? "") ?? byName.get(firstOf(then ?? state) ?? "");
   const isFree = !then && !isOld && !state.is_running_elsewhere && (state.run === null || state.run.is_light);

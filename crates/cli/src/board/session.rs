@@ -729,12 +729,20 @@ impl Session {
         let seen = seen.ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
         let charts = self.chart_cards();
         let is_there =
-            |name: &&String| seen.cards().any(|card| card == *name) || charts.contains(name);
-        if let Some(name) = changes.keys().find(|name| !is_there(name)) {
+            |name: &String| seen.cards().any(|card| card == name) || charts.contains(name);
+        // A chart whose file has a wrong name is shown, but has no place of its own. The others
+        // are tidied up all the same.
+        let shown = charts::all(&self.folder, None);
+        let shown: Vec<String> = shown.iter().map(|one| charts::card_of(&one.name)).collect();
+        let (changes, others): (BTreeMap<_, _>, BTreeMap<_, _>) = changes
+            .clone()
+            .into_iter()
+            .partition(|(name, _)| is_there(name));
+        if let Some(name) = others.keys().find(|name| !shown.contains(name)) {
             return Err(parts::no_step(name));
         }
         let _alone = lock(&self.placing);
-        let written = places::write(&self.folder, changes);
+        let written = places::write(&self.folder, &changes);
         // Also if only some of them could be written.
         let places = self.places(&seen);
         let mut placed = 0;

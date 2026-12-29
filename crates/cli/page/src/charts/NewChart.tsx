@@ -61,7 +61,11 @@ export function NewChart({ from, chosen, parts, state, add, ask }: Props) {
   /** Only a look at the rows tells whether they fit. If not, the form shows why. */
   const take = async (show: Show) => {
     try {
-      await server.figure({ part: show.part, settings: show.settings }, new AbortController().signal);
+      const figure = await server.figure({ part: show.part, settings: show.settings }, new AbortController().signal);
+      if (figure.is === "nothing") {
+        ask(show);
+        return null;
+      }
     } catch (error) {
       if (!(error instanceof Refusal)) return "`cakrawala board` does not answer.";
       ask(show);
