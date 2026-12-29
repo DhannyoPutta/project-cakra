@@ -367,6 +367,24 @@ for (const { name, start } of browsers) {
     assert.equal(await linesOf(served.address, "told"), whole);
     await until(browser, `${is(".step h2")}.textContent === "told"`);
 
+    // If it did not work, one can try it again.
+    await remove();
+    await browser.js(`(() => {
+      const real = window.fetch;
+      window.fetch = (...all) => {
+        if (!String(all[0]).endsWith("/undo")) return real(...all);
+        window.fetch = real;
+        return Promise.reject(new Error("the disk is full"));
+      };
+      return 1;
+    })()`);
+    await click(browser, UNDO);
+    await until(browser, `${toast}?.textContent === "The disk is full.Undo"`);
+    assert.equal(await browser.js(is(card("told"))), null);
+    await click(browser, UNDO);
+    await until(browser, is(card("told")));
+    assert.equal(await linesOf(served.address, "told"), whole);
+
     // The cross takes only the message away.
     await remove();
     await click(browser, ".part-toast [data-kind=sign]");

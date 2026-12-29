@@ -3,6 +3,7 @@
 
 import { useRef, useState } from "./react.ts";
 import { useServer } from "./at.ts";
+import { Refusal } from "./server.ts";
 import { saveAll, type Edits } from "./code/Code.tsx";
 import type { Place } from "./canvas/layout.ts";
 
@@ -34,8 +35,9 @@ export type Send = (change: Change, place?: Place | null) => Promise<string | nu
 
 export type Changes = {
   send: Send;
-  /** Brings back what the last delete took away. Gives why that is not possible, or nothing. */
-  undo: (id: number) => Promise<string | null>;
+  /** Brings back what the last delete took away. Gives why that is not possible, or nothing.
+   * If it is not over, it can work the next time. */
+  undo: (id: number) => Promise<{ why: string; isOver: boolean } | null>;
   /** When all that is on its way is done. Gives why something of it was refused, or nothing. */
   settled: () => Promise<string | null>;
   /** How the last one went. */
@@ -79,11 +81,19 @@ export function useChanges(edits: Edits[], onGone: (change: Change, id: number) 
   };
   return {
     send,
-    undo: (id) =>
-      next(async () => {
-        await undo(id);
+    undo: async (id) => {
+      let isOver = false;
+      const why = await next(async () => {
+        try {
+          await undo(id);
+        } catch (error) {
+          isOver = error instanceof Refusal && ["over", "stranger"].includes(error.error);
+          throw error;
+        }
         return null;
-      }),
+      });
+      return why === null ? null : { why, isOver };
+    },
     is,
     settled,
   };

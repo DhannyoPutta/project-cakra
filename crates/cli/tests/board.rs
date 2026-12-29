@@ -2346,6 +2346,28 @@ fn a_delete_can_be_taken_back_once() {
     );
 }
 
+/// What comes back is what was there, also its line ends, and nobody has said yes to it.
+#[test]
+fn a_step_that_comes_back_still_needs_its_yes() {
+    let demo = cafe();
+    let file = demo.folder.path().join("cakrawala.toml");
+    let text = common::read(&file).replace('\n', "\r\n");
+    demo.write("cakrawala.toml", &text);
+    let board = Board::start(&demo, false);
+    let asked = |state: &Value| state["question"].to_string().contains("busiest");
+    let question = until_seen(&board, "a question", asked)["question"].clone();
+    let delete = json!({ "change": { "do": "delete", "step": "busiest" } });
+    let answer = board.post("/api/at/1/change", &delete);
+    assert_eq!(answer.status, 200, "{}", answer.json());
+    until_seen(&board, "that it is gone", |state| !asked(state));
+    let id = &answer.json()["undo"];
+    let undone = board.post("/api/at/1/undo", &json!({ "id": id }));
+    assert_eq!(undone.status, 200, "{}", undone.json());
+    assert_eq!(std::fs::read_to_string(&file).expect("read"), text);
+    let state = until_seen(&board, "the question again", asked);
+    assert_eq!(state["question"], question);
+}
+
 /// A step can say how a chart looks. The page gets only what can be set.
 #[test]
 fn the_look_of_a_chart_comes_from_a_step() {

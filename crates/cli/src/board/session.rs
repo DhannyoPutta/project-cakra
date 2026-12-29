@@ -766,7 +766,7 @@ impl Session {
             let mut deleted = lock(&self.deleted);
             if deleted.number != number || deleted.files.is_empty() {
                 let message = "Only the last thing that was deleted can come back, and only once.";
-                return Err(conflict("trouble", message));
+                return Err(conflict("over", message));
             }
             let done = undo::bring_back(&self.folder, &deleted.files);
             if done.is_ok() {
@@ -776,11 +776,13 @@ impl Session {
         };
         // The follower sees what the project file says.
         self.read_places();
-        done.map_err(|why| {
-            conflict(
-                "trouble",
-                plain(&format!("Nothing was brought back: {why}")),
-            )
+        done.map_err(|no| {
+            // The page offers it again, unless it is over.
+            let (error, why) = match no {
+                undo::No::Changed(why) => ("over", why),
+                undo::No::Trouble(why) => ("trouble", why),
+            };
+            conflict(error, plain(&format!("Nothing was brought back: {why}")))
         })
     }
 

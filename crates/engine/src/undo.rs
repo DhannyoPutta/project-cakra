@@ -30,6 +30,15 @@ pub struct Kept {
     rights: Option<Permissions>,
 }
 
+/// Why nothing came back.
+#[derive(Debug, PartialEq)]
+pub enum No {
+    /// Somebody changed one of the files. It says which one.
+    Changed(String),
+    /// It can work the next time.
+    Trouble(String),
+}
+
 impl Kept {
     /// A file that is about to go. Nothing if it is not there.
     pub fn going(folder: &Path, name: &str) -> io::Result<Option<Self>> {
@@ -66,9 +75,15 @@ impl Kept {
             && read(folder, &self.name).is_ok_and(|now| now.as_ref() == Some(&self.before))
     }
 
-    /// Whether the file is now as the delete left it.
-    fn is_as_left(&self, folder: &Path) -> bool {
-        read(folder, &self.name).is_ok_and(|now| now == self.after)
+    /// Says no if the file is not as the delete left it.
+    fn is_as_left(&self, folder: &Path) -> Result<(), No> {
+        let shown = visible(&self.name);
+        match read(folder, &self.name) {
+            Ok(now) if now == self.after => Ok(()),
+            Ok(_) => Err(No::Changed(format!("`{shown}` changed after that"))),
+            // Another program can have it open for a moment.
+            Err(error) => Err(No::Trouble(format!("Could not read `{shown}`: {error}"))),
+        }
     }
 
     /// The new text next to where it goes, so that nobody ever sees half of it.
@@ -93,14 +108,12 @@ impl Kept {
         Ok((draft, place))
     }
 
-    fn bring_back(&self, folder: &Path) -> Result<(), String> {
+    fn bring_back(&self, folder: &Path) -> Result<(), No> {
         let shown = visible(&self.name);
-        let trouble = |error: io::Error| format!("Could not write `{shown}`: {error}");
+        let trouble = |error: io::Error| No::Trouble(format!("Could not write `{shown}`: {error}"));
         let (draft, place) = self.draft(folder).map_err(trouble)?;
         // The disk can have taken its time.
-        if !self.is_as_left(folder) {
-            return Err(self.is_other());
-        }
+        self.is_as_left(folder)?;
         let done = match self.after {
             // What somebody made there in this moment stays.
             None => draft.persist_noclobber(place),
@@ -119,16 +132,12 @@ impl Kept {
             let _ = place.parent().map(fs::remove_dir);
         }
     }
-
-    fn is_other(&self) -> String {
-        format!("`{}` changed after that", visible(&self.name))
-    }
 }
 
 /// Writes all of them as they were before, or none of them and says why.
-pub fn bring_back(folder: &Path, files: &[Kept]) -> Result<(), String> {
-    if let Some(other) = files.iter().find(|file| !file.is_as_left(folder)) {
-        return Err(other.is_other());
+pub fn bring_back(folder: &Path, files: &[Kept]) -> Result<(), No> {
+    for file in files {
+        file.is_as_left(folder)?;
     }
     // What is still there comes last. If it cannot be written, the others go again.
     let (gone, there): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.after.is_none());
@@ -220,7 +229,7 @@ mod tests {
             fs::write(folder.join(name), new).expect("write");
             let others = [FILE, PLACE].map(|name| text(folder, name));
             let why = bring_back(folder, &all).expect_err("refused");
-            assert_eq!(why, format!("`{name}` changed after that"));
+            assert_eq!(why, No::Changed(format!("`{name}` changed after that")));
             assert_eq!([FILE, PLACE].map(|name| text(folder, name)), others);
         }
         let (project, all) = deleted();
@@ -239,8 +248,48 @@ mod tests {
         rights.set_readonly(true);
         fs::set_permissions(folder.join(FILE), rights).expect("set");
         let why = bring_back(folder, &all).expect_err("refused");
-        assert!(why.contains("read-only"), "{why}");
+        assert!(
+            matches!(&why, No::Trouble(why) if why.contains("read-only")),
+            "{why:?}"
+        );
         assert!(!folder.join("layout").exists());
+    }
+
+    #[test]
+    fn a_file_that_nobody_can_read_now_is_not_called_changed() {
+        let (project, all) = deleted();
+        let folder = project.path();
+        fs::remove_file(folder.join(FILE)).expect("delete");
+        fs::create_dir(folder.join(FILE)).expect("create");
+        let why = bring_back(folder, &all).expect_err("refused");
+        assert!(matches!(why, No::Trouble(_)), "{why:?}");
+        fs::remove_dir(folder.join(FILE)).expect("delete");
+        fs::write(folder.join(FILE), "without").expect("write");
+        bring_back(folder, &all).expect("brought back");
+    }
+
+    #[test]
+    fn the_place_of_a_chart_goes_again_if_its_file_cannot_come_back() {
+        const CHART: &str = "own/charts/daily.toml";
+        let project = tempfile::tempdir().expect("folder");
+        let folder = project.path();
+        let all = [PLACE, CHART].map(|name| {
+            let around = folder.join(name).parent().map(Path::to_owned);
+            fs::create_dir_all(around.expect("a folder")).expect("create");
+            fs::write(folder.join(name), "mine").expect("write");
+            let kept = Kept::going(folder, name).expect("read").expect("a file");
+            let first = name.split('/').next().expect("a folder");
+            fs::remove_dir_all(folder.join(first)).expect("delete");
+            kept
+        });
+        // Only the last folder on the way is made again.
+        let why = bring_back(folder, &all).expect_err("refused");
+        assert!(matches!(why, No::Trouble(_)), "{why:?}");
+        assert!(!folder.join("layout").exists());
+        fs::create_dir(folder.join("own")).expect("create");
+        bring_back(folder, &all).expect("brought back");
+        assert_eq!(text(folder, PLACE).as_deref(), Some("mine"));
+        assert_eq!(text(folder, CHART).as_deref(), Some("mine"));
     }
 
     #[test]

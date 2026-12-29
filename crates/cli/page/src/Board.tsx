@@ -442,8 +442,8 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, cha
   const offerBack = (id: number, words: Words, card: string | null): Offer => ({
     words: "Undo",
     act: async () => {
-      const why = await changes.undo(id);
-      if (why !== null) return say(sentence(why));
+      const no = await changes.undo(id);
+      if (no !== null) return say(sentence(no.why), no.isOver ? undefined : offerBack(id, words, card));
       if (card !== null) setNext({ name: card, tab: null });
       say(words);
     },
