@@ -1,7 +1,7 @@
 // The two scales of a chart: where a number or a day stands on it, and what is written beside it.
 
 import type { Axis } from "./figure.ts";
-import { numberFormat, timeFormat } from "./format.ts";
+import { numberFormat, percentFormat, timeFormat } from "./format.ts";
 import { cut, least, most, scaleOf, type Scale } from "./paths.ts";
 import { LETTER, type Label } from "./plot.ts";
 import { numberWords, placeWords, ticksFrom, ticksIn, ticksOf, tickWords, timeWords, yearOf } from "./words.ts";
@@ -12,8 +12,9 @@ const SHORTEST = 6;
 
 export type Up = { ticks: number[]; words: string[]; from: number; to: number };
 
-/** The numbers beside a chart. Somebody can want other ends, and then the scale ends exactly there. */
-export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: boolean): Up {
+/** The numbers beside a chart. Somebody can want other ends, and then the scale ends exactly there.
+ * Shares are percentages too, and always go from 0 to 100. */
+export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: boolean, isPercent = isShare): Up {
   const own = axis.is === "number" && !isShare ? axis : { from: null, to: null };
   const all = [...values, ...(axis.ticks ?? [])].filter((value) => !axis.is_log || value > 0);
   const lowest = isShare ? 0 : own.from ?? (all.length > 0 ? least(all) : 1);
@@ -24,7 +25,7 @@ export function upOf(axis: Axis, values: number[], isShare: boolean, hasBars: bo
   const isRound = own.from === null && own.to === null;
   const wanted = axis.ticks ?? (isRound || axis.is_log ? round : ticksFrom(from, to));
   const ticks = wanted.filter((tick) => tick >= from && tick <= to);
-  const words = axis.format ? ticks.map(numberFormat(axis.format)) : axis.is_log ? ticks.map(numberWords) : tickWords(ticks);
+  const words = axis.format ? ticks.map((isPercent ? percentFormat : numberFormat)(axis.format)) : axis.is_log ? ticks.map(numberWords) : tickWords(ticks);
   return { ticks, words: words.map((word) => (isShare && !axis.format ? `${word}%` : word)), from, to };
 }
 
@@ -73,10 +74,10 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: number[
 
 /** What a place from left to right is called. Without the year if `isFull` is not so and all have
  * the same one. */
-export function wordsAt(axis: Axis, ats: number[]): (at: number, isFull: boolean) => string {
+export function wordsAt(axis: Axis, ats: number[], isPercent = false): (at: number, isFull: boolean) => string {
   // A point can stand a little beside its word.
   if (axis.is === "words") return (at) => axis.words[Math.round(at)] ?? "";
-  if (axis.is === "number") return axis.format ? numberFormat(axis.format) : placeWords;
+  if (axis.is === "number") return axis.format ? (isPercent ? percentFormat : numberFormat)(axis.format) : placeWords;
   const hasYears = ats.length > 0 && yearOf(ats[0]!) !== yearOf(ats.at(-1)!);
   const own = axis.format === undefined ? null : timeFormat(axis.format);
   // The box beside the pointer always says the whole day.

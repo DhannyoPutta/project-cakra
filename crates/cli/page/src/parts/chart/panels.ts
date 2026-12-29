@@ -3,7 +3,7 @@
 import { acrossOf, placed, upOf, wordsAt } from "./axes.ts";
 import { cssOf } from "./colours.ts";
 import type { Chart, MarkOf } from "./figure.ts";
-import { numberFormat } from "./format.ts";
+import { numberFormat, percentFormat } from "./format.ts";
 import { cut, linePath } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Hit, type Label, type Plot, type Shape } from "./plot.ts";
 import { countWords, numberWords } from "./words.ts";
@@ -27,7 +27,8 @@ export function panelsOf(chart: Chart, width: number): Plot | string {
   const values = lines.flatMap(({ points }) => points.flatMap(([at, value]) => (value === null || !isIn(at) ? [] : [value])));
   if (values.length === 0) return NOTHING;
   const { from, to } = upOf(up, values, false, false);
-  const written = finish.format ?? up.format ? numberFormat((finish.format ?? up.format)!) : numberWords;
+  const format = finish.format ?? up.format;
+  const written = format ? (chart.percent ? percentFormat : numberFormat)(format) : numberWords;
   const ats = [...new Set(lines.flatMap(({ points }) => points.map(([at]) => at)))].filter(isIn).sort((a, b) => a - b);
   const placeOf = wordsAt(across, ats);
   const columns = Math.max(1, Math.min(lines.length, Math.floor((width + ROOM.wide) / (NARROW + ROOM.wide))));

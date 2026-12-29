@@ -6,7 +6,7 @@ import { circleHit, circleNames, circlesOf, circleShapes } from "./bubbles.ts";
 import { numberAt, type Part } from "./closer.ts";
 import { cssOf, inkOn } from "./colours.ts";
 import type { Axis, Chart, Mark, MarkOf, Point, Sign } from "./figure.ts";
-import { numberFormat, type Written } from "./format.ts";
+import { numberFormat, percentFormat, type Written } from "./format.ts";
 import { heightOf, hexagonHit, hexagonShapes, middleOf as roundOf, ofAll, widthOf } from "./hexagons.ts";
 import { areaPath, between, block, dotsPath, least, linePath, most, short, stairs, stepsPath, type Scale } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
@@ -86,7 +86,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   values.push(...zones.flatMap(({ is_upright, from, to }) => (is_upright ? [] : [from, to].filter((at) => at !== null))));
   values.push(...notes.map(({ up }) => up));
   const isShare = stand === "shares";
-  const { ticks, words: plain, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0);
+  const { ticks, words: plain, from: lowEnd, to: highEnd } = upOf(up, values, isShare, bins.length > 0 || bars.length > 0, isShare || chart.percent !== undefined);
   const words = chart.percent && !up.format ? plain.map((word) => `${word}%`) : plain;
   // A short name stands between the numbers, and a long one above them.
   const isShort = up.name !== null && up.name.length <= LONGEST_NAME;
@@ -209,7 +209,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   // With ends that somebody chose, some of it can be outside.
   const window = isCut ? { x: 0, y: top - 1, wide: right, high: bottom - top + 2 } : undefined;
   const answers = chart.answers ?? (sized.length > 0 || (layers.length > 0 && layers.every(({ is }) => is === "dots")) ? "nearest" : "place");
-  const placeAt = wordsAt(across, ats);
+  const placeAt = wordsAt(across, ats, chart.percent === "both");
   const placeOf = (at: number, isFull: boolean) => (chart.percent === "both" && !across.format ? `${placeAt(at, isFull)}%` : placeAt(at, isFull));
   const headOf = (words: string) => (across.is === "number" && across.name ? `${across.name} ${words}` : words);
   // What only helps to read the others has nothing to say itself.
@@ -388,7 +388,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     ...circleNames(circles, round, { x: 0, y: 0, wide: right, high: bottom }),
     ...ruleLabels(rules.filter(({ is_upright, at }) => (is_upright ? isIn(at) : at >= lowEnd && at <= highEnd)), across, middleOf, yOf, right),
     ...corners.filter(({ at, name }) => name !== "" && isIn(at)).map(({ at, name }): Label => {
-      const words = `${name} ${written(at)}`;
+      const words = `${name} ${across.format ? placeOf(at, false) : (finish.format ? numberFormat(finish.format) : numberWords)(at)}`;
       const isRight = xOf(at) + 6 + words.length * LETTER <= right;
       return { x: xOf(at) + (isRight ? 6 : -6), y: bottom - 8, words, anchor: isRight ? "start" : "end", isClear: true, isOver: true };
     }),
@@ -468,9 +468,9 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
 }
 
 /** How the values of a chart are written. */
-function writtenIn({ finish, up }: Chart, isShare: boolean): Written {
+function writtenIn({ finish, up, percent }: Chart, isShare: boolean): Written {
   const format = finish?.format ?? up.format;
-  if (format) return numberFormat(format);
+  if (format) return (percent ? percentFormat : numberFormat)(format);
   return isShare ? (share) => `${Math.round(share * 100)}%` : numberWords;
 }
 

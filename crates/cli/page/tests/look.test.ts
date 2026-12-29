@@ -113,6 +113,25 @@ test("on a scale of tens, each step is as large as the others", () => {
   assert.deepEqual(words(drawn(bars, { up: { scale: "log" } })).slice(0, 4), ["1", "2", "5", "10"]);
 });
 
+test("a percentage on an axis is written as one, whatever its format is", () => {
+  const shares = { ...two, bars: "shares" } as Figure;
+  assert.deepEqual(words(drawn(shares, { up: { format: "0%" } })).slice(0, 3), ["0%", "50%", "100%"]);
+  assert.deepEqual(words(drawn(shares, { up: { format: "0.0" } })).slice(0, 3), ["0.0", "50.0", "100.0"]);
+  const curve = (percent: "up" | "both") => figure({
+    percent, across: number, marks: [{ is: "line", series: 0, points: [[0, 0], [40, 60], [100, 100]] }],
+  });
+  const both = drawn(curve("both"), { up: { format: "0%" }, across: { format: "0%" } });
+  assert.deepEqual(words(both).slice(0, 3), ["0%", "50%", "100%"]);
+  assert(words(both).slice(3).every((word) => /^\d\d?0?%$/.test(word) && Number.parseInt(word) <= 100), words(both).join());
+  assert.equal(told(both)[1], "40%, minutes 60%");
+  assert.equal(told(drawn(curve("up"), { format: "0.0%" }))[1], "40, minutes 60.0%");
+  const corner = figure({ percent: "up", across: number, marks: [{ is: "line", series: 0, points: [[0, 0], [9, 100]] }, { is: "corner", series: 0, at: 4, up: 90, name: "9 of 10 within" }] });
+  assert(words(drawn(corner, { up: { format: "0%" } })).includes("9 of 10 within 4"));
+  assert(words(drawn(corner, { up: { format: "0%" }, across: { format: "0.0 min" } })).includes("9 of 10 within 4.0 min"));
+  const split = figure({ percent: "up", is_split: true, across: number, series: TWO, marks: [{ is: "line", series: 0, points: [[0, 20], [1, 50]] }, { is: "line", series: 1, points: [[0, 10], [1, 30]] }] });
+  assert(drawn(split, { up: { format: "0%" } }).says!.startsWith("each from 0% to 60%"), drawn(split, { up: { format: "0%" } }).says);
+});
+
 test("lines, areas and notes stand where they were put", () => {
   const plot = drawn(bars, {
     lines: [{ at: 5, name: "goal", colour: "yellow" }, { across: "Sat" }],

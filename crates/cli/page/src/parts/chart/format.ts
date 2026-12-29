@@ -18,6 +18,12 @@ export function numberFormat(format: string): Written {
   };
 }
 
+/** The same for numbers that are percentages already, so 50 with `0%` is `50%`. */
+export function percentFormat(format: string): Written {
+  const written = numberFormat(format);
+  return format.includes("%") ? (percent) => written(percent / 100) : written;
+}
+
 export const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const two = (number: number) => String(number).padStart(2, "0");
 
