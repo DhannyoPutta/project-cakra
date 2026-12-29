@@ -1,7 +1,8 @@
 .step > div.body.terminal {
   display: flex;
   flex-direction: column;
-  padding: 10px 4px 4px 14px;
+  gap: var(--gaps-s);
+  padding: var(--gaps-m) var(--gaps-xs) var(--gaps-xs) var(--gaps-l);
   overflow: hidden;
 }
 

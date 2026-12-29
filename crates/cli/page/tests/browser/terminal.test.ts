@@ -72,8 +72,8 @@ for (const { name, start } of browsers) {
       await served.openAlso("other", { "cakrawala.toml": `[project]\nname = "Other"\nformat = 1\n\n[nodes.first]\ncode = "a.sql"\n`, "a.sql": "select 1 as n" });
       await until(browser, shown(`[data-card="first"]`));
       await browser.js(`(document.querySelector("#tab-2").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })), 1)`);
-      await until(browser, `document.querySelector(".popup")`);
-      await browser.js(`(document.querySelectorAll(".popup button")[1].click(), 1)`);
+      await until(browser, `document.querySelector(".part-popup")`);
+      await browser.js(`(document.querySelectorAll(".part-popup button")[1].click(), 1)`);
       await until(browser, `document.querySelectorAll(".tabrow").length === 2`);
       const there = (at: number, words: string) =>
         `[...(document.querySelector("#project-${at} .xterm-rows")?.children ?? [])].some((row) => row.textContent.replaceAll("\\u00a0", " ").trimEnd().endsWith(${JSON.stringify(words)}))`;
@@ -259,7 +259,7 @@ for (const { name, start } of browsers) {
     try {
       await open(browser, served);
       await openTerminal(browser);
-      const note = shown(".terminal .tone-note");
+      const note = shown(".terminal [data-is=note]");
       // As if another window had started a new shell in the meantime.
       await browser.js(`(globalThis.real = fetch, globalThis.fetch = (path, options) =>
         real(path, path.endsWith("/keys") ? { ...options, body: JSON.stringify({ shell: 9, text: "x" }) } : options), 1)`);

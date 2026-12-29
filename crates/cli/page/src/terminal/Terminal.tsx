@@ -3,6 +3,7 @@
 
 import "./terminal.css";
 import { useServer } from "../at.ts";
+import { Message } from "../parts/Message.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "../react.ts";
 import type { Server } from "../server.ts";
 import { bytesOf, Typist, type Size, type Spot } from "./shell.ts";
@@ -76,7 +77,7 @@ function Shell({ terminal, onLeave }: { terminal: Terminal; onLeave: () => void 
   }, [terminal.takesFocus]);
   return (
     <>
-      {problem && <p className="tone-note" role="alert">{problem}</p>}
+      {problem && <Message is="note" role="alert">{problem}</Message>}
       <div ref={place} className="room-of-screen" />
     </>
   );

@@ -44,8 +44,7 @@ const OWN_CONTROLS = [
 
 /** The same for gaps and heights. */
 const OWN_SIZES = [
-  "board.css", "hold.css", "page.css", "panel/areas.css", "panel/sift.css", "popup.css", "sign.css",
-  "terminal/terminal.css", "toast.css",
+  "board.css", "hold.css", "page.css", "panel/areas.css", "panel/sift.css", "popup.css", "sign.css", "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");
