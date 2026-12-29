@@ -7,7 +7,7 @@ import type { Chart, Figure as Shown, Hue, Mark, Point } from "../src/parts/char
 import { HUES } from "../src/parts/chart/figure.ts";
 import { Figure } from "../src/parts/chart/Figure.tsx";
 import { show } from "../src/react.ts";
-import { dress } from "../src/theme.ts";
+import { begin, readLooks } from "../src/wear.ts";
 
 /** The same numbers each time, between 0 and 1. */
 let last = 7;
@@ -46,7 +46,7 @@ const cells = () => figure("Cells", {
 const OTHERS = [lines, bars, cells];
 const all = [points(20_000), ...many(19, (i) => OTHERS[i % OTHERS.length]!())];
 
-dress(document.documentElement);
+begin(readLooks(Object.fromEntries(new URLSearchParams(location.search))));
 show(
   <main>{all.map((one, i) => <section key={i}><Figure figure={one} title={`Chart ${i + 1}`} hasNote={false} /></section>)}</main>,
   document.getElementById("charts")!,

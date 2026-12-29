@@ -11,7 +11,7 @@ import type { Figure as Shown } from "../src/parts/chart/figure.ts";
 import { Figure } from "../src/parts/chart/Figure.tsx";
 import "../src/views/views.css";
 import { show, useState } from "../src/react.ts";
-import { dress } from "../src/theme.ts";
+import { begin, readLooks } from "../src/wear.ts";
 import { madeUp } from "./made-up.ts";
 
 const asked = new URLSearchParams(location.search);
@@ -59,6 +59,6 @@ function Try() {
   );
 }
 
-dress(document.documentElement);
+begin(readLooks(Object.fromEntries(new URLSearchParams(location.search))));
 show(<Try />, document.getElementById("board")!);
 Object.assign(window, { drawn });

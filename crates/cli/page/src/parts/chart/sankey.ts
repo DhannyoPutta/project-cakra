@@ -83,7 +83,7 @@ export function sankeyOf({ up, finish = {} }: Chart, { places: all, streams }: M
     const own = isRight(column) ? { x: box.x + WIDE + BESIDE, anchor: "start" as const } : { x: box.x - BESIDE, anchor: "end" as const };
     const name = { ...own, words: cutTo(nameOf(place.up), room), isClear: true, isOver: true };
     if (box.high <= TWO_LINES) return [{ ...name, y: middle + 4.5 }];
-    return [{ ...name, y: middle - 3 }, { ...own, y: middle + 12, words: written(place.value), isOver: true }];
+    return [{ ...name, y: middle - 3 }, { ...own, y: middle + 12, words: written(place.value), isClear: true, isOver: true }];
   });
 
   const placeHit = ({ place, box }: { place: Place; box: Box }): Hit => ({

@@ -4,6 +4,7 @@
 import "./chart.css";
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "../../react.ts";
 import { Named } from "../../Named.tsx";
+import { useColours } from "../../wear.ts";
 import { Button } from "../Button.tsx";
 import { Answering } from "./Answering.tsx";
 import { closerTo, within, type Part } from "./closer.ts";
@@ -46,6 +47,7 @@ type Props = {
 };
 
 export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask, askImage, isSmall = false }: Props) {
+  useColours();
   const figure = useMemo(() => (look === null ? plain : styled(plain, look, isShared)), [plain, look, isShared]);
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
@@ -69,13 +71,14 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
 
 function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[]; title: string; ask?: AskRow; isSmall: boolean }) {
   const [place, width] = useWidth();
+  const colours = useColours();
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const hidden = useMemo(() => hiddenIn(chart, left), [chart, left]);
   // Of another chart, such as after a run, all shows again.
   const [closer, setCloser] = useState<{ of: OfChart; part: Part } | null>(null);
   const part = closer?.of === chart ? closer.part : null;
   const near = useMemo(() => (part ? closerTo(chart, part) : chart), [chart, part]);
-  const plot = useMemo(() => (width > 0 ? plotOf(near, width, isSmall ? LOW : HEIGHT, hidden) : null), [near, width, hidden, isSmall]);
+  const plot = useMemo(() => (width > 0 ? plotOf(near, width, isSmall ? LOW : HEIGHT, hidden) : null), [near, width, hidden, isSmall, colours]);
   const newest = useMemo(() => ((now.length > 0 && part === null) || plot === null || typeof plot === "string" ? now : plot.newest()), [plot, now, part]);
   const { legend = "top", format, amounts } = chart.finish ?? {};
   const written = format ? numberFormat(format) : numberWords;

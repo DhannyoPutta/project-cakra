@@ -56,6 +56,43 @@
   outline-offset: var(--shapes-focus);
 }
 
+.part-choices label {
+  position: relative;
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-height: var(--heights-item);
+  padding: 0 var(--gaps-s);
+  border-radius: var(--shapes-roundItem);
+  cursor: pointer;
+}
+
+.part-choices label:is(:hover, :has(:checked)) {
+  background: var(--colours-picked);
+}
+
+.part-choices input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.part-choices .part-shape {
+  color: var(--colours-main);
+  visibility: hidden;
+}
+
+.part-choices :checked + .part-shape {
+  visibility: visible;
+}
+
+.part-choices label:has(:focus-visible) {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: calc(-1 * var(--shapes-focus));
+}
+
 .part-tick {
   position: relative;
   display: inline-flex;

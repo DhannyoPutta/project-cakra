@@ -95,7 +95,9 @@
 
 .part-button[data-kind="plain"][aria-pressed="true"] {
   border-color: var(--colours-main);
-  background: var(--colours-target);
+  /* Over the card, because it can stand on any colour that somebody chose. */
+  background-color: var(--colours-card);
+  background-image: linear-gradient(var(--colours-target), var(--colours-target));
 }
 
 .part-buttons {

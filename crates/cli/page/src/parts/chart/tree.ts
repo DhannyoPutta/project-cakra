@@ -1,5 +1,6 @@
 // The questions of a model from top to bottom, and what it says in the end.
 
+import { theme } from "../../theme.ts";
 import { cssOf, inkOn, strongAs } from "./colours.ts";
 import type { Chart, MarkOf, Node } from "./figure.ts";
 import { numberFormat } from "./format.ts";
@@ -103,7 +104,7 @@ export function treeOf({ series, finish = {} }: Chart, { nodes, of }: MarkOf<"tr
     const { x, y, wide, high } = boxes[i]!;
     const middle = x + wide / 2;
     const fill = fillOf(node);
-    const ink = fill === "amountNone" ? "var(--colours-onDark)" : inkOn(fill);
+    const ink = inkOn(fill === "amountNone" ? theme.colours.amountNone : fill);
     const second = lineOf(node, wide - 2 * INSIDE);
     const lines = [...names[i]!.map((words) => ({ words })), ...(second === "" ? [] : [{ words: second, isCalm: true }])].filter(({ words }) => words !== "");
     const up = node.parent === null ? null : middles[node.parent]!;

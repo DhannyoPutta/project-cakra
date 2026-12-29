@@ -7,6 +7,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import { mirror } from "../mirror.ts";
 import { theme } from "../theme.ts";
+import { onChange } from "../wear.ts";
 import { handOf, isAnswer, type Size } from "./shell.ts";
 
 export type Screen = ReturnType<typeof draw>;
@@ -42,6 +43,7 @@ export function draw({ type, leave }: Hands) {
     // sees that before the click, so a click does nothing.
     linkHandler: { activate: () => {} },
   });
+  const quit = onChange(() => (terminal.options.theme = theme.terminal));
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   const styles = mirror(place);
@@ -118,6 +120,7 @@ export function draw({ type, leave }: Hands) {
     },
     focus: () => terminal.focus(),
     end() {
+      quit();
       webgl?.dispose();
       terminal.dispose();
       styles.end();

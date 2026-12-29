@@ -1,0 +1,56 @@
+.part-swatches {
+  padding: var(--gaps-xs) var(--gaps-s);
+}
+
+.part-swatches > span {
+  display: flex;
+  gap: var(--gaps-s);
+}
+
+.part-swatches label {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundItem);
+  cursor: pointer;
+}
+
+/* All kinds of colours, until it has one. */
+.part-swatches label:has([type="color"]):not([data-own]) {
+  background-image: conic-gradient(
+    var(--colours-extreme),
+    var(--colours-note),
+    var(--colours-light),
+    var(--colours-seriesBlue),
+    var(--colours-seriesPurple),
+    var(--colours-extreme)
+  );
+}
+
+.part-swatches label:is([data-own], :has(:checked)) {
+  outline: var(--shapes-lineChosen) solid var(--colours-main);
+  outline-offset: var(--shapes-lineChosen);
+}
+
+.part-swatches label:has(:focus-visible) {
+  outline: var(--shapes-focus) solid var(--colours-text);
+  outline-offset: var(--shapes-focus);
+}
+
+/* It is there for the pointer, the keyboard and for screen readers. */
+.part-swatches input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.part-swatches small {
+  display: block;
+  margin-top: var(--gaps-s);
+  font-size: var(--fonts-calm);
+}

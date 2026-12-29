@@ -15,9 +15,11 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { mirror } from "../mirror.ts";
-import { theme } from "../theme.ts";
+import { theme, type Colours } from "../theme.ts";
 
-const { colours, fonts, gaps } = theme;
+const { fonts, gaps } = theme;
+/** By their names, so that they change with the theme. */
+const colour = (name: keyof Colours) => `var(--colours-${name})`;
 
 const LANGUAGES: Record<string, () => Extension> = {
   sql: () => sql({ dialect: PostgreSQL }),
@@ -33,27 +35,27 @@ const languageOf = (file: string): Extension =>
   LANGUAGES[file.split(".").at(-1)!.toLowerCase()]?.() ?? [];
 
 const words = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: colours.codeWord },
-  { tag: [tags.string, tags.special(tags.string)], color: colours.codeText },
-  { tag: [tags.number, tags.bool, tags.null], color: colours.codeNumber },
-  { tag: tags.comment, color: colours.soft, fontStyle: "italic" },
+  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: colour("codeWord") },
+  { tag: [tags.string, tags.special(tags.string)], color: colour("codeText") },
+  { tag: [tags.number, tags.bool, tags.null], color: colour("codeNumber") },
+  { tag: tags.comment, color: colour("soft"), fontStyle: "italic" },
 ]);
 
 const look = EditorView.theme(
   {
-    "&": { height: "100%", color: colours.text, fontSize: fonts.point },
+    "&": { height: "100%", color: colour("text"), fontSize: fonts.point },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: fonts.code, lineHeight: "1.6" },
-    ".cm-content": { padding: `0 0 ${gaps.m}`, caretColor: colours.text },
+    ".cm-content": { padding: `0 0 ${gaps.m}`, caretColor: colour("text") },
     ".cm-line": { padding: `0 ${gaps.l} 0 ${gaps.s}` },
-    ".cm-gutters": { background: colours.panel, border: "0", color: colours.lineNumber },
+    ".cm-gutters": { background: colour("panel"), border: "0", color: colour("lineNumber") },
     ".cm-lineNumbers .cm-gutterElement": { minWidth: "36px", padding: `0 ${gaps.xs} 0 ${gaps.l}` },
     ".cm-activeLine": { background: "none" },
-    "&.cm-focused .cm-activeLine": { background: colours.card },
-    "&.cm-focused .cm-matchingBracket": { background: colours.edge },
+    "&.cm-focused .cm-activeLine": { background: colour("card") },
+    "&.cm-focused .cm-matchingBracket": { background: colour("edge") },
     "&.cm-focused .cm-nonmatchingBracket": { background: "none" },
-    ".cm-differs": { background: colours.differs },
-    ".cm-specialChar": { color: colours.extreme },
+    ".cm-differs": { background: colour("differs") },
+    ".cm-specialChar": { color: colour("extreme") },
   },
   { dark: true },
 );
@@ -428,13 +430,13 @@ export function drawText(place: HTMLElement, { label, text, memory, hint, draw, 
 
 const lookOfText = EditorView.theme(
   {
-    "&": { height: "100%", color: colours.text, fontSize: fonts.size },
+    "&": { height: "100%", color: colour("text"), fontSize: fonts.size },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: fonts.text, lineHeight: "1.6" },
-    ".cm-content": { padding: `${gaps.m} 0 ${gaps.xxl}`, caretColor: colours.text },
+    ".cm-content": { padding: `${gaps.m} 0 ${gaps.xxl}`, caretColor: colour("text") },
     ".cm-line": { padding: `0 ${gaps.l}` },
-    ".cm-placeholder": { color: colours.soft },
-    ".cm-specialChar": { color: colours.extreme },
+    ".cm-placeholder": { color: colour("soft") },
+    ".cm-specialChar": { color: colour("extreme") },
   },
   { dark: true },
 );

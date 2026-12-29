@@ -274,7 +274,7 @@
 
 .part-frame {
   fill: none;
-  stroke: var(--colours-onDark);
+  stroke: var(--colours-frame);
   stroke-width: var(--shapes-lineSeries);
 }
 

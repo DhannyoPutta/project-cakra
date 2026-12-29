@@ -161,6 +161,7 @@ function Projects({ row, sides, states, change }: ProjectsProps) {
           ends={ends}
           at={on}
           column={index + 1}
+          isLast={index === all.length - 1}
           onChoose={(at) => change((sides) => showing(sides, at))}
           onClose={(tab) => void close(tab)}
           onUse={() => use(index)}

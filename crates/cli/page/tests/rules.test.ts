@@ -10,9 +10,10 @@ const files = readdirSync(src, { recursive: true })
   .filter((file) => /\.(css|tsx?)$/.test(file))
   .map((file) => ({ file, text: readFileSync(join(src, file), "utf8") }));
 
+/** Everywhere but in this file or folder. */
 function find(pattern: RegExp, but: string) {
   return files
-    .filter(({ file }) => file !== but)
+    .filter(({ file }) => but === "" || !file.startsWith(but))
     .flatMap(({ file, text }) =>
       text.split("\n").flatMap((line, i) => (pattern.test(line) ? [`${file}:${i + 1} ${line}`] : [])),
     );
@@ -33,7 +34,8 @@ const LOOKS = [
 
 test("colours, fonts, shapes and icons are only in the theme", () => {
   assert(files.length > 5);
-  for (const pattern of LOOKS) assert.deepEqual(find(pattern, "theme.ts"), []);
+  // `theme.ts` and `themes/`.
+  for (const pattern of LOOKS) assert.deepEqual(find(pattern, "theme"), []);
 });
 
 const isPart = (file: string) => file.startsWith("parts/");
@@ -76,10 +78,12 @@ test("no effect gives back what scrolling returns, because React would call it",
 
 test("every name from the theme exists", async () => {
   const { theme } = await import("../src/theme.ts");
-  const used = files.flatMap(({ text }) => [...text.matchAll(/var\(--(colours|fonts|gaps|heights|shapes)-(\w+)/g)]);
+  const { canvasIn } = await import("../src/wear.ts");
+  const groups = { ...theme, canvas: canvasIn("dark", "Charcoal") };
+  const used = files.flatMap(({ text }) => [...text.matchAll(/var\(--(colours|canvas|fonts|gaps|heights|shapes)-(\w+)/g)]);
   assert(used.length > 20);
   for (const [all, group, name] of used) {
-    const names: object = theme[group as "colours" | "fonts" | "gaps" | "heights" | "shapes"];
+    const names: object = groups[group as "colours" | "canvas" | "fonts" | "gaps" | "heights" | "shapes"];
     assert(name! in names, `${all}) is not in the theme`);
   }
 });

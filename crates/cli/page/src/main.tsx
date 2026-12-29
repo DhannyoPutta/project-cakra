@@ -1,7 +1,7 @@
 import "./page.css";
 import { Board } from "./Board.tsx";
 import { show } from "./react.ts";
-import { dress } from "./theme.ts";
+import { begin, readLooks } from "./wear.ts";
 
-dress(document.documentElement);
+begin(readLooks(document.documentElement.dataset));
 show(<Board />, document.getElementById("page")!);

@@ -346,7 +346,7 @@ export type Shows =
   /** From one part of the width to another one, both from 0 to 1. */
   | { is: "bar"; from: number; to: number }
   | { is: "bins"; across: Axis; bins: Bin[] }
-  /** Lighter for more. */
+  /** A stronger colour for more. */
   | { is: "amount"; value: number; strength: number };
 /** `said` is what the pointer says, if that is more than what stands there. */
 export type SheetCell = Shows & { said?: Said[] };

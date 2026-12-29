@@ -87,7 +87,7 @@ export function networkOf({ up, series, finish = {} }: Chart, { knots, links }: 
   const lit = (dot: Dot): Hit["chosen"] => {
     const own = lines.filter(({ from, to }) => from === dot || to === dot);
     const friends = friendsOf(dot).sort((one, other) => other.knot.value - one.knot.value);
-    return { is: "lit", shapes: [...drawnLines(own, "var(--colours-soft)"), ...drawnDots([dot, ...friends]), { is: "hollow", colour: "var(--colours-onDark)", path: sizedPath(signOf(series[dot.knot.series]!, dot.knot.series), dot, dot.r) }], labels: named([dot, ...friends]) };
+    return { is: "lit", shapes: [...drawnLines(own, "var(--colours-soft)"), ...drawnDots([dot, ...friends]), { is: "hollow", colour: "var(--colours-frame)", path: sizedPath(signOf(series[dot.knot.series]!, dot.knot.series), dot, dot.r) }], labels: named([dot, ...friends]) };
   };
   return {
     width, height: HEIGHT, right: width, top: 0, bottom: HEIGHT, lines: [], reach: REACH, newest: () => [],

@@ -1,0 +1,127 @@
+//! How the user wants the board to look, for all projects. So it is kept in the user's own
+//! folder, in `look.json`.
+//!
+//! Losing it only costs a few clicks, so what cannot be read counts as nothing. Which colours
+//! there are knows only the page (`page/src/themes`), and it shows the first of them for a name
+//! that it does not know. It gets all of this with the page itself, so that nobody sees a dark
+//! page before a light one.
+
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::places::replace;
+
+const FILE: &str = "look.json";
+
+/// The longest name of a colour.
+const LONGEST: usize = 20;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// What the computer says.
+    Computer,
+}
+
+/// Without a colour, it is as at first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    theme: Theme,
+    /// What is behind the cards in the dark theme, and in the light one.
+    #[serde(deserialize_with = "colour")]
+    dark: String,
+    #[serde(deserialize_with = "colour")]
+    light: String,
+}
+
+/// A name, or `#` with six digits. Nothing else, because it stands in the page as it is.
+fn colour<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    let text = String::deserialize(from)?;
+    let is_sound = match text.strip_prefix('#') {
+        Some(digits) => digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()),
+        None => text.len() <= LONGEST && text.bytes().all(|letter| letter.is_ascii_alphabetic()),
+    };
+    if is_sound {
+        Ok(text)
+    } else {
+        Err(serde::de::Error::custom("this is no colour"))
+    }
+}
+
+impl Look {
+    /// `home` is the user's own folder.
+    pub fn read(home: &Path) -> Self {
+        let text = fs::read_to_string(home.join(FILE)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn write(&self, home: &Path) -> Result<(), String> {
+        let file = home.join(FILE);
+        let text = serde_json::to_string(self).map_err(|error| error.to_string())?;
+        fs::create_dir_all(home)
+            .and_then(|()| replace(home, &file, &text))
+            .map_err(|error| format!("could not write {}: {error}", file.display()))
+    }
+
+    /// The page with this written at its first tag, where its script reads it.
+    pub fn on(&self, page: &str) -> String {
+        let theme = match self.theme {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+            Theme::Computer => "computer",
+        };
+        let Self { dark, light, .. } = self;
+        let said =
+            format!(r#"<html data-theme="{theme}" data-dark="{dark}" data-light="{light}" "#);
+        page.replacen("<html ", &said, 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_theme_and_two_colours_are_kept() {
+        let home = tempfile::tempdir().expect("folder");
+        let home = home.path().join("new");
+        assert_eq!(Look::read(&home), Look::default());
+        let text = r##"{"theme":"light","dark":"Navy","light":"#a0B1c2"}"##;
+        let look: Look = serde_json::from_str(text).expect("sound");
+        look.write(&home).expect("written");
+        assert_eq!(Look::read(&home), look);
+        for wrong in [
+            r#"{"theme":"pink","dark":"","light":""}"#,
+            r#"{"theme":"dark","dark":"Navy"}"#,
+            r#"{"theme":"dark","dark":"","light":"","path":"../x"}"#,
+            r##"{"theme":"dark","dark":"#12345","light":""}"##,
+            r##"{"theme":"dark","dark":"#12345g","light":""}"##,
+            r#"{"theme":"dark","dark":"","light":"\"><script>"}"#,
+            r#"{"theme":"dark","dark":"","light":"url(x)"}"#,
+            r#"{"theme":"dark","dark":"","light":"averyveryverylongname"}"#,
+        ] {
+            assert!(serde_json::from_str::<Look>(wrong).is_err(), "{wrong}");
+            fs::write(home.join(FILE), wrong).expect("write");
+            assert_eq!(Look::read(&home), Look::default(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_page_says_it_once_at_its_first_tag() {
+        let look = Look {
+            theme: Theme::Computer,
+            dark: "Navy".to_owned(),
+            light: "#a0b1c2".to_owned(),
+        };
+        let page = look.on("<!doctype html>\n<html lang=\"en\">\n<html again>");
+        let first =
+            r##"<html data-theme="computer" data-dark="Navy" data-light="#a0b1c2" lang="en">"##;
+        assert_eq!(page, format!("<!doctype html>\n{first}\n<html again>"));
+    }
+}

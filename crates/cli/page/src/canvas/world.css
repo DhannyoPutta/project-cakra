@@ -22,45 +22,45 @@
 .wires path,
 .levels path {
   fill: none;
-  stroke: var(--colours-wire);
+  stroke: var(--canvas-wire);
   stroke-width: var(--shapes-lineWire);
 }
 
 .wires path[data-on] {
-  stroke: var(--colours-main);
+  stroke: var(--canvas-main);
 }
 
 .wires path[data-picked] {
-  stroke: var(--colours-text);
+  stroke: var(--canvas-text);
   stroke-width: var(--shapes-lineWirePicked);
 }
 
 .wires.pulled path {
-  stroke: var(--colours-main);
+  stroke: var(--canvas-main);
   stroke-dasharray: var(--shapes-dash);
 }
 
 .wires text {
-  fill: var(--colours-soft);
+  fill: var(--canvas-soft);
   font-family: var(--fonts-code);
   font-size: var(--fonts-small);
   text-anchor: middle;
   /* A rim in the colour of the board, so that no wire runs through the word. */
-  stroke: var(--colours-panel);
+  stroke: var(--canvas-back);
   stroke-width: var(--shapes-lineRim);
   stroke-linejoin: round;
   paint-order: stroke;
 }
 
 .levels path {
-  stroke: var(--colours-main);
+  stroke: var(--canvas-main);
   stroke-width: var(--shapes-line);
   stroke-dasharray: var(--shapes-dash);
 }
 
 .landing {
   position: absolute;
-  border: var(--shapes-line) dashed var(--colours-main);
+  border: var(--shapes-line) dashed var(--canvas-main);
   border-radius: var(--shapes-round);
 }
 
@@ -71,7 +71,7 @@
   border-radius: var(--shapes-round);
   background: var(--colours-card);
   /* Inside, so that the size stays a whole number of squares. */
-  box-shadow: inset 0 0 0 var(--shapes-line) var(--colours-edge);
+  box-shadow: inset 0 0 0 var(--shapes-line) var(--canvas-edge);
   color: inherit;
   font: inherit;
   font-size: var(--fonts-point);
@@ -93,6 +93,7 @@
   inset: -8px;
   border: var(--shapes-lineSign) solid currentColor;
   border-radius: var(--shapes-roundPanel);
+  color: var(--canvas-note);
   pointer-events: none;
 }
 
@@ -114,7 +115,7 @@
 }
 
 .canvas:not([data-pointer]) .card:focus {
-  outline: var(--shapes-focus) solid var(--colours-text);
+  outline: var(--shapes-focus) solid var(--canvas-text);
   outline-offset: var(--shapes-focus);
 }
 
@@ -302,7 +303,7 @@
   position: absolute;
   border-radius: var(--shapes-round);
   background: var(--colours-card);
-  box-shadow: inset 0 0 0 var(--shapes-line) var(--colours-edge);
+  box-shadow: inset 0 0 0 var(--shapes-line) var(--canvas-edge);
   cursor: pointer;
 }
 
@@ -332,7 +333,7 @@
 }
 
 .canvas:not([data-pointer]) .chart-card:focus {
-  outline: var(--shapes-focus) solid var(--colours-text);
+  outline: var(--shapes-focus) solid var(--canvas-text);
   outline-offset: var(--shapes-focus);
 }
 

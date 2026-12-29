@@ -1,4 +1,4 @@
-// A map with lines of the same height, lighter for higher, and a dot at the highest place.
+// A map with lines of the same height, stronger for higher, and a dot at the highest place.
 
 import { acrossOf, belowOf, placed, upOf, wordsAt } from "./axes.ts";
 import { amountOn } from "./colours.ts";

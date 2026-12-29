@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "../react.ts";
 import { fetchKnown, openKnown, type Known } from "../server.ts";
 import { titleOf } from "../state.ts";
 import { theme } from "../theme.ts";
+import { LookMenu } from "./LookMenu.tsx";
 import type { Moving } from "./moving.tsx";
 import { markOf, type Tab } from "./row.ts";
 
@@ -19,6 +20,8 @@ type Props = {
   at: number;
   /** The first or the second, if two projects show. */
   column: number;
+  /** Whether it is the one at the right end. */
+  isLast: boolean;
   onChoose: (at: number) => void;
   onClose: (tab: Tab) => void;
   /** Somebody does something here, so the next project opens here too. */
@@ -31,7 +34,7 @@ type Props = {
 export const tabId = (at: number) => `tab-${at}`;
 export const bodyId = (at: number) => `project-${at}`;
 
-export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay, moving }: Props) {
+export function TabRow({ tabs, ends, at, column, isLast, onChoose, onClose, onUse, onSay, moving }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     list.current?.querySelector(`[aria-selected="true"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -63,6 +66,7 @@ export function TabRow({ tabs, ends, at, column, onChoose, onClose, onUse, onSay
         })}
       </Tabs>
       <Adder onSay={onSay} />
+      {isLast && <LookMenu onSay={onSay} />}
     </nav>
   );
 }

@@ -1,4 +1,4 @@
-// Arrows for where something goes from many places, longer and lighter for more.
+// Arrows for where something goes from many places, longer and with a stronger colour for more.
 
 import { amountOf } from "./colours.ts";
 import type { Arrow, Paint } from "./figure.ts";
