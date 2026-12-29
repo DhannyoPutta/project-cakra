@@ -2346,6 +2346,42 @@ fn a_delete_can_be_taken_back_once() {
     );
 }
 
+/// One more than the canvas shows would hide another one without a word.
+#[test]
+fn a_chart_comes_back_only_if_there_is_room_for_it() {
+    let demo = small();
+    for i in 0..100 {
+        demo.write(&format!("charts/c{i:02}.toml"), "table = \"a\"\n");
+    }
+    let board = Board::start(&demo, false);
+    let state = until_seen(&board, "the charts", |state| {
+        state["order"].is_array() && state["charts"].as_array().map(Vec::len) == Some(100)
+    });
+    let charts = |change: Value| {
+        let answer = board.post("/api/at/1/charts", &json!({ "change": change }));
+        assert_eq!(answer.status, 200, "{}", answer.json());
+        answer.json()
+    };
+    let version = &state["charts"][0]["version"];
+    let id = charts(json!({ "do": "delete", "chart": "c00", "version": version }))["undo"].clone();
+    let shows = json!({ "table": "a", "title": "zzz" });
+    let new = charts(json!({ "do": "add", "shows": shows }))["chart"].clone();
+    let undo = || board.post("/api/at/1/undo", &json!({ "id": id }));
+    let refused = undo();
+    assert_eq!(refused.status, 409);
+    assert_eq!(
+        refused.json()["message"],
+        "Nothing was brought back: A project can have 100 charts on the canvas. Delete one first"
+    );
+    let folder = demo.folder.path().join("charts");
+    assert!(!folder.join("c00.toml").exists());
+    // With room for it, the same number still works.
+    let new = new.as_str().expect("a name");
+    std::fs::remove_file(folder.join(format!("{new}.toml"))).expect("delete");
+    assert_eq!(undo().status, 200);
+    assert!(folder.join("c00.toml").exists());
+}
+
 /// What comes back is what was there, also its line ends, and nobody has said yes to it.
 #[test]
 fn a_step_that_comes_back_still_needs_its_yes() {

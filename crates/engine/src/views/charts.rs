@@ -195,6 +195,16 @@ fn open(project: &Path, chart: &str, version: &str) -> Result<String, String> {
     }
 }
 
+/// Says no if there are as many as the canvas shows. One more would hide another one.
+pub fn has_room(project: &Path) -> Result<(), String> {
+    match names(&project.join(FOLDER), MOST).count() >= MOST {
+        true => Err(format!(
+            "A project can have {MOST} charts on the canvas. Delete one first"
+        )),
+        false => Ok(()),
+    }
+}
+
 fn add(project: &Path, shows: &Shows, results: Option<&Results>) -> Result<String, String> {
     let text = super::write_card("", shows, results)?;
     let folder = project.join(FOLDER);
@@ -202,12 +212,7 @@ fn add(project: &Path, shows: &Shows, results: Option<&Results>) -> Result<Strin
     if if_exists(refuse_link(&folder)).map_err(trouble)?.is_none() {
         fs::create_dir(&folder).map_err(trouble)?;
     }
-    // One more would be shown nowhere.
-    if names(&folder, MOST).count() >= MOST {
-        return Err(format!(
-            "A project can have {MOST} charts on the canvas. Delete one first"
-        ));
-    }
+    has_room(project)?;
     let part = shows.show.as_ref().map(|show| &show.part[..]);
     let title = shows.title.as_deref().or(part).unwrap_or_default();
     let name = name_of(title, "chart");

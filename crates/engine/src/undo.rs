@@ -64,6 +64,12 @@ impl Kept {
         }
     }
 
+    /// Whether it is directly in this folder of the project.
+    pub fn is_in(&self, folder: &str) -> bool {
+        let parts = self.name.rsplit_once('/');
+        parts.is_some_and(|(around, _)| around == folder)
+    }
+
     /// Whether this is the version of the file that somebody saw.
     pub fn is_version(&self, version: &str) -> bool {
         version_of(&self.before) == version

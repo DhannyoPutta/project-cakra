@@ -768,7 +768,12 @@ impl Session {
                 let message = "Only the last thing that was deleted can come back, and only once.";
                 return Err(conflict("over", message));
             }
-            let done = undo::bring_back(&self.folder, &deleted.files);
+            let is_chart = deleted.files.iter().any(|file| file.is_in(charts::FOLDER));
+            let room = match is_chart {
+                true => charts::has_room(&self.folder).map_err(undo::No::Trouble),
+                false => Ok(()),
+            };
+            let done = room.and_then(|()| undo::bring_back(&self.folder, &deleted.files));
             if done.is_ok() {
                 deleted.files.clear();
             }
