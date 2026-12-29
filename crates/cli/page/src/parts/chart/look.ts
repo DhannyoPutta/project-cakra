@@ -341,7 +341,8 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
     if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "bins") {
-      const bins = mark.bins.filter(({ from }) => !isAcross || from > 0);
+      // One that begins at 0 or below is drawn from where the scale begins.
+      const bins = mark.bins.filter(({ to }) => !isAcross || to > 0);
       ranges += mark.bins.length - bins.length;
       return { ...mark, bins };
     }

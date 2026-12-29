@@ -72,7 +72,9 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: number[
   const above = isLog ? every.filter((at) => at > 0) : every;
   const all = above.length > 0 ? above : every;
   const own = endsOf(axis);
-  const from = own.from ?? least(all);
+  // A bar that begins at 0 or below has no beginning on a scale of tens, so it gets one step of it.
+  const isOpen = isLog && bins.some(({ from, to }) => from <= 0 && to > 0);
+  const from = own.from ?? least(all) / (isOpen ? 10 : 1);
   const to = Math.max(from, own.to ?? most(all));
   if (bins.length > 0) return { slot: right, from, to, xOf: placed(isLog, from, to, 0, right) };
   if (from === to) return { slot: right, from, to, xOf: () => right / 2 };

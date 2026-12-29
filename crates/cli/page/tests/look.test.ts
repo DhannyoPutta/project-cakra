@@ -192,8 +192,8 @@ test("a scale of tens stays one, also with a point at 0 or an end that it never 
     isTens(plot, plot.lines);
   }
   assert.deepEqual(words(drawn(line, { up: { scale: "log", to: 0 } })).slice(0, 4), ["1", "10", "100", "1,000"]);
-  // The first bar goes down to 0, so it has no place.
-  const bins = [[0, 1], [1, 10], [10, 100], [100, 1000]].map(([from, to]) => ({ from: from!, to: to!, value: 3, said: [] }));
+  // The first bar goes down to 0, where the scale never comes to, so it begins with the chart.
+  const bins = [[-1, 0], [0, 1], [1, 10], [10, 100], [100, 1000]].map(([from, to]) => ({ from: from!, to: to!, value: 3, said: [] }));
   const many = figure({ across: number, marks: [{ is: "bins", series: 0, bins }] });
   const plot = drawn(many, { across: { scale: "log" } });
   isTens(plot, plot.hits().map(({ at }) => at.x));
@@ -234,6 +234,7 @@ test("the value stands on each bar, in a colour that can be read", () => {
   const on = plot.labels.filter(({ ink }) => ink !== undefined);
   assert.deepEqual(on.map(({ words }) => words), ["3.0", "4.0", "6.0"]);
   assert.equal(on[2]!.ink, inkOn("#ffffff"));
+  assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["0 to 1", "1 to 10", "10 to 100", "100 to 1000"]);
   assert.notEqual(inkOn("#000000"), inkOn("#ffffff"));
   // A flat one has it above.
   const flat = drawn(figure({ marks: [{ is: "bars", series: 0, points: [[0, 0.1], [1, 60]] }] }), { values: true });
