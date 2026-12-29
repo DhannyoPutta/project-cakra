@@ -11,8 +11,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib import cbook
+from matplotlib import pyplot as plt
 from scipy import stats
 from sklearn import metrics
+from sklearn.calibration import calibration_curve
 
 random = np.random.default_rng(7)
 expected = {}
@@ -101,5 +103,68 @@ add(
     found=found,
     area=float(metrics.roc_auc_score(came, score)),
 )
+
+precision, found, _ = metrics.precision_recall_curve(came, score)
+add(
+    "precision_recall",
+    {"came": np.where(came, "yes", "no"), "score": score},
+    # From the highest limit to the lowest. The last one of scikit-learn stands for no limit at all.
+    precision=precision[:-1][::-1],
+    found=found[:-1][::-1],
+    average=float(metrics.average_precision_score(came, score)),
+)
+
+# With two digits, many are exactly on an edge between two parts.
+sure = np.round(random.random(400), 2)
+happened = random.random(400) < sure**1.3
+came_true, said = calibration_curve(happened, sure, n_bins=10, strategy="uniform")
+add("calibration", {"came": np.where(happened, "yes", "no"), "sure": sure}, came_true=came_true, said=said)
+
+real = np.round(random.uniform(100, 260, 150), 1)
+guessed = np.round(real * 0.95 + 9 + random.normal(0, 13, 150), 1)
+off = guessed - real
+add(
+    "regression",
+    {"cups": real, "guess": guessed},
+    off=float(metrics.mean_absolute_error(real, guessed)),
+    r2=float(metrics.r2_score(real, guessed)),
+    mean=float(off.mean()),
+    nine_of_ten=float(np.quantile(np.abs(off), 0.9)),
+)
+
+second = np.where(random.random(400) < 0.6, truth, random.choice(drinks, 400))
+judged = lambda guesses, **how: [
+    float(metrics.accuracy_score(truth, guesses)),
+    *(float(one(truth, guesses, **how)) for one in (metrics.precision_score, metrics.recall_score, metrics.f1_score)),
+]
+yes_or_no = {"labels": ["Tea"], "average": "macro"}
+add(
+    "compare_models",
+    {"drink": truth, "new": guess, "old": second},
+    all_classes=[judged(one, average="macro") for one in (guess, second)],
+    tea=[judged(one, **yes_or_no) for one in (guess, second)],
+)
+
+base = random.normal(0, 1, 70)
+together = pd.DataFrame({
+    "cups": np.round(base * 40 + 200),
+    "guests": np.round(base * 9 + random.normal(0, 4, 70) + 60),
+    "minutes": np.round(random.gamma(3.0, 1.5, 70), 1),
+    "rain": np.round(-base + random.normal(0, 1.5, 70), 2),
+})
+together.loc[::9, "guests"] = np.nan
+together.loc[::11, "rain"] = np.nan
+add(
+    "correlations",
+    {name: [None if np.isnan(one) else float(one) for one in together[name]] for name in together},
+    straight=together.corr().to_numpy(),
+    ranks=together.corr(method="spearman").to_numpy(),
+)
+
+warm = np.round(random.normal(18, 5, 800), 1)
+sold = np.round(warm * -3 + random.normal(200, 20, 800))
+hexagons = plt.hexbin(warm, sold, gridsize=(24, 6), mincnt=1)
+found = sorted([*map(float, at), int(rows)] for at, rows in zip(hexagons.get_offsets(), hexagons.get_array()))
+add("hexbin", {"warm": warm, "sold": sold}, hexagons=found)
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")
