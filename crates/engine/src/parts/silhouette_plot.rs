@@ -33,6 +33,9 @@ pub(super) const PART: Part = Part {
 /// Each row is held against each other one, so twice as many take four times as long.
 const MOST_ROWS: u64 = 5_000;
 const MOST_GROUPS: usize = 12;
+/// That is done in each column. With more columns than this, fewer rows are counted, so that it
+/// takes no longer.
+const FULL_COLUMNS: u64 = 10;
 /// The page has no room for more bars of one group.
 const MOST_BARS: usize = 200;
 /// Of more columns, the names would hide everything else.
@@ -79,15 +82,20 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out.push(format!("{empty} without a value left out"));
     }
     let full_ones = format!("SELECT * FROM ({sql}) WHERE {is_full}");
-    let sql = match full > MOST_ROWS {
+    let most = most_rows(names.len() as u64);
+    let sql = match full > most {
         true => {
             left_out.push(format!(
-                "{} of {} counted, picked by chance",
-                counted(MOST_ROWS, "", "").trim_end(),
-                counted(full, "row", "rows")
+                "{} of {} counted, picked by chance{}",
+                counted(most, "", "").trim_end(),
+                counted(full, "row", "rows"),
+                match most < MOST_ROWS {
+                    true => ", because of so many columns",
+                    false => "",
+                }
             ));
             format!(
-                "SELECT * FROM ({full_ones}) USING SAMPLE reservoir({MOST_ROWS} ROWS) REPEATABLE (1)"
+                "SELECT * FROM ({full_ones}) USING SAMPLE reservoir({most} ROWS) REPEATABLE (1)"
             )
         }
         false => full_ones,
@@ -198,6 +206,13 @@ fn fits(rows: Vec<(String, Vec<f64>)>) -> Groups {
     for (own, point) in &points {
         far.fill(0.0);
         for (group, other) in &points {
+fn most_rows(columns: u64) -> u64 {
+    match columns > FULL_COLUMNS {
+        true => (MOST_ROWS * MOST_ROWS * FULL_COLUMNS / columns).isqrt(),
+        false => MOST_ROWS,
+    }
+}
+
             let squares = point.iter().zip(other).map(|(a, b)| (a - b) * (a - b));
             far[*group] += squares.sum::<f64>().sqrt();
         }
@@ -351,6 +366,24 @@ mod tests {
         let got = figure(sql, SHOW).expect("groups");
         assert_eq!(fits(&got).len(), 12);
         assert!(
+    /// Each row is held against each other one in each column.
+    #[test]
+    fn of_more_columns_fewer_rows_are_counted() {
+        let columns: Vec<String> = (0..1000)
+            .map(|c| format!("i % {} AS c{c}", c + 2))
+            .collect();
+        let sql = format!(
+            "SELECT i % 2 AS g, {} FROM range(2000) AS r(i)",
+            columns.join(", ")
+        );
+        let got = figure(&sql, SHOW).expect("groups");
+        assert_eq!(
+            got.left_out,
+            ["500 of 2,000 rows counted, picked by chance, because of so many columns"]
+        );
+        assert_eq!(fits(&got).iter().map(|one| one.rows).sum::<u64>(), 500);
+    }
+
             fits(&got)
                 .iter()
                 .all(|one| one.values.len() <= 200 && one.average > 0.8)
