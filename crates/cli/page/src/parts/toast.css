@@ -19,3 +19,19 @@
   padding: 0;
   border: 0;
 }
+
+.part-toast b {
+  font-weight: var(--fonts-strong);
+}
+
+.part-offered {
+  display: flex;
+  gap: var(--gaps-m);
+  align-items: center;
+}
+
+/* A title can be long. The buttons stay in sight. */
+.part-offered > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

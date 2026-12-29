@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { chooseWords, click, tab, text, until } from "./hands.ts";
-import { codeOf, linesOf, putBack, serveProject, writeCode, type Served } from "./project.ts";
+import { chooseWords, click, still, tab, text, until } from "./hands.ts";
+import { changeSteps, codeOf, linesOf, putBack, serveProject, writeCode, type Served } from "./project.ts";
 
 type At = { x: number; y: number };
 
@@ -78,6 +78,9 @@ for (const { name, start } of browsers) {
     await type(browser, words);
     await browser.key("Enter");
   };
+  /** The message at the bottom that says something. */
+  const toast = is(".project .part-toast:not([data-empty])");
+  const UNDO = ".part-toast [data-kind=plain]";
   const press = (words: string) =>
     browser.js(`[...document.querySelectorAll("button")].find((button) => button.textContent === ${JSON.stringify(words)} && button.offsetParent).click()`);
 
@@ -208,6 +211,19 @@ for (const { name, start } of browsers) {
       for (let i = 0; i < 12; i += 1) await browser.key(way);
       await until(browser, isInside, `inside after ${way}`);
     }
+    // Taken back, the lines are as they were, with every space.
+    const whole = await linesOf(served.address, "told");
+    await click(browser, ".cut-wire");
+    await until(browser, `!(${wire("second", "told")})`);
+    await until(browser, `${toast}?.textContent === "Removed the wire from second to told.Undo"`);
+    await click(browser, UNDO);
+    await until(browser, wire("second", "told"));
+    await until(browser, `${toast}?.textContent === "The wire from second to told is back."`);
+    assert.equal(await linesOf(served.address, "told"), whole);
+    await browser.js(`(${is(".canvas")}.focus(), 1)`);
+    await browser.key("f");
+    await nap(300);
+    await pick("second", "told");
     await click(browser, ".cut-wire");
     await until(browser, `!(${wire("second", "told")})`);
     assert.doesNotMatch(await linesOf(served.address, "told"), /second|inputs/);
@@ -327,6 +343,67 @@ for (const { name, start } of browsers) {
     // The others close up, but most of them do not move in the window.
     const still = now.filter(([name, x, y]) => before.some((old) => old[0] === name && Math.hypot(old[1] - x, old[2] - y) < 1));
     assert(still.length > now.length / 2, JSON.stringify({ before, now }));
+  });
+
+  test(`${name}: a deleted step comes back with one press, if nothing else changed`, async () => {
+    const remove = async () => {
+      await click(browser, card("told"));
+      await click(browser, tab("Setup"));
+      await press("Delete step");
+      await until(browser, is(".setup [data-kind=main]"));
+      await click(browser, ".setup [data-kind=main]");
+      await until(browser, `!${is(card("told"))}`);
+      await until(browser, `${toast}?.textContent === "Deleted the step told.Undo"`);
+    };
+    const whole = await linesOf(served.address, "told");
+    await remove();
+    // Whoever is on it has all the time that they need.
+    await browser.js(`(${is(UNDO)}.focus(), 1)`);
+    await nap(8500);
+    assert.equal(await browser.js(`${is(UNDO)} !== null`), true);
+    await browser.key("Enter");
+    await until(browser, is(card("told")));
+    await until(browser, `${toast}?.textContent === "told is back."`);
+    assert.equal(await linesOf(served.address, "told"), whole);
+    await until(browser, `${is(".step h2")}.textContent === "told"`);
+
+    // The cross takes only the message away.
+    await remove();
+    await click(browser, ".part-toast [data-kind=sign]");
+    await until(browser, `!${toast}`);
+    assert.equal(await browser.js(is(card("told"))), null);
+  });
+
+  test(`${name}: the way back stays 8 seconds, and brings nothing back over other changes`, async () => {
+    await click(browser, card("many"));
+    await click(browser, tab("Setup"));
+    await press("Delete step");
+    await until(browser, is(".setup [data-kind=main]"));
+    await click(browser, ".setup [data-kind=main]");
+    await until(browser, is(UNDO));
+    await changeSteps(served.address, { do: "add_step", name: "later", kind: "sql", from: null });
+    await until(browser, is(card("later")));
+    await click(browser, UNDO);
+    await until(browser, `${toast}?.textContent === "Nothing was brought back: cakrawala.toml changed after that."`);
+    assert.equal(await browser.js(is(card("many"))), null);
+
+    await still(browser);
+    // The new card can be outside of what shows.
+    await browser.js(`(${is(".canvas")}.focus(), 1)`);
+    await browser.key("f");
+    await still(browser);
+    await click(browser, card("later"));
+    await click(browser, tab("Setup"));
+    await press("Delete step");
+    await until(browser, is(".setup [data-kind=main]"));
+    await click(browser, ".setup [data-kind=main]");
+    await until(browser, is(UNDO));
+    const from = Date.now();
+    await browser.mouse("move", 5, 5);
+    await nap(6500);
+    assert.equal(await browser.js(`${is(UNDO)} !== null`), true, "gone too early");
+    await until(browser, `!${toast}`);
+    assert(Date.now() - from < 11_000, `it stayed ${Date.now() - from} ms`);
   });
 
   test(`${name}: data of the project is offered, with a name for it`, async () => {

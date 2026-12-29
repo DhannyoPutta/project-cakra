@@ -23,7 +23,7 @@ use crate::scout::Scout;
 use crate::shown::code_file;
 use crate::store::Store;
 
-pub use steps::{Change, From as WireStart, NewKind, Right, as_typed, change};
+pub use steps::{Change, Changed, From as WireStart, NewKind, Right, as_typed, change};
 pub(crate) use steps::{Tried, add_tried};
 
 /// The longest code, in bytes. Nobody writes more by hand.

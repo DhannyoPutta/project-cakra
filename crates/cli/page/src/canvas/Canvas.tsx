@@ -25,7 +25,7 @@ import {
 import { lanesOf } from "./lanes.ts";
 import { notesOf } from "./notes.ts";
 import { closedTo, startAt, wireAt, type Start } from "./pull.ts";
-import { moved, revealing, shiftOfMost, showingAll, showsEach, toBoard, toWindow, zoomed, type View } from "./view.ts";
+import { isSimple, moved, revealing, shiftOfMost, showingAll, showsEach, toBoard, toWindow, zoomed, type View } from "./view.ts";
 import { turned } from "./wheel.ts";
 import { Wires } from "./Wires.tsx";
 
@@ -192,6 +192,17 @@ export function Canvas({
     return new Map(cards.map(box));
   }, [cards, places]);
 
+  /** Whether cards show only their name and grade. While somebody zooms, they stay as they are,
+   * because another look of 200 cards takes longer than a frame. */
+  const [isFar, setFar] = useState(false);
+  // What somebody types in is not there far away. The card itself goes on having the keyboard.
+  useLayoutEffect(() => {
+    const own = isFar && above.current!.contains(document.activeElement) && document.activeElement!.closest("[data-card], [data-knobs]");
+    if (!own || own.matches("[data-card]:focus")) return;
+    const name = knobsAt(own) ?? nameAt(own)!;
+    frame.current!.querySelector<HTMLElement>(`[data-card="${CSS.escape(name)}"]`)!.focus({ preventScroll: true });
+  }, [isFar]);
+
   const stories = telling?.isOn ? telling.stories : null;
   const notes = useMemo(() => (stories ? notesOf(stories, boxes) : NO_NOTES), [stories, boxes]);
 
@@ -247,7 +258,7 @@ export function Canvas({
   };
   /** The card whose settings a click here opens or folds. */
   const foldAt = (at: Point): string | null => {
-    const name = onFold ? cardAt(at) : null;
+    const name = onFold && !isFar ? cardAt(at) : null;
     if (name === null) return null;
     const fold = foldOf(byName.get(name)!);
     const below = toBoard(view, at).y - boxes.get(name)!.y;
@@ -575,7 +586,7 @@ export function Canvas({
       zoomBy(null);
     } else if (event.key === "f" || event.key === "F") {
       seeAll();
-    } else if ((event.key === "s" || event.key === "S") && name !== null && onFold && byName.get(name)!.knobs.length > 0) {
+    } else if ((event.key === "s" || event.key === "S") && name !== null && onFold && !isFar && byName.get(name)!.knobs.length > 0) {
       turnFold(name);
     } else {
       return;
@@ -601,6 +612,10 @@ export function Canvas({
   // While the view changes, the browser moves the picture it has. Afterwards it paints again,
   // because text that was only made larger is not sharp.
   const isFirst = useRef(true);
+  useLayoutEffect(() => {
+    // Nobody zooms, so the first picture is right already.
+    if (showsAll.current) setFar(isSimple(view));
+  }, [view]);
   const [isChanging, setChanging] = useState(false);
   useEffect(() => {
     if (isFirst.current) {
@@ -608,7 +623,10 @@ export function Canvas({
       return;
     }
     setChanging(true);
-    const later = setTimeout(() => setChanging(false), STILL);
+    const later = setTimeout(() => {
+      setChanging(false);
+      setFar(isSimple(view));
+    }, STILL);
     return () => clearTimeout(later);
   }, [view]);
 
@@ -678,6 +696,7 @@ export function Canvas({
       aria-label="Board"
       aria-describedby={help}
       data-pointer={usesPointer || undefined}
+      data-simple={isFar || undefined}
       data-changing={isChanging || held !== null || undefined}
       onKeyDown={(event) => {
         // What is typed into a menu or a field is not for the board.
@@ -765,7 +784,7 @@ export function Canvas({
           })}
           {/* What is held moves away from under them. */}
           {turning && !isHolding && !turnedAt && cards.map((card) =>
-            (card.name === near || card.name === typedIn) && card.isOpen && card.knobs.length > 0 && (
+            (card.name === typedIn || (card.name === near && !isFar)) && card.isOpen && card.knobs.length > 0 && (
               <KnobsOnTop key={card.name} card={card} at={boxes.get(card.name)!} turn={turning.onTurn} onMore={turning.onMore} />
             ))}
         </div>

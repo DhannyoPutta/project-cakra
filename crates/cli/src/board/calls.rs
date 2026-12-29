@@ -131,6 +131,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/places", post(places))
         .route("/cards", post(open_cards))
         .route("/change", post(change))
+        .route("/undo", post(undo))
         .route("/views", post(change_view))
         .route("/charts", post(change_chart))
         .route("/data", get(data))
@@ -491,17 +492,35 @@ struct Light {
 /// Changes the project file: steps, wires and what a step may do.
 async fn change(here: Here, given: Result<Json<NewShape>, JsonRejection>) -> Answer {
     let new = body(given)?;
-    here.work(move |session: &Arc<Session>| session.change_project(&new))
+    let change = move |session: &Arc<Session>| session.change_project(&new);
+    let number = here.work(change).await?;
+    Ok(Json(json!({ "changed": true, "undo": number })))
+}
+
+/// The delete that somebody takes back. Only the number that came with it, and no name or text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Undo {
+    id: u64,
+}
+
+async fn undo(here: Here, given: Result<Json<Undo>, JsonRejection>) -> Answer {
+    let Undo { id } = body(given)?;
+    here.work(move |session: &Arc<Session>| session.undo(id))
         .await?;
-    Ok(Json(json!({ "changed": true })))
+    Ok(Json(json!({ "undone": true })))
 }
 
 /// Changes one chart of the canvas, and gives the name of its file.
 async fn change_chart(here: Here, given: Result<Json<NewChart>, JsonRejection>) -> Answer {
     let new = body(given)?;
     let change = move |session: &Arc<Session>| session.change_chart(&new);
-    let chart = here.work(change).await?;
-    Ok(Json(json!({ "chart": chart })))
+    let (chart, number) = here.work(change).await?;
+    let mut answer = json!({ "chart": chart });
+    if let Some(number) = number {
+        answer["undo"] = number.into();
+    }
+    Ok(Json(answer))
 }
 
 /// Changes one view, and gives the name of its file.

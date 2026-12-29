@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
+import { until } from "./hands.ts";
 import { serve } from "./page.ts";
 
 const [WIDTH, HEIGHT] = [1440, 900];
@@ -64,10 +65,10 @@ async function look(browser: Browser): Promise<Look> {
   return browser.js<Look>("look()");
 }
 
-async function open(browser: Browser, cards: number) {
+async function open(browser: Browser, cards: number, more = "") {
   // Nothing that an earlier test left pressed.
   await browser.mouse("up", 0, 0);
-  await browser.open(`${address}?cards=${cards}`, WIDTH, HEIGHT);
+  await browser.open(`${address}?cards=${cards}${more}`, WIDTH, HEIGHT);
   for (let tries = 0; !(await browser.js(`document.querySelector("[data-card]") !== null`)); ) {
     assert((tries += 1) < 100, "no cards");
     await nap(50);
@@ -332,6 +333,74 @@ for (const { name, start } of browsers) {
     assert.deepEqual([moved.x - last.x, moved.y - last.y], [100, 20]);
     await browser.key("f");
     assert((await look(browser)).view.zoom < 1);
+  });
+
+  test(`${name}: with a card chosen, the wires of all others fade`, async () => {
+    await open(browser, 6);
+    // From the weakest to the strongest, and how many there are of each.
+    const strengths = () => browser.js<Record<string, number>>(`[...document.querySelectorAll(".wires path")]
+      .map((path) => [path.hasAttribute("data-on") ? "own" : "other", getComputedStyle(path).opacity].join(" "))
+      .sort().reduce((all, one) => ({ ...all, [one]: (all[one] ?? 0) + 1 }), {})`);
+    const before = await strengths();
+    assert.deepEqual(Object.keys(before), ["other 1"]);
+    const { name: card } = (await look(browser)).cards[0]!;
+    const at = await grip(browser, card);
+    await browser.mouse("down", at.x, at.y);
+    await browser.mouse("up", at.x, at.y);
+    await look(browser);
+    const after = await strengths();
+    assert.deepEqual(Object.keys(after), ["other 0.2", "own 1"]);
+    assert.equal(after["other 0.2"]! + after["own 1"]!, before["other 1"]);
+  });
+
+  test(`${name}: below half of the real size a card shows only its name and grade, and nothing jumps`, async () => {
+    await open(browser, 6, "&knobs&open");
+    const [WHOLE, SIMPLE] = [0.6, 0.45];
+    const { x, y } = await browser.js<{ x: number; y: number }>(`(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.querySelector(".canvas").getBoundingClientRect())`);
+    const zoomTo = async (to: number) => {
+      for (let tries = 0; tries < 60; tries += 1) {
+        const { zoom } = (await look(browser)).view;
+        if (Math.abs(zoom - to) < 0.03) return until(browser, `document.querySelector(".canvas").hasAttribute("data-simple") === ${to < 0.5}`);
+        await browser.wheel(x, y, { y: zoom > to ? 4 : -4, ctrl: true });
+      }
+      assert(false, `never at ${to}`);
+    };
+    const seen = () => browser.js<{ frames: unknown; names: string[]; letters: number; shows: string[] }>(`(() => {
+      const cards = [...document.querySelectorAll(".card")];
+      const isSeen = (one) => { for (let at = one; at; at = at.parentElement) if (getComputedStyle(at).opacity === "0") return false; return one.checkVisibility({ visibilityProperty: true }); };
+      const own = (one) => [...one.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+      return {
+        frames: [cards.map((one) => [one.offsetLeft, one.offsetTop, one.offsetWidth, one.offsetHeight]), [...document.querySelectorAll(".wires path")].map((one) => one.getAttribute("d"))],
+        names: cards.map((one) => one.textContent),
+        letters: parseFloat(getComputedStyle(cards.find((one) => one.querySelector(".grade")).querySelector(".name")).fontSize),
+        shows: [...cards.find((one) => one.querySelector(".grade")).querySelectorAll("*")].filter((one) => own(one) && isSeen(one)).map((one) => one.textContent),
+      };
+    })()`);
+    await zoomTo(WHOLE);
+    const whole = await seen();
+    assert(whole.shows.length > 6, String(whole.shows));
+    await zoomTo(SIMPLE);
+    const simple = await seen();
+    assert.deepEqual([simple.frames, simple.names], [whole.frames, whole.names]);
+    const { name, grade } = await browser.js<{ name: string; grade: string }>(`((card) => ({ name: card.dataset.card, grade: card.querySelector(".grade").textContent }))([...document.querySelectorAll(".card")].find((one) => one.querySelector(".grade")))`);
+    assert.deepEqual(simple.shows, [name, grade]);
+    assert(simple.letters >= 24 && simple.letters > 1.7 * whole.letters, `${simple.letters} after ${whole.letters}`);
+    // Nobody turns what they cannot see.
+    const middle = await browser.js<{ x: number; y: number }>(`(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height * 0.7 }))([...document.querySelectorAll(".card")].find((one) => one.querySelector(".grade")).getBoundingClientRect())`);
+    await browser.mouse("move", middle.x, middle.y);
+    await look(browser);
+    assert.equal(await browser.js(`document.querySelectorAll("[data-knobs]").length`), 0);
+    await zoomTo(WHOLE);
+    assert.deepEqual(await seen(), whole);
+    // Whoever types in a value goes on with the card, and does not lose the keyboard.
+    const field = `document.querySelector("[data-knobs] input[type=text]")`;
+    const again = await browser.js<{ x: number; y: number }>(`(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height * 0.7 }))([...document.querySelectorAll(".card")].find((one) => one.querySelector(".grade")).getBoundingClientRect())`);
+    await browser.mouse("move", again.x, again.y);
+    await look(browser);
+    await browser.js(`(${field}.focus(), 1)`);
+    await zoomTo(SIMPLE);
+    assert.equal((await look(browser)).focus, name);
+    assert.equal(await browser.js(`document.querySelectorAll("[data-knobs]").length`), 0);
   });
 
   test(`${name}: moving one of 200 cards draws only that card and its wires again`, async () => {

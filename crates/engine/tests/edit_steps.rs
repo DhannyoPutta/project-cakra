@@ -74,6 +74,7 @@ fn try_to(cafe: &TempDir, what: Value) -> Result<(), String> {
         cafe.path(),
         &serde_json::from_value::<Change>(what).expect("a change"),
     )
+    .map(drop)
 }
 
 fn text(cafe: &TempDir, file: &str) -> String {

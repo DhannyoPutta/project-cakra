@@ -4,7 +4,7 @@
 import { memo } from "../react.ts";
 import { theme } from "../theme.ts";
 import { drawn } from "./CardFace.tsx";
-import { endsOf, middleOf, wayOf, type Card, type Wire } from "./cards.ts";
+import { endsOf, isCalm, middleOf, wayOf, type Card, type Wire } from "./cards.ts";
 import { pointsOf, type Detour } from "./detour.ts";
 import type { Point } from "./grid.ts";
 import type { Lane } from "./lanes.ts";
@@ -33,13 +33,13 @@ export function Wires({ wires, cards, placeOf, detours, lanes, chosen, picked, h
     const found = points(wire);
     if (!found) return [];
     const isOn = wire.from === chosen || wire.to === chosen;
-    return [<Way key={keyOf(wire)} way={wayOf(found, theme.arrow)} isOn={isOn} isPicked={wire === picked} />];
+    return [<Way key={keyOf(wire)} way={wayOf(found, theme.arrow)} isOn={isOn} isPicked={wire === picked} isCalm={isCalm(wire, chosen, picked)} />];
   };
   const word = (wire: Wire) => {
     const found = wire.label !== null && points(wire);
     if (!found) return [];
     const { x, y } = middleOf(found);
-    return [<Word key={`word ${keyOf(wire)}`} x={x} y={y - ABOVE} text={wire.label!} />];
+    return [<Word key={`word ${keyOf(wire)}`} x={x} y={y - ABOVE} text={wire.label!} isCalm={isCalm(wire, chosen, picked)} />];
   };
   // The words come last, so that no wire is drawn over them.
   const draw = (wires: Wire[]) => [...wires.flatMap(way), ...wires.flatMap(word)];
@@ -61,14 +61,14 @@ const ABOVE = 11;
 const keyOf = (wire: Wire) =>
   JSON.stringify([wire.from, wire.result, wire.to, wire.input, wire.label]);
 
-const Way = memo(function Way({ way, isOn, isPicked }: { way: string; isOn: boolean; isPicked: boolean }) {
+const Way = memo(function Way({ way, isOn, isPicked, isCalm }: { way: string; isOn: boolean; isPicked: boolean; isCalm: boolean }) {
   drawn.wires += 1;
-  return <path d={way} data-on={isOn || undefined} data-picked={isPicked || undefined} />;
+  return <path d={way} data-on={isOn || undefined} data-picked={isPicked || undefined} data-calm={isCalm || undefined} />;
 });
 
-const Word = memo(function Word({ x, y, text }: { x: number; y: number; text: string }) {
+const Word = memo(function Word({ x, y, text, isCalm }: { x: number; y: number; text: string; isCalm: boolean }) {
   return (
-    <text x={x} y={y}>
+    <text x={x} y={y} data-calm={isCalm || undefined}>
       {text}
     </text>
   );

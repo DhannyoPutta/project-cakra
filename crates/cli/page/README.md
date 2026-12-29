@@ -37,3 +37,5 @@ Texts from a project are always shown as text and never as HTML.
 ## Speed
 
 Target: with 200 cards, 95 of 100 frames under 20 ms and none over 50 ms, while a card is dragged and while the board is moved or zoomed. The browser sorts in every frame whatever is clipped, scaled, moved by itself, or listens to the wheel or touch. So cards do as little of that as possible, and a pane of glass over the board listens for all of them.
+
+Below half of the real size, cards show only a few large words (D61). `data-simple` on the canvas turns that on for all of them at once, and only when the zoom rests, because the browser then paints every card again.

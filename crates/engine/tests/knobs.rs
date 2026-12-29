@@ -67,7 +67,7 @@ impl Cafe {
 
     fn change(&self, what: Value) -> Result<(), String> {
         let what: Change = serde_json::from_value(what).expect("a change");
-        change(self.0.path(), &what)
+        change(self.0.path(), &what).map(drop)
     }
 
     /// The lines of the step in the project file, from this word on.

@@ -1,9 +1,10 @@
 // The card of a chart: its frame, its connection point and its place. What is on it comes from
 // whoever uses the canvas.
 
-import { memo, type ReactNode } from "../react.ts";
+import { memo, type CSSProperties, type ReactNode } from "../react.ts";
 import { Point } from "./CardFace.tsx";
-import { CHART_POINT, sizeOf, type Card, type Shape } from "./cards.ts";
+import { theme } from "../theme.ts";
+import { CHART_POINT, simpleOf, sizeOf, type Card, type Shape } from "./cards.ts";
 
 type Props = {
   card: Card;
@@ -20,6 +21,9 @@ type Props = {
 
 export const ChartCard = memo(function ChartCard({ card, x, y, shape, isChosen, isHeld, isClosed, children }: Props) {
   const { width, height } = sizeOf(card);
+  const { name: size, isLong } = simpleOf(card, theme.simple);
+  const place = isHeld ? { transform: `translate(${x}px, ${y}px)` } : { left: x, top: y };
+  const letters = { "--name": `${size}px`, "--word": `${theme.simple.word}px` } as CSSProperties;
   return (
     <div
       className="chart-card"
@@ -30,7 +34,9 @@ export const ChartCard = memo(function ChartCard({ card, x, y, shape, isChosen, 
       data-chosen={isChosen || undefined}
       data-held={isHeld || undefined}
       data-closed={isClosed || undefined}
-      style={isHeld ? { width, height, transform: `translate(${x}px, ${y}px)` } : { width, height, left: x, top: y }}
+      data-title={card.kind}
+      data-long={isLong || undefined}
+      style={{ width, height, ...place, ...letters }}
     >
       {children}
       {shape && (

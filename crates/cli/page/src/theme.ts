@@ -70,6 +70,8 @@ export const theme = {
     lineWire: "2px",
     // One that was clicked.
     lineWirePicked: "3.5px",
+    // How strong the others are while a card is chosen.
+    calmWire: "0.2",
     /** Around a word on a wire. */
     lineRim: "5px",
     lineSign: "1.3px",
@@ -107,6 +109,9 @@ export const theme = {
   },
   // In the middle of a wire, pointing where the data goes.
   arrow: { length: 6, width: 10 },
+  // How large the few words on a card are while the board is far away, on the board itself. A name
+  // that is too long gets smaller first, and is cut only if it does not fit as `least` either.
+  simple: { name: 38, title: 32, word: 28, least: 24 },
   // Drawn in a square of 14, only with relative (small) letters, because a card puts the
   // start in front. `solid` is filled, `line` is cut out of it.
   icons: {

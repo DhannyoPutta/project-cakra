@@ -135,7 +135,10 @@ export type Server = {
   savePicture(step: string, picture: Blob): Promise<string>;
   /** One that is in `stories/pictures/`. */
   fetchPicture(name: string, signal: AbortSignal): Promise<Blob>;
-  change(change: Change, place: CardPlace | null): Promise<void>;
+  /** Gives the number with which it can be taken back, if it was a delete. */
+  change(change: Change, place: CardPlace | null): Promise<number | null>;
+  /** Brings back what the last delete took away. */
+  undo(id: number): Promise<void>;
   /** The files of the project that can be data. */
   dataFiles(): Promise<string[]>;
   /** A result as a file that the page can show. It needs no name if there is only one. */
@@ -190,7 +193,8 @@ export function serverAt(at: number, past?: number): Server {
     },
     fetchPicture: async (name, signal) =>
       (await ask(`${start}/stories/pictures/${encodeURIComponent(name)}`, { signal })).blob(),
-    change: async (change, place) => void (await post(`${start}/change`, { change, place })),
+    change: async (change, place) => (await post<{ undo: number | null }>(`${start}/change`, { change, place })).undo,
+    undo: async (id) => void (await post(`${start}/undo`, { id })),
     dataFiles: async () => (await ask(`${start}/data`)).json(),
     fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),
     fetchImage: async (step, result, name, signal) => {

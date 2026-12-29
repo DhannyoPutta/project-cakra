@@ -14,7 +14,8 @@ export type Draft = { chart: string | null; before: Shows; shows: Shows; place: 
 
 export type Charting = ReturnType<typeof useCharts>;
 
-export function useCharts(charts: View[], say: (said: string) => void) {
+/** `onGone` hears of a chart that was deleted, with the number that takes it back. */
+export function useCharts(charts: View[], say: (said: string) => void, onGone: (chart: View, id: number) => void) {
   const { post } = useServer();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [isSending, setSending] = useState(false);
@@ -22,10 +23,11 @@ export function useCharts(charts: View[], say: (said: string) => void) {
   // The board says that it does not answer by itself.
   useEffect(() => void fetchParts().then(setParts, () => {}), []);
   /** Gives the name of the card, or why nothing is different. */
-  const send = async (change: Change, place: Place | null = null): Promise<{ id: string } | { why: string }> => {
+  const send = async (change: Change, place: Place | null = null): Promise<{ id: string; undo?: number | undefined } | { why: string }> => {
     setSending(true);
     try {
-      return { id: idOf((await post<{ chart: string }>("/charts", { change, place })).chart) };
+      const { chart, undo } = await post<{ chart: string; undo?: number }>("/charts", { change, place });
+      return { id: idOf(chart), undo };
     } catch (error) {
       return { why: error instanceof Refusal ? error.message : "`cakrawala board` does not answer." };
     } finally {
@@ -38,9 +40,10 @@ export function useCharts(charts: View[], say: (said: string) => void) {
     draft,
     isSending,
     add: (shows: Shows, place: Place | null) => send({ do: "add", shows }, place),
-    delete: async ({ name, version }: View) => {
-      const done = await send({ do: "delete", chart: name, version });
+    delete: async (chart: View) => {
+      const done = await send({ do: "delete", chart: chart.name, version: chart.version });
       if ("why" in done) say(done.why);
+      else if (done.undo !== undefined) onGone(chart, done.undo);
     },
     change: (chart: View) => {
       const card = cardIn(chart);

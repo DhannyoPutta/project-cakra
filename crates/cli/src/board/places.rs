@@ -141,6 +141,12 @@ fn file_of(card: &str) -> String {
     }
 }
 
+/// The file with the place of a card, from the folder of the project on. Nothing for a name that no
+/// card can have, because it could be a path.
+pub fn name_of(card: &str) -> Option<String> {
+    is_card(card).then(|| format!("{FOLDER}/{}", file_of(card)))
+}
+
 /// Whether something is there. A link could lead anywhere, so it is no file and no folder.
 fn is_there(path: &Path, is_right: fn(&fs::Metadata) -> bool, what: &str) -> io::Result<bool> {
     match fs::symlink_metadata(path) {

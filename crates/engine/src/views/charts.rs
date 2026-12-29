@@ -89,6 +89,11 @@ fn one(name: &str, text: &str, results: Option<&Results>) -> View {
     }
 }
 
+/// The file of a chart, from the folder of the project on.
+pub fn file_of(chart: &str) -> String {
+    format!("{FOLDER}/{chart}{ENDING}")
+}
+
 /// What the card of a chart is called among all cards of the canvas. No step can have a `-` in
 /// its name.
 pub fn card_of(chart: &str) -> String {

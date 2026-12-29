@@ -16,12 +16,13 @@ import { NewChart } from "./charts/NewChart.tsx";
 import { useCharts } from "./charts/useCharts.ts";
 import type { Point } from "./canvas/grid.ts";
 import { NewData, NewStep, When } from "./canvas/NewCard.tsx";
+import { backOf, goneOf } from "./deleted.ts";
 import { Named } from "./Named.tsx";
 import { onBoard } from "./names.ts";
 import { Button } from "./parts/Button.tsx";
 import { OneOf } from "./parts/Choice.tsx";
 import { Message } from "./parts/Message.tsx";
-import { Toast, useToast } from "./parts/Toast.tsx";
+import { Toast, useToast, type Offer, type Words } from "./parts/Toast.tsx";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "./react.ts";
 import { nextStep, OF_PROJECT, orderOf, picking, onlyOfStep, tabsWith, type OfProject, type OfStep, type Seen, type Tab } from "./panel/areas.ts";
 import { Areas, useArrangement, type Arranging, type Bar } from "./panel/Areas.tsx";
@@ -432,8 +433,21 @@ type Menu =
 
 function Flow({ state: seenState, looks, runs, edits, telling, tries, views, charts, stories, isOld, arranging, hasTerminal, history, proposals, proposing, toTab, toStep, savingTries, settling, opened }: FlowProps) {
   const { then } = history;
-  const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]));
   const [said, say] = useToast();
+  const changes = useChanges(useMemo(() => [edits, telling], [edits, telling]), (change, id) => {
+    const isData = change.do === "delete" && seenState.steps?.find(({ name }) => name === change.step)?.kind === "data";
+    say(goneOf(change, isData), offerBack(id, backOf(change), change.do === "delete" ? change.step : null));
+  });
+  /** The way back after a delete. `card` is what is chosen when it is there again. */
+  const offerBack = (id: number, words: Words, card: string | null): Offer => ({
+    words: "Undo",
+    act: async () => {
+      const why = await changes.undo(id);
+      if (why !== null) return say(sentence(why));
+      if (card !== null) setNext({ name: card, tab: null });
+      say(words);
+    },
+  });
   const turns = useTurns(seenState.steps ?? NO_STEPS, looks, changes.send, say);
   settling.current = async () => {
     const refused = await turns.settled();
@@ -442,7 +456,10 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, cha
   const stepsNow = turns.apply(seenState.steps ?? NO_STEPS);
   const state = stepsNow === seenState.steps ? seenState : { ...seenState, steps: stepsNow };
   const marks = useMemo(() => marksOf(proposals.all), [proposals]);
-  const charting = useCharts(charts, say);
+  const charting = useCharts(charts, say, (chart, id) => {
+    const title = titleOfChart(chart, charting.parts);
+    say(["Deleted the chart ", { name: title }, "."], offerBack(id, [{ name: title }, " is back."], idOf(chart.name)));
+  });
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
   const setHeight = useMemo(() => (id: string, pixels: number) => {
     const height = heightFor(pixels);
@@ -615,8 +632,10 @@ function Flow({ state: seenState, looks, runs, edits, telling, tries, views, cha
       const own = source && sourceOf(source.name, steps);
       setMenu({ is: own && isResultThere(own) ? "chart" : "step", from, at });
     },
-    onCut: ({ from, to, result, input, label }) =>
-      void tell({ do: "disconnect", step: to, input, from: { step: from, result: input === null ? label : result } }),
+    onCut: async ({ from, to, result, input, label }) => {
+      const why = await send({ do: "disconnect", step: to, input, from: { step: from, result: input === null ? label : result } });
+      if (why !== null) say(why);
+    },
     buttons: (
       <>
         <Button isLow isOpen={menu?.is === "step" && menu.from === null} onClick={() => setMenu({ is: "step", from: null, at: null })}>+ Step</Button>

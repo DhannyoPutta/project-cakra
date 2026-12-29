@@ -26,6 +26,7 @@ use cakrawala_engine::shown;
 use cakrawala_engine::status;
 use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::stories::{self, Beginning};
+use cakrawala_engine::undo::{self, Kept};
 use cakrawala_engine::views::{self, View, charts};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -72,6 +73,7 @@ pub struct Session {
     placing: Mutex<()>,
     /// The same for what the page changes in the project.
     editing: Mutex<()>,
+    deleted: Mutex<Deleted>,
     /// And for the switch and the open cards, so that the page and its files never say
     /// different things.
     switching: Mutex<()>,
@@ -80,6 +82,14 @@ pub struct Session {
     pub pasts: past::Open,
     /// Whether the program ends. Then nothing new starts.
     pub is_over: AtomicBool,
+}
+
+/// The last thing that somebody deleted on the page, while it can still come back.
+#[derive(Default)]
+struct Deleted {
+    /// Goes up with each, so that a page with an older one brings back nothing else.
+    number: u64,
+    files: Vec<Kept>,
 }
 
 /// What the page wrote for a step.
@@ -349,6 +359,7 @@ impl Session {
             reading: Mutex::default(),
             placing: Mutex::default(),
             editing: Mutex::default(),
+            deleted: Mutex::default(),
             switching: Mutex::default(),
             glances: Mutex::default(),
             pasts: Mutex::default(),
@@ -687,10 +698,22 @@ impl Session {
         self.change_page(|results| views::change(&self.folder, change, results))
     }
 
-    /// Changes one chart of the canvas and gives its name. Nothing runs for it.
-    pub fn change_chart(&self, new: &NewChart) -> Result<String, No> {
+    /// Changes one chart of the canvas and gives its name, and how to take back a delete. Nothing
+    /// runs for it.
+    pub fn change_chart(&self, new: &NewChart) -> Result<(String, Option<u64>), No> {
         let NewChart { change, place } = new;
-        self.change_page(|results| {
+        let mut undo = None;
+        let chart = self.change_page(|results| {
+            let going = match change {
+                charts::Change::Delete { chart, version } => {
+                    let file = Kept::going(&self.folder, &charts::file_of(chart));
+                    // Only the one that somebody saw.
+                    let file = file.ok().flatten().filter(|file| file.is_version(version));
+                    let place = self.going_place(&charts::card_of(chart));
+                    file.zip(place)
+                }
+                _ => None,
+            };
             let chart = charts::change(&self.folder, change, results)?;
             let place = match change {
                 // Without one of its own, it must not get the one of an earlier chart.
@@ -703,7 +726,61 @@ impl Session {
             if let Err(message) = places::write(&self.folder, &place) {
                 eprintln!("{}", plain(&message));
             }
+            if matches!(change, charts::Change::Delete { .. }) {
+                let going = going.map(|(file, place)| place.into_iter().chain([file]).collect());
+                undo = self.can_undo(going);
+            }
             Ok(chart)
+        })?;
+        Ok((chart, undo))
+    }
+
+    /// The file with the place of a card that is about to go, if it has one. Nothing at all if
+    /// nobody can read it, because then it could not come back.
+    fn going_place(&self, card: &str) -> Option<Option<Kept>> {
+        match places::name_of(card) {
+            Some(name) => Kept::going(&self.folder, &name).ok(),
+            None => Some(None),
+        }
+    }
+
+    /// Remembers what a delete took away instead of the one before, and gives its number.
+    fn can_undo(&self, files: Option<Vec<Kept>>) -> Option<u64> {
+        let mut deleted = lock(&self.deleted);
+        // One that could not go needs nothing.
+        let files = files.unwrap_or_default().into_iter();
+        deleted.files = files
+            .filter(|file| !file.has_stayed(&self.folder))
+            .collect();
+        deleted.number += 1;
+        (!deleted.files.is_empty()).then_some(deleted.number)
+    }
+
+    /// Brings back what the last delete took away. If anything of it is different by now, it says
+    /// so, and nothing changes.
+    pub fn undo(&self, number: u64) -> Result<(), No> {
+        let done = {
+            let _alone = lock(&self.editing);
+            // So that nobody sees a step without its place.
+            let _placing = lock(&self.placing);
+            let mut deleted = lock(&self.deleted);
+            if deleted.number != number || deleted.files.is_empty() {
+                let message = "Only the last thing that was deleted can come back, and only once.";
+                return Err(conflict("trouble", message));
+            }
+            let done = undo::bring_back(&self.folder, &deleted.files);
+            if done.is_ok() {
+                deleted.files.clear();
+            }
+            done
+        };
+        // The follower sees what the project file says.
+        self.read_places();
+        done.map_err(|why| {
+            conflict(
+                "trouble",
+                plain(&format!("Nothing was brought back: {why}")),
+            )
         })
     }
 
@@ -789,8 +866,8 @@ impl Session {
     }
 
     /// Changes the project file, and where the card is. The follower sees that like a change in
-    /// any other editor.
-    pub fn change_project(&self, new: &NewShape) -> Result<(), No> {
+    /// any other editor. Gives how to take back what deletes something.
+    pub fn change_project(&self, new: &NewShape) -> Result<Option<u64>, No> {
         let NewShape { change, place } = new;
         let trouble = |message: String| conflict("trouble", plain(&message));
         let _alone = lock(&self.editing);
@@ -799,7 +876,11 @@ impl Session {
         if let Change::Rename { step, name } = change {
             stories::may_rename(&self.folder, step, name).map_err(trouble)?;
         }
-        edit::change(&self.folder, change).map_err(trouble)?;
+        let place_of_gone = match change {
+            Change::Delete { step } => self.going_place(step),
+            _ => Some(None),
+        };
+        let changed = edit::change(&self.folder, change).map_err(trouble)?;
         let seen = self.seen();
         let cards = |name: &str| {
             let cards = seen.iter().flat_map(|seen| seen.cards());
@@ -835,7 +916,11 @@ impl Session {
         if let Err(message) = placed {
             eprintln!("{}", plain(&message));
         }
-        Ok(())
+        if !matches!(change, Change::Delete { .. } | Change::Disconnect { .. }) {
+            return Ok(None);
+        }
+        let file = Kept::changed("cakrawala.toml", &changed.before, &changed.after);
+        Ok(self.can_undo(place_of_gone.map(|place| place.into_iter().chain([file]).collect())))
     }
 
     /// Says yes for the user, if this is the question that is open now.
