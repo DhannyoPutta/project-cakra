@@ -40,13 +40,13 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
  * none may be added. */
 const OWN_CONTROLS = [
   "Question.tsx", "Sign.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx", "history/Top.tsx",
-  "proposals/ProposalsTab.tsx", "story/Tools.tsx",
+  "story/Tools.tsx",
 ];
 
 /** The same for gaps and heights. */
 const OWN_SIZES = [
   "board.css", "compare/parts.css", "history/history.css", "hold.css", "page.css", "panel/areas.css", "panel/sift.css",
-  "popup.css", "proposals/proposals.css", "sign.css", "story/story.css", "terminal/terminal.css", "toast.css",
+  "popup.css", "sign.css", "story/story.css", "terminal/terminal.css", "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");

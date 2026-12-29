@@ -3,15 +3,22 @@
 
 import "./proposals.css";
 import { nameOf } from "../compare/different.ts";
-import { Box, Different, Lines } from "../compare/Parts.tsx";
+import { Pieces, WantRows } from "../Asking.tsx";
+import { Different, Lines } from "../compare/Parts.tsx";
 import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { coded } from "../names.ts";
 import { sentence } from "../panel/Panel.tsx";
-import { Pieces, useReady, WantRows } from "../Question.tsx";
+import { Button, Buttons } from "../parts/Button.tsx";
+import { Tick } from "../parts/Choice.tsx";
+import { TextField } from "../parts/Field.tsx";
+import { List } from "../parts/List.tsx";
+import { Message } from "../parts/Message.tsx";
+import { useReady } from "../parts/Question.tsx";
+import { Box } from "../parts/Section.tsx";
+import { Tag } from "../parts/Tag.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "../react.ts";
 import { count, large, type State } from "../state.ts";
-import { Tag } from "../Tag.tsx";
 import "../views/views.css";
 import { ViewCard, Wrong } from "../views/ViewCard.tsx";
 import { differing, stepOf, usedBy, type Card, type View } from "../views/views.ts";
@@ -27,18 +34,17 @@ export function ProposalsLine({ all, onLook }: { all: Waiting[]; onLook: () => v
   const said = topWords(all);
   if (said === null) return null;
   return (
-    <section className="panel proposals-line" aria-label="Proposals of your agent">
-      <p role="status" className="tone-note">{said.words}</p>
-      <button type="button" className="link" onClick={onLook}>{said.button}</button>
-    </section>
+    <Message is="note" role="status" about="Proposals of your agent" acts={<Button isLow onClick={onLook}>{said.button}</Button>}>
+      {said.words}
+    </Message>
   );
 }
 
 /** Also while the project has mistakes, because it can have them because of this. */
 export const Halves = ({ halves }: { halves: Half[] }) => halves.map((half) => (
-  <section key={`${half.name} ${half.before}`} className="panel small" role="alert">
-    <span className="tone-note">!</span> <Named text={halfWords(half)} /> <span className="code">{half.before}</span>
-  </section>
+  <Message key={`${half.name} ${half.before}`} is="note" role="alert">
+    <Named text={halfWords(half)} /> <span className="code">{half.before}</span>
+  </Message>
 ));
 
 type Props = { proposing: Proposing; trouble: string | null; version: string; state: State };
@@ -51,13 +57,11 @@ export function ProposalsTab({ proposing, trouble, version, state }: Props) {
   return (
     <div className="proposals parts">
       {done && <Answered done={done} onClose={forget} />}
-      {trouble && <p className="tone-note">{sentence(trouble)}</p>}
+      {trouble && <Message is="note">{sentence(trouble)}</Message>}
       {shown && (
         <div className="from">
           {all.length > 1 ? (
-            <select className="field code" aria-label="Proposal" value={shown.name} onChange={(event) => pick(event.target.value)}>
-              {all.map(({ name }) => <option key={name} value={name}>{name}</option>)}
-            </select>
+            <List words="Proposal" isCode value={shown.name} all={all.map(({ name }) => ({ value: name }))} onPick={pick} />
           ) : <h2 className="code">{shown.name}</h2>}
           {shown.at !== null && <span className="soft">from your agent, <Ago at={shown.at} /></span>}
         </div>
@@ -93,7 +97,7 @@ function One({ proposing, waiting, version, state }: OneProps) {
           <p className="soft small">Only this sentence is from the agent. Cakrawala found out the rest.</p>
         </div>
       )}
-      {shown.trouble && <p className="tone-note lines-of-text">{shown.trouble}</p>}
+      {shown.trouble && <Message is="note"><span className="lines-of-text">{shown.trouble}</span></Message>}
       {isWhole(shown) && <Whole about={shown} proposing={proposing} state={state} />}
       {isOther
         ? <Again onLook={() => look(waiting)} />
@@ -104,26 +108,33 @@ function One({ proposing, waiting, version, state }: OneProps) {
 
 /** In the place of the answer, because whoever read the old one has not seen the new one. */
 function Again({ onLook }: { onLook: () => void }) {
-  const place = useRef<HTMLElement>(null);
+  const place = useRef<HTMLDivElement>(null);
   // The answer went away, perhaps with the keyboard.
   useEffect(() => {
     if (document.activeElement === document.body) toBody(place.current!);
   }, []);
   return (
-    <section ref={place} className="box again" role="status">
-      <p className="tone-note">Your agent changed this proposal since you looked at it.</p>
-      <button
-        type="button" className="plain"
-        onClick={(event) => {
-          const body = bodyOf(event.currentTarget);
-          body?.focus({ preventScroll: true });
-          body?.scrollTo({ top: 0 });
-          onLook();
-        }}
+    <div ref={place} className="again">
+      <Message
+        is="note"
+        role="status"
+        acts={(
+          <Button
+            isLow
+            onClick={(event) => {
+              const body = bodyOf(event.currentTarget);
+              body?.focus({ preventScroll: true });
+              body?.scrollTo({ top: 0 });
+              onLook();
+            }}
+          >
+            Look at it again
+          </Button>
+        )}
       >
-        Look at it again
-      </button>
-    </section>
+        Your agent changed this proposal since you looked at it.
+      </Message>
+    </div>
   );
 }
 
@@ -263,18 +274,17 @@ function Step({ step, files, onTick, children }: StepProps) {
     </div>
   ));
   return (
-    <section className="box" aria-label={kind === "step" ? name : `The ${kind} ${title}`} data-off={!is_picked || undefined}>
-      <label className="tick">
-        <input type="checkbox" checked={is_picked} disabled={!is_free || (is_picked && needed_by.length > 0)} onChange={onTick} />
+    <Box about={kind === "step" ? name : `The ${kind} ${title}`} isOff={!is_picked}>
+      <Tick isOn={is_picked} isOff={!is_free || (is_picked && needed_by.length > 0)} onTurn={onTick}>
         <b className="code">{title}</b>
         <span className="soft"><Named text={stepWords(step)} /></span>
         {!is_free && <span className="tone-note">cannot be taken</span>}
-      </label>
+      </Tick>
       {along && <p className="soft"><Named text={along} /></p>}
       {changesOf(step).map((words) => <p key={words} className="soft"><Named text={words} /></p>)}
       {children}
       {view && changed.length > 0 ? <details><summary>Lines of <span className="code">{name}</span></summary>{changed}</details> : changed}
-    </section>
+    </Box>
   );
 }
 
@@ -298,7 +308,7 @@ function Sides({ before, now, state, coming }: SidesProps) {
         <p className="soft">It has the same cards. Only their order or something else in the file is different.</p>
       )}
       {pairs.map((pair, i) => (
-        <div key={i} className="sides">
+        <div key={i} className="before-after">
           {before && (
             <section aria-label="Before">
               <h4>Before</h4>
@@ -342,7 +352,7 @@ function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Propos
   if (reason !== null) {
     return (
       <form
-        className="box refusal"
+        className="refusal"
         aria-label={`Refuse ${shown.name}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape") return;
@@ -356,35 +366,34 @@ function Answer({ shown, proposing, isFresh }: { shown: Shown; proposing: Propos
           void refuse(shown, reason);
         }}
       >
-        <h3>Refuse <span className="code">{shown.name}</span> for good?</h3>
-        <input
-          className="field" aria-label="Why? You can leave this empty." placeholder="Why? You can leave this empty."
-          value={reason} maxLength={LONGEST} autoFocus autoComplete="off" onChange={(event) => setReason(event.target.value)}
-        />
-        <p className="soft small">Your agent reads the reason, and cannot propose the same again.</p>
-        <div className="buttons">
-          <button type="submit" className="plain tone-extreme" disabled={isOff}>Refuse it</button>
-          <button type="button" className="link" onClick={(event) => { toBody(event.currentTarget); setReason(null); }}>Cancel</button>
-        </div>
+        <Box title={<>Refuse <span className="code">{shown.name}</span> for good?</>}>
+          <TextField className="why" words="Why? You can leave this empty." hint="Why? You can leave this empty." value={reason} most={LONGEST} isFirst onType={setReason} />
+          <p className="soft small">Your agent reads the reason, and cannot propose the same again.</p>
+          <Buttons>
+            <Button kind="main" isSend isOff={isOff}>Refuse it</Button>
+            <Button onClick={(event) => { toBody(event.currentTarget); setReason(null); }}>Cancel</Button>
+          </Buttons>
+        </Box>
       </form>
     );
   }
   return (
-    <div className="buttons answer">
+    <Buttons>
       {isWhole(shown) && (
-        <button
-          type="button" className="go" disabled={isOff || shown.id === null}
+        <Button
+          kind="main"
+          isOff={isOff || shown.id === null}
           onClick={(event) => {
             toBody(event.currentTarget);
             void take(shown);
           }}
         >
           {picked.length === 0 ? "Take it" : `Take ${counted(picked)}`}
-        </button>
+        </Button>
       )}
-      <button type="button" className="plain" disabled={isOff} onClick={() => setReason("")}>Refuse…</button>
+      <Button isOff={isOff} onClick={() => setReason("")}>Refuse…</Button>
       {isWhole(shown) && <span className="soft">Your versions from before are kept.</span>}
-    </div>
+    </Buttons>
   );
 }
 
@@ -396,14 +405,18 @@ function Answered({ done, onClose }: { done: Done; onClose: () => void }) {
   useEffect(() => { place.current!.scrollIntoView({ block: "nearest" }); }, [done]);
   const isTaken = done.is === "taken";
   return (
-    <section ref={place} className="box" role="status">
-      {isTaken ? <h3><span className="tone-light">✓</span> Taken from <span className="code">{done.name}</span></h3>
-        : <h3><span className="code">{done.name}</span> is refused</h3>}
+    <Box
+      ref={place}
+      role="status"
+      title={isTaken
+        ? <><span className="tone-light">✓</span> Taken from <span className="code">{done.name}</span></>
+        : <><span className="code">{done.name}</span> is refused</>}
+    >
       {isTaken && <WayBack words={takenWords(done)} command={done.before?.command} />}
       {done.earlier.map((one, i) => <WayBack key={i} words={earlierWords(one, !isTaken)} command={one.command} />)}
       {isTaken && done.is_other && <p className="tone-note">Your agent has proposed something else under this name in the meantime.</p>}
-      <div><button type="button" className="link" onClick={onClose}>Close</button></div>
-    </section>
+      <Buttons><Button onClick={onClose}>Close</Button></Buttons>
+    </Box>
   );
 }
 

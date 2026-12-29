@@ -1,14 +1,6 @@
-.proposals-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  align-items: baseline;
-  font-size: var(--fonts-calm);
-}
-
 .proposals {
   display: grid;
-  gap: 12px;
+  gap: var(--gaps-m);
   align-content: start;
   justify-items: start;
   font-size: var(--fonts-calm);
@@ -19,24 +11,26 @@
   margin: 0;
 }
 
-.proposals > :is(.box, .facts, .came) {
+.proposals > :is(section, .again, .facts, .came) {
   width: 100%;
 }
 
 .proposals .from {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: baseline;
+  gap: var(--gaps-xs) var(--gaps-m);
+  align-items: center;
 }
 
 .proposals .from h2 {
+  margin: 0;
   font-size: var(--fonts-size);
+  font-weight: var(--fonts-strong);
 }
 
 /* The words of somebody else, apart from ours. */
 .proposals .said {
-  padding-left: 12px;
+  padding-left: var(--gaps-m);
   border-left: var(--shapes-lineChosen) solid var(--colours-tagEdge);
 }
 
@@ -62,68 +56,38 @@
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 12px;
-}
-
-.facts .box {
-  gap: 4px;
-  align-content: start;
-}
-
-.tick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: center;
-  justify-self: start;
-  cursor: pointer;
-}
-
-.tick input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--colours-main);
-  cursor: inherit;
-}
-
-.tick:has(:disabled) {
-  cursor: default;
-}
-
-.proposals .box[data-off] > :not(.tick) {
-  opacity: 0.55;
+  gap: var(--gaps-m);
 }
 
 .file {
   display: grid;
-  gap: 6px;
+  gap: var(--gaps-s);
   min-width: 0;
 }
 
 .proposals .views {
-  gap: 8px;
+  gap: var(--gaps-s);
   justify-items: stretch;
 }
 
-.sides {
+.before-after {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 8px;
+  gap: var(--gaps-s);
 }
 
-.sides > section {
+.before-after > section {
   display: grid;
-  gap: 6px;
+  gap: var(--gaps-s);
   align-content: start;
   min-width: 0;
   max-width: 620px;
-  padding: 10px 14px 12px;
+  padding: var(--gaps-m) var(--gaps-l);
   border-radius: var(--shapes-roundWell);
   background: var(--colours-well);
 }
 
-.sides h4 {
+.before-after h4 {
   margin: 0;
   color: var(--colours-soft);
   font-size: var(--fonts-point);
@@ -146,54 +110,20 @@
 }
 
 .proposals details[open] summary {
-  margin-bottom: 6px;
-}
-
-.answer {
-  align-items: center;
-}
-
-.again {
-  justify-items: start;
-}
-
-.proposals :is(.go, .plain) {
-  margin: 0;
+  margin-bottom: var(--gaps-s);
 }
 
 .proposals .refusal {
-  justify-items: start;
+  width: 100%;
   max-width: 560px;
 }
 
-.refusal .field {
+.refusal .why {
   width: 100%;
 }
 
-.refusal .buttons {
-  align-items: center;
-}
-
 .proposals .command {
-  padding: 8px 12px;
+  padding: var(--gaps-s) var(--gaps-m);
   white-space: pre-wrap;
   user-select: all;
-}
-
-:is(.proposals, .proposals-line) .link {
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--shapes-roundWell);
-  background: none;
-  color: var(--colours-medium);
-  font: inherit;
-  cursor: pointer;
-}
-
-:is(.proposals, .proposals-line) .link:hover {
-  color: var(--colours-text);
-}
-
-.refusal .tone-extreme:not(:disabled) {
-  color: var(--colours-extreme);
 }
