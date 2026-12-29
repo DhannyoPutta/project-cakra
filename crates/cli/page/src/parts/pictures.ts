@@ -66,6 +66,7 @@ export const PICTURES: Record<string, Small> = {
   correlation_matrix: cells(10, 2, 18, 9.2, "3   ", "23  ", "413 ", "1413"),
   pair_plot: { main: bars(6, 5, 4, 0) + [3, 8, 5].map((high, i) => box(5 + i * 6, 18 - high, 5, high)).join("") + [5, 10, 4].map((high, i) => box(62 + i * 6, 38 - high, 5, high)).join("") + dots(1.5, [60, 14], [65, 10], [71, 11], [77, 6], [36, 12], [42, 8], [48, 10], [8, 34], [13, 30], [19, 27], [37, 35], [43, 30], [49, 31]), greyLine: "M29 2V38M57 2V38M2 20H86" },
   parallel_coordinates: { greyLine: "M5 2V38M31 2V38M58 2V38M85 2V38", line: "M5 9L31 6L58 28L85 12M5 14L31 11L58 32L85 17", otherLine: "M5 32L31 26L58 8L85 33M5 27L31 31L58 13L85 28" },
+  dendrogram: { line: "M86 5H66V12H86M66 8.5H40V19H86", otherLine: "M86 27H58V35H86", greyLine: "M40 14H8V31H58" },
 
   confusion_matrix: cells(16, 3, 20, 11.6, "344", "431", "143"),
   roc_curve: { line: rising, greyLine: "M4 36L86 5" },

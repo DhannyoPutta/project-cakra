@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::dendrogram::Join;
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::parallel_coordinates::Threads;
@@ -222,6 +223,12 @@ pub enum Mark {
     Arrows {
         series: usize,
         arrows: Vec<Arrow>,
+    },
+    /// Rows that become one after the other a whole. Each has a word of `up`, which goes down, and
+    /// how far apart they are goes from right to left.
+    Joins {
+        series: usize,
+        joins: Vec<Join>,
     },
     /// Rows as lines over upright scales, one for each word of the axis from left to right.
     Threads(Threads),

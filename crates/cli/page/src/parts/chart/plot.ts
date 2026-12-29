@@ -8,6 +8,7 @@ import { calendarOf } from "./calendar.ts";
 import { fallsOf } from "./falls.ts";
 import { forestOf } from "./forest.ts";
 import { gridOf } from "./grid.ts";
+import { joinsOf } from "./joins.ts";
 import { lengthsOf } from "./lengths.ts";
 import { movesOf } from "./moves.ts";
 import { pairsOf } from "./pairs.ts";
@@ -25,7 +26,7 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "longDashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons" | "streams" | "threads" | "looseThreads" | "scales"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
+  | { is: "line" | "dashes" | "longDashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons" | "streams" | "threads" | "looseThreads" | "scales" | "upright"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -121,6 +122,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "streams": return sankeyOf(chart, mark, width, height);
       case "falls": return fallsOf(chart, mark, width, height);
       case "slices": return ringOf(chart, mark, width, height);
+      case "joins": return joinsOf({ ...chart, marks }, mark, width);
       case "tiles": return tilesOf(chart, mark, width, height);
       case "bands": return bandsOf(chart, mark, width, height);
       case "pairs": return pairsOf(chart, mark, width);

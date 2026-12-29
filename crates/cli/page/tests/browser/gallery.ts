@@ -549,6 +549,13 @@ export const EXAMPLES: Example[] = [
     now: `Differs most heightEthiopia 1,900${HOSTILE} 1,000`,
     points: [[0.65, 0.368, "Ethiopia, median of 2 rowsheight1,900acidity8body6"], [0.02, 0.21, "Ethiopia, one rowheight2,000acidity8body5"]],
   },
+  {
+    title: "Which ones are alike",
+    show: `{ part = "dendrogram", from = "tastes", by = "bean", groups = 2 }`,
+    about: "how much each bean differs, in 2 columns",
+    now: "Most alike Sidamo and KenyaApart 0.588",
+    points: [[0.47, 0.37, "Sidamo and KenyaApart0.588"], [0.26, 0.14, `3 togetherApart3.41These${HOSTILE}, Sidamo, Kenya`], [0.9, 0.15, `${HOSTILE}First meets others at3.41`]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -702,6 +709,9 @@ data = "water.csv"
 [nodes.coffees]
 data = "coffees.csv"
 
+[nodes.tastes]
+data = "tastes.csv"
+
 [nodes.ways]
 data = "ways.csv"
 `,
@@ -742,6 +752,8 @@ data = "ways.csv"
   "water.csv": table("east,north,flow_east,flow_north", [[0, 0, 1, 0], [2, 1, 3, 4], [4, 3, -2, 0], [4, 0, 0, 0], [1, 3, "", 1]]).replace('""', ""),
   // The medians of the first are 1,900, 8 and 6, and those of the second 1,000, 6 and 8.
   "coffees.csv": table("country,height,acidity,body", [["Ethiopia", 2000, 8, 5], ["Ethiopia", 1800, 8, 7], [HOSTILE, 1000, 5, 9], [HOSTILE, 1000, 7, 7]]),
+  // `linkage(zscore(rows), "ward")` of scipy joins the first two at 0.588 and all at 3.41.
+  "tastes.csv": table("bean,sour,sweet", [["Sidamo", 1, 1], ["Kenya", 1, 2], [HOSTILE, 3, 5]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
     ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],

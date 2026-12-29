@@ -227,7 +227,7 @@ function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }
     default: {
       const { is, path, colour, thick } = shape;
       const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs" || is === "hexagons" || is === "streams";
-      const paint = isFilled ? { fill: colour } : is === "bubbles" ? { fill: colour, stroke: colour } : is === "middles" || is === "reaches" || is === "wells" || is === "scales" ? {} : { stroke: colour };
+      const paint = isFilled ? { fill: colour } : is === "bubbles" ? { fill: colour, stroke: colour } : is === "middles" || is === "reaches" || is === "wells" || is === "scales" || is === "upright" ? {} : { stroke: colour };
       return (
         <>
           {/* Nothing behind a box may shine through it. */}

@@ -14,6 +14,7 @@ import pandas as pd
 from matplotlib import cbook
 from matplotlib import pyplot as plt
 from scipy import stats
+from scipy.cluster import hierarchy
 from sklearn import metrics
 from sklearn.calibration import calibration_curve
 
@@ -336,6 +337,20 @@ add(
     # A table in the test has its columns by the alphabet.
     medians=medians[sorted(medians)].T.to_dict("list"),
     differs=(medians.diff().abs().iloc[1] / spread).idxmax(),
+)
+
+names = ["Yirgacheffe", "Sidamo", "Kenya AA", "Huila", "Tarrazu", "Antigua", "Santos", "Cerrado", "Sumatra", "Java"]
+kinds = np.array([[8.6, 8.3, 5.2, 250.0], [7.0, 5.6, 6.4, 560.0], [4.0, 3.0, 8.4, 740.0]])[[0, 0, 0, 1, 1, 1, 1, 1, 2, 2]]
+taste = np.round(kinds + random.normal(0, [0.55, 0.55, 0.55, 40], (10, 4)), 2)
+# Each column with an average of 0 and a spread of 1, with the whole number of rows below (ddof=0).
+joins = hierarchy.linkage(stats.zscore(taste), "ward")
+label = hierarchy.fcluster(joins, 3, "maxclust")
+add(
+    "dendrogram",
+    {"bean": names, **{f"taste{i}": taste[:, i] for i in range(4)}},
+    at=joins[:, 2],
+    order=[names[i] for i in hierarchy.leaves_list(joins)],
+    groups=[[names[i] for i in np.flatnonzero(label == one)] for one in sorted(set(label))],
 )
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

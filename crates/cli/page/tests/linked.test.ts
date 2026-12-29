@@ -99,3 +99,37 @@ test("scales can have another order and other names, and groups can be left out"
   const plot = plotOf(coffees, 330, 162, new Set([0]));
   assert(typeof plot !== "string" && plot.hits().length === 2);
 });
+
+const branch = (up: number, from: number, colour = "blue") => ({ up, from, colour });
+const beans = figureOf(
+  { up: { is: "words", name: null, words: ["Sidamo", "Kenya", "Java"] }, series: [{ name: "Apart", colour: "blue" }] },
+  { is: "joins", series: 0, joins: [
+    { name: "Sidamo and Kenya", at: 1, colour: "blue", branches: [branch(0, 0), branch(1, 0)], said: [said("Apart", 1)] },
+    { name: "3 together", at: 4, colour: "grey", branches: [branch(0.5, 1), branch(2, 0, "orange")], said: [said("Apart", 4), said("These", "Sidamo, Kenya, Java")] },
+  ] },
+  { is: "rule", is_upright: true, at: 2.5, name: "Where it is cut into 2 groups" },
+);
+
+test("what is alike meets near the names, and groups farther to the left", () => {
+  const plot = drawn(beans);
+  assert.deepEqual(told(plot), [
+    "Sidamo and Kenya, Apart 1", "3 together, Apart 4, These Sidamo, Kenya, Java",
+    "Sidamo, First meets others at 1", "Kenya, First meets others at 1", "Java, First meets others at 4",
+  ]);
+  const [near, last] = plot.hits();
+  assert.equal(last!.at.x, 2);
+  assert(near!.at.x > last!.at.x && near!.at.x < plot.right);
+  const { find } = wake(plot);
+  assert.equal(find(plot.right - 5, 12), 0);
+  assert.equal(find(10, 12 + 0.5 * 20.5), 1);
+  assert.equal(find(10, 12 + 1.2 * 20.5), null);
+  assert.equal(find(plot.width - 5, 12 + 2 * 20.5), 4);
+  assert.equal(plot.key!.words, "Where it is cut into 2 groups");
+  assert.deepEqual(plot.shapes.filter(({ is }) => is === "line").map((one) => "colour" in one && one.colour), ["var(--colours-seriesBlue)", "var(--colours-seriesOrange)", "var(--colours-seriesGrey)"]);
+  assert.equal(numbersOf(beans), 'name,apart,These,line,at\nSidamo and Kenya,1,,,\n3 together,4,"Sidamo, Kenya, Java",,\n,,,Where it is cut into 2 groups,2.5\n');
+});
+
+test("rows that are all the same are no odd numbers", () => {
+  const same = drawn(figureOf({ up: { is: "words", name: null, words: ["a", "b"] } }, { is: "joins", series: 0, joins: [{ name: "a and b", at: 0, colour: "blue", branches: [branch(0, 0), branch(1, 0)], said: [] }] }));
+  assert(!pathsOf(same).join("").includes("NaN"));
+});

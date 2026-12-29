@@ -186,6 +186,12 @@
   stroke-linejoin: round;
 }
 
+.part-upright {
+  fill: none;
+  stroke: var(--colours-gridStrong);
+  stroke-width: var(--shapes-line);
+}
+
 .part-ground {
   fill: var(--colours-card);
 }
@@ -294,6 +300,12 @@
   gap: var(--gaps-l);
   justify-content: space-between;
   color: var(--colours-soft);
+}
+
+/* A long value beside it does not break its words. */
+.part-tip div span:first-child {
+  max-width: 70%;
+  overflow-wrap: break-word;
 }
 
 .part-tip span:last-child {

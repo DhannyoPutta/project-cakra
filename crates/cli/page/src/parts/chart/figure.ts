@@ -111,6 +111,11 @@ export type Column = { name: string; bins: Bin[] };
 /** Where something goes from a place, and how much, to the right and up. */
 export type Arrow = { at: number; value: number; right: number; up: number; said: Said[] };
 
+/** Two branches that meet, and how far apart they are. Each begins at a word of `up` or in the middle
+ * of the join before. */
+export type Join = { name: string; branches: [Branch, Branch]; at: number; colour: Paint; said: Said[] };
+type Branch = { up: number; from: number; colour: Paint };
+
 /** A circle, and how much its area stands for. */
 export type Bubble = { at: number; value: number; size: number; name: string };
 /** The middle of one, and how many rows are in it. */
@@ -183,6 +188,7 @@ export type Mark =
   /** `size` is the name of what is larger for more. */
   | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
   | { is: "arrows"; series: number; arrows: Arrow[] }
+  | { is: "joins"; series: number; joins: Join[] }
   /** Rows of a group as lines over upright scales, one for each word of `across`. Each list has a
    * number for each scale, and `middles` are the medians. */
   | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; lines: (number | null)[][] }

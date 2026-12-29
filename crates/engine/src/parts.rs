@@ -36,6 +36,7 @@ mod confusion_matrix;
 mod correlation_matrix;
 mod crossed;
 mod curves;
+mod dendrogram;
 mod density_plot;
 mod dumbbell_chart;
 mod ecdf_plot;
@@ -87,6 +88,7 @@ mod waterfall_chart;
 
 pub use certain::*;
 pub use comparing::*;
+pub use dendrogram::{Branch, Join};
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
@@ -136,6 +138,7 @@ pub const ALL: &[Part] = &[
     correlation_matrix::PART,
     pair_plot::PART,
     parallel_coordinates::PART,
+    dendrogram::PART,
     confusion_matrix::PART,
     roc_curve::PART,
     precision_recall_curve::PART,
