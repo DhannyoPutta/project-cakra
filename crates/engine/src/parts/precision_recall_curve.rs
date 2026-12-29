@@ -92,8 +92,8 @@ fn curve(steps: &Steps, found_name: &str) -> Line {
         line.points.push(point);
         line.said.push(vec![
             Said::number("Score from", score),
-            Said::part("Right", found, hits, "its hits"),
-            Said::part("Found", found, steps.yes, found_name),
+            Said::counted("Right", found, hits, "its hits"),
+            Said::counted("Found", found, steps.yes, found_name),
         ]);
     }
     line
@@ -143,7 +143,7 @@ mod tests {
         assert_eq!(line(&got, 0).points[0], (100.0, Some(100.0)));
         assert_eq!(
             line(&got, 1).said[1][1],
-            Said::part("Right", 1.0, 2.0, "its hits")
+            Said::share("Right", 1, 2, "its hits")
         );
     }
 

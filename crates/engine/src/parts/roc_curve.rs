@@ -1,6 +1,8 @@
 //! How well a score tells two classes apart.
 
-use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Said, Series};
+use super::figure::{
+    Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Percent, Said, Series,
+};
 use super::reading::Reading;
 use super::scores::{self, BY, POSITIVE, SCORE, Scores, Steps, TRUTH, rounded};
 use super::{FROM, Group, NO_CLASH, Part, look};
@@ -56,10 +58,11 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     }));
     series.push(Series::new("Guessing", Colour::Grey));
     Ok(Figure {
-        about: format!("{}, found against false alarms, in percent", scores.truth),
+        about: format!("{}, found against false alarms", scores.truth),
         left_out,
         body: Body::Chart(Chart {
             answers: Answers::Nearest,
+            percent: Some(Percent::Both),
             marks,
             ..Chart::new(
                 Axis::number(Some(0.0), Some(100.0)).named("false alarms"),
@@ -83,8 +86,8 @@ fn curve(steps: &Steps, found_name: &str) -> Line {
             .push((wrong / no * 100.0, Some(found / yes * 100.0)));
         line.said.push(vec![
             Said::number("Score from", score),
-            Said::part("Found", found, yes, found_name),
-            Said::part("False alarms", wrong, no, "the others"),
+            Said::counted("Found", found, yes, found_name),
+            Said::counted("False alarms", wrong, no, "the others"),
         ]);
     }
     line
@@ -92,6 +95,7 @@ fn curve(steps: &Steps, found_name: &str) -> Line {
 
 #[cfg(test)]
 mod tests {
+    use crate::parts::figure::Percent;
     use crate::parts::testing::{chart, close, expected, figure, line, numbers, why_nothing};
     use crate::parts::{Said, Val};
 
@@ -135,7 +139,8 @@ mod tests {
             line(&got, 1).points,
             [(0.0, Some(0.0)), (100.0, Some(100.0))]
         );
-        assert_eq!(line(&got, 0).said[1][1], Said::part("Found", 1.0, 1.0, "t"));
+        assert_eq!(line(&got, 0).said[1][1], Said::share("Found", 1, 1, "t"));
+        assert_eq!(chart(&got).percent, Some(Percent::Both));
     }
 
     #[test]

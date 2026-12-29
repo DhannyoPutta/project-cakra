@@ -586,6 +586,11 @@ impl Said {
         Self::of(name, (count as f64, all as f64), of, false)
     }
 
+    /// The same for rows that were counted together with numbers.
+    pub fn counted(name: &str, count: f64, all: f64, of: &str) -> Self {
+        Self::of(name, (count, all), of, false)
+    }
+
     /// The same for something that is not counted, such as money.
     pub fn part(name: &str, amount: f64, all: f64, of: &str) -> Self {
         Self::of(name, (amount, all), of, true)
