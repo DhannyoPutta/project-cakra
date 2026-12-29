@@ -333,6 +333,8 @@ pub enum Style {
     Candle,
     /// Only the median, for points that are drawn themselves.
     Middle,
+    /// A dot at the middle, on a line from the lowest to the highest.
+    Range,
 }
 
 /// Without a number there was no row on that day, which is not the same as 0.

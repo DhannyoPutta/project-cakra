@@ -131,8 +131,9 @@ export type Mark =
   | { is: "area"; series: number; points: [number, number | null, number | null][] }
   /** Bars without room between them, each for a range. */
   | { is: "bins"; series: number; bins: Bin[] }
-  /** A `middle` is only the median, for points that are drawn themselves. */
-  | { is: "boxes"; series: number; boxes: Spread[]; style?: "box" | "violin" | "candle" | "middle" }
+  /** A `middle` is only the median, for points that are drawn themselves. A `range` is a dot at the
+   * middle, on a line from the lowest to the highest. */
+  | { is: "boxes"; series: number; boxes: Spread[]; style?: "box" | "violin" | "candle" | "middle" | "range" }
   /** Lying bars, one in each row of an `up` with words, which goes down. Those of several series
    * stand below each other in it. */
   | { is: "lengths"; series: number; lengths: Length[] }

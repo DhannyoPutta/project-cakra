@@ -61,12 +61,12 @@ pub struct Image {
     /// What stands below it.
     pub name: String,
     pub said: Vec<Said>,
-    pub places: Vec<Place>,
+    pub places: Vec<Region>,
 }
 
 /// A marked rectangle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Place {
+pub struct Region {
     pub left: f64,
     pub top: f64,
     pub right: f64,

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::figure::{Body, Figure, Series};
 use super::image_grid::{in_folder, last};
-use super::marked::{Image, Images, Label, Place, SCORE, Unit, sure};
+use super::marked::{Image, Images, Label, Region, SCORE, Unit, sure};
 use super::reading::{Reading, counted};
 use super::rows::{Wanted, parts};
 use super::{Group, Part, Setting, Takes};
@@ -234,7 +234,7 @@ fn places(
     reading: &Reading<'_>,
     found: &[Found],
     unit: Unit,
-) -> Result<(Vec<Place>, Vec<String>), Failure> {
+) -> Result<(Vec<Region>, Vec<String>), Failure> {
     let mut places = Vec::new();
     let [mut odd, mut without] = [0; 2];
     for one in found.iter().take(MOST_PLACES) {
@@ -259,7 +259,7 @@ fn places(
             without += 1;
             continue;
         };
-        places.push(Place {
+        places.push(Region {
             left,
             top,
             right,

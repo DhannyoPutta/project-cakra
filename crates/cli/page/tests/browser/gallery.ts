@@ -481,6 +481,16 @@ export const EXAMPLES: Example[] = [
     about: "2 images",
     points: [[0.1, 0.3, "cupsure97%Filecounter.png"]],
   },
+  {
+    title: "Error bar plot",
+    show: `{ part = "error_bar_plot", from = "tasting", of = "points", by = "drink" }`,
+    about: `average points by drink, the line is where the true average is, 95 times of 100, no line for Tea, because it has only one row`,
+    now: "TeaAverage 5Likely from not known, with one rowRows 1",
+    points: [
+      [0.05, 0.5, "CoffeeAverage2Likely from-0.484 to 4.48Rows3"],
+      [0.5, 0.5, `${HOSTILE}Average3Likely from3 to 3Rows2`],
+    ],
+  },
 ];
 
 /** An image with rectangles on it, as the bytes of a PNG file. */
@@ -592,6 +602,9 @@ data = "found.csv"
 
 [nodes.labels]
 data = "labels.csv"
+
+[nodes.tasting]
+data = "tasting.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -619,6 +632,8 @@ data = "labels.csv"
     ["counter.png", 50, 50, 130, 110, "cup", 0.97], ["counter.png", 170, 45, 250, 115, HOSTILE, 0.88], ["more/cake.png", 30, 30, 90, 80, "cup", 0.5],
   ]),
   "labels.csv": table("file,label,sure", [["counter.png", "cup", 0.97], ["more/cake.png", HOSTILE, 0.88]]),
+  // Of 1, 2 and 3, the usual error is 1 / √3, and t is 4.303.
+  "tasting.csv": table("drink,points", [["Coffee", 1], ["Coffee", 2], ["Coffee", 3], [HOSTILE, 3], [HOSTILE, 3], ["Tea", 5]]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),

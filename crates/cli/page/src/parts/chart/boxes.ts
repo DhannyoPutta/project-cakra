@@ -1,14 +1,18 @@
 // The middle half of many numbers: as a box, a violin or a candle, or only as the line of its median.
+// Also an average on the range where the true one could be.
 
 import type { MarkOf, Spread } from "./figure.ts";
 import { between, block, dotsPath, short, spot, type Scale } from "./paths.ts";
 import type { Box, Shape } from "./plot.ts";
+import { round } from "./signs.ts";
 
-const WIDEST = { box: 20, violin: 60, candle: 12, middle: 60 };
+const WIDEST = { box: 20, violin: 60, candle: 12, middle: 60, range: 10 };
 /** Of the room that each has. */
-const SHARE = { box: 0.6, violin: 0.84, candle: 0.62, middle: 0.64 };
+const SHARE = { box: 0.6, violin: 0.84, candle: 0.62, middle: 0.64, range: 0.6 };
 /** Of a candle, so that one can see it if the price stayed the same. */
 const FLAT = 1.5;
+/** Half as wide as the dot of a range. */
+const DOT = 4.5;
 /** On a violin: the middle half, and its median. */
 const HALF = { is: "whiskers", colour: "var(--colours-amountHigh)", thick: 4 } as const;
 const MIDDLE = { is: "far", colour: "var(--colours-onDark)", thick: 6 } as const;
@@ -20,6 +24,11 @@ export const boxWide = (slot: number, style: Style = "box") => Math.max(1, Math.
 /** What is framed if somebody chooses it. */
 export function frameOf(one: Spread, style: Style | undefined, xOf: Scale, yOf: Scale, slot: number): Box {
   const wide = boxWide(slot, style);
+  if (style === "range") {
+    const box = between(xOf(one.at) - wide / 2, wide, yOf(one.low), yOf(one.high));
+    // Around the dot too.
+    return { x: box.x - 3, wide: wide + 6, y: box.y - DOT - 1, high: box.high + 2 * DOT + 2 };
+  }
   const [from, to] = style === "violin" ? [one.low, one.high] : [one.from, one.to];
   return between(xOf(one.at) - wide / 2, wide, yOf(from), yOf(to));
 }
@@ -33,6 +42,13 @@ export function boxShapes(boxes: Spread[], style: Style | undefined, colour: str
   const whiskers = { is: "whiskers", colour, path: line(({ low }) => low, ({ from }) => from) + line(({ to }) => to, ({ high }) => high) } as const;
   switch (style) {
     case "middle": return [{ is: "middles", colour, path: middles }];
+    case "range": {
+      const ends = each(({ low, high }, x) => (low === high ? "" : [low, high].map((end) => `M${spot(x - wide / 2, yOf(end))}h${short(wide)}`).join("")));
+      return [
+        { is: "whiskers", colour, path: line(({ low }) => low, ({ high }) => high) + ends },
+        { is: "signs", colour, path: boxes.map(({ at, middle }) => round(DOT)({ x: xOf(at), y: yOf(middle) })).join("") },
+      ];
+    }
     case "candle": return [whiskers, {
       is: "bars", colour,
       path: each(({ from, to }, x) => {

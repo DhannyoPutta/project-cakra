@@ -38,6 +38,7 @@ mod curves;
 mod density_plot;
 mod dumbbell_chart;
 mod ecdf_plot;
+mod error_bar_plot;
 mod feature_importance;
 mod figure;
 mod funnel_chart;
@@ -70,6 +71,7 @@ mod shares;
 mod sheet;
 mod small_multiples;
 mod strip_plot;
+mod student;
 mod table_diff;
 #[cfg(test)]
 mod testing;
@@ -131,6 +133,7 @@ pub const ALL: &[Part] = &[
     predicted::RESIDUALS,
     model_comparison::PART,
     optimization_history::PART,
+    error_bar_plot::PART,
     annotated_text::PART,
     annotated_image::PART,
     image_grid::PART,
@@ -174,6 +177,7 @@ pub enum Group {
     Spread,
     Relation,
     Model,
+    Certainty,
     Other,
 }
 
@@ -305,7 +309,8 @@ impl Group {
             Self::Spread => "How numbers spread",
             Self::Relation => "How two things go together",
             Self::Model => "Judge a model",
-            Self::Other => "Texts and images",
+            Self::Certainty => "How sure it is",
+            Self::Other => "Flows, texts and images",
         }
     }
 }

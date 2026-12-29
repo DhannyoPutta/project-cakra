@@ -75,6 +75,7 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
       if (mark.style === "middle") return [];
       // Its four numbers have names of their own.
       if (mark.style === "candle") return mark.boxes.map(({ at: place, said }) => ({ ...at(place), ...Object.fromEntries(said.map(({ name, value }) => [name, plain(value)])) }));
+      if (mark.style === "range") return mark.boxes.map(({ at: place, low, middle, high }) => ({ ...at(place), average: middle, low, high }));
       return mark.boxes.map(({ at: place, low, from, middle, to, high }) => ({ ...at(place), ...group(mark.series), low, from, middle, to, high }));
     case "lengths":
     case "drops":

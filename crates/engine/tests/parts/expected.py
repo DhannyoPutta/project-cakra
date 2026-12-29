@@ -259,4 +259,16 @@ add(
     words=f"{visits['shop'].nunique()} words, most: {often.index[0]}",
 )
 
+# Every small sample, and some large ones.
+free = [*range(1, 252), 300, 500, 999, 1000, 10_000, 1_000_000, 49_999_999]
+add("student", {"free": free}, free=free, t=[float(stats.t.ppf(0.975, one)) for one in free])
+
+sold = {day: np.round(random.gamma(9.0, 20.0, rows), 1) for day, rows in {"Mon": 2, "Tue": 3, "Wed": 26, "Sun": 260}.items()}
+ranges = {day: stats.t.interval(0.95, len(one) - 1, loc=one.mean(), scale=stats.sem(one)) for day, one in sold.items()}
+add(
+    "error_bar_plot",
+    {"day": np.repeat(list(sold), [len(one) for one in sold.values()]), "cups": np.concatenate(list(sold.values()))},
+    days={day: [float(one.mean()), *map(float, ranges[day])] for day, one in sold.items()},
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")
