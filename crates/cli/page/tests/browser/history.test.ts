@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, refusing, still, tab, text, until } from "./hands.ts";
-import { allowAndRun, codeOf, HOSTILE, putBack, runAll, serveProject, writeCode, type Served } from "./project.ts";
+import { click, goTo, refusing, still, tab, text, until } from "./hands.ts";
+import { allowAndRun, arrange, codeOf, HOSTILE, putBack, runAll, serveProject, writeCode, type Served } from "./project.ts";
 
 const LINE = ".past-line";
 const TOTAL = `[data-card="total"]`;
@@ -95,6 +95,28 @@ for (const { name, start } of browsers) {
     await has(TOTAL, "120");
     await until(browser, `document.activeElement.matches(".canvas")`);
     await has(".code-of-step", "cups * 10");
+  });
+
+  test(`${name}: a ready-made part shows what it showed in an earlier run`, async () => {
+    // Both tabs next to each other, because a click on a run needs the list.
+    await arrange(served.address, { is: "split", way: "column", sizes: [1, 1], parts: [
+      { is: "cards" },
+      { is: "split", way: "row", sizes: [1, 1], parts: [{ is: "tabs", tabs: ["History"] }, { is: "tabs", tabs: ["Views"] }] },
+    ] });
+    try {
+      await open();
+      await click(browser, tab("Views"));
+      const chart = ".views .part-answers";
+      await until(browser, `document.querySelector("${chart}")`);
+      // What else its row has comes from the same run.
+      await goTo(browser, chart, 2, `day 2cups40note${HOSTILE}`);
+      await look(2);
+      await until(browser, `document.querySelector("${chart}")`);
+      await goTo(browser, chart, 2, `day 2cups4note${HOSTILE}`);
+      assert.equal(await browser.js("window.isHtml"), undefined);
+    } finally {
+      await putBack(served.address);
+    }
   });
 
   test(`${name}: two runs are compared, and others can be picked`, async () => {

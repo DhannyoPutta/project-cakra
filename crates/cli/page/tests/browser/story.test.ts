@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Part } from "../../src/panel/areas.ts";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, still, tab, text, until } from "./hands.ts";
+import { click, goTo, still, tab, text, until } from "./hands.ts";
 import { arrange, HOSTILE, putBack, runAll, serveProject, storyOf, writeCode, writeStory, type Served } from "./project.ts";
 
 const STORY = ".story .cm-content";
@@ -334,5 +334,16 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelector("${STORY}")?.textContent === "As it was."`);
     assert.equal(await browser.js(`document.querySelector(".tools")`), null);
     assert.equal(await browser.js(`document.querySelector("${STORY}").isContentEditable`), false);
+  });
+
+  test(`${name}: a ready-made part stands in a story, with a look of its own`, async () => {
+    await putBack(served.address);
+    const card = `title = "By day"\nshow = { part = "points", from = "daily", across = "day", of = "cups" }\n[style]\nup = { name = "Sold" }\n`;
+    await writeStory(served.address, "daily", `Before.\n\n\`\`\`card\n${card}\`\`\`\n\nAfter.\n`);
+    await open("daily");
+    await until(browser, `document.querySelector("${CARD} .part-answers")`, await text(browser, STORY));
+    await has(`${CARD} .part-about`, "cups by day, 28 points");
+    await until(browser, `[...document.querySelectorAll("${CARD} .part-answers text")].some((one) => one.textContent === "Sold")`);
+    await goTo(browser, `${CARD} .part-answers`, 15, "15 November 2026cups15");
   });
 }

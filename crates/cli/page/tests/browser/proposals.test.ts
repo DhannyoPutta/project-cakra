@@ -116,12 +116,15 @@ for (const { name, start } of browsers) {
     await choose("louder");
     const week = step("The view week");
     const side = (row: number, name: string) => `${week} .sides:nth-of-type(${row}) [aria-label="${name}"]`;
-    await has(week, "view, 1 new card, 1 card changed");
+    await has(week, "view, 2 new cards, 1 card changed");
     await has(side(1, "Before"), "All cups");
     await has(side(1, "With this"), "Cups on average");
     await has(side(2, "Before"), "No such card.");
     await has(side(2, "With this"), HOSTILE);
     await until(browser, `document.querySelector('${side(2, "With this")} svg')`);
+    // A ready-made part, with a look of its own.
+    await until(browser, `document.querySelector('${side(3, "With this")} path.part-bars')`);
+    await has(side(3, "With this"), `3${HOSTILE} 20`);
     await has(week, "Lines of views/week.toml");
     await has(step("The view words"), "a new view with 1 card");
     // The step comes only with this, so nothing is wrong with the card.

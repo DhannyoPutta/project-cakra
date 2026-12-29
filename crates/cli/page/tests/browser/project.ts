@@ -333,6 +333,7 @@ gives = "svg"
   "sales.csv": "day,cups\n1,3\n2,4\n3,5\n",
   "daily.sql": `SELECT day, cups, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
+  "views/cups.toml": `[[card]]\ntitle = "Ready-made"\nshow = { part = "points", from = "daily", across = "day", of = "cups" }\n`,
 };
 
 /** Has a story that tries to be HTML, to run something and to load something. */
@@ -403,6 +404,12 @@ const OFFERS: Offer[] = [
 title = ${JSON.stringify(`Each day ${HOSTILE}`)}
 across = "day"
 draw = [{ line = "cups", from = "daily" }]
+
+[[card]]
+title = "Ready-made"
+show = { part = "bars", from = "daily", across = "day", of = "cups" }
+[card.style]
+names = { cups = ${JSON.stringify(HOSTILE)} }
 `,
       "views/words.toml": `[[card]]\ntitle = "What it says"\nvalue = "said"\n`,
       "stories/total.md": `The average of all days. ${HOSTILE}\n`,

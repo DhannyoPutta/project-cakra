@@ -71,3 +71,12 @@ export async function choose(browser: Browser, list: string, value: string) {
 }
 
 export const tab = (name: string) => `[role="tab"][id$="${name}"]`;
+
+/** Goes to one value of a chart with the arrow keys, counted from 1, and the box beside it says this. */
+export async function goTo(browser: Browser, chart: string, value: number, words: string) {
+  await browser.js(`(document.querySelector(${JSON.stringify(chart)}).focus(), 1)`);
+  for (let i = 0; i < value; i += 1) await browser.key("ArrowRight");
+  const said = `document.querySelector(${JSON.stringify(`${chart} .part-tip`)})?.textContent`;
+  await until(browser, `${said} === ${JSON.stringify(words)}`, `${words} in ${await browser.js(said)}`);
+  await browser.js("(document.activeElement.blur(), 1)");
+}
