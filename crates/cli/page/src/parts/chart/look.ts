@@ -99,7 +99,7 @@ function between(places: number[], words: string[], { from, to }: NonNullable<Lo
 }
 
 /** The same mark where the words of an axis are now. */
-function movedMark(mark: Mark, across: number[] | null, up: number[] | null): Mark[] {
+export function movedMark(mark: Mark, across: number[] | null, up: number[] | null): Mark[] {
   const to = (places: number[] | null, at: number) => (places === null ? at : places.indexOf(at));
   const byPlace = <T extends unknown[]>(points: T[]): T[] =>
     points.map((point) => [to(across, point[0] as number), ...point.slice(1)] as T).filter(([at]) => (at as number) >= 0);

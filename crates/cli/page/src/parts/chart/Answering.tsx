@@ -1,15 +1,35 @@
 // A picture that says what is under the pointer, or what the arrow keys choose. Until one of them
 // comes, it is only a picture.
 
+import { UNSTEADY, useHold } from "../../hold.ts";
+import { Sign } from "../Button.tsx";
+import { theme } from "../../theme.ts";
+import type { Part } from "./closer.ts";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
 import type { Said } from "./figure.ts";
 import type { AskRow, Box, Hit, Plot, Shape, Told } from "./plot.ts";
 import { wake, type Awake } from "./pointer.ts";
 import { rowsOf } from "./words.ts";
 
-export function Answering({ plot, title, ask }: { plot: Plot; title: string; ask?: AskRow }) {
+type Props = {
+  plot: Plot;
+  title: string;
+  ask?: AskRow;
+  /** Whether only a part of the chart shows. */
+  isCloser?: boolean;
+  /** Shows only a part of it, or all of it again. */
+  onCloser?: (part: Part | null) => void;
+};
+
+export function Answering({ plot, title, ask, isCloser = false, onCloser }: Props) {
   const awake = useRef<{ plot: Plot; own: Awake } | null>(null);
-  const [at, setAt] = useState<number | null>(null);
+  const [over, setAt] = useState<number | null>(null);
+  /** The one whose box stays, until somebody closes it. */
+  const [kept, keep] = useState<number | null>(null);
+  const at = kept ?? over;
+  const hold = useHold();
+  /** From where to where somebody drags now. */
+  const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const frame = useRef(0);
   const own = (): Awake => {
     if (awake.current?.plot !== plot) awake.current = { plot, own: wake(plot) };
@@ -21,20 +41,60 @@ export function Answering({ plot, title, ask }: { plot: Plot; title: string; ask
     awake.current = null;
     setAt(null);
   };
-  useLayoutEffect(() => sleep, [plot]);
+  useLayoutEffect(() => () => {
+    sleep();
+    keep(null);
+    setDrag(null);
+  }, [plot]);
+  const placeOf = (event: { clientX: number; clientY: number }, chart: HTMLElement) => {
+    const { left, top } = chart.getBoundingClientRect();
+    return [event.clientX - left, event.clientY - top] as const;
+  };
+  const close = () => {
+    keep(null);
+    setAt(null);
+  };
+  const lookAt = (part: Part | null | undefined) => part && onCloser?.(part);
   const look = (event: Pointed<HTMLDivElement>) => {
-    const { left, top } = event.currentTarget.getBoundingClientRect();
-    const [x, y] = [event.clientX - left, event.clientY - top];
+    const [x, y] = placeOf(event, event.currentTarget);
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => setAt(own().find(x, y)));
   };
+  /** A press keeps the box that is there now, and a drag chooses what to look at. */
+  const press = (event: Pointed<HTMLDivElement>) => {
+    look(event);
+    const { currentTarget: chart, pointerType } = event;
+    const [from] = placeOf(event, chart);
+    let to: number | null = null;
+    hold(event, {
+      move: (event) => {
+        const [x] = placeOf(event, chart);
+        // With a finger, one moves the page like this.
+        if (!plot.partOf || !onCloser || pointerType === "touch" || (to === null && Math.abs(x - from) < UNSTEADY)) return;
+        to = Math.max(0, Math.min(plot.right, x));
+        sleep();
+        keep(null);
+        setDrag({ from, to });
+      },
+      drop: () => (to === null ? keep(own().find(...placeOf(event, chart))) : lookAt(plot.partOf?.(from, to))),
+      end: () => setDrag(null),
+    });
+  };
   const goOn = (event: Pressed) => {
     const last = own().hits.length - 1;
-    if (event.key === "Escape" && at !== null) return setAt(null);
+    if (event.key === "Escape" && at !== null) return close();
+    if (event.key === "-" && isCloser) return onCloser?.(null);
+    if (at !== null && event.key === "Enter") return keep(kept === null ? at : null);
+    if (at !== null && event.key === "+") {
+      const { x } = own().hits[at]!.at;
+      return lookAt(plot.partOf?.(x - plot.right / 4, x + plot.right / 4));
+    }
     const next = { ArrowLeft: (at ?? last + 1) - 1, ArrowRight: (at ?? -1) + 1, Home: 0, End: last }[event.key];
     if (next === undefined || last < 0) return;
     event.preventDefault();
-    setAt(Math.max(0, Math.min(last, next)));
+    const chosen = Math.max(0, Math.min(last, next));
+    setAt(chosen);
+    if (kept !== null) keep(chosen);
   };
   const hit = at === null ? undefined : own().hits[at];
   const others = useOthers(hit, ask);
@@ -50,19 +110,39 @@ export function Answering({ plot, title, ask }: { plot: Plot; title: string; ask
       aria-valuemin={0}
       aria-valuemax={hit ? own().hits.length - 1 : 0}
       aria-valuenow={at ?? 0}
-      aria-valuetext={told ? [told.head, ...told.rows.map(({ name, words }) => `${name} ${words}`)].join(", ") : "Use the arrow keys to go through the values"}
+      aria-valuetext={told ? [told.head, ...told.rows.map(({ name, words }) => `${name} ${words}`)].join(", ") : HOW}
       tabIndex={0}
       onKeyDown={goOn}
       onBlur={sleep}
-      onPointerMove={look}
-      onPointerDown={look}
+      onPointerMove={(event) => drag === null && look(event)}
+      onPointerDown={press}
       onPointerLeave={sleep}
+      onDoubleClick={() => {
+        keep(null);
+        if (isCloser) onCloser?.(null);
+      }}
     >
       <Picture plot={plot} />
-      {hit && told && <><Chosen hit={hit} plot={plot} /><Tip told={told} at={hit.at} width={plot.width} /></>}
+      {drag && <Dragged drag={drag} plot={plot} />}
+      {hit && told && (
+        <>
+          <Chosen hit={hit} plot={plot} />
+          <Tip told={told} at={hit.at} width={plot.width} {...(kept !== null && { onClose: close })} />
+        </>
+      )}
     </div>
   );
 }
+
+const HOW = "Use the arrow keys to go through the values. Enter keeps one, plus looks closer, and minus shows all";
+
+/** What will show when the button comes up. */
+const Dragged = ({ drag: { from, to }, plot: { width, height, top, bottom } }: { drag: { from: number; to: number }; plot: Plot }) => (
+  <svg className="part-over" width={width} height={height} aria-hidden="true">
+    <rect className="part-dragged" x={Math.min(from, to)} y={top} width={Math.abs(to - from)} height={bottom - top} />
+    <path className="part-ends" d={`M${from},${top}V${bottom}M${to},${top}V${bottom}`} />
+  </svg>
+);
 
 /** So long the pointer has to stay on a point before its row is asked for, in milliseconds. */
 const REST = 250;
@@ -197,11 +277,23 @@ function Chosen({ hit: { chosen, at }, plot: { width, height, top, bottom } }: {
   );
 }
 
+/** What one does in the box does not go to the chart behind it. */
+const still = (event: { stopPropagation: () => void }) => event.stopPropagation();
+const OWN = { onPointerDown: still, onPointerMove: still, onPointerUp: still, onDoubleClick: still, onKeyDown: still };
+
 /** Between the pointer and the box, in pixels. */
 const BESIDE = 14;
 
 /** The values, beside the mark and never on it. */
-function Tip({ told: { head, rows }, at, width }: { told: Told; at: { x: number; y: number }; width: number }) {
+type TipProps = {
+  told: Told;
+  at: { x: number; y: number };
+  width: number;
+  /** For one that stays: what its cross does. */
+  onClose?: () => void;
+};
+
+function Tip({ told: { head, rows }, at, width, onClose }: TipProps) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const { offsetWidth: wide, offsetHeight: high } = box.current!;
@@ -210,8 +302,9 @@ function Tip({ told: { head, rows }, at, width }: { told: Told; at: { x: number;
     box.current!.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(-30, at.y - high - 8))}px)`;
   });
   return (
-    <div ref={box} className="part-tip" aria-hidden="true">
+    <div ref={box} className="part-tip" data-kept={onClose && true} aria-hidden="true" {...(onClose && OWN)}>
       <b>{head}</b>
+      {onClose && <Sign words="Close" sign={theme.signs.close} isLow className="part-tip-close" onClick={onClose} />}
       {rows.map(({ name, words, colour }, i) => (
         <div key={i}>
           <span>{colour && <i style={{ background: colour }} />}{name}</span>

@@ -1,6 +1,7 @@
 // Where everything of a chart is, in pixels, and what the pointer can find there. Knows nothing of
 // the page.
 
+import type { Part } from "./closer.ts";
 import type { Chart, Point, Said } from "./figure.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
@@ -63,6 +64,9 @@ export type Plot = {
   /** Nothing is drawn outside of it, if somebody chose where the scales end. */
   window?: Box;
   opacity?: number;
+  /** What is between two places from left to right, to look at only that. Nothing if that is
+   * everything or almost nothing. */
+  partOf?: (one: number, other: number) => Part | null;
   /** Worked out only when somebody comes near. */
   hits: () => Hit[];
   /** So near a dot has to be to count, in pixels. */

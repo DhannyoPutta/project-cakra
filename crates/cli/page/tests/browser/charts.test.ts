@@ -77,6 +77,61 @@ for (const { name, start } of browsers) {
     assert.equal(await asked(), 0);
   });
 
+  test(`${name}: a drag looks closer, and a press keeps a box open`, async () => {
+    const card = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "Points with a trend") + 1})`;
+    const chart = `${card} .part-answers`;
+    const now = `document.querySelector("${card} .part-now").textContent`;
+    await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
+    await nap(150);
+    const { x, y, width, height } = await browser.js<{ x: number; y: number; width: number; height: number }>(
+      `(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector("${chart}").getBoundingClientRect())`,
+    );
+    const before = await browser.js<string>(now);
+    const high = `document.querySelector("${card}").getBoundingClientRect().height`;
+    const highBefore = await browser.js(high);
+    await browser.mouse("move", x + width * 0.4, y + height * 0.5);
+    await browser.mouse("down", x + width * 0.4, y + height * 0.5);
+    await browser.mouse("move", x + width * 0.6, y + height * 0.4);
+    await until(browser, `document.querySelector("${card} .part-dragged") && !document.querySelector(".part-tip")`);
+    // Also if the button comes up beside the chart.
+    await browser.mouse("move", x + width + 30, y + height * 0.4);
+    await browser.mouse("up", x + width + 30, y + height * 0.4);
+    await until(browser, `/^\\d of 10 pointsShow all$/.test(${now})`, await browser.js(now));
+    assert.equal(await browser.js(high), highBefore);
+    await click(browser, `${card} .part-now button`);
+    await until(browser, `${now} === ${JSON.stringify(before)}`);
+
+    // The place of the one with 8 minutes.
+    const tip = `document.querySelector("${card} .part-tip")`;
+    await browser.mouse("move", x + width * 0.86, y + height * 0.32);
+    await until(browser, tip);
+    await browser.mouse("down", x + width * 0.86, y + height * 0.32);
+    await browser.mouse("up", x + width * 0.86, y + height * 0.32);
+    await until(browser, `${tip}?.dataset.kept`);
+    const said = await browser.js<string>(`${tip}.textContent`);
+    await browser.mouse("move", x + width * 0.2, y + height * 0.8);
+    await nap(200);
+    assert.equal(await browser.js(`${tip}.textContent`), said);
+    await browser.mouse("move", 5, 5);
+    await nap(100);
+    await click(browser, `${card} .part-tip-close`);
+    await browser.mouse("move", 5, 5);
+    await until(browser, `!document.querySelector(".part-tip")`);
+
+    // The same with the keyboard.
+    await browser.js(`(document.querySelector("${chart}").focus(), 1)`);
+    for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "+"]) await browser.key(key);
+    await until(browser, `/of 10 points/.test(${now})`);
+    await browser.key("-");
+    await until(browser, `${now} === ${JSON.stringify(before)}`);
+    await browser.key("ArrowRight");
+    await browser.key("Enter");
+    await until(browser, `${tip}?.dataset.kept`);
+    await browser.key("Escape");
+    await until(browser, `!document.querySelector(".part-tip")`);
+    await browser.js("(document.activeElement.blur(), 1)");
+  });
+
   test(`${name}: a long name in a legend begins on the left and has its own room`, async () => {
     const card = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1})`;
     const { signs, isApart } = await browser.js<{ signs: number[]; isApart: boolean }>(`(() => {

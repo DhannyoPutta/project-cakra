@@ -1,6 +1,7 @@
 // A chart between two scales: one from left to right, and one with numbers that goes up.
 
 import { acrossOf, belowOf, placed, upOf, WIDEST_BAR, wordsAt } from "./axes.ts";
+import { numberAt, type Part } from "./closer.ts";
 import { cssOf, inkOn } from "./colours.ts";
 import type { Axis, Chart, Mark, MarkOf, Point, Sign, Spread } from "./figure.ts";
 import { numberFormat, type Written } from "./format.ts";
@@ -220,7 +221,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     }
     if (answers === "nearest") {
       const all = singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf, written });
-      return window ? all.filter(({ at: { x, y } }) => x >= 0 && x <= right && y >= top - 1 && y <= bottom + 1) : all;
+      const [first, last] = [xOf(from) - 0.5, xOf(to) + 0.5];
+      return window ? all.filter(({ at: { x, y } }) => x >= first && x <= last && y >= top - 1 && y <= bottom + 1) : all;
     }
     const all = known();
     return ats.map((at, i): Hit => {
@@ -254,6 +256,22 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     ];
   };
 
+  const partOf = (one: number, other: number): Part | null => {
+    const [left, end] = [Math.max(0, Math.min(one, other)), Math.min(right, Math.max(one, other))];
+    const isBetween = (x: number) => x >= left && x <= end;
+    const inside = ats.filter((at) => isBetween(xOf(at)));
+    const picked = bins.filter(({ from, to }) => isBetween((xOf(from) + xOf(to)) / 2));
+    const [first, last] = bins.length > 0
+      ? [picked[0]?.from, picked.at(-1)?.to]
+      // A single point has room around it. Between bars or on a line, only what has a value counts.
+      : answers === "nearest" && across.is !== "words" && inside.length > 0
+        ? [numberAt(xOf, left, from, to), numberAt(xOf, end, from, to)]
+        : [inside[0], inside.at(-1)];
+    if (first === undefined || last === undefined || (first === last && across.is !== "words")) return null;
+    const isAll = bins.length > 0 ? picked.length === bins.length : inside.length === ats.length;
+    return isAll ? null : { from: first, to: last, up: { from: lowEnd, to: highEnd, ticks } };
+  };
+
   const labels: Label[] = [
     ...ticks.map((tick, i): Label => ({ x: width, y: yOf(tick) + 4.5, words: words[i]!, anchor: "end" })),
     ...(up.name ? [{ x: width, y: isShort ? Math.min(top + 26, (yOf(ticks.at(-1)!) + yOf(ticks.at(-2) ?? lowEnd)) / 2 + 4.5) : 12, words: up.name, anchor: "end" } as Label] : []),
@@ -271,7 +289,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     }),
   ];
   return {
-    width, height, right, top, bottom, shapes, labels, hits,
+    width, height, right, top, bottom, shapes, labels, hits, partOf,
     reach: saying.some(({ is }) => is === "line") ? REACH.line : REACH.dot,
     lines: finish.grid === false ? [] : ticks.map(yOf),
     ...(window && { window }), ...(finish.opacity !== undefined && { opacity: finish.opacity }),
@@ -280,7 +298,11 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const last = ats.at(-1)!;
       const box = boxes.at(-1);
       if (box) return [{ name: "", value: placeOf(last, false) }, ...box.said.slice(0, 2)];
-      if (answers === "nearest") return [{ name: "", value: countWords(saying.reduce((all, { points }) => all + points.length, 0), "point") }];
+      if (answers === "nearest") {
+        const all = saying.reduce((all, { points }) => all + points.length, 0);
+        const seen = window ? hits().length : all;
+        return [{ name: "", value: seen < all ? `${numberWords(seen)} of ${countWords(all, "point")}` : countWords(all, "point") }];
+      }
       const { rows } = tell(last, known());
       return [{ name: "", value: placeOf(last, false) }, ...rows.map(({ name, words }) => ({ name, value: words }))];
     },

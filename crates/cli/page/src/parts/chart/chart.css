@@ -24,6 +24,34 @@
   position: relative;
   border-radius: var(--shapes-roundWell);
   touch-action: pan-y;
+  /* A drag chooses a part of the chart and not its words. */
+  user-select: none;
+}
+
+.part-dragged {
+  fill: var(--colours-main);
+  fill-opacity: 0.2;
+}
+
+.part-ends {
+  stroke: var(--colours-main);
+  stroke-width: var(--shapes-line);
+}
+
+.part-tip[data-kept="true"] {
+  border-color: var(--colours-main);
+  pointer-events: auto;
+  user-select: text;
+}
+
+.part-tip[data-kept="true"] b {
+  padding-right: var(--gaps-l);
+}
+
+.part-tip .part-tip-close {
+  position: absolute;
+  top: var(--gaps-xs);
+  right: var(--gaps-xs);
 }
 
 .part-answers:focus-visible {
@@ -224,6 +252,11 @@
   min-height: var(--fonts-line);
   margin-top: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* No higher than the words beside it, or the card would grow. */
+.part-now .part-all {
+  height: var(--fonts-line);
 }
 
 .part-now b {
