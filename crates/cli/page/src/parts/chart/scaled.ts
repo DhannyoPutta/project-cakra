@@ -461,25 +461,60 @@ type Naming = {
 };
 
 /** Every point on its own. */
-function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written, asNumber }: Naming): Hit[] {
+function singles(layers: Layer[], naming: Naming): Hit[] {
+  const { xOf, yOf } = naming;
   const hits: Hit[] = [];
   for (const mark of layers) {
-    const name = nameOf(mark.series);
-    const said = mark.is === "line" ? mark.said : undefined;
-    const names = mark.is === "dots" ? mark.names : undefined;
-    (mark.points as Point[]).forEach((point, i) => {
-      const [at, value] = point;
-      if (value === null) return;
-      const tell = (): Told => {
-        if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, asNumber)) };
-        const own = { name, words: written(value) };
-        if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
-        return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
-      };
-      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen: { is: "dot", colour: colourOf(mark.series, Math.round(at)) }, tell, ...(mark.is === "dots" && { row: mark.homes?.[i] ?? point }) });
+    (mark.points as Point[]).forEach(([at, value], i) => {
+      if (value !== null) hits.push(new Single(mark, i, { x: xOf(at), y: yOf(value) }, naming));
     });
   }
   return hits;
+}
+
+/** One point. Many thousand of them can wake at once, so each finds out its colour and its words
+ * only when it is chosen. */
+class Single implements Hit {
+  readonly area = null;
+  readonly at: Spot;
+  readonly #mark: Layer;
+  readonly #i: number;
+  readonly #naming: Naming;
+
+  constructor(mark: Layer, i: number, at: Spot, naming: Naming) {
+    this.at = at;
+    this.#mark = mark;
+    this.#i = i;
+    this.#naming = naming;
+  }
+
+  get #point() {
+    return this.#mark.points[this.#i] as [number, number];
+  }
+
+  get chosen() {
+    return { is: "dot", colour: this.#naming.colourOf(this.#mark.series, Math.round(this.#point[0])) } as const;
+  }
+
+  get row(): Point | undefined {
+    return this.#mark.is === "dots" ? (this.#mark.homes?.[this.#i] ?? this.#point) : undefined;
+  }
+
+  /** Can be called without its point, like those of all others. */
+  get tell() {
+    return () => this.#told();
+  }
+
+  #told(): Told {
+    const [mark, i, [at, value]] = [this.#mark, this.#i, this.#point];
+    const { headOf, placeOf, nameOf, across, written, asNumber } = this.#naming;
+    const name = nameOf(mark.series);
+    if (mark.is === "line" && mark.said?.[i]) return { head: name, rows: mark.said[i].flatMap((one) => rowsOf(one, asNumber)) };
+    const own = { name, words: written(value) };
+    const named = mark.is === "dots" ? mark.names?.[i] : undefined;
+    if (!named) return { head: headOf(placeOf(at, true)), rows: [own] };
+    return { head: named, rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
+  }
 }
 
 /** How the values of a chart are written. */
