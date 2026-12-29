@@ -217,8 +217,8 @@ function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }
     }
     default: {
       const { is, path, colour, thick } = shape;
-      const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs";
-      const paint = isFilled ? { fill: colour } : is === "middles" || is === "reaches" || is === "wells" ? {} : { stroke: colour };
+      const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs" || is === "hexagons";
+      const paint = isFilled ? { fill: colour } : is === "bubbles" ? { fill: colour, stroke: colour } : is === "middles" || is === "reaches" || is === "wells" ? {} : { stroke: colour };
       return (
         <>
           {/* Nothing behind a box may shine through it. */}
@@ -266,6 +266,7 @@ function Chosen({ hit: { chosen, at }, plot: { width, height, top, bottom } }: {
       {chosen.is === "box" && (
         <rect className="part-frame" x={chosen.box.x} y={chosen.box.y} width={chosen.box.wide} height={Math.max(1, chosen.box.high)} />
       )}
+      {chosen.is === "around" && <path className="part-frame" d={chosen.path} />}
       {chosen.is === "dot" && <circle cx={at.x} cy={at.y} r={5} style={{ fill: chosen.colour }} />}
       {chosen.is === "place" && (
         <>

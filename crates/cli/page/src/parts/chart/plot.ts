@@ -12,7 +12,7 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells"; path: string; colour: string; thick?: number }
+  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons"; path: string; colour: string; thick?: number }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -39,10 +39,12 @@ export type Told = { head: string; rows: { name: string; words: string; colour?:
 export type Hit = {
   /** Where the pointer means it. Without one, it is a dot, and the nearest one counts. */
   area: Box | null;
+  /** Whether the pointer is on it, if it has a size and is no box. Of several, the smallest counts. */
+  on?: { size: number; has: (x: number, y: number) => boolean };
   /** Where the box with the values stands beside it. */
   at: Spot;
   /** What is drawn again to show which one it is. */
-  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "dot"; colour: string };
+  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "dot"; colour: string } | { is: "around"; path: string };
   tell: () => Told;
   /** The two numbers of its row, if it stands for a single one. */
   row?: Point;

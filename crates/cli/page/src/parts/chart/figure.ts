@@ -82,6 +82,11 @@ export type Ramp = {
 /** One column of the small charts, and how often which numbers come in it. */
 export type Column = { name: string; bins: Bin[] };
 
+/** A circle, and how much its area stands for. */
+export type Bubble = { at: number; value: number; size: number; name: string };
+/** The middle of one, and how many rows are in it. */
+export type Hexagon = { at: number; value: number; rows: number };
+
 /** Where it is from left to right, and its value. */
 export type Point = [number, number | null];
 
@@ -115,6 +120,10 @@ export type Mark =
   /** Small charts of each column against each other one, with bars where one meets itself. Each
    * row has its number in every column. */
   | { is: "pairs"; series: number; columns: Column[]; rows: (number | null)[][] }
+  /** `size` is the name of what is larger for more. */
+  | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
+  /** `wide` is from one to the next, and `high` from one to the next but one above it. */
+  | { is: "hexagons"; name: string; hexagons: Hexagon[]; wide: number; high: number; all: number; ramp: Ramp }
   /** `is_own` is one that somebody drew, and its name says all. */
   | { is: "rule"; is_upright: boolean; at: number; name: string; is_event?: boolean; is_own?: boolean; colour?: Paint }
   /** A shaded range through the whole chart. Without an end, it goes on. */

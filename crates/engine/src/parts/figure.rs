@@ -171,6 +171,25 @@ pub enum Mark {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
     },
+    /// Dots with a size, the largest first.
+    Bubbles {
+        series: usize,
+        bubbles: Vec<Bubble>,
+        /// What the size stands for.
+        size: String,
+    },
+    /// How many of very many points are where.
+    Hexagons {
+        /// What goes up.
+        name: String,
+        hexagons: Vec<Hexagon>,
+        /// From one middle to the next one beside it, and to the next one straight above it.
+        wide: f64,
+        high: f64,
+        /// How many rows there are together.
+        all: u64,
+        ramp: Ramp,
+    },
     /// Between a lower and an upper edge.
     Area {
         series: usize,
@@ -256,6 +275,24 @@ pub struct Length {
     pub up: usize,
     pub value: f64,
     pub said: Vec<Said>,
+}
+
+/// The area is the size, and not the width.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bubble {
+    pub at: f64,
+    pub value: f64,
+    pub size: f64,
+    /// What it is, or nothing.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hexagon {
+    /// Its middle.
+    pub at: f64,
+    pub value: f64,
+    pub rows: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -21,12 +21,14 @@ use crate::similar::{did_you_mean, similar};
 
 mod bars;
 mod box_plot;
+mod bubbles;
 mod calibration;
 mod compare_models;
 mod confusion_matrix;
 mod correlations;
 mod figure;
 mod heatmap;
+mod hexbin;
 mod histogram;
 mod importance;
 mod learning_curve;
@@ -60,6 +62,8 @@ pub const ALL: &[Part] = &[
     histogram::PART,
     box_plot::PART,
     points::PART,
+    bubbles::PART,
+    hexbin::PART,
     heatmap::PART,
     correlations::PART,
     pair_plot::PART,
@@ -361,7 +365,7 @@ pub(crate) fn row(
     let part = show.check().map_err(Failure::new)?;
     let reading = reading(duckdb, tables, show);
     let place = match part.name {
-        "points" => points::place(&reading)?,
+        "points" | "bubbles" => points::place(&reading)?,
         "real_predicted" => predicted::real_place(&reading)?,
         "residuals" => predicted::residual_place(&reading)?,
         "tuning" => tuning::place(&reading)?,

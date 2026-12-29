@@ -50,7 +50,7 @@ export function placed(isLog: boolean | undefined, low: number, high: number, fr
   return (value) => own(Math.log10(value > 0 ? value : low));
 }
 
-export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<"bars">[], columns: number, bins: { from: number; to: number }[]) {
+export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<"bars">[], columns: number, bins: { from: number; to: number }[], room = 3) {
   if (axis.is === "words") {
     const slot = right / Math.max(1, axis.words.length);
     return { slot, from: 0, to: axis.words.length - 1, xOf: (at: number) => (at + 0.5) * slot };
@@ -67,7 +67,7 @@ export function acrossOf(axis: Axis, ats: number[], right: number, bars: MarkOf<
   for (let i = 1; i < own.length; i += 1) gap = Math.min(gap, own[i]! - own[i - 1]!);
   // Room for half of the bars on each side, and for the end of a line.
   const share = gap / (to / 2 - from / 2);
-  const side = bars.length > 0 ? Math.min((right * share) / (1 + share) / 2, (WIDEST_BAR * columns) / 2) : 3;
+  const side = bars.length > 0 ? Math.min((right * share) / (1 + share) / 2, (WIDEST_BAR * columns) / 2) : room;
   return { slot: (right - 2 * side) * share, from, to, xOf: placed(isLog, from, to, side, right - side) };
 }
 
@@ -103,7 +103,9 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
     });
   }
   if (axis.is === "number") {
-    const longest = Math.max(placeOf(from, false).length, placeOf(to, false).length, 3) * LETTER + 16;
+    // The ends themselves can have many more digits than what is written.
+    const finest = axis.is_log ? [from, to] : ticksIn(from, to, 6, axis.is_whole);
+    const longest = Math.max(...finest.map((tick) => placeOf(tick, false).length), 3) * LETTER + 16;
     const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
     // A whole number stands below the middle of its own bar, and the last edge has none.
     const own = ticks.filter((tick) => middleOf(tick) <= right);

@@ -120,6 +120,7 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "boxes": return [{ ...mark, boxes: mark.boxes.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
     case "lengths": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
     case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "cells": return [{ ...mark, cells: mark.cells.map((one) => ({ ...one, across: to(across, one.across), up: to(up, one.up) })).filter(({ across, up }) => across >= 0 && up >= 0) }];
     case "rule": {
       const at = mark.is_upright ? to(across, mark.at) : mark.at;
@@ -173,10 +174,12 @@ function named<C extends Chart>(chart: C, names: Record<string, string>, missed:
   const next = {
     ...chart, across, up,
     series: chart.series.map((one) => ({ ...one, name: nameOf(one.name) })),
-    marks: chart.marks.map((mark) =>
-      mark.is === "cells"
-        ? { ...mark, cells: mark.cells.map(cell), ...(mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } }) }
-        : mark),
+    marks: chart.marks.map((mark): Mark => {
+      const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };
+      if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
+      if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
+      return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
+    }),
   };
   for (const name of Object.keys(names)) if (!used.has(name)) missed.add(name);
   return next;
@@ -215,17 +218,18 @@ function drawnOn<C extends Chart>(chart: C, look: Look, missed: Set<string>): { 
   ];
   const { marks, gone } = up.is_log || across.is_log ? aboveZero(chart.marks, across.is_log === true, up.is_log === true) : { marks: chart.marks, gone: 0 };
   return {
-    chart: { ...chart, across, up, marks: [...marks.map((mark) => (mark.is === "cells" ? amounts(mark, look.amounts) : mark)), ...drawn], finish: { ...chart.finish, amounts: look.amounts } },
+    chart: { ...chart, across, up, marks: [...marks.map((mark) => (mark.is === "cells" || mark.is === "hexagons" ? amounts(mark, look.amounts) : mark)), ...drawn], finish: { ...chart.finish, amounts: look.amounts } },
     // There is no place for them on such a scale.
     left_out: gone === 0 ? [] : [`${countWords(gone, "value")} not above 0 left out`],
   };
 }
 
 /** The strongest and the weakest colour stand for these amounts now. */
-function amounts(mark: Mark & { is: "cells" }, look: Look["amounts"]): Mark {
+function amounts(mark: Mark & { is: "cells" | "hexagons" }, look: Look["amounts"]): Mark {
   if (!mark.ramp || !look) return mark;
   const { ramp } = mark;
   const next = { ...ramp, from: look.from ?? ramp.from, to: look.to ?? ramp.to };
+  if (mark.is === "hexagons") return { ...mark, ramp: next };
   return { ...mark, ramp: next, cells: mark.cells.map((cell) => ({ ...cell, amount: ramp.from + cell.strength * (ramp.to - ramp.from) })) };
 }
 
@@ -278,6 +282,8 @@ function aboveZero(all: Mark[], isAcross: boolean, isUp: boolean): { marks: Mark
       const kept = mark.points.map(([at, value]) => isFine(at, value));
       return { ...mark, points: mark.points.filter((_, i) => kept[i]), ...(mark.names && { names: mark.names.filter((_, i) => kept[i]) }) };
     }
+    if (mark.is === "bubbles") return { ...mark, bubbles: mark.bubbles.filter(({ at, value }) => isFine(at, value)) };
+    if (mark.is === "hexagons") return { ...mark, hexagons: mark.hexagons.filter(({ at, value }) => isFine(at, value)) };
     if (mark.is === "line" || mark.is === "bars") return { ...mark, points: mark.points.map(([at, value]) => [at, isFine(at, value) ? value : null]) };
     return mark;
   });

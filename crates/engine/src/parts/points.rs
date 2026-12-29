@@ -52,7 +52,7 @@ pub(super) const PART: Part = Part {
     count,
 };
 
-const WANTED: Wanted<'static> = Wanted {
+pub(super) const WANTED: Wanted<'static> = Wanted {
     across: Some("across"),
     of: Some("of"),
     scale: Scale::TimeAndNumbers,
@@ -80,11 +80,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     };
     let mut parts = parts(reading, wanted)?;
     if reading.has("name") {
-        let name = reading.column("name")?;
-        parts.name = match name.across() {
-            Across::Day => format!("strftime({}, '%-d %B %Y')", name.sql()),
-            _ => format!("left({}, 100)", name.words()),
-        };
+        parts.name = name_of(reading.column("name")?);
     }
     let rows = Rows::new(reading, parts)?;
     if rows.is_empty() {
@@ -163,6 +159,14 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
+/// What a point is called.
+pub(super) fn name_of(column: &Column) -> String {
+    match column.across() {
+        Across::Day => format!("strftime({}, '%-d %B %Y')", column.sql()),
+        _ => format!("left({}, 100)", column.words()),
+    }
+}
+
 /// What to say if there are more points than are drawn.
 pub(super) fn sampled(rows: &Rows) -> Option<String> {
     let all = rows.all - rows.empty;
@@ -226,7 +230,7 @@ pub(super) fn place(reading: &Reading<'_>) -> Result<Place, Failure> {
         from: reading.from().to_owned(),
         across: place.0,
         number,
-        known: &["across", "of", "by", "name"],
+        known: &["across", "of", "size", "by", "name"],
     })
 }
 

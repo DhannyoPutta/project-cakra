@@ -198,6 +198,16 @@
   fill: var(--colours-well);
 }
 
+.part-bubbles {
+  fill-opacity: 0.55;
+  stroke-width: var(--shapes-line);
+}
+
+.part-hexagons {
+  stroke: var(--colours-card);
+  stroke-width: var(--shapes-line);
+}
+
 .part-far {
   fill: none;
   stroke-linecap: round;
@@ -372,7 +382,8 @@
   opacity: 0.4;
 }
 
-.part-legend i[data-is="dots"] {
+.part-legend i[data-is="dots"],
+.part-legend i[data-is="bubbles"] {
   width: 7px;
   height: 7px;
   border-radius: var(--shapes-roundMark);

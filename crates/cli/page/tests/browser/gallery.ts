@@ -108,6 +108,20 @@ export const EXAMPLES: Example[] = [
     points: [[0.869, 0.704, `3 January 2026cups3drink${HOSTILE}`], [0.439, 0.222, "2 January 2026cups12drinkCoffee"]],
   },
   {
+    title: "Bubbles",
+    show: `{ part = "bubbles", from = "sales", across = "day", of = "cups", size = "cups", name = "drink" }`,
+    about: "cups by day, larger for more cups",
+    now: "Coffeeday 2 January 2026cups 12cups 12",
+    points: [[0.44, 0.222, "Coffeeday2 January 2026cups12cups12"], [0.819, 0.704, `${HOSTILE}day3 January 2026cups3cups3`]],
+  },
+  {
+    title: "Very many points",
+    show: `{ part = "hexbin", from = "visits", across = "minutes", of = "guests" }`,
+    about: "guests by minutes, 10 rows, lighter for more",
+    now: "Mostminutes 8guests 3Rows 1",
+    points: [[0.853, 0.095, "minutes 8guests3Rows1 of 10Share of all10%"]],
+  },
+  {
     title: "Heatmap",
     show: `{ part = "heatmap", from = "sales", across = "day", by = "drink", of = "cups" }`,
     about: "cups by drink and day",

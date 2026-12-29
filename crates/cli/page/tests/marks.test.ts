@@ -99,3 +99,59 @@ test("the range of a lying bar goes along with it, and its number stands behind 
   const turned = [...reaches(looked(plain, { order: ["b", "a"] })).matchAll(/M([\d.]+),([\d.]+)H([\d.]+)/g)].map((all) => all.slice(1).map(Number));
   assert.deepEqual(turned.find(([from]) => from === ends[0]![0])![1], ends[1]![1]);
 });
+
+test("the area of a circle is the amount, all of it is inside, and the smallest one below the pointer counts", () => {
+  const bubble = (at: number, value: number, size: number, name = "") => ({ at, value, size, name });
+  const long = "A very long name that has no room beside anything at all";
+  const bubbles = [bubble(5, 50, 100, "Ana"), bubble(5, 51, 1, "Ben"), bubble(0, 0, 25, "Cem"), bubble(10, 100, 0, long)];
+  const plain = chart([{ is: "bubbles", series: 0, bubbles, size: "guests" }], { series: [{ name: "cups", colour: "blue" }] });
+  const plot = drawn(plain);
+  const path = plot.shapes.flatMap((shape) => (shape.is === "bubbles" ? [shape.path] : []))[0]!;
+  // Largest first. The one for nothing still can be found.
+  assert.deepEqual([...path.matchAll(/a([\d.]+),/g)].filter((_, i) => i % 2 === 0).map(([, r]) => Number(r)), [18, 9, 2, 2]);
+  assert.deepEqual(told(plot), ["Cem, x 0, cups 0, guests 25", "Ana, x 5, cups 50, guests 100", "Ben, x 5, cups 51, guests 1", `${long}, x 10, cups 100, guests 0`]);
+  const { hits, find } = wake(plot);
+  const at = (i: number): [number, number] => [hits[i]!.at.x, hits[i]!.at.y];
+  assert(at(0)[0] >= 9 && at(0)[1] + 9 <= plot.bottom + 0.1);
+  assert.deepEqual([find(...at(0)), find(...at(2)), find(at(1)[0] - 15, at(1)[1])], [0, 2, 1]);
+  assert.deepEqual(hits[1]!.row, [5, 50]);
+  // Ben is on Ana, whose name has the place beside both.
+  const names = plot.labels.filter(({ isClear }) => isClear).map(({ words }) => words);
+  assert.deepEqual(names, ["Ana", "Cem"]);
+  assert.deepEqual(told(looked(plain, { names: { guests: "People" } }))[0], "Cem, x 0, cups 0, People 25");
+  assert.equal(told(looked(plain, { up: { scale: "log" } })).length, 3);
+});
+
+test("a name that has no room on the right stands on the left, and else nowhere", () => {
+  const bubbles = [{ at: 0, value: 1, size: 1, name: "left" }, { at: 1, value: 1, size: 1, name: "right" }];
+  const labels = (all: typeof bubbles) => drawn(chart([{ is: "bubbles", series: 0, bubbles: all, size: "z" }])).labels.filter(({ isClear }) => isClear);
+  assert.deepEqual(labels(bubbles).map(({ words, anchor }) => `${words} ${anchor}`), ["left start", "right end"]);
+  assert.deepEqual(labels(Array.from({ length: 60 }, (_, i) => ({ at: i, value: 1, size: 1, name: "covered" }))), []);
+});
+
+test("a hexagon is lighter for more rows, and says its middle", () => {
+  const hexagons = [{ at: 0, value: 0, rows: 1 }, { at: 0.5, value: 0.5, rows: 10 }, { at: 8, value: 4, rows: 4 }];
+  const plain = chart([{ is: "hexagons", name: "cups", hexagons, wide: 1, high: 1, all: 15, ramp: { from: 1, to: 10, name: "rows" } }], { series: [] });
+  const plot = drawn(plain);
+  const colours = plot.shapes.flatMap((shape) => (shape.is === "hexagons" ? [shape.colour] : []));
+  assert.equal(new Set(colours).size, 3);
+  assert.deepEqual(told(plot), [
+    "x 0, cups 0, Rows 1 of 15, Share of all 6.7%", "x 0.5, cups 0.5, Rows 10 of 15, Share of all 66.7%", "x 8, cups 4, Rows 4 of 15, Share of all 26.7%",
+  ]);
+  const { hits, find } = wake(plot);
+  hits.forEach(({ at: { x, y } }, i) => assert.equal(find(x, y), i));
+  // Between them there is nothing.
+  assert.equal(find((hits[1]!.at.x + hits[2]!.at.x) / 2, hits[2]!.at.y), null);
+  // All of each is inside.
+  const path = plot.shapes.flatMap((shape) => (shape.is === "hexagons" ? [shape.path] : [])).join("");
+  for (const [, x, y] of path.matchAll(/([\d.-]+),([\d.-]+)/g)) {
+    assert(Number(x) >= -0.1 && Number(x) <= plot.right + 0.1 && Number(y) >= plot.top - 0.1 && Number(y) <= plot.bottom + 0.1, `${x},${y}`);
+  }
+  // A single one is not as wide as the chart.
+  const alone = drawn(chart([{ is: "hexagons", name: "cups", hexagons: [{ at: 3, value: 3, rows: 2 }], wide: 1e-15, high: 1e-15, all: 2, ramp: { from: 1, to: 2, name: "rows" } }]));
+  const [chosen] = alone.hits();
+  assert.equal(told(alone)[0], "x 3, cups 3, Rows 2 of 2, Share of all 100%");
+  assert(chosen!.on!.size === 4);
+  const other = looked(plain, { amounts: { colour: "green", to: 5 } }).shapes.flatMap((shape) => (shape.is === "hexagons" ? [shape.colour] : []));
+  assert(!other.includes(colours[0]!));
+});

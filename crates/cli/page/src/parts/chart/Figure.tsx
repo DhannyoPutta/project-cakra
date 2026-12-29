@@ -69,7 +69,7 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
     <>
       <div className="part-with-legend" data-legend={legend}>
         {legend !== "none" && chart.series.length > 1 && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
-        {legend !== "none" && chart.marks.map((mark, i) => mark.is === "cells" && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
+        {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
             <Answering

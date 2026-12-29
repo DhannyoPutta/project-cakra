@@ -7,7 +7,8 @@ import type { Spot } from "./plot.ts";
 /** Half as wide as a dot, in pixels. The others are as large to the eye. */
 const HALF = 3.4;
 
-const round = (r: number) => ({ x, y }: Spot) => `M${spot(x - r, y)}a${r},${r} 0 1 0 ${2 * r},0a${r},${r} 0 1 0 ${-2 * r},0Z`;
+export const circlePath = ({ x, y }: Spot, r: number) => `M${spot(x - r, y)}a${r},${r} 0 1 0 ${2 * r},0a${r},${r} 0 1 0 ${-2 * r},0Z`;
+const round = (r: number) => (at: Spot) => circlePath(at, r);
 
 const PATHS: Record<Sign, (at: Spot) => string> = {
   dot: round(HALF),

@@ -21,9 +21,11 @@ export function wake(plot: Plot): Awake {
     if (inside) return inside.i;
     // All of them each time: for 20,000 points it takes less than a millisecond, and sorting them
     // into squares before took longer than that saved.
-    let [best, far] = [null as number | null, plot.reach ** 2];
-    hits.forEach(({ area, at }, i) => {
+    let [best, far, size] = [null as number | null, plot.reach ** 2, Infinity];
+    hits.forEach(({ area, at, on }, i) => {
       if (area) return;
+      if (on?.has(x, y) && on.size < size) [best, size] = [i, on.size];
+      if (size < Infinity) return;
       const now = (at.x - x) ** 2 + (at.y - y) ** 2;
       if (now < far) [best, far] = [i, now];
     });

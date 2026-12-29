@@ -44,6 +44,10 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "lengths": return mark.lengths.map(({ up: row, value }) => ({ name: placeOn(up, row), ...group(mark.series), value }));
     case "cells": return mark.cells.map((cell) => ({ [up.name ?? "row"]: placeOn(up, cell.up), ...at(cell.across), value: cell.words[0] === undefined ? null : plain(cell.words[0]) }));
     case "rule": return mark.name === "" ? [] : [{ line: mark.name, at: placeOn(mark.is_upright ? across : up, mark.at) }];
+    case "bubbles": return mark.bubbles.map(({ at: place, value: own, size, name }) => ({ name, ...at(place), ...group(mark.series), [value]: own, [mark.size]: size }));
+    case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => ({ ...at(place), [value]: own, rows }));
+    case "pairs": return mark.rows.map((row) => Object.fromEntries(mark.columns.map(({ name }, i) => [name, row[i] ?? null])));
+    case "reaches": return mark.reaches.map(({ up: row, from, to }) => ({ name: placeOn(up, row), from, to }));
     case "zone":
     case "note": return [];
   }
