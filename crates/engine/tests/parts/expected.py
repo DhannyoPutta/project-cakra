@@ -185,7 +185,7 @@ def curve(numbers, smooth=1.0):
     return stats.gaussian_kde(numbers, bw_method=usual.factor * smooth)
 
 
-for name, rows in {"density": 150, "density_many": 1500}.items():
+for name, rows in {"density_plot": 150, "density_many": 1500}.items():
     waits = {"Mon": random.gamma(6.0, 0.7, rows), "Sun": random.normal(7.0, 1.2, rows // 3)}
     waits = {day: np.round(np.abs(one), 3) for day, one in waits.items()}
     at = np.arange(0.5, 11, 0.5)
