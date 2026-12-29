@@ -175,6 +175,20 @@ test("a tree without amounts, or with very long words, still has room", () => {
 
 const knot = (up: number, series: number, across: number, down: number, value: number) => ({ up, series, across, down, value, said: [said("times", value)] });
 const link = (from: number, to: number, value: number) => ({ from, to, value, said: [said("times", value)] });
+test("a result whose colour stands for several says its own answer", () => {
+  const several = figureOf(
+    { series: [{ name: "Back", colour: "blue" }, { name: "6 others", colour: "grey" }] },
+    { is: "tree", of: "guests", nodes: [
+      node("waits long", null, 0, { amount: 600, score: 0.73, series: 1, says: "Late" }),
+      node("", 0, 1, { series: 0, is_result: true }), node("", 0, 1, { amount: 9, series: 1, says: "Lost", is_result: true }),
+    ] },
+  );
+  const plot = drawn(several);
+  assert.deepEqual(plot.labels.map(({ words }) => words), ["waits long", "600 guests, 73% Late", "Back", "Lost", "9 guests"]);
+  assert.equal(plot.hits()[2]!.tell().head, "Lost");
+  assert.equal(numbersOf(several), "text,says,guests,score\nwaits long,Late,600,0.73\n,Back,,\n,Lost,9,\n");
+});
+
 const team = figureOf(
   { up: { is: "words", name: null, words: ["Ana", "Ben", "Cai"] }, series: [{ name: "Harbour", colour: "blue" }, { name: "Old town", colour: "orange" }] },
   { is: "links", knots: [knot(0, 0, 0, 0.5, 9), knot(1, 0, 0.5, 0.5, 7), knot(2, 1, 1, 0.5, 2)], links: [link(0, 1, 7), link(0, 2, 2)] },

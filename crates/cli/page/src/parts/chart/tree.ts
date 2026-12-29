@@ -46,7 +46,7 @@ export function treeOf({ series, finish = {} }: Chart, { nodes, of }: MarkOf<"tr
     return middles[i]!;
   };
   place(0);
-  const nameOf = ({ is_result, series: own, text }: Node) => (is_result && own !== null ? series[own]!.name : text);
+  const nameOf = (node: Node) => (node.is_result ? saysOf(node, series) ?? node.text : node.text);
   // Strong letters are a little wider than those that were measured.
   const roomIn = (wide: number) => (wide - 2 * INSIDE) * 0.92;
   const wideIn = (level: number) => {
@@ -79,10 +79,12 @@ export function treeOf({ series, finish = {} }: Chart, { nodes, of }: MarkOf<"tr
     return strongAs(series[own]!.colour, WEAK + sure * (STRONG - WEAK));
   };
   /** As much as there is room for, and all of it is beside the pointer. */
-  const lineOf = ({ is_result, series: own, amount, score }: Node, room: number): string => {
+  const lineOf = (node: Node, room: number): string => {
+    const { is_result, amount, score } = node;
     const many = amount === null ? null : written(amount);
     const sure = score === null ? null : shortPercentWords(score * 100);
-    const says = own === null ? "" : ` ${series[own]!.name}`;
+    const answer = saysOf(node, series);
+    const says = answer === null ? "" : ` ${answer}`;
     const all = is_result
       ? [many && sure && `${sure} of ${many}`, sure ?? (many && `${many} ${of}`), sure ?? many]
       : [many && sure && `${many} ${of}, ${sure}${says}`, many && sure && `${many} ${of}, ${sure}`, many && sure && `${many}, ${sure}`, many && `${many} ${of}`, many ?? sure];
@@ -126,6 +128,9 @@ export function treeOf({ series, finish = {} }: Chart, { nodes, of }: MarkOf<"tr
     }),
   };
 }
+
+/** What the model says there. Rare answers have one colour together, and each its own name. */
+export const saysOf = ({ series: own, says }: Node, series: Chart["series"]): string | null => (own === null ? null : says ?? series[own]!.name);
 
 /** In a second line, if there is no room for all of it in one. */
 function inTwo(words: string, room: number): string[] {

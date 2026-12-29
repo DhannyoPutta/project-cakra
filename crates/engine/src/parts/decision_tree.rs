@@ -22,6 +22,9 @@ pub struct Node {
     pub is_result: bool,
     /// Which series it says.
     pub series: Option<usize>,
+    /// What it really says, where its series is made of several.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub says: Option<String>,
     pub amount: Option<f64>,
     /// How sure it is, from 0 to 1.
     pub score: Option<f64>,
@@ -192,6 +195,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out.push(format!("{gone} further down not shown"));
     }
     let names = Names {
+        groups: groups.clone(),
         of: match reading.has("of") {
             true => reading.column("of")?.name.clone(),
             false => String::new(),
@@ -326,6 +330,8 @@ impl Tree {
 
 /// What the columns are called, or nothing if there is no such setting.
 struct Names {
+    /// What the model can say. The last one can be made of several.
+    groups: Vec<String>,
     of: String,
     by: String,
     score: String,
@@ -367,6 +373,10 @@ impl Names {
                 way: way.to_owned(),
                 is_result: tree.children[one].is_empty(),
                 series: row.series,
+                says: row.says.clone().filter(|says| {
+                    row.series
+                        .is_some_and(|series| self.groups[series] != *says)
+                }),
                 amount: row.amount,
                 score: row.score,
                 below,
@@ -588,5 +598,22 @@ mod tests {
                 "7 nodes further down not shown"
             ]
         );
+    }
+
+    #[test]
+    fn a_result_of_many_says_its_own_answer() {
+        let sql = "SELECT i AS node, CASE WHEN i > 0 THEN (i - 1) // 6 END AS parent, 'q' AS asks,
+                          CASE WHEN i > 0 THEN 'answer ' || i END AS says, 1 AS rows, 1 AS sure
+                   FROM range(7) AS r(i)";
+        let got = figure(sql, ALL).expect("a tree");
+        let own = nodes(&got);
+        assert_eq!(chart(&got).series[4].name, "2 others");
+        for (i, node) in own.iter().enumerate().skip(1) {
+            let of_several = (i > 4).then(|| format!("answer {i}"));
+            assert_eq!(
+                (node.series, &node.says),
+                (Some((i - 1).min(4)), &of_several)
+            );
+        }
     }
 }

@@ -157,6 +157,8 @@ export type Node = {
   is_result: boolean;
   /** Which series it says. */
   series: number | null;
+  /** What it really says, where its series is made of several. */
+  says?: string;
   amount: number | null;
   /** How sure it is, from 0 to 1. */
   score: number | null;
