@@ -1,6 +1,6 @@
 .tries {
   display: grid;
-  gap: 12px;
+  gap: var(--gaps-m);
   justify-items: start;
   font-size: var(--fonts-calm);
 }
@@ -17,39 +17,30 @@
   border-radius: var(--shapes-round);
 }
 
-.try > :is(p, pre) {
-  margin: 0;
-  padding: 8px 12px 0;
+.try > :is(section, pre) {
+  width: auto;
+  margin: var(--gaps-s) var(--gaps-l) 0;
 }
 
 .try > .line {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: var(--gaps-s) var(--gaps-m);
   align-items: center;
   justify-content: space-between;
-  min-height: 42px;
-  padding: 7px 12px;
+  min-height: calc(var(--heights-low) + 2 * var(--gaps-s));
+  padding: var(--gaps-s) var(--gaps-l);
 }
 
 .try .acts {
   display: flex;
-  gap: 14px;
+  gap: var(--gaps-m);
   align-items: center;
   margin-left: auto;
 }
 
-.try .pick label {
-  padding: 2px 10px;
-}
-
-.try :is(.go, .plain) {
-  margin: 0;
-  padding-block: 3px;
-}
-
 .try .typed {
-  padding: 8px 0 0;
+  padding: var(--gaps-s) 0 0;
   background: var(--colours-well);
 }
 
@@ -59,9 +50,9 @@
 
 .gave {
   display: grid;
-  gap: 10px;
+  gap: var(--gaps-s);
   justify-items: start;
-  padding: 10px 12px 4px;
+  padding: var(--gaps-s) var(--gaps-l) 0;
   overflow-x: auto;
 }
 
@@ -88,30 +79,6 @@
   display: flex;
   flex: 1;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--gaps-s) var(--gaps-m);
   align-items: center;
-}
-
-.make label {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-.make p {
-  flex-basis: 100%;
-}
-
-.tries .link {
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--shapes-roundWell);
-  background: none;
-  color: var(--colours-soft);
-  font: inherit;
-  cursor: pointer;
-}
-
-.tries .link:hover {
-  color: var(--colours-text);
 }

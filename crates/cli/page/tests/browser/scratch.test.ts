@@ -8,7 +8,7 @@ import { HOSTILE, linesOf, putBack, serveProject, type Served } from "./project.
 
 const TRY = ".try:last-of-type";
 const CODE = `${TRY} .cm-content`;
-const MORE = ".tries > .more";
+const MORE = ".tries > .part-button";
 const FOOT = `${TRY} > .line:last-child`;
 
 for (const { name, start } of browsers) {
@@ -63,7 +63,7 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelectorAll(".try").length === ${many + 1}`);
     await until(browser, `document.activeElement?.matches("${CODE}")`, "the cursor in the new one");
     // It begins with the language of the last one.
-    await see(`${TRY} .pick label:nth-child(${language})`);
+    await see(`${TRY} .part-one-of label:nth-child(${language})`);
     await until(browser, `document.querySelector("${CODE}")?.getAttribute("aria-label").includes("${language === 1 ? ".sql" : ".py"}")`);
     await see(CODE);
   };
@@ -85,14 +85,14 @@ for (const { name, start } of browsers) {
     await until(browser, `document.querySelectorAll("${TRY} tbody tr").length === 10`);
     assert.equal(await text(browser, `${TRY} td:last-child`), HOSTILE);
     assert.equal(await browser.js("window.isHtml"), undefined);
-    assert.equal(await browser.js(`document.querySelector("${TRY} .go")`), null, "there is nothing to click");
+    assert.equal(await browser.js(`document.querySelector("${TRY} [data-kind=main]")`), null, "there is nothing to click");
     // Ctrl-Z takes back all that was typed without a pause.
     await nap(600);
     // A mistake says where it is, and the last answer stays.
     await type("x");
     await has(TRY, "Line 2: There is no result `dailyx`. Did you mean `daily`?");
     assert.equal(await browser.js(`document.querySelector("${TRY} .gave").dataset.old`), "true");
-    assert.equal(await browser.js(`document.querySelector("${TRY} .go")`), null, "a click would not help");
+    assert.equal(await browser.js(`document.querySelector("${TRY} [data-kind=main]")`), null, "a click would not help");
     assert.equal(await browser.js(cards), 2);
     // It is all there after going somewhere else, and in another window.
     await click(browser, tab("Result"));
@@ -137,7 +137,7 @@ for (const { name, start } of browsers) {
     await type("SELECT max(cups) AS most FROM daily");
     await has(FOOT, "1 row, not saved.");
     await press(TRY, "Make it a step");
-    await until(browser, `document.activeElement?.matches("${TRY} .field")`);
+    await until(browser, `document.activeElement?.matches("${TRY} input")`);
     await type("most");
     await has(FOOT, "Gets daily. Its code goes into nodes/most.sql.");
     const many = await browser.js<number>(`document.querySelectorAll(".try").length`);

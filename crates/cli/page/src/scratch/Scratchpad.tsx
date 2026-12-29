@@ -3,13 +3,16 @@
 
 import "./scratch.css";
 import { useServer } from "../at.ts";
-import { Name, Pick } from "../canvas/NewCard.tsx";
+import { Name } from "../canvas/NewCard.tsx";
 import { edit as editor, type Editor } from "../code/codemirror.ts";
 import { useFile } from "../load.ts";
 import { Named } from "../Named.tsx";
 import { Note, sentence } from "../panel/Panel.tsx";
 import { codeFor } from "../panel/setup.ts";
 import { Grid, type Rows } from "../panel/Table.tsx";
+import { Button, Buttons } from "../parts/Button.tsx";
+import { OneOf } from "../parts/Choice.tsx";
+import { Message } from "../parts/Message.tsx";
 import { useEffect, useReducer, useRef, useState } from "../react.ts";
 import type { State } from "../state.ts";
 import { footOf, needsClick, readsOf, weightOf, wrongOf, type Language, type Ran, type Try, type Typed } from "./tries.ts";
@@ -44,14 +47,9 @@ export function Scratchpad({ state, tries, onStep }: Props) {
           onStep={onStep}
         />
       ))}
-      <button
-        type="button"
-        className="link more"
-        disabled={tries.isSending}
-        onClick={() => void tries.add(all.at(-1)?.language ?? "sql")}
-      >
+      <Button kind="text" isOff={tries.isSending} onClick={() => void tries.add(all.at(-1)?.language ?? "sql")}>
         {all.length === 0 ? "+ New try" : "+ Another try"}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -78,7 +76,7 @@ function One({ one, tries, runsLight, folder, onStep }: OneProps) {
   return (
     <section ref={place} className="try" aria-label={`Try ${id}`} data-try={id}>
       <div className="line">
-        <Pick words="Written in" all={LANGUAGES} picked={now.language} onPick={(language) => {
+        <OneOf words="Written in" isLow all={LANGUAGES} value={now.language} onPick={(language) => {
           tries.forgetWish(id);
           typed.speak(language);
         }} />
@@ -88,9 +86,9 @@ function One({ one, tries, runsLight, folder, onStep }: OneProps) {
           </span>
           {one.seconds !== null && <Going since={one.seconds} />}
           {one.is_running
-            ? <button type="button" className="plain" onClick={() => void tries.stop(id)}>Stop</button>
+            ? <Button isLow onClick={() => void tries.stop(id)}>Stop</Button>
             : needsClick({ ...now, is_known: isMeant }, runsLight) && (
-              <button type="button" className="go" aria-disabled={tries.isSending || undefined} onClick={run}>Run</button>
+              <Button kind="main" isLow isOff={tries.isSending} onClick={run}>Run</Button>
             )}
         </span>
       </div>
@@ -98,7 +96,7 @@ function One({ one, tries, runsLight, folder, onStep }: OneProps) {
         tries.forgetWish(id);
         typed.type(text);
       }} />
-      {typed.trouble && <p className="tone-note" role="alert">Not saved. {sentence(typed.trouble)}</p>}
+      {typed.trouble && <Message is="note" role="alert">Not saved. {sentence(typed.trouble)}</Message>}
       {mistake && !isEmpty && <pre className="tone-extreme">{wrongOf(mistake)}</pre>}
       {ran && !isEmpty && <Gave id={id} ran={ran} isOld={isOld} />}
       <div className="line">
@@ -106,8 +104,8 @@ function One({ one, tries, runsLight, folder, onStep }: OneProps) {
           <>
             <span className="soft small"><Named text={footOf(now, isMeant)} /></span>
             <span className="acts small">
-              {!isEmpty && <button type="button" className="plain" onClick={() => setOpen("step")}>Make it a step</button>}
-              <button type="button" className="link" onClick={() => (isEmpty ? void tries.remove(id) : setOpen("delete"))}>Delete</button>
+              {!isEmpty && <Button isLow onClick={() => setOpen("step")}>Make it a step</Button>}
+              <Button isLow kind="text" onClick={() => (isEmpty ? void tries.remove(id) : setOpen("delete"))}>Delete</Button>
             </span>
           </>
         )}
@@ -115,8 +113,8 @@ function One({ one, tries, runsLight, folder, onStep }: OneProps) {
           <>
             <span>Delete this try? Nobody can bring it back.</span>
             <span className="acts small">
-              <button type="button" className="plain" autoFocus onClick={() => void tries.remove(id)}>Delete</button>
-              <button type="button" className="link" onClick={() => setOpen(null)}>Keep it</button>
+              <Button isLow kind="main" isFirst onClick={() => void tries.remove(id)}>Delete</Button>
+              <Button isLow onClick={() => setOpen(null)}>Keep it</Button>
             </span>
           </>
         )}
@@ -241,9 +239,9 @@ function Few({ id, ran }: { id: number; ran: Ran }) {
     <>
       <Grid table={table} />
       {table.has_more && (
-        <button type="button" className="link more" onClick={() => read(table.rows.length, MORE)}>
+        <Button isLow kind="text" onClick={() => read(table.rows.length, MORE)}>
           {left === null ? "More rows" : `${left.toLocaleString("en")} more ${left === 1 ? "row" : "rows"}`}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -272,7 +270,7 @@ function MakeStep({ one, isReady, folder, make, onClose }: MakeProps) {
     return (
       <>
         <span>Run it once first, so that it is clear what the step gives.</span>
-        <button type="button" className="link small" autoFocus onClick={onClose}>Close</button>
+        <Button isLow isFirst onClick={onClose}>Close</Button>
       </>
     );
   }
@@ -291,16 +289,16 @@ function MakeStep({ one, isReady, folder, make, onClose }: MakeProps) {
         });
       }}
     >
-      <label>
-        <span>Name</span>
-        <Name value={name} onType={setName} isFirst />
-      </label>
-      <button type="submit" className="go" aria-disabled={name === "" || isSending || undefined}>Add step</button>
-      <button type="button" className="link" onClick={onClose}>Cancel</button>
+      <span>Name</span>
+      <Name value={name} onType={setName} isFirst />
+      <Buttons>
+        <Button kind="main" isSend isOff={name === "" || isSending}>Add step</Button>
+        <Button onClick={onClose}>Cancel</Button>
+      </Buttons>
       <span className="soft small">
         <Named text={`${reads}Its code goes into \`${codeFor(name, one.language, folder)}\`.`} />
       </span>
-      {why && <p className="tone-note small" role="alert"><Named text={sentence(why)} /></p>}
+      {why && <Message is="note" role="alert"><Named text={sentence(why)} /></Message>}
     </form>
   );
 }
