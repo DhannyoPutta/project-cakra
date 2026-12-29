@@ -382,7 +382,7 @@ fn what_needs_a_yes_is_not_read_before_it() {
     let nodes = format!(
         "[project]\nname = \"demo\"\nformat = 1\n[nodes.sales]\ndata = '{}'\n\
          [nodes.daily]\ncode = \"daily.sql\"\ninputs = [\"sales\"]\n",
-        file.display()
+        file.to_str().expect("text").replace('\\', "/")
     );
     demo.write("cakrawala.toml", &nodes);
     demo.write("daily.sql", "SELECT secret FROM sales");
