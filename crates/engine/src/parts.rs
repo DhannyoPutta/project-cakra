@@ -26,6 +26,7 @@ mod area_chart;
 mod bar_chart;
 mod box_plot;
 mod bubble_chart;
+mod bump_chart;
 mod calendar_heatmap;
 mod calibration_curve;
 mod candlestick_chart;
@@ -116,6 +117,7 @@ pub const ALL: &[Part] = &[
     line_chart::PART,
     area_chart::PART,
     small_multiples::PART,
+    bump_chart::PART,
     calendar_heatmap::PART,
     gantt_chart::PART,
     candlestick_chart::PART,

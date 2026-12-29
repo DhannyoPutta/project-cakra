@@ -87,6 +87,9 @@ export type Tile = { up: number; value: number; strength: number; is_rest: boole
 /** Rows of a table that follow each other, and how many are empty in each column of `across`. */
 export type Band = { first: number; rows: number; empty: number[] };
 
+/** The places of one group, such as 1 for the one that is ahead, with what each says. */
+export type Rank = { up: number; points: [at: number, place: number][]; said: Said[][] };
+
 /** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
 export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
 
@@ -181,6 +184,8 @@ export type Mark =
   | { is: "estimates"; series: number; estimates: Estimate[]; is_ratio: boolean }
   /** The words of `up` are the names of the places. */
   | { is: "streams"; series: number; places: Place[]; streams: Stream[] }
+  /** A line for each group through its places, the first one on top. */
+  | { is: "ranks"; series: number; ranks: Rank[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

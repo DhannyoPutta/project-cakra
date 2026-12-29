@@ -383,6 +383,17 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Bump chart",
+    show: `{ part = "bump_chart", from = "months", across = "month", by = "drink", of = "cups" }`,
+    about: "place of each drink by cups, 1 has the most",
+    legend: "Climbed mostFell mostThe rest",
+    now: `${HOSTILE} from 3rd to 1stcups 9`,
+    points: [
+      [0.05, 0.6, `${HOSTILE}JanPlace3 of 3cups1`],
+      [0.05, 0.1, "CoffeeJanPlace1 of 3cups9"],
+    ],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -648,6 +659,9 @@ data = "shops.csv"
 [nodes.money]
 data = "money.csv"
 
+[nodes.months]
+data = "months.csv"
+
 [nodes.changes]
 data = "changes.csv"
 
@@ -734,6 +748,10 @@ data = "ways.csv"
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
+  "months.csv": table("month,drink,cups", [
+    ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
+    ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],
+  ]),
   "weights.csv": table("feature,weight,low,high", [[HOSTILE, -0.2, -0.3, -0.1], ["temperature", 0.4, 0.3, 0.5]]),
   "judged.csv": table("came,new,old", [["yes", "yes", "yes"], ["yes", "yes", "no"], ["yes", "yes", "no"], ["no", "yes", "no"], ["no", "no", "yes"]]),
   // The correlation of cups and guests is 1.5 / √(5 × 4.75), and the last column is exactly the opposite of cups.

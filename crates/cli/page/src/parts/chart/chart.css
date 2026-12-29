@@ -378,7 +378,7 @@
   border-radius: var(--shapes-lineChosen);
 }
 
-.part-legend i[data-is="line"] {
+.part-legend i:is([data-is="line"], [data-is="ranks"]) {
   width: 12px;
   height: 3px;
   vertical-align: middle;

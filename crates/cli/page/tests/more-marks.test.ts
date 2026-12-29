@@ -34,3 +34,42 @@ test("a point can say more than its two numbers, also where some of them have no
   assert.deepEqual(told(looked(points, { across: { scale: "log" } })), ["One, cups 4, Rows 1"]);
   assert.equal(numbersOf(figureOf(points)), "cups,Rows\n2,\n4,1\n");
 });
+
+const words = (...words: string[]): Axis => ({ is: "words", name: null, words });
+const line = (up: number, ...places: (number | null)[]) => {
+  const points = places.flatMap((place, at): [number, number][] => (place === null ? [] : [[at, place]]));
+  return { up, points, said: points.map(([, place]) => [{ name: "Place", value: `${place} of 3` }]) };
+};
+const ranked = made(
+  [{ is: "ranks", series: 0, ranks: [line(0, 3, 2, 1)] }, { is: "ranks", series: 1, ranks: [line(1, 1, 1, 3)] }, { is: "ranks", series: 2, ranks: [line(2, 2, null, 2)] }],
+  {
+    across: words("Jan", "Feb", "Mar"), up: words("Iced", "Tea", "A drink with a name that is far too long for a small card"),
+    series: [{ name: "Climbed most", colour: "blue" }, { name: "Fell most", colour: "orange" }, { name: "The rest", colour: "grey" }],
+  },
+);
+
+test("the lines of a bump chart end beside their names, and are cut where a group is missing", () => {
+  const plot = drawn(ranked);
+  const lines = plot.shapes.flatMap((shape) => (shape.is === "line" ? [shape.path] : []));
+  // The one that climbed is drawn last, so it lies on top.
+  const colours = plot.shapes.flatMap((shape) => (shape.is === "line" ? [shape.colour] : []));
+  assert.equal(colours.at(-1), "var(--colours-seriesBlue)");
+  assert.deepEqual(lines.map((path) => [path.match(/M/g)!.length, path.match(/C/g)?.length ?? 0]), [[2, 0], [1, 2], [1, 2]]);
+  const label = (words: string) => plot.labels.find((one) => one.words.startsWith(words))!;
+  assert(label("Iced").y === label("1").y && label("Tea").y === label("3").y);
+  assert(label("A drink").words.endsWith("…") && label("Iced").isClear && !label("A drink").isClear);
+  assert(plot.labels.every(({ x }) => x >= 0 && x <= 330));
+  assert.equal(told(plot)[0], "Iced, Jan, Place 3 of 3");
+  assert.equal(told(plot).length, 8);
+});
+
+test("a group of a bump chart can have its own name and colour, and others can be left out", () => {
+  const own = looked(ranked, { colours: { Tea: "teal" }, names: { Tea: "Green tea" }, order: ["Tea", "Iced"], across: { from: "Feb" } });
+  assert.deepEqual(told(own), ["Green tea, Feb, Place 1 of 3", "Green tea, Mar, Place 3 of 3", "Iced, Feb, Place 2 of 3", "Iced, Mar, Place 1 of 3"]);
+  assert(own.shapes.some((shape) => shape.is === "line" && shape.colour === "var(--colours-seriesTeal)"));
+  assert.equal(numbersOf(figureOf(ranked))!.split("\n").slice(0, 3).join("|"), "name,name 2,Place|Iced,Jan,3 of 3|Iced,Feb,2 of 3");
+  // Without a name on its axis, the days have none in the box.
+  const day = 86_400_000;
+  const one = made([{ is: "ranks", series: 0, ranks: [{ up: 0, points: [[0, 1], [day, 1]], said: [[], []] }] }], { across: { is: "time", name: null, is_day: true }, up: words("Iced") });
+  assert.deepEqual(told(drawn(one)), ["Iced, 1 January 1970", "Iced, 2 January 1970"]);
+});

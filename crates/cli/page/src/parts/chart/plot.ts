@@ -12,6 +12,7 @@ import { lengthsOf } from "./lengths.ts";
 import { movesOf } from "./moves.ts";
 import { pairsOf } from "./pairs.ts";
 import { panelsOf } from "./panels.ts";
+import { ranksOf } from "./ranks.ts";
 import { ridgesOf } from "./ridges.ts";
 import { ringOf } from "./ring.ts";
 import { sankeyOf } from "./sankey.ts";
@@ -121,6 +122,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "pairs": return pairsOf(chart, mark, width);
       case "days": return calendarOf(chart, mark, width);
       case "ridges": return ridgesOf(chart, mark, width);
+      case "ranks": return ranksOf({ ...chart, marks }, width);
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }

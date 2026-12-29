@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
-use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -291,6 +291,12 @@ pub enum Mark {
         series: usize,
         places: Vec<Place>,
         streams: Vec<Stream>,
+    },
+    /// A line for each group through its places, the first one on top. The words of `up` are the
+    /// names of the groups.
+    Ranks {
+        series: usize,
+        ranks: Vec<Rank>,
     },
     /// Bars beside each other without room between them.
     Bins {

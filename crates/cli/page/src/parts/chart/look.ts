@@ -157,6 +157,13 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "ridges": return [{ ...mark, ridges: mark.ridges.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "ranks": return [{
+      ...mark,
+      ranks: mark.ranks.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).map((one) => {
+        const kept = one.points.map(([at, place], i) => ({ i, point: [to(across, at), place] as [number, number] })).filter(({ point: [at] }) => at >= 0).sort((a, b) => a.point[0] - b.point[0]);
+        return { ...one, points: kept.map(({ point }) => point), said: kept.map(({ i }) => one.said[i]!) };
+      }),
+    }];
     case "cells": return [{ ...mark, cells: mark.cells.map((one) => ({ ...one, across: to(across, one.across), up: to(up, one.up) })).filter(({ across, up }) => across >= 0 && up >= 0) }];
     case "rule": {
       const at = mark.is_upright ? to(across, mark.at) : mark.at;
@@ -173,12 +180,14 @@ function coloured<C extends Chart>(chart: C, { colours = {}, dashes = [], marks 
   const series: Series[] = chart.series.map((one) => ({ ...one }));
   const words = chart.up.is === "words" ? chart.up.words : wordsOf(chart.across);
   const tints = new Map<number, Paint>();
+  // Lines through places are named by the words, and the series only say who climbed or fell.
+  const isPlain = series.length === 1 || chart.marks.some(({ is }) => is === "ranks");
   const seriesOf = (name: string) => series.find((one) => one.name === name);
   for (const [name, colour] of Object.entries(colours)) {
     const own = seriesOf(name);
     if (own) own.colour = colour;
     // With several series, the colour already says which one it is.
-    else if (series.length === 1 && words.includes(name)) tints.set(words.indexOf(name), colour);
+    else if (isPlain && words.includes(name)) tints.set(words.indexOf(name), colour);
     else missed.add(name);
   }
   for (const name of dashes) {
