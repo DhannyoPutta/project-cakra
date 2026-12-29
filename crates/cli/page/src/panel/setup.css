@@ -1,6 +1,6 @@
 .setup {
   display: grid;
-  gap: 9px;
+  gap: var(--gaps-s);
   font-size: var(--fonts-calm);
 }
 
@@ -8,101 +8,23 @@
   margin: 0;
 }
 
-.setup .row {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: baseline;
-}
-
-.setup .row > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  align-items: center;
-  min-height: 26px;
-}
-
 .setup .one {
   display: inline-flex;
-  gap: 6px;
+  gap: var(--gaps-s);
   align-items: center;
   max-width: 100%;
-}
-
-.setup label.one {
-  cursor: pointer;
-}
-
-.setup input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--colours-main);
 }
 
 .setup .code {
   font-size: var(--fonts-point);
 }
 
-.setup .sign {
-  flex: none;
-  width: 22px;
-  height: 22px;
-}
-
-.setup .sign svg {
-  width: 11px;
-  height: 11px;
-}
-
-/* A button in the middle of text. */
-.setup :is(.link, .add) {
-  padding: 2px 0;
-  border: 0;
-  border-radius: var(--shapes-roundWell);
-  background: none;
-  color: var(--colours-soft);
-  font: inherit;
-  cursor: pointer;
-}
-
-/* As wide as what is chosen, where the browser can do that. */
-.setup select.field {
-  field-sizing: content;
-}
-
-.setup .add {
-  appearance: none;
-  max-width: 100%;
-}
-
-.setup .add option {
-  background: var(--colours-card);
-  color: var(--colours-text);
-}
-
-.setup :is(.link, .add):hover,
-.setup .link[aria-expanded="true"] {
-  color: var(--colours-text);
-}
-
 .setup .lines {
-  padding: 8px 12px;
+  padding: var(--gaps-s) var(--gaps-m);
   border-radius: var(--shapes-roundWell);
   background: var(--colours-well);
 }
 
 .setup .lines pre {
-  margin: 4px 0 0;
-}
-
-/* The same as on a card, in a line of text. */
-.setup .knob {
-  height: 26px;
-  padding: 0;
-}
-
-.setup .knob :is(.knob-value, .knob-arrow, .knob-text, select) {
-  height: 24px;
-  line-height: 24px;
+  margin: var(--gaps-xs) 0 0;
 }

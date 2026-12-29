@@ -40,15 +40,15 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
  * none may be added. */
 const OWN_CONTROLS = [
   "Question.tsx", "Sign.tsx", "code/Code.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx",
-  "history/Top.tsx", "knobs/KnobLine.tsx", "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx",
-  "panel/Setup.tsx", "proposals/ProposalsTab.tsx", "story/Tools.tsx",
+  "history/Top.tsx", "panel/MoveMenu.tsx", "panel/Panel.tsx", "panel/Results.tsx", "proposals/ProposalsTab.tsx",
+  "story/Tools.tsx",
 ];
 
 /** The same for gaps and heights. */
 const OWN_SIZES = [
-  "board.css", "code/code.css", "compare/parts.css", "history/history.css", "hold.css", "knobs/knobs.css", "page.css",
-  "panel/areas.css", "panel/panel.css", "panel/setup.css", "panel/sift.css", "popup.css", "proposals/proposals.css",
-  "sign.css", "story/story.css", "terminal/terminal.css", "toast.css",
+  "board.css", "code/code.css", "compare/parts.css", "history/history.css", "hold.css", "page.css", "panel/areas.css",
+  "panel/panel.css", "panel/sift.css", "popup.css", "proposals/proposals.css", "sign.css", "story/story.css",
+  "terminal/terminal.css", "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");

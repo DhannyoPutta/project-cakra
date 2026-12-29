@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
-import { click, tab, text, until } from "./hands.ts";
+import { chooseWords, click, tab, text, until } from "./hands.ts";
 import { codeOf, linesOf, putBack, serveProject, writeCode, type Served } from "./project.ts";
 
 type At = { x: number; y: number };
@@ -72,12 +72,7 @@ for (const { name, start } of browsers) {
   };
   const wire = (from: string, to: string) =>
     `[...document.querySelectorAll(${JSON.stringify(`${card(to)} .port.in`)})].some((port) => port.textContent === ${JSON.stringify(from)})`;
-  const choose = (label: string, words: string) =>
-    browser.js(`(() => {
-      const select = ${is(`select[aria-label="${label}"]`)};
-      select.value = [...select.options].find((option) => option.textContent === ${JSON.stringify(words)}).value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    })()`);
+  const choose = (label: string, words: string) => chooseWords(browser, `[role="combobox"][aria-label="${label}"]`, words);
   const replace = async (label: string, words: string) => {
     await browser.js(`(() => { const one = ${is(`input[aria-label="${label}"]`)}; one.focus(); one.select(); })()`);
     await type(browser, words);
@@ -223,15 +218,15 @@ for (const { name, start } of browsers) {
     await nap(300);
     await pick("first", "second");
     await browser.key("Delete");
-    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent.includes("second.sql still reads"))`);
+    await until(browser, `[...document.querySelectorAll(".part-toast")].some((one) => one.textContent.includes("second.sql still reads"))`);
     assert.match(await linesOf(served.address, "second"), /inputs = \["first"\]/);
   });
 
   test(`${name}: a wire from a choice asks for which answer`, async () => {
     await pull(await outOf("many"), await middleOf(card("told")));
-    await until(browser, is(".on-board .pick"));
+    await until(browser, is(".on-board .part-one-of"));
     await browser.key("ArrowRight");
-    await click(browser, ".on-board .go");
+    await click(browser, ".on-board [data-kind=main]");
     await until(browser, `!${is(".on-board")}`);
     assert.match(await lines("told", (text) => text.includes("after")), /after = \["many\.no"\]/);
     await click(browser, card("told"));
@@ -261,7 +256,7 @@ for (const { name, start } of browsers) {
     await until(browser, is(`input[aria-label="Name of the input"]`));
     await replace("Name of the input", "rows");
     await lines("told", (text) => text.includes(`inputs = { rows = "second" }`) && text.includes("{rows}"));
-    await until(browser, `${is(`select[aria-label="Where rows comes from"]`)}`);
+    await until(browser, `${is(`[role="combobox"][aria-label="Where rows comes from"]`)}`);
     await choose("Where rows comes from", "first");
     await lines("told", (text) => text.includes(`rows = "first"`));
 
@@ -301,7 +296,7 @@ for (const { name, start } of browsers) {
     await until(browser, is(card("weekly")));
     assert.equal(await text(browser, ".step h2"), "weekly");
     // Its file does not move, and that is said.
-    await until(browser, `[...document.querySelectorAll(".toast")].some((one) => one.textContent === "Renamed. Its code is still in nodes/by_week.sql.")`);
+    await until(browser, `[...document.querySelectorAll(".part-toast")].some((one) => one.textContent === "Renamed. Its code is still in nodes/by_week.sql.")`);
     assert.equal(await browser.js(`${is(tab("Setup"))}.ariaSelected`), "true");
     assert.match(await linesOf(served.address, "weekly"), /code = "nodes\/by_week\.sql"/);
 
@@ -310,22 +305,22 @@ for (const { name, start } of browsers) {
     await click(browser, tab("Setup"));
     await press("Delete step");
     // Nothing is asked that would be refused.
-    await until(browser, is(".setup .plain"));
+    await until(browser, is(".setup [data-kind=plain]"));
     assert.match(await text(browser, ".setup"), /still needs? first\. Take it out of the code of/);
-    await click(browser, ".setup .plain");
+    await click(browser, ".setup [data-kind=plain]");
     await until(browser, `${is(tab("Code"))}.ariaSelected === "true" && ${is(".step h2")}.textContent !== "first"`);
 
     await click(browser, card("weekly"));
     await click(browser, tab("Setup"));
     await press("Delete step");
-    await until(browser, is(".setup .plain"));
+    await until(browser, is(".setup [data-kind=main]"));
     const places = () =>
       browser.js<[string, number, number][]>(`[...document.querySelectorAll("[data-card]")].map((card) => {
         const { x, y } = card.getBoundingClientRect();
         return [card.dataset.card, x, y];
       })`);
     const before = await places();
-    await click(browser, ".setup .plain");
+    await click(browser, ".setup [data-kind=main]");
     await until(browser, `!${is(card("weekly"))}`);
     await nap(400);
     const now = await places();
@@ -344,12 +339,12 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelectorAll(".on-board input")[1].value`), "sales_2026");
     await browser.key("Escape");
     // The first Escape can belong to the list of the browser.
-    if (await browser.js(is(".on-board"))) await click(browser, ".on-board .go");
+    if (await browser.js(is(".on-board"))) await click(browser, ".on-board [data-kind=main]");
     else {
       await press("+ Data");
       await until(browser, `document.activeElement?.matches(".on-board input")`);
       await type(browser, "more/Sales 2026.csv");
-      await click(browser, ".on-board .go");
+      await click(browser, ".on-board [data-kind=main]");
     }
     await until(browser, is(card("sales_2026")));
     assert.match(await linesOf(served.address, "sales_2026"), /data = "more\/Sales 2026\.csv"/);

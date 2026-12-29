@@ -6,11 +6,16 @@ import { useServer } from "../at.ts";
 import type { Change, Send } from "../change.ts";
 import { widthOfKnob } from "../canvas/cards.ts";
 import { hintOf, isChanged, type Knob, type Turn } from "../knobs/knobs.ts";
-import { Value } from "../knobs/KnobLine.tsx";
 import { useLoad } from "../load.ts";
 import { Named } from "../Named.tsx";
+import { Button, Sign } from "../parts/Button.tsx";
+import { Tick } from "../parts/Choice.tsx";
+import { TextField } from "../parts/Field.tsx";
+import { List } from "../parts/List.tsx";
+import { Message } from "../parts/Message.tsx";
+import { Row } from "../parts/Section.tsx";
+import { Value } from "../parts/Value.tsx";
 import { useRef, useState, type ReactNode } from "../react.ts";
-import { Sign } from "../Sign.tsx";
 import { beforeDeleting, readersOf, type State } from "../state.ts";
 import { theme } from "../theme.ts";
 import { Note, sentence, type Open, type Seen } from "./Panel.tsx";
@@ -32,7 +37,7 @@ export function Setup({ step, state, send, turn, open }: Props) {
   const { settings, may, knobs } = step.setup;
   return (
     <div className="setup">
-      {why && <p className="tone-note" role="alert">Not changed. {sentence(why)}</p>}
+      {why && <Message is="note" role="alert">Not changed. {sentence(why)}</Message>}
       {isData ? (
         <Row words="File">
           <Text
@@ -55,12 +60,7 @@ export function Setup({ step, state, send, turn, open }: Props) {
   );
 }
 
-const Row = ({ words, children }: { words: string; children: ReactNode }) => (
-  <div className="row" role="group" aria-label={words || undefined}>
-    <span className="soft">{words}</span>
-    <div>{children}</div>
-  </div>
-);
+const NOTHING_ELSE = [{ value: "", words: "Nothing else can lead into it", isOff: true }];
 
 const nameOf = ({ step, result }: Pick<Source, "step" | "result">) => JSON.stringify([step, result]);
 
@@ -70,6 +70,7 @@ function Gets({ step, state, act }: { step: Seen; state: State; act: Do }) {
   const waits = (state.wires ?? []).filter(({ to, input }) => to === step.name && input === null);
   const isTaken = ({ step: from, result }: Source) =>
     waits.some((wire) => wire.from === from && wire.answer === result);
+  const free = sources.filter((source) => !isTaken(source));
   return (
     <Row words="Gets">
       {step.inputs.map(({ name, from, result }) => {
@@ -118,21 +119,17 @@ function Gets({ step, state, act }: { step: Seen; state: State; act: Do }) {
           />
         </span>
       ))}
-      <select
-        className="add"
-        aria-label="Add an input"
+      <List
+        kind="text"
+        words="Add an input"
+        hint="+ add"
         value=""
-        onChange={(event) => {
-          const [from, result] = JSON.parse(event.target.value) as [string, string];
+        all={free.length > 0 ? free.map((source) => ({ value: nameOf(source), words: source.words })) : NOTHING_ELSE}
+        onPick={(source) => {
+          const [from, result] = JSON.parse(source) as [string, string];
           void act({ do: "connect", step: step.name, from: { step: from, result } });
         }}
-      >
-        <option value="" hidden>+ add</option>
-        {sources.length === 0 && <option disabled>Nothing else can lead into it</option>}
-        {sources.filter((source) => !isTaken(source)).map((source) => (
-          <option key={nameOf(source)} value={nameOf(source)}>{source.words}</option>
-        ))}
-      </select>
+      />
     </Row>
   );
 }
@@ -174,14 +171,7 @@ function NewResult({ give, onDone }: { give: (name: string, kind: string) => Pro
   const [kind, setKind] = useState("csv");
   return (
     <>
-      <select
-        className="field code"
-        aria-label="What it is"
-        value={kind}
-        onChange={(event) => setKind(event.target.value)}
-      >
-        {typesFor(false, null).map(([type, words]) => <option key={type} value={type}>{words}</option>)}
-      </select>
+      <List words="What it is" isCode value={kind} all={typesFor(false, null).map(([value, words]) => ({ value, words }))} onPick={setKind} />
       <New words="Name of the new result" hint="name" send={async (name) => (await give(name, kind)) && (onDone(), true)} />
     </>
   );
@@ -208,9 +198,7 @@ function Settings({ step, settings, knobs, turn, act }: SettingsProps) {
       {named.map((knob) => (
         <span key={`knob ${knob.name}`} className="one" title={hintOf(knob)}>
           <span className="code">{knob.name}</span>
-          <span className="knob" data-changed={isChanged(knob) || undefined}>
-            <Value knob={knob} width={widthOfKnob(knob)} turn={(value) => turn(step, knob.name, value)} />
-          </span>
+          <Value knob={knob} width={widthOfKnob(knob)} turn={(value) => turn(step, knob.name, value)} />
         </span>
       ))}
       {own.map(({ name, value }) => (
@@ -237,9 +225,9 @@ function Settings({ step, settings, knobs, turn, act }: SettingsProps) {
         )}
       />
       {back.length > 0 && (
-        <button type="button" className="link" onClick={() => back.forEach(({ name }) => turn(step, name, null))}>
+        <Button kind="text" onClick={() => back.forEach(({ name }) => turn(step, name, null))}>
           Put all back to what the code says
-        </button>
+        </Button>
       )}
     </Row>
   );
@@ -249,10 +237,7 @@ type MayProps = { step: string; may: NonNullable<Seen["setup"]["may"]>; act: Do 
 
 function May({ step, may, act }: MayProps) {
   const box = (what: "network" | "gpu", words: string) => (
-    <label className="one">
-      <Check isOn={may[what]} send={(isOn) => act({ do: "may", step, what, is_on: isOn })} />
-      {words}
-    </label>
+    <Check isOn={may[what]} send={(isOn) => act({ do: "may", step, what, is_on: isOn })}>{words}</Check>
   );
   return (
     <Row words="May">
@@ -273,9 +258,7 @@ function Whole({ step, state, isData, act, show }: WholeProps) {
   const [open, setOpen] = useState<"rename" | "delete" | "file" | null>(null);
   const what = isData ? "data" : "step";
   const toggle = (one: typeof open, words: ReactNode) => (
-    <button type="button" className="link" aria-expanded={open === one} onClick={() => setOpen(open === one ? null : one)}>
-      {words}
-    </button>
+    <Button kind="text" isOpen={open === one} onClick={() => setOpen(open === one ? null : one)}>{words}</Button>
   );
   return (
     <>
@@ -300,18 +283,17 @@ function Whole({ step, state, isData, act, show }: WholeProps) {
             Delete <span className="code">{step.name}</span> from the project?{" "}
             {step.file && <><span className="code">{step.file}</span> stays where it is.</>}
           </span>
-          <button
-            type="button"
-            className="plain"
-            autoFocus
+          <Button
+            kind="main"
+            isFirst
             onClick={() => {
               setOpen(null);
               void act({ do: "delete", step: step.name });
             }}
           >
             Delete {what}
-          </button>
-          <button type="button" className="link" onClick={() => setOpen(null)}>Keep it</button>
+          </Button>
+          <Button onClick={() => setOpen(null)}>Keep it</Button>
         </Row>
       )}
       {open === "file" && <Lines step={step} />}
@@ -330,9 +312,7 @@ function Needed({ step, state, readers, show }: NeededProps) {
     <Row words="">
       <span><Named text={beforeDeleting(step, readers)} /></span>
       {first && (
-        <button type="button" className="plain" onClick={() => show(first.name, "Code")}>
-          Open the code of {first.name}
-        </button>
+        <Button onClick={() => show(first.name, "Code")}>Open the code of {first.name}</Button>
       )}
     </Row>
   );
@@ -388,20 +368,18 @@ function Text({ words, value, isLong, canBeEmpty, send }: TextProps) {
     void send(wanted).then((isDone) => setWrong(!isDone));
   };
   return (
-    <input
-      className="field code"
-      aria-label={words}
-      aria-invalid={isWrong || undefined}
+    <TextField
+      words={words}
+      isCode
+      wrong={isWrong}
       value={text}
-      size={isLong ? 40 : Math.max(3, text.length)}
-      spellCheck={false}
-      autoComplete="off"
-      onChange={(event) => {
+      letters={isLong ? 40 : Math.max(3, text.length)}
+      onType={(text) => {
         sent.current = null;
-        type(event.target.value);
+        type(text);
       }}
-      onBlur={commit}
-      onKeyDown={(event) => {
+      onLeave={commit}
+      onKey={(event) => {
         if (event.key === "Enter") commit();
         if (event.key !== "Escape") return;
         sent.current = null;
@@ -424,19 +402,17 @@ function New({ words, hint, first = "", send }: NewProps) {
   const [text, type] = useState(first);
   const [isWrong, setWrong] = useState(false);
   return (
-    <input
-      className="field code"
-      aria-label={words}
-      aria-invalid={isWrong || undefined}
-      placeholder={hint}
+    <TextField
+      words={words}
+      isCode
+      wrong={isWrong}
+      hint={hint}
       value={text}
-      size={Math.max(12, text.length)}
-      autoFocus
-      onFocus={(event) => event.target.select()}
-      spellCheck={false}
-      autoComplete="off"
-      onChange={(event) => type(event.target.value)}
-      onKeyDown={(event) => {
+      letters={Math.max(12, text.length)}
+      isFirst
+      isPicked
+      onType={type}
+      onKey={(event) => {
         if (event.key === "Enter" && text.trim() !== "") void send(text.trim()).then((isDone) => setWrong(!isDone));
       }}
     />
@@ -457,7 +433,7 @@ const Adding = ({ isOpen, setOpen, words, fields }: AddingProps) =>
       <span className="soft small">Enter adds it</span>
     </span>
   ) : (
-    <button type="button" className="link" aria-label={words} onClick={() => setOpen(true)}>+ add</button>
+    <Button kind="text" about={words} onClick={() => setOpen(true)}>+ add</Button>
   );
 
 type ChooseProps = {
@@ -470,34 +446,34 @@ type ChooseProps = {
 function Choose({ words, value, options, send }: ChooseProps) {
   const [picked, pick, reset] = useDraft(value);
   return (
-    <select
-      className="field code"
-      aria-label={words}
+    <List
+      words={words}
+      isCode
       value={picked}
-      onChange={(event) => {
-        pick(event.target.value);
-        void send(event.target.value).then((isDone) => isDone || reset());
-      }}
-    >
-      {options.map(([one, words]) => <option key={one} value={one}>{words}</option>)}
-    </select>
-  );
-}
-
-function Check({ isOn, send }: { isOn: boolean; send: (isOn: boolean) => Promise<boolean> }) {
-  const [shown, show, reset] = useDraft(isOn);
-  return (
-    <input
-      type="checkbox"
-      checked={shown}
-      onChange={(event) => {
-        show(event.target.checked);
-        void send(event.target.checked).then((isDone) => isDone || reset());
+      all={options.map(([value, words]) => ({ value, words }))}
+      onPick={(value) => {
+        pick(value);
+        void send(value).then((isDone) => isDone || reset());
       }}
     />
   );
 }
 
+function Check({ isOn, send, children }: { isOn: boolean; send: (isOn: boolean) => Promise<boolean>; children: ReactNode }) {
+  const [shown, show, reset] = useDraft(isOn);
+  return (
+    <Tick
+      isOn={shown}
+      onTurn={(isOn) => {
+        show(isOn);
+        void send(isOn).then((isDone) => isDone || reset());
+      }}
+    >
+      {children}
+    </Tick>
+  );
+}
+
 const Remove = ({ words, onClick }: { words: string; onClick: () => void }) => (
-  <Sign words={words} shape={theme.signs.close} onClick={onClick} />
+  <Sign isLow words={words} sign={theme.signs.close} onClick={onClick} />
 );
