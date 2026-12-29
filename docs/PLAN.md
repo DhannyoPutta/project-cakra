@@ -3,7 +3,7 @@
 Turns [BLUEPRINT.md](BLUEPRINT.md) into an order of work. Written 22 December 2026.
 The blueprint is the original and stays unedited, including the old name Cakra. Read `cakra` there as `cakrawala`, `cakra.toml` as `cakrawala.toml`, and `.cakra/` as `.cakrawala/`. Where the two differ, this file wins.
 
-Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Step 3, the board, is done**, except that a person still has to try to break into its server before the first release. **Next is step 4, one library of parts.** Open choices are in [DECISIONS.md](DECISIONS.md).
+Status: **Step 1, engine, is done. Step 2, preflight and agents, is done, with step 2.5b.** Ten tries of a real agent to spend more than its wallet has were missed twice, held in the third round with a corrected counter, and held again in ten of ten with the hard limit of 1 GB (D27). The exam for small queries met all of its targets (D23). The exam for guesses from Python code met 10 of 13: it names the growth less often than wanted, but was never sure when it was wrong (D30). **Step 3, the board, is done**, except that a person still has to try to break into its server before the first release. **Step 4, one library of parts, is done.** Every screen uses the same controls, and there are 66 ready-made cards for views and stories. Three AIs that had only the list of parts each made a page without writing code: 30 of their 31 cards drew, and one had nothing it could draw, which `cakrawala check` cannot see yet (D59). **Next is step 4.5, charts on the canvas.** Open choices are in [DECISIONS.md](DECISIONS.md).
 
 ## 1. Changes to the blueprint
 
@@ -208,7 +208,7 @@ Everything that people press, read and look at comes from one set of parts, and 
 
 **Gate:** an AI that gets only the list of parts makes a page about a project it has not seen, without writing code. A second skin changes every part from the theme file alone.
 
-Later parts of the library: maps of the world and of countries, networks, sound and rarer charts. The borders for the maps have to come from somewhere, with a licence that allows it, and that is looked for then.
+After step 4.5 come 13 more parts, with a drawing first (D58). Later still: maps of the world and of countries, and sound. The borders for the maps have to come from somewhere, with a licence that allows it, and that is looked for then.
 
 ### Step 4.5: charts on the canvas
 A card with a chart beside the step whose result it draws, so that one sees at a glance what came out (D56). **Gate:** pull a wire from a result to an empty place, pick a chart, change the step and run it: the chart shows the new result without another click, and changing the chart runs no step.
