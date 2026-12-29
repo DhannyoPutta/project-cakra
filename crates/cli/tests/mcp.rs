@@ -15,7 +15,7 @@ use cakrawala_engine::flow::Plan;
 use cakrawala_engine::ledger::{Ledger, Outcome};
 use cakrawala_engine::limits::Limits as StepLimits;
 use cakrawala_engine::paid::Payer;
-use cakrawala_engine::parts;
+use cakrawala_engine::parts::{self, look};
 use cakrawala_engine::programs::Programs;
 use cakrawala_engine::project;
 use cakrawala_engine::recipe::Data;
@@ -69,6 +69,7 @@ fn the_parts_of_a_card_are_listed() {
     mentions(&bars["takes"]["from"], "needed");
     mentions(&bars["style"]["colours"], "the colour of a group or a bar");
     assert_eq!(bars["style"]["thick"], Value::Null);
+    mentions(&bars["where_style_goes"], look::WHICH_NAMES);
     let wrong = client.refused("parts", json!({ "part": "rankin" }));
     assert_eq!(
         wrong["problem"],

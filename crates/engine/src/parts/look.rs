@@ -26,6 +26,19 @@ pub const COLOURS: &[&str] = &[
     "blue", "orange", "teal", "purple", "grey", "green", "yellow", "red",
 ];
 
+/// A whole card with a look, because the place of the table is easier to see than to say.
+pub const ON_A_CARD: &str = r#"[[card]]
+title = "Minutes each day"
+show = { part = "bars", from = "visits", across = "day", of = "minutes" }
+
+[card.style]
+colours = { Sat = "orange" }
+up = { from = 0, name = "minutes" }
+"#;
+/// Which names a look wants. A file with `yes` and `no` has `true` and `false` once it is read.
+pub const WHICH_NAMES: &str = "Write each group as it is called in the result, also when `names` gives it another \
+     name. `yes` and `no` from a CSV are `true` and `false` there.";
+
 /// Something about the look that can be set.
 #[derive(Debug, Serialize)]
 pub struct Field {
@@ -229,7 +242,7 @@ pub const ALL: &[Field] = &[
     setting(
         "across",
         Wants::Table { fields: ACROSS },
-        "the axis from left to right",
+        "the axis from left to right. Its column stands in `show`",
         r##"across = { from = "2026-01-01", to = "2026-02-01", name = "day", ticks = ["2026-01-15"], format = "%d %b" }"##,
     ),
     setting(

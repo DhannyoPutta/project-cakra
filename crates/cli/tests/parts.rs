@@ -38,12 +38,31 @@ fn the_look_is_explained_too() {
     for field in look::ALL {
         assert!(style.contains(field.example), "{}", field.name);
     }
+    // Where a look goes is easier to see than to say.
+    let card = look::ON_A_CARD.lines().filter(|line| !line.is_empty());
+    for line in card {
+        assert!(style.contains(&format!("\n  {line}\n")), "{style}");
+    }
+    assert!(style.contains(look::WHICH_NAMES), "{style}");
     let (is_done, wrong) = said(&["histogramm"]);
     assert!(!is_done);
     assert_eq!(
         wrong,
         "there is no part `histogramm`. Did you mean `histogram`?\n"
     );
+}
+
+#[test]
+fn the_card_that_shows_where_a_look_goes_can_be_read() {
+    let project = tempfile::tempdir().expect("folder");
+    let folder = project.path().join("views");
+    std::fs::create_dir(&folder).expect("folder");
+    std::fs::write(folder.join("week.toml"), look::ON_A_CARD).expect("written");
+    let views = cakrawala_engine::views::all(project.path(), None);
+    let card = &views[0].cards[0];
+    assert_eq!(card.mistake, None);
+    let card = serde_json::to_value(&card.shows).expect("json");
+    assert_eq!(card["style"]["colours"]["Sat"], "orange", "{card}");
 }
 
 /// The browser tests move a real pointer over these, so a part without one is never tried.

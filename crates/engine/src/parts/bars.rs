@@ -11,8 +11,9 @@ pub(super) const PART: Part = Part {
     name: "bars",
     title: "Bars",
     group: Group::Compare,
-    about: "One bar for each day, weekday, class or other group. With `across` and `by` there are \
-            several at each place, beside or on each other. Take it to compare a few groups. For \
+    about: "One bar for each day, weekday, class or other group: name its \
+            column in `across` or in `by`. With both there are several bars at each place, beside \
+            or on each other. Take it to compare a few groups. For \
             many groups or long names, `ranking` is easier to read.",
     settings: &[
         FROM,

@@ -698,8 +698,12 @@ fn parts_of_a_card(_: &Arc<Agent>, _: &Asking, mut arguments: Arguments) -> Answ
             said(format!("{}: `{}`", look.about, look.example)),
         )
     });
-    let style = "Only for what the user wants to look different than usual. Goes below the card as \
-                 a table `[card.style]`, in a story `[style]`, or a step returns it as JSON and `style` names that result.";
+    let style = format!(
+        "Only for what the user wants to look different than usual. Goes below the card as a table \
+         `[card.style]`, in a story `[style]`, or a step returns it as JSON and `style` names that \
+         result. {}",
+        parts::look::WHICH_NAMES
+    );
     Ok(Map::new()
         .with("part", said(part.name))
         .with("about", said(part.about))
