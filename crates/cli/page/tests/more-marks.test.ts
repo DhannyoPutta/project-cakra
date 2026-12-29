@@ -112,3 +112,29 @@ test("a part of the rows can be looked at, and very large, equal or missing numb
   const rows = (...values: number[]) => ({ ...below, marks: [0, 1].map((series): Mark => ({ is: "line", series, points: values.map((value, i) => [i, value]) })) });
   for (const chart of [rows(5), rows(5, 5, 5), rows(-1.7e308, 1.7e308), rows(1e-320, 0)]) drawn(chart, 90);
 });
+
+const fit = (series: number, rows: number, ...values: number[]): Mark => ({ is: "fit", series, rows, average: values[0]!, values, said: [{ name: "Rows", value: { rows } }] });
+const fitting = made([fit(0, 90, 0.9, 0.8, 0.5), fit(1, 9, 0.3, -0.25), { is: "rule", is_upright: true, at: 0.6, name: "Average" }], {
+  series: [{ name: "Every day", colour: "blue" }, { name: "A group with a name that is far too long for a small card", colour: "orange" }],
+});
+
+test("each row of a group has a thin bar, and what does not fit goes to the left of 0", () => {
+  const plot = drawn(fitting);
+  assert.equal(hasLegend(fitting), false);
+  const [many, few] = plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape.path] : []));
+  const [zero] = plot.shapes.filter(({ is }) => is === "line").slice(1).flatMap((shape) => ("path" in shape ? [Number(/M([\d.]+)/.exec(shape.path)![1])] : []));
+  const ends = [...few!.matchAll(/H([\d.]+)/g)].map(([, x]) => Number(x));
+  assert(ends[0]! > zero! && ends[1]! < zero! && ends[2] === zero);
+  assert.equal(many!.match(/H/g)!.length, 4);
+  assert(plot.labels.some(({ words }) => words === "Average 0.60") && plot.labels.some(({ words }) => words === "90 rows"));
+  assert(plot.labels.every(({ x }) => x >= 0 && x <= 330));
+  assert.deepEqual(told(plot).slice(2, 4), ["Every day, This row 0.5, Rows 90", "A group with a name that is far too long for a small card, This row 0.3, Rows 9"]);
+  assert.equal(numbersOf(figureOf(fitting))!.split("\n")[1], "Every day,0.9,,");
+});
+
+test("a group that fits can have another name and colour, and can stand alone", () => {
+  const own = looked(fitting, { order: ["Every day"], colours: { "Every day": "teal" } });
+  assert.equal(told(own).length, 3);
+  assert(own.shapes.some((shape) => shape.is === "bars" && shape.colour === "var(--colours-seriesTeal)"));
+  drawn(made([fit(0, 1, 0)]), 90);
+});

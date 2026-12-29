@@ -6,7 +6,7 @@ import type { Chart } from "./figure.ts";
 /** Whether a legend stands above it. One series needs none, and small charts and rings have the
  * names beside them. */
 export const hasLegend = ({ series, marks, is_split, is_below, finish }: Chart) =>
-  finish?.legend !== "none" && series.length > 1 && !is_split && !is_below && !marks.some(({ is }) => is === "slices");
+  finish?.legend !== "none" && series.length > 1 && !is_split && !is_below && !marks.some(({ is }) => is === "slices" || is === "fit");
 
 /** Two can have the same name. */
 const keysOf = ({ series }: Chart) =>

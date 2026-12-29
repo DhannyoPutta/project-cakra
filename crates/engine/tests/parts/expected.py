@@ -349,4 +349,14 @@ for period in (7, 12):
     says = {"trend": plain(parts.trend), "season": plain(parts.seasonal), "left": plain(parts.resid)}
     add(f"seasonal_decomposition_{period}", {"x": place, "n": sold}, **says)
 
+# As far as the lines between the rows go, without bringing the columns to one scale. A group of one
+# row has 0.
+middles = {"Every day": (20, 3), "Now and then": (9, 7), "Big orders": (5, 11)}
+near = {name: own.normal(middle, 2.2, (15, 2)) for name, middle in middles.items()} | {"Alone": np.array([[0.0, 0.0]])}
+each = np.round(np.concatenate(list(near.values())), 2)
+group = np.repeat(list(near), [len(one) for one in near.values()])
+fits = metrics.silhouette_samples(each, group)
+says = {"all": float(fits.mean()), "groups": {name: sorted(fits[group == name].tolist(), reverse=True) for name in near}}
+add("silhouette_plot", {"group": group.tolist(), "visits": each[:, 0], "spend": each[:, 1]}, **says)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

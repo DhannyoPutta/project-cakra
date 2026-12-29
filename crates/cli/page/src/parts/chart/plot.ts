@@ -7,6 +7,7 @@ import { bandsOf } from "./bands.ts";
 import { belowOfEach } from "./below.ts";
 import { calendarOf } from "./calendar.ts";
 import { fallsOf } from "./falls.ts";
+import { fitsOf } from "./fits.ts";
 import { forestOf } from "./forest.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
@@ -124,6 +125,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "days": return calendarOf(chart, mark, width);
       case "ridges": return ridgesOf(chart, mark, width);
       case "ranks": return ranksOf({ ...chart, marks }, width);
+      case "fit": return fitsOf({ ...chart, marks }, width);
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }

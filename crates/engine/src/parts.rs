@@ -43,6 +43,7 @@ mod ecdf_plot;
 mod error_bar_plot;
 mod feature_importance;
 mod figure;
+mod finding;
 mod flowing;
 mod forest_plot;
 mod funnel_chart;
@@ -78,6 +79,7 @@ mod scores;
 mod seasonal_decomposition;
 mod shares;
 mod sheet;
+mod silhouette_plot;
 mod small_multiples;
 mod strip_plot;
 mod student;
@@ -147,6 +149,7 @@ pub const ALL: &[Part] = &[
     predicted::RESIDUALS,
     model_comparison::PART,
     optimization_history::PART,
+    silhouette_plot::PART,
     error_bar_plot::PART,
     forest_plot::PART,
     kaplan_meier_curve::PART,

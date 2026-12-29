@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
+use super::finding::Fit;
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -302,6 +303,9 @@ pub enum Mark {
         series: usize,
         ranks: Vec<Rank>,
     },
+    /// How well the rows of one group fit it, with a thin lying bar for each row. The groups stand
+    /// below each other.
+    Fit(Fit),
     /// Bars beside each other without room between them.
     Bins {
         series: usize,

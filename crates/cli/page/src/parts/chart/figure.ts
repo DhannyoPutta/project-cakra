@@ -90,6 +90,10 @@ export type Band = { first: number; rows: number; empty: number[] };
 /** The places of one group, such as 1 for the one that is ahead, with what each says. */
 export type Rank = { up: number; points: [at: number, place: number][]; said: Said[][] };
 
+/** How well the rows of one group fit it, from -1 to 1, the best one first. Of many rows, `values`
+ * has only some, evenly apart. */
+export type Fit = { rows: number; average: number; values: number[]; said: Said[] };
+
 /** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
 export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
 
@@ -186,6 +190,8 @@ export type Mark =
   | { is: "streams"; series: number; places: Place[]; streams: Stream[] }
   /** A line for each group through its places, the first one on top. */
   | { is: "ranks"; series: number; ranks: Rank[] }
+  /** One for each group. They stand below each other, with a thin lying bar for each row. */
+  | ({ is: "fit"; series: number } & Fit)
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

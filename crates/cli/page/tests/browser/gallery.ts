@@ -401,6 +401,16 @@ export const EXAMPLES: Example[] = [
     points: [[0.47, 0.5, "15 January 2026cups30Trend30Each week again0What is left0"], [0.01, 0.9, "5 January 2026cups17Each week again-3"]],
   },
   {
+    title: "Groups that fit",
+    show: `{ part = "silhouette_plot", from = "found_groups", by = "group" }`,
+    about: "how well each row fits its group, by cups",
+    now: `Average 0.856Below 0 in ${HOSTILE} 0 of 2 (0%)`,
+    points: [
+      [0.5, 0.2, `CoffeeThis row0.909Average0.905Rows2Below 00 of 2Share of Coffee0%`],
+      [0.5, 0.78, `${HOSTILE}This row0.789Average0.808Rows2Below 00 of 2Share of ${HOSTILE}0%`],
+    ],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -669,6 +679,9 @@ data = "money.csv"
 [nodes.each_day]
 data = "each_day.csv"
 
+[nodes.found_groups]
+data = "found_groups.csv"
+
 [nodes.months]
 data = "months.csv"
 
@@ -760,6 +773,8 @@ data = "ways.csv"
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
   // One more each day, and 3 less on a Monday to 3 more on a Sunday.
   "each_day.csv": table("day,cups", times(21, 0).map((_, i) => [`2026-01-${String(5 + i).padStart(2, "0")}`, 20 + i + (i % 7) - 3])),
+  // 0 is 1 from the other one of its group, and on average 11 from the others: (11 - 1) / 11.
+  "found_groups.csv": table("cups,group", [[0, "Coffee"], [1, "Coffee"], [10, HOSTILE], [12, HOSTILE]]),
   "months.csv": table("month,drink,cups", [
     ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
     ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],
