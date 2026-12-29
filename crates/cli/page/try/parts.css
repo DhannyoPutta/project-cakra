@@ -25,3 +25,11 @@ section > div {
 output {
   color: var(--colours-soft);
 }
+
+section > .area {
+  justify-content: end;
+  width: 400px;
+  height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--colours-edge);
+}

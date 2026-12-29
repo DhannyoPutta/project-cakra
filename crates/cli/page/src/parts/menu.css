@@ -1,0 +1,85 @@
+.part-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gaps-l);
+  align-items: center;
+  width: 100%;
+  min-height: var(--heights-item);
+  margin: 0;
+  padding: var(--gaps-xs) var(--gaps-s);
+  border: 0;
+  border-radius: var(--shapes-roundItem);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.part-item:is(:hover, :focus) {
+  background: var(--colours-picked);
+}
+
+.part-item[aria-disabled="true"] {
+  background: none;
+  color: var(--colours-onOff);
+  cursor: default;
+}
+
+/* The menu cuts off what is outside of it. */
+.part-item:focus-visible {
+  outline-offset: calc(-1 * var(--shapes-focus));
+}
+
+.part-item[data-apart] {
+  position: relative;
+  margin-top: calc(2 * var(--gaps-xs) + var(--shapes-line));
+}
+
+.part-item[data-apart]::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--gaps-xs) - var(--shapes-line)) 0 auto;
+  border-top: var(--shapes-line) solid var(--colours-edge);
+}
+
+.part-item > .part-more {
+  margin-left: auto;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+}
+
+.part-item > .part-below {
+  flex-basis: 100%;
+  color: var(--colours-soft);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-small);
+  line-height: var(--fonts-lineSmall);
+}
+
+.part-menu {
+  position: fixed;
+  inset: auto;
+  min-width: 190px;
+  max-width: min(420px, calc(100vw - var(--gaps-l)));
+  margin: 0;
+  padding: var(--gaps-xs);
+  overflow: hidden auto;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+  box-shadow: 0 6px 18px var(--colours-shadow);
+  color: var(--colours-text);
+  font-family: var(--fonts-text);
+  font-size: var(--fonts-calm);
+  font-weight: var(--fonts-plain);
+  line-height: var(--fonts-line);
+  /* What it stands in can let the mouse through. */
+  pointer-events: auto;
+}
+
+/* The line that has the keyboard is tinted already. */
+.part-menu .part-item:focus-visible {
+  outline: 0;
+}

@@ -6,6 +6,7 @@ import "./parts.css";
 import { Button, Sign } from "../src/parts/Button.tsx";
 import { LongField, NumberField, TextField } from "../src/parts/Field.tsx";
 import { List } from "../src/parts/List.tsx";
+import { Menu } from "../src/parts/Menu.tsx";
 import { show, useState, type ReactNode } from "../src/react.ts";
 import { dress, theme } from "../src/theme.ts";
 
@@ -88,5 +89,25 @@ function Choosing() {
   );
 }
 
+const ACTS = [
+  { words: "Change", onPick: press("change") },
+  { words: "Copy", onPick: press("copy") },
+  { words: "Paste", onPick: press("off"), isOff: true },
+  { words: "Delete", onPick: press("delete"), isApart: true },
+];
+
+/** In an area that cuts off what is larger, as a card at the right edge of a panel. */
+function Menus() {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  return (
+    <Part title="Menu">
+      <div className="area" onKeyDown={({ key }) => key === "Escape" && press("escape")()}>
+        <Sign words="More" sign={signs.more} isLow isOpen={opener !== null} onClick={({ currentTarget }) => setOpener(opener ? null : currentTarget)} />
+        {opener && <Menu words="More about it" opener={opener} items={ACTS} onClose={() => setOpener(null)} />}
+      </div>
+    </Part>
+  );
+}
+
 dress(document.documentElement);
-show(<main><Buttons /><Fields /><Choosing /></main>, document.getElementById("parts")!);
+show(<main><Buttons /><Fields /><Choosing /><Menus /></main>, document.getElementById("parts")!);

@@ -129,6 +129,49 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelector('[aria-label="More: Days"]').ariaDisabled`), "true");
   });
 
+  test(`${name}: a menu works with the keys, stays in its area, and gives the keyboard back`, async () => {
+    await open();
+    const more = `[aria-label="Menu"] [aria-label="More"]`;
+    const here = () => browser.js<string>("document.activeElement.ariaLabel ?? document.activeElement.textContent");
+    const isGone = () => browser.js<boolean>(`document.querySelector(".part-menu") === null`);
+    const isHere = () => until(browser, `document.querySelector(".part-menu")`);
+    await click(browser, more);
+    await isHere();
+    assert.equal(await browser.js(`(() => {
+      const [menu, area] = [".part-menu", ".area"].map((one) => document.querySelector(one).getBoundingClientRect());
+      return menu.left >= area.left && menu.right <= area.right && menu.top >= area.top && menu.bottom <= area.bottom;
+    })()`), true);
+    assert.equal(await here(), "Change");
+    await browser.key("ArrowUp");
+    assert.equal(await here(), "Change");
+    for (let i = 0; i < 2; i += 1) await browser.key("ArrowDown");
+    // One that is off says so and does nothing.
+    assert.equal(await here(), "Paste");
+    await browser.key("Enter");
+    assert.deepEqual([await pressed(), await isGone()], [[], false]);
+    await browser.key("ArrowDown");
+    await browser.key("Enter");
+    assert.deepEqual([await pressed(), await isGone(), await here()], [["delete"], true, "More"]);
+    // Escape closes only the menu, and what it stands in never hears it.
+    await browser.key("Enter");
+    await isHere();
+    await browser.key("Escape");
+    assert.deepEqual([await pressed(), await isGone(), await here()], [["delete"], true, "More"]);
+    // With the pointer: a line, the button again, and somewhere else.
+    await click(browser, more);
+    await isHere();
+    await click(browser, ".part-menu > :nth-child(2)");
+    assert.deepEqual([await pressed(), await isGone()], [["delete", "copy"], true]);
+    await click(browser, more);
+    await isHere();
+    await click(browser, more);
+    assert.equal(await isGone(), true);
+    await click(browser, more);
+    await isHere();
+    await click(browser, field("Name"));
+    assert.deepEqual([await isGone(), await here()], [true, "Name"]);
+  });
+
   test(`${name}: a mistake belongs to its field for a screen reader too`, async () => {
     await open();
     assert.equal(
