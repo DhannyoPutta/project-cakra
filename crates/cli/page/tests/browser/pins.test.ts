@@ -277,6 +277,24 @@ for (const { name, start } of browsers) {
     await until(browser, is(card("daily")));
   });
 
+  test(`${name}: a chart that breaks the page breaks only its card, and can be deleted`, async () => {
+    // An answer that no board would give.
+    await browser.js(`((real) => { window.fetch = async (...asked) => (String(asked[0]).endsWith("/figure") && String(asked[1]?.body).includes("density_plot") ? new Response('{"is":"chart"}', { headers: (await real(...asked)).headers }) : real(...asked)); return 1; })(window.fetch)`);
+    const show = { part: "density_plot", settings: { from: "daily", of: "cups" } };
+    await browser.js(`(async () => {
+      const [start, key] = ${JSON.stringify(served.address)}.split("/#key=");
+      const send = (change) => fetch(start + "/api/at/1/charts", { method: "POST", headers: { "Cakrawala-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ change }) });
+      await send({ do: "add", shows: { title: "day_of_all", draw: [], show: ${JSON.stringify(show)} } });
+      return 1;
+    })()`);
+    await until(browser, `${is(chart("day_of_all"))}?.textContent.includes("This is a bug on our side")`);
+    assert.equal(await browser.js(`${is(`${chart("line_chart")} path.part-line`)} !== null`), true);
+    await act("day_of_all", "Delete");
+    await until(browser, is(`${chart("day_of_all")} .acts`));
+    await click(browser, `${chart("day_of_all")} .acts [data-kind=main]`);
+    await until(browser, `!${is(chart("day_of_all"))}`);
+  });
+
   test(`${name}: a chart goes away with its file, and nothing else does`, async () => {
     for (const name of ["histogram", "line_chart"]) {
       await act(name, "Delete");

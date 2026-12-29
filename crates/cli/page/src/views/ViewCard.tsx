@@ -11,6 +11,7 @@ import type { Look } from "../parts/chart/look.ts";
 import type { AskRow } from "../parts/chart/plot.ts";
 import type { AskImage } from "../parts/chart/Marked.tsx";
 import { useMemo, type ReactNode } from "../react.ts";
+import { Safe } from "../Safe.tsx";
 import type { State, Step } from "../state.ts";
 import { figureOf, type Drawn, type Layered } from "./layers.ts";
 import {
@@ -51,16 +52,18 @@ export function ViewCard({ shows, state, acts, coming = NONE, isSmall = false }:
         <Age steps={steps} shows={shows} />
         {acts}
       </div>
-      {value !== null
-        ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
-        : note && <p className="soft card-note">{note}</p>}
-      {isSoon && <div className="no-chart" />}
-      {!isSoon && layers.length > 0 && across !== null && <Layers layers={layers} across={across} {...about} />}
-      {!isSoon && show !== null && <Part show={show} {...about} />}
-      {says}
-      {picture !== null && <From name={picture} steps={steps} coming={coming}>{(source) => <Picture source={source} state={state} />}</From>}
-      {table !== null && <From name={table} steps={steps} coming={coming}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
-      {text && <p className="says">{text}</p>}
+      <Safe words="This card cannot be shown. This is a bug on our side. Your files are as they were.">
+        {value !== null
+          ? <From name={value} steps={steps} coming={coming}>{(source) => <Value source={source} name={value} note={note} coming={coming} />}</From>
+          : note && <p className="soft card-note">{note}</p>}
+        {isSoon && <div className="no-chart" />}
+        {!isSoon && layers.length > 0 && across !== null && <Layers layers={layers} across={across} {...about} />}
+        {!isSoon && show !== null && <Part show={show} {...about} />}
+        {says}
+        {picture !== null && <From name={picture} steps={steps} coming={coming}>{(source) => <Picture source={source} state={state} />}</From>}
+        {table !== null && <From name={table} steps={steps} coming={coming}>{(source) => <Few source={source} most={rows ?? ROWS} state={state} />}</From>}
+        {text && <p className="says">{text}</p>}
+      </Safe>
     </>
   );
 }
