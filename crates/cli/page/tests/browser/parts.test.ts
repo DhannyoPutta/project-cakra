@@ -208,6 +208,59 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(`document.querySelector("#t3").role`), "switch");
   });
 
+  test(`${name}: a slider goes with the pointer and the keys, and the two ends of a range never cross`, async () => {
+    await open();
+    const slid = async () => JSON.parse(await text(browser, "#slid"));
+    const slider = (words: string) => `input[type=range][aria-label="${words}"]`;
+    /** The middle of the handle at this share of the way. */
+    const at = (words: string, share: number) => browser.js<{ x: number; y: number }>(
+      `(({ x, y, width, height }) => ({ x: x + 8 + (width - 16) * ${share}, y: y + height / 2 }))(document.querySelector('${slider(words)}').getBoundingClientRect())`,
+    );
+    const drag = async (words: string, from: number, to: number) => {
+      const [one, other] = [await at(words, from), await at(words, to)];
+      await browser.mouse("move", one.x, one.y);
+      await browser.mouse("down", one.x, one.y);
+      await browser.mouse("move", (one.x + other.x) / 2, one.y);
+      await browser.mouse("move", other.x, other.y);
+      await browser.mouse("up", other.x, other.y);
+    };
+    await browser.js(`(document.querySelector('${slider("Share")}').scrollIntoView({ block: "center" }), 1)`);
+    assert.deepEqual(await slid(), { share: 62, from: 20, to: 60 });
+    assert.equal(await browser.js(`document.querySelector('${slider("Share")}').ariaValueText`), "62%");
+    await drag("Share", 0.62, 0.25);
+    assert.equal((await slid()).share, 25);
+    await browser.key("ArrowRight");
+    assert.equal((await slid()).share, 26);
+    // A click beside the handle brings it there.
+    const place = await at("Share", 0.8);
+    await browser.mouse("move", place.x, place.y);
+    await browser.mouse("down", place.x, place.y);
+    await browser.mouse("up", place.x, place.y);
+    assert.equal((await slid()).share, 80);
+
+    await drag("Age, from", 0.2, 0.4);
+    assert.deepEqual(await slid(), { share: 80, from: 40, to: 60 });
+    await drag("Age, from", 0.4, 0.9);
+    assert.deepEqual(await slid(), { share: 80, from: 60, to: 60 });
+    // On each other, both can still be moved.
+    await drag("Age, from", 0.6, 0.1);
+    assert.deepEqual(await slid(), { share: 80, from: 10, to: 60 });
+    await drag("Age, to", 0.6, 1);
+    await drag("Age, from", 0.1, 1);
+    assert.deepEqual(await slid(), { share: 80, from: 100, to: 100 });
+    await drag("Age, from", 1, 0.3);
+    assert.deepEqual(await slid(), { share: 80, from: 30, to: 100 });
+    // A click between them brings the nearer one.
+    const near = await at("Age, from", 0.8);
+    await browser.mouse("move", near.x, near.y);
+    await browser.mouse("down", near.x, near.y);
+    await browser.mouse("up", near.x, near.y);
+    assert.deepEqual(await slid(), { share: 80, from: 30, to: 80 });
+    await browser.key("ArrowLeft");
+    assert.equal((await slid()).to, 79);
+    assert.equal(await browser.js(`document.querySelector('${slider("Off slider")}').disabled`), true);
+  });
+
   test(`${name}: a calendar takes a first and a last day`, async () => {
     await open();
     const day = (words: string) => `.part-days [aria-label="${words}"]`;

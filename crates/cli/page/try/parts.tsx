@@ -13,6 +13,7 @@ import { Menu } from "../src/parts/Menu.tsx";
 import { Empty, Message } from "../src/parts/Message.tsx";
 import { Question } from "../src/parts/Question.tsx";
 import { Box, Row } from "../src/parts/Section.tsx";
+import { Range, Slider } from "../src/parts/Slider.tsx";
 import { Bar, Name, Tab, Tabs } from "../src/parts/Tabs.tsx";
 import { Chip, Tag } from "../src/parts/Tag.tsx";
 import { show, useRef, useState, type ReactNode } from "../src/react.ts";
@@ -118,6 +119,21 @@ function Choosing() {
   );
 }
 
+function Sliding() {
+  const [share, setShare] = useState(62);
+  const [age, setAge] = useState({ from: 20, to: 60 });
+  return (
+    <Part title="Sliders">
+      <div>
+        <Slider words="Share" value={share} from={0} to={100} say={(value) => `${value}%`} onSlide={setShare} />
+        <Range words="Age" value={age} from={0} to={100} onSlide={setAge} />
+        <Slider words="Off slider" value={30} from={0} to={100} isOff onSlide={press("off")} />
+      </div>
+      <output id="slid">{JSON.stringify({ share, ...age })}</output>
+    </Part>
+  );
+}
+
 const ACTS = [
   { words: "Change", onPick: press("change") },
   { words: "Copy", onPick: press("copy") },
@@ -195,4 +211,5 @@ function Questions() {
 }
 
 dress(document.documentElement);
-show(<main><Buttons /><Fields /><Choosing /><Menus /><Labels /><Messages /><Questions /></main>, document.getElementById("parts")!);
+show(<main><Buttons /><Fields /><Choosing />
+    <Sliding /><Menus /><Labels /><Messages /><Questions /></main>, document.getElementById("parts")!);

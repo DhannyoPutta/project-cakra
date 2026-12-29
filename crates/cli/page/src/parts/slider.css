@@ -1,0 +1,117 @@
+.part-slider {
+  display: inline-flex;
+  gap: var(--gaps-m);
+  align-items: center;
+  max-width: 100%;
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-way {
+  --handle: 16px;
+  position: relative;
+  flex: none;
+  width: 180px;
+  height: var(--heights-low);
+}
+
+/* The whole line, and the part of it that is chosen. */
+.part-way::before,
+.part-way::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 2px);
+  right: 0;
+  left: 0;
+  height: 4px;
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-tagEdge);
+  pointer-events: none;
+}
+
+.part-way::after {
+  right: calc((1 - var(--end)) * (100% - var(--handle)) + var(--handle) / 2);
+  left: calc(var(--start) * (100% - var(--handle)) + min(var(--start) * 1000, 1) * var(--handle) / 2);
+  background: var(--colours-main);
+}
+
+.part-way input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  appearance: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  outline: none;
+  background: none;
+  cursor: pointer;
+}
+
+/* Two of them lie on each other, so only their handles take the pointer. */
+.part-way[data-two] {
+  cursor: pointer;
+}
+
+.part-way[data-two] input {
+  pointer-events: none;
+}
+
+.part-way input[data-above] {
+  z-index: 2;
+}
+
+.part-way input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--handle);
+  height: var(--handle);
+  border: 0;
+  border-radius: var(--shapes-roundMark);
+  background: var(--colours-knob);
+  pointer-events: auto;
+}
+
+.part-way input::-moz-range-thumb {
+  width: var(--handle);
+  height: var(--handle);
+  border: 0;
+  border-radius: var(--shapes-roundMark);
+  background: var(--colours-knob);
+  pointer-events: auto;
+}
+
+.part-way input:focus-visible::-webkit-slider-thumb {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--shapes-focus);
+}
+
+.part-way input:focus-visible::-moz-range-thumb {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--shapes-focus);
+}
+
+.part-slider[data-off] {
+  color: var(--colours-onOff);
+}
+
+.part-slider[data-off] .part-way,
+.part-slider[data-off] input {
+  cursor: default;
+}
+
+.part-slider[data-off] .part-way::after {
+  background: var(--colours-tagEdge);
+}
+
+.part-slider[data-off] input::-webkit-slider-thumb {
+  background: var(--colours-onOff);
+}
+
+.part-slider[data-off] input::-moz-range-thumb {
+  background: var(--colours-onOff);
+}
+
+.part-slid {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
