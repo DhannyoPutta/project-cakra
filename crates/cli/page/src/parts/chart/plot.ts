@@ -17,6 +17,7 @@ import { ringOf } from "./ring.ts";
 import { sankeyOf } from "./sankey.ts";
 import { scaledOf } from "./scaled.ts";
 import { stagesOf } from "./stages.ts";
+import { threadsOf } from "./threads.ts";
 import { tilesOf } from "./tiles.ts";
 import { timelineOf } from "./timeline.ts";
 
@@ -24,7 +25,7 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons" | "streams"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
+  | { is: "line" | "dashes" | "longDashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons" | "streams" | "threads" | "looseThreads" | "scales"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -55,6 +56,8 @@ export type Hit = {
   area: Box | null;
   /** Whether the pointer is on it, if it has a size and is no box. Of several, the smallest counts. */
   on?: { size: number; has: (x: number, y: number) => boolean };
+  /** How far away it is from the pointer, if it is a line. Without it, its place counts. */
+  far?: (x: number, y: number) => number;
   /** Whether it is there too, if it is not the whole box. */
   isIn?: (x: number, y: number) => boolean;
   /** Where the box with the values stands beside it. */
@@ -126,6 +129,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }
+  if (marks.some(({ is }) => is === "threads")) return threadsOf({ ...chart, marks }, width, height);
   if (chart.is_split) return panelsOf(chart, width);
   return scaledOf({ ...chart, marks }, width, height);
 }

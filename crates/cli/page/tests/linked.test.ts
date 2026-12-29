@@ -66,3 +66,36 @@ test("arrows have a look, a closer look and no odd numbers", () => {
   }
   assert.equal(wake(drawn(water)).find(-50, -50), null);
 });
+
+const threads = (series: number, middles: (number | null)[], ...lines: (number | null)[][]): Mark => ({ is: "threads", series, ends: [[0, 10], [-5, 5], [3, 3]], middles, rows: lines.length, lines });
+const coffees = figureOf(
+  { across: { is: "words", name: null, words: ["acidity", "body", "price"] }, series: [{ name: "Ethiopia", colour: "blue" }, { name: "Brazil", colour: "orange" }] },
+  threads(0, [5, 0, 3], [0, -5, 3], [10, 5, 3]), threads(1, [2, null, 3], [2, null, 3]),
+);
+
+test("each row is a line over the scales, and the thick one is the median", () => {
+  const plot = drawn(coffees);
+  assert.deepEqual(told(plot), [
+    "Ethiopia, median of 2 rows, acidity 5, body 0, price 3", "Brazil, median of 1 row, acidity 2, body empty, price 3",
+    "Ethiopia, one row, acidity 0, body -5, price 3", "Ethiopia, one row, acidity 10, body 5, price 3", "Brazil, one row, acidity 2, body empty, price 3",
+  ]);
+  assert.deepEqual(plot.labels.map(({ words }) => words), ["acidity", "10", "0", "body", "5", "-5", "price", "3"]);
+  const { find } = wake(plot);
+  // On the way from one scale to the next, and not only at its points.
+  assert.equal(find(2 + 163 * 0.25, 113), 0);
+  assert.equal(find(2 + 163 / 2, 182), 2);
+  assert.equal(find(2 + 163 / 2, 160), null);
+  // Without colours, dashes tell the groups apart.
+  assert.deepEqual(plot.shapes.map(({ is }) => is), ["threads", "looseThreads", "scales", "line", "line", "line", "longDashes"]);
+  const [, brazil] = pathsOf(plot);
+  assert.equal(brazil!.match(/M/g)!.length, 2, "an empty number is a gap");
+  assert.equal(numbersOf(coffees), "group,acidity,body,price\nEthiopia,0,-5,3\nEthiopia,10,5,3\nBrazil,2,,3\n");
+});
+
+test("scales can have another order and other names, and groups can be left out", () => {
+  const turned = looked(coffees, { order: ["price", "acidity"], names: { price: "€", Brazil: "BR" } });
+  assert.deepEqual(told(drawn(turned)).slice(0, 2), ["Ethiopia, median of 2 rows, € 3, acidity 5", "BR, median of 1 row, € 3, acidity 2"]);
+  assert.deepEqual(turned.left_out, ["only some are shown"]);
+  const plot = plotOf(coffees, 330, 162, new Set([0]));
+  assert(typeof plot !== "string" && plot.hits().length === 2);
+});

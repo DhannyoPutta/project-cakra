@@ -168,6 +168,8 @@ export const theme = {
     // A line that marks one place in a chart, such as the middle.
     lineRule: "1.3px",
     dashRule: "4 3",
+    // The same for a thick line.
+    dashLong: "7 4",
     // How far the main one of the colours for amounts is on the way from the weakest to the strongest.
     amountMain: "60%",
     // From the box of a box plot to the last number near it.

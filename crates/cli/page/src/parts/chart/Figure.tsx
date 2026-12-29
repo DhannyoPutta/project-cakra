@@ -17,6 +17,7 @@ import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow, type Plot } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
 import { showing } from "../saving/save.ts";
+import { threadIs } from "./threads.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
 
@@ -122,9 +123,11 @@ function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: {
   const isMoves = marks.some(({ is }) => is === "moves");
   return (
     <ul className="part-legend">
-      {series.map(({ name, colour, note }, i) => {
+      {series.map((one, i) => {
+        const { name, colour, note, is_dashed: own } = one;
         const is = markOf(i);
-        const words = <><i data-is={isMoves ? "dots" : is} style={{ background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
+        const sign = isMoves ? "dots" : is === "threads" ? threadIs(i, own) : is;
+        const words = <><i data-is={sign} style={sign === "dashes" ? { color: cssOf(colour) } : { background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
         return (
           <li key={i}>
             {is === undefined ? <span>{words}</span> : (

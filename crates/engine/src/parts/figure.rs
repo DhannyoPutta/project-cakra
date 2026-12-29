@@ -7,6 +7,7 @@ use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
+use super::parallel_coordinates::Threads;
 use super::quiver_plot::Arrow;
 use super::sheet::Sheet;
 
@@ -222,6 +223,8 @@ pub enum Mark {
         series: usize,
         arrows: Vec<Arrow>,
     },
+    /// Rows as lines over upright scales, one for each word of the axis from left to right.
+    Threads(Threads),
     /// Between a lower and an upper edge.
     Area {
         series: usize,

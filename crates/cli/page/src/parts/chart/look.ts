@@ -154,6 +154,10 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "falls": return [{ ...mark, falls: mark.falls.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
     case "bands": return [{ ...mark, bands: across === null ? mark.bands : mark.bands.map((one) => ({ ...one, empty: across.map((at) => one.empty[at]!) })) }];
     case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "threads": {
+      const pick = <T,>(all: T[]) => (across === null ? all : across.map((at) => all[at]!));
+      return [{ ...mark, ends: pick(mark.ends), middles: pick(mark.middles), lines: mark.lines.map(pick) }];
+    }
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "ridges": return [{ ...mark, ridges: mark.ridges.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];

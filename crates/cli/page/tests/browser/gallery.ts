@@ -541,6 +541,14 @@ export const EXAMPLES: Example[] = [
     now: "Longest arrow 5east 2north 1",
     points: [[0.44, 0.59, "east 2north1flow_east3flow_north4Length5"]],
   },
+  {
+    title: "Many numbers of each row",
+    show: `{ part = "parallel_coordinates", from = "coffees", by = "country" }`,
+    about: "4 rows, each on the scale of its column",
+    legend: `Ethiopia${HOSTILE}`,
+    now: `Differs most heightEthiopia 1,900${HOSTILE} 1,000`,
+    points: [[0.65, 0.368, "Ethiopia, median of 2 rowsheight1,900acidity8body6"], [0.02, 0.21, "Ethiopia, one rowheight2,000acidity8body5"]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -691,6 +699,9 @@ data = "guests.csv"
 [nodes.water]
 data = "water.csv"
 
+[nodes.coffees]
+data = "coffees.csv"
+
 [nodes.ways]
 data = "ways.csv"
 `,
@@ -729,6 +740,8 @@ data = "ways.csv"
     [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
   ]),
   "water.csv": table("east,north,flow_east,flow_north", [[0, 0, 1, 0], [2, 1, 3, 4], [4, 3, -2, 0], [4, 0, 0, 0], [1, 3, "", 1]]).replace('""', ""),
+  // The medians of the first are 1,900, 8 and 6, and those of the second 1,000, 6 and 8.
+  "coffees.csv": table("country,height,acidity,body", [["Ethiopia", 2000, 8, 5], ["Ethiopia", 1800, 8, 7], [HOSTILE, 1000, 5, 9], [HOSTILE, 1000, 7, 7]]),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
     ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],

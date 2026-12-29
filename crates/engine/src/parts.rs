@@ -62,6 +62,7 @@ mod numbers;
 mod optimization_history;
 mod ordered;
 mod pair_plot;
+mod parallel_coordinates;
 mod precision_recall_curve;
 mod predicted;
 mod quiver_plot;
@@ -89,6 +90,7 @@ pub use comparing::*;
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
+pub use parallel_coordinates::Threads;
 pub use quiver_plot::Arrow;
 pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
@@ -133,6 +135,7 @@ pub const ALL: &[Part] = &[
     heatmap::PART,
     correlation_matrix::PART,
     pair_plot::PART,
+    parallel_coordinates::PART,
     confusion_matrix::PART,
     roc_curve::PART,
     precision_recall_curve::PART,

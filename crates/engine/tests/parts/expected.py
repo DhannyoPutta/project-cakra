@@ -325,4 +325,17 @@ add(
     up=[float(boxes.statistic[1][one]) for one in own],
 )
 
+coffees = pd.DataFrame(np.round(random.normal([1900, 7.7, 6.0], [150, 0.5, 0.6], (25, 3)), 2), columns=["height", "acidity", "body"])
+brazil = pd.DataFrame(np.round(random.normal([1080, 6.0, 7.5], [130, 0.5, 0.6], (24, 3)), 2), columns=coffees.columns)
+coffees = pd.concat([coffees.assign(country="Ethiopia"), brazil.assign(country="Brazil")])
+medians = coffees.groupby("country").median()
+spread = coffees[medians.columns].max() - coffees[medians.columns].min()
+add(
+    "parallel_coordinates",
+    {name: coffees[name].tolist() for name in coffees},
+    # A table in the test has its columns by the alphabet.
+    medians=medians[sorted(medians)].T.to_dict("list"),
+    differs=(medians.diff().abs().iloc[1] / spread).idxmax(),
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

@@ -162,6 +162,30 @@
   stroke-width: var(--shapes-lineRule);
 }
 
+.part-threads,
+.part-looseThreads {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-opacity: 0.45;
+  stroke-width: var(--shapes-line);
+}
+
+.part-looseThreads {
+  stroke-dasharray: var(--shapes-dashRule);
+}
+
+.part-scales {
+  fill: none;
+  stroke: var(--colours-tagEdge);
+  stroke-width: var(--shapes-lineRule);
+}
+
+.part-longDashes {
+  fill: none;
+  stroke-dasharray: var(--shapes-dashLong);
+  stroke-linejoin: round;
+}
+
 .part-ground {
   fill: var(--colours-card);
 }
@@ -381,6 +405,15 @@
 .part-legend i[data-is="line"] {
   width: 12px;
   height: 3px;
+  vertical-align: middle;
+}
+
+.part-legend i[data-is="dashes"] {
+  width: 14px;
+  height: 3px;
+  border-radius: 0;
+  --dashes: linear-gradient(90deg, currentcolor 0 5px, transparent 5px 9px, currentcolor 9px);
+  background: var(--dashes);
   vertical-align: middle;
 }
 
