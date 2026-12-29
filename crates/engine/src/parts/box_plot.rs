@@ -1,6 +1,6 @@
 //! Where most numbers of each group are.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Mark, Said, Series, Spread, Style, Val};
 use super::reading::{Reading, counted};
 use super::rows::{Wanted, rows};

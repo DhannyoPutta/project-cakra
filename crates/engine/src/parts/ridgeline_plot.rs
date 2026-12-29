@@ -1,6 +1,6 @@
 //! A curve for each group below each other.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::curves::{self, Own, SMOOTH};
 use super::figure::{Axis, Body, Chart, Figure, Kind, Mark, Ridge, Series};
 use super::reading::Reading;
@@ -9,8 +9,8 @@ use super::{FROM, Group, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "ridges",
-    title: "Ridges",
+    name: "ridgeline_plot",
+    title: "Ridgeline plot",
     group: Group::Spread,
     about: "A curve for each group, below each other and a little over each other. Take it to see \
             how the spread moves from group to group, such as from month to month.",
@@ -24,7 +24,7 @@ pub(super) const PART: Part = Part {
         ),
         SMOOTH,
     ],
-    example: r#"show = { part = "ridges", from = "visits", of = "minutes", by = "day" }"#,
+    example: r#"show = { part = "ridgeline_plot", from = "visits", of = "minutes", by = "day" }"#,
     looks: &[look::LYING],
     clash: curves::clash,
     count,
@@ -112,8 +112,8 @@ mod tests {
 
     #[test]
     fn each_is_the_curve_of_scipy() {
-        let (sql, says) = expected("density");
-        let got = figure(&sql, "ridges, of = \"minutes\", by = \"day\"").expect("ridges");
+        let (sql, says) = expected("density_plot");
+        let got = figure(&sql, "ridgeline_plot, of = \"minutes\", by = \"day\"").expect("ridges");
         assert_eq!(got.about, "minutes by day, higher means more rows");
         for (ridge, name) in ridges(&got).iter().zip(["Mon", "Sun"]) {
             for (place, theirs) in numbers(&says["at"])
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn little_and_much_data_is_said() {
-        let show = "ridges, of = \"n\", by = \"g\"";
+        let show = "ridgeline_plot, of = \"n\", by = \"g\"";
         let sql = "FROM (VALUES ('a', -5), ('b', -1), ('b', 2)) AS t(g, n)";
         let got = figure(sql, show).expect("a ridge");
         assert_eq!((ridges(&got).len(), ridges(&got)[0].up), (1, 1));

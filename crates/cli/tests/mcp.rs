@@ -59,15 +59,15 @@ fn the_parts_of_a_card_are_listed() {
             mentions(&one["takes"][setting.name], setting.about);
         }
     }
-    let bars = client.done("parts", json!({ "part": "bars" }));
+    let bars = client.done("parts", json!({ "part": "bar_chart" }));
     mentions(&bars["takes"]["from"], "needed");
     mentions(&bars["style"]["colours"], "the colour of a group or a bar");
     assert_eq!(bars["style"]["thick"], Value::Null);
     mentions(&bars["where_style_goes"], look::WHICH_NAMES);
-    let wrong = client.refused("parts", json!({ "part": "rankin" }));
+    let wrong = client.refused("parts", json!({ "part": "scater_plot" }));
     assert_eq!(
         wrong["problem"],
-        "there is no part `rankin`. Did you mean `ranking`?"
+        "there is no part `scater_plot`. Did you mean `scatter_plot`?"
     );
     client.leave();
 }
@@ -159,7 +159,7 @@ fn without_a_wallet_every_tool_only_says_what_the_user_has_to_do() {
         json!({}),
         json!({"name": "faster"}),
         json!({"branch": "faster", "path": "a.sql", "text": ""}),
-        json!({"part": "bars"}),
+        json!({"part": "bar_chart"}),
         json!({"branch": "faster"}),
         json!({"branch": "faster"}),
         json!({"run": "r1"}),

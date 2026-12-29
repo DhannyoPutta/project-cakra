@@ -1,10 +1,10 @@
 //! What a model said against what it really was, for numbers.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Line, Mark, Rule, Said, Series};
-use super::points::{self, Place};
 use super::reading::{Reading, counted};
 use super::rows::{Parts, Rows};
+use super::scatter_plot::{self, Place};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
@@ -16,26 +16,26 @@ const PREDICTED: Setting = Setting::needed(
 );
 
 pub(super) const REAL: Part = Part {
-    name: "real_predicted",
-    title: "Real against predicted",
+    name: "actual_vs_predicted",
+    title: "Actual vs. predicted",
     group: Group::Model,
     about: "One point for each row, by its real number and what a model said. Take it to see how \
             far off a model is that predicts numbers. On the dashed line it was exactly right.",
     settings: &[FROM, TRUTH, PREDICTED],
-    example: r#"show = { part = "real_predicted", from = "guesses", truth = "cups", predicted = "guess" }"#,
+    example: r#"show = { part = "actual_vs_predicted", from = "guesses", truth = "cups", predicted = "guess" }"#,
     looks: &[look::AXES, look::POINTS],
     clash: NO_CLASH,
     count: real,
 };
 
 pub(super) const RESIDUALS: Part = Part {
-    name: "residuals",
-    title: "Residuals",
+    name: "residual_plot",
+    title: "Residual plot",
     group: Group::Model,
     about: "Predicted minus real for each row, against what was predicted. Take it to see whether \
             a model is often too high or too low, and where it misses most.",
     settings: &[FROM, TRUTH, PREDICTED],
-    example: r#"show = { part = "residuals", from = "guesses", truth = "cups", predicted = "guess" }"#,
+    example: r#"show = { part = "residual_plot", from = "guesses", truth = "cups", predicted = "guess" }"#,
     looks: &[look::AXES, look::POINTS],
     clash: NO_CLASH,
     count: residuals,
@@ -66,7 +66,7 @@ fn real(reading: &Reading<'_>) -> Result<Figure, Failure> {
         Some(r2) => now.push(Said::number("R²", r2)),
         None => left_out.push("no R², because all real numbers are the same".to_owned()),
     }
-    let mut marks = points::dots(reading, &rows, 1)?;
+    let mut marks = scatter_plot::dots(reading, &rows, 1)?;
     let (low, high) = off.ends;
     marks.push(Mark::Line(Line {
         series: 1,
@@ -105,7 +105,7 @@ fn residuals(reading: &Reading<'_>) -> Result<Figure, Failure> {
         true => "Too low on average",
         false => "Too high on average",
     };
-    let mut marks = points::dots(reading, &rows, 1)?;
+    let mut marks = scatter_plot::dots(reading, &rows, 1)?;
     marks.push(Mark::Rule(Rule {
         is_upright: false,
         at: 0.0,
@@ -137,7 +137,7 @@ fn residuals(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
-/// What each point of `real_predicted` stands for.
+/// What each point of `actual_vs_predicted` stands for.
 pub(super) fn real_place(reading: &Reading<'_>) -> Result<Place, Failure> {
     Ok(Place {
         from: reading.from().to_owned(),
@@ -147,7 +147,7 @@ pub(super) fn real_place(reading: &Reading<'_>) -> Result<Place, Failure> {
     })
 }
 
-/// The same for `residuals`, where the real number is not in the chart.
+/// The same for `residual_plot`, where the real number is not in the chart.
 pub(super) fn residual_place(reading: &Reading<'_>) -> Result<Place, Failure> {
     let [truth, predicted] = [reading.numbers("truth")?, reading.numbers("predicted")?];
     Ok(Place {
@@ -191,7 +191,7 @@ fn points_of(rows: &Rows) -> String {
 
 fn left_out(rows: &Rows) -> Vec<String> {
     let mut left_out = rows.left_out();
-    left_out.extend(points::sampled(rows));
+    left_out.extend(scatter_plot::sampled(rows));
     left_out
 }
 
@@ -225,8 +225,8 @@ mod tests {
     use crate::parts::testing::{chart, close, dots, expected, figure, line, row, why_nothing};
     use crate::parts::{Figure, Mark, Said, Val};
 
-    const REAL: &str = "real_predicted, truth = \"t\", predicted = \"p\"";
-    const OFF: &str = "residuals, truth = \"t\", predicted = \"p\"";
+    const REAL: &str = "actual_vs_predicted, truth = \"t\", predicted = \"p\"";
+    const OFF: &str = "residual_plot, truth = \"t\", predicted = \"p\"";
 
     fn number(said: &Said) -> f64 {
         match said.value {
@@ -240,12 +240,12 @@ mod tests {
         let (sql, says) = expected("regression");
         let says = |name: &str| says[name].as_f64().expect(name);
         let both = "truth = \"cups\", predicted = \"guess\"";
-        let got = figure(&sql, &format!("real_predicted, {both}")).expect("points");
+        let got = figure(&sql, &format!("actual_vs_predicted, {both}")).expect("points");
         assert!(close(number(&got.now[0]), says("off")));
         assert!(close(number(&got.now[1]), says("r2")));
         assert_eq!(dots(&got, 0).0.len(), 150);
         assert_eq!(got.about, "guess against cups, 150 rows");
-        let got = figure(&sql, &format!("residuals, {both}")).expect("points");
+        let got = figure(&sql, &format!("residual_plot, {both}")).expect("points");
         assert_eq!(got.now[0].name, "Too low on average");
         assert!(close(number(&got.now[0]), -says("mean")));
         assert!(close(number(&got.now[1]), says("nine_of_ten")));

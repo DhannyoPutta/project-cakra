@@ -10,8 +10,8 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "calibration",
-    title: "Calibration",
+    name: "calibration_curve",
+    title: "Calibration curve",
     group: Group::Model,
     about: "What share really came true, for everything that a model called about equally likely. \
             Take it to see whether one can trust its percentages. On the dashed line they are \
@@ -28,7 +28,7 @@ pub(super) const PART: Part = Part {
             "into how many equal parts to put the scores from 0 to 1. Without it, 10",
         ),
     ],
-    example: r#"show = { part = "calibration", from = "guesses", truth = "came_back", score = "score" }"#,
+    example: r#"show = { part = "calibration_curve", from = "guesses", truth = "came_back", score = "score" }"#,
     looks: &[look::AXES, look::LINES],
     clash: NO_CLASH,
     count,
@@ -181,12 +181,12 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, line, numbers, why_nothing};
     use crate::parts::{Said, Val};
 
-    const SHOW: &str = "calibration, truth = \"t\", score = \"s\"";
+    const SHOW: &str = "calibration_curve, truth = \"t\", score = \"s\"";
 
     #[test]
     fn it_says_the_same_as_scikit_learn() {
-        let (sql, says) = expected("calibration");
-        let show = "calibration, truth = \"came\", score = \"sure\"";
+        let (sql, says) = expected("calibration_curve");
+        let show = "calibration_curve, truth = \"came\", score = \"sure\"";
         let got = figure(&sql, show).expect("a curve");
         let points = &line(&got, 0).points;
         let (said, came) = (numbers(&says["said"]), numbers(&says["came_true"]));

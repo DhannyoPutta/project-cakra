@@ -9,14 +9,14 @@ use super::{FROM, Group, NO_CLASH, Part, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "precision_recall",
-    title: "Precision and recall",
+    name: "precision_recall_curve",
+    title: "Precision-recall curve",
     group: Group::Model,
     about: "How many of its hits are right against how many a model finds, for every limit of its \
             score. Take it instead of `roc_curve` if what is to be found is rare. The nearer to \
             the upper right corner, the better.",
     settings: &[FROM, TRUTH, SCORE, BY, POSITIVE],
-    example: r#"show = { part = "precision_recall", from = "guesses", truth = "came_back", score = "score", by = "model" }"#,
+    example: r#"show = { part = "precision_recall_curve", from = "guesses", truth = "came_back", score = "score", by = "model" }"#,
     looks: &[look::AXES, &["thick", "dashes"]],
     clash: NO_CLASH,
     count,
@@ -104,12 +104,12 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, line, numbers, why_nothing};
     use crate::parts::{Said, Val};
 
-    const SHOW: &str = "precision_recall, truth = \"t\", score = \"s\"";
+    const SHOW: &str = "precision_recall_curve, truth = \"t\", score = \"s\"";
 
     #[test]
     fn it_says_the_same_as_scikit_learn() {
-        let (sql, says) = expected("precision_recall");
-        let show = "precision_recall, truth = \"came\", score = \"score\"";
+        let (sql, says) = expected("precision_recall_curve");
+        let show = "precision_recall_curve, truth = \"came\", score = \"score\"";
         let got = figure(&sql, show).expect("a curve");
         let points = &line(&got, 0).points;
         let (found, right) = (numbers(&says["found"]), numbers(&says["precision"]));

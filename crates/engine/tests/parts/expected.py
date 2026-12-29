@@ -106,7 +106,7 @@ add(
 
 precision, found, _ = metrics.precision_recall_curve(came, score)
 add(
-    "precision_recall",
+    "precision_recall_curve",
     {"came": np.where(came, "yes", "no"), "score": score},
     # From the highest limit to the lowest. The last one of scikit-learn stands for no limit at all.
     precision=precision[:-1][::-1],
@@ -118,7 +118,7 @@ add(
 sure = np.round(random.random(400), 2)
 happened = random.random(400) < sure**1.3
 came_true, said = calibration_curve(happened, sure, n_bins=10, strategy="uniform")
-add("calibration", {"came": np.where(happened, "yes", "no"), "sure": sure}, came_true=came_true, said=said)
+add("calibration_curve", {"came": np.where(happened, "yes", "no"), "sure": sure}, came_true=came_true, said=said)
 
 real = np.round(random.uniform(100, 260, 150), 1)
 guessed = np.round(real * 0.95 + 9 + random.normal(0, 13, 150), 1)
@@ -139,7 +139,7 @@ judged = lambda guesses, **how: [
 ]
 yes_or_no = {"labels": ["Tea"], "average": "macro"}
 add(
-    "compare_models",
+    "model_comparison",
     {"drink": truth, "new": guess, "old": second},
     all_classes=[judged(one, average="macro") for one in (guess, second)],
     tea=[judged(one, **yes_or_no) for one in (guess, second)],
@@ -155,7 +155,7 @@ together = pd.DataFrame({
 together.loc[::9, "guests"] = np.nan
 together.loc[::11, "rain"] = np.nan
 add(
-    "correlations",
+    "correlation_matrix",
     {name: [None if np.isnan(one) else float(one) for one in together[name]] for name in together},
     straight=together.corr().to_numpy(),
     ranks=together.corr(method="spearman").to_numpy(),
@@ -165,13 +165,13 @@ warm = np.round(random.normal(18, 5, 800), 1)
 sold = np.round(warm * -3 + random.normal(200, 20, 800))
 hexagons = plt.hexbin(warm, sold, gridsize=(24, 6), mincnt=1)
 found = sorted([*map(float, at), int(rows)] for at, rows in zip(hexagons.get_offsets(), hexagons.get_array()))
-add("hexbin", {"warm": warm, "sold": sold}, hexagons=found)
+add("hexbin_plot", {"warm": warm, "sold": sold}, hexagons=found)
 
 # Some drinks were not sold on some days. pandas leaves these places empty, and they count as 0.
 sold = sales[["drink", "cups"]].assign(day=random.integers(1, 40, 300)).head(90)
 wide = sold.pivot_table(index="day", columns="drink", values="cups", aggfunc="sum")
 add(
-    "area",
+    "area_chart",
     {name: sold[name].tolist() for name in ("day", "drink", "cups")},
     sums={drink: wide[drink].fillna(0).tolist() for drink in wide},
     missing=int(wide.isna().sum().sum()),
@@ -201,7 +201,7 @@ for name, rows in {"density": 150, "density_many": 1500}.items():
 waits = {day: np.round(random.lognormal(1.2, 0.5, 40) + i, 2) for i, day in enumerate(days[:3])}
 shapes = {day: curve(one)(np.linspace(one.min(), one.max(), 101)) for day, one in waits.items()}
 add(
-    "violin",
+    "violin_plot",
     {"day": np.repeat(days[:3], 40), "minutes": np.concatenate(list(waits.values()))},
     days=[
         {
@@ -217,7 +217,7 @@ waits = np.round(random.gamma(3.0, 1.5, 130), 1)
 shares = stats.ecdf(waits).cdf
 percents = [1, 5, 10, 20, 25, 50, 75, 90, 95, 99]
 add(
-    "cumulative_share",
+    "ecdf_plot",
     {"minutes": waits},
     places=shares.quantiles,
     shares=shares.probabilities,

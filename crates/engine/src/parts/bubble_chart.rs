@@ -1,17 +1,17 @@
 //! Points with a size for a third number.
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::figure::{Answers, Axis, Body, Bubble, Chart, Figure, Mark, Said, Series};
-use super::points::{WANTED, name_of};
 use super::reading::{Reading, counted};
 use super::rows::{Parts, Rows, Wanted, parts};
+use super::scatter_plot::{WANTED, name_of};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "bubbles",
-    title: "Bubbles",
+    name: "bubble_chart",
+    title: "Bubble chart",
     group: Group::Relation,
     about: "One circle for each row, by two of its numbers, and larger for more of a third one. Take \
             it for a few things that have three numbers each, such as shops. The area is the \
@@ -44,7 +44,7 @@ pub(super) const PART: Part = Part {
             "the column with the groups, one colour each",
         ),
     ],
-    example: r#"show = { part = "bubbles", from = "shops", across = "minutes", of = "cups", size = "guests", name = "shop" }"#,
+    example: r#"show = { part = "bubble_chart", from = "shops", across = "minutes", of = "cups", size = "guests", name = "shop" }"#,
     looks: &[look::AXES],
     clash: NO_CLASH,
     count,
@@ -84,7 +84,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     if below > 0 {
         return Err(Failure::new(format!(
             "`{}` has {} below zero, and no circle can be smaller than nothing. Show them with \
-             `points`, or add a step that leaves them out",
+             `scatter_plot`, or add a step that leaves them out",
             visible(size),
             counted(below, "number", "numbers"),
         )));
@@ -172,7 +172,7 @@ mod tests {
     use crate::parts::testing::{chart, figure, row, why_nothing};
     use crate::parts::{Bubble, Figure, Mark, Said};
 
-    const SHOW: &str = "bubbles, across = \"x\", of = \"y\", size = \"z\"";
+    const SHOW: &str = "bubble_chart, across = \"x\", of = \"y\", size = \"z\"";
 
     fn bubbles(figure: &Figure, i: usize) -> &[Bubble] {
         match &chart(figure).marks[i] {
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(
             why,
             "`z` has 1 number below zero, and no circle can be smaller than nothing. Show them \
-             with `points`, or add a step that leaves them out"
+             with `scatter_plot`, or add a step that leaves them out"
         );
     }
 

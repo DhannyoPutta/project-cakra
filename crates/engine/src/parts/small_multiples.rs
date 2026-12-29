@@ -1,8 +1,8 @@
 //! A small line chart for each group, so that many of them can be compared.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Line, Mark, Series};
-use super::line::ends;
+use super::line_chart::ends;
 use super::reading::Reading;
 use super::rows::{
     Parts, Rows, Scale, TAKE_IF_MANY, Wanted, described, names, number_of, parts, position,
@@ -13,7 +13,7 @@ use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
     name: "small_multiples",
-    title: "Small charts",
+    title: "Small multiples",
     group: Group::Time,
     about: "A small line chart for each group, all with the same axes, and the newest value beside \
             its name. Take it when more than four or five lines would cover each other.",

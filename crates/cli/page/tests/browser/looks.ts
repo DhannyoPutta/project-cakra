@@ -3,14 +3,14 @@
 // view and by a Python step, and has to give the same picture.
 //
 // Two of the 20 are missing. Turned words below the axis (`rotation=45`) are hard to read, and
-// `ranking` has room for long names. Two scales in one chart (`twinx`) can show anything.
+// `horizontal_bar_chart` has room for long names. Two scales in one chart (`twinx`) can show anything.
 
 import type { Look } from "../../src/parts/chart/look.ts";
 
 export type Change = { title: string; show?: string; draw?: string; look: Look };
 
-const WAIT = `{ part = "bars", from = "visits", by = "day", of = "minutes", take = "average" }`;
-const SOLD = `{ part = "line", from = "sold", across = "day", of = "cups", by = "drink" }`;
+const WAIT = `{ part = "bar_chart", from = "visits", by = "day", of = "minutes", take = "average" }`;
+const SOLD = `{ part = "line_chart", from = "sold", across = "day", of = "cups", by = "drink" }`;
 const BUSY = `{ part = "heatmap", from = "sold", across = "hour", by = "drink", of = "cups", take = "average" }`;
 
 export const CHANGES: Change[] = [

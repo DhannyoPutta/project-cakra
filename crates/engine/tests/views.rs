@@ -341,7 +341,7 @@ fn a_part_goes_along_when_its_step_gets_another_name() {
 
 const STYLED: &str = "[[card]]
 title = \"How long people wait\"
-show = { part = \"bars\", from = \"daily\", across = \"day\" }
+show = { part = \"bar_chart\", from = \"daily\", across = \"day\" }
 [card.style] # as in the shop
 colours.Sat = \"orange\" # the busy one
 up = { to = 8, name = \"minutes\" }
@@ -428,7 +428,7 @@ fn a_look_is_read_and_only_what_is_different_is_written() {
 fn a_look_can_come_from_a_step() {
     let named = |style: &str| {
         format!(
-            "[[card]]\nshow = {{ part = \"bars\", from = \"daily\", across = \"day\" }}\nstyle = {style}\n"
+            "[[card]]\nshow = {{ part = \"bar_chart\", from = \"daily\", across = \"day\" }}\nstyle = {style}\n"
         )
     };
     let project = project(&[("week.toml", &named("\"style\""))]);
@@ -441,8 +441,10 @@ fn a_look_can_come_from_a_step() {
 
 #[test]
 fn a_mistake_in_a_look_says_its_line() {
-    let chart = "show = { part = \"bars\", from = \"daily\", across = \"day\" }\n";
-    let ranking = chart.replace("bars", "ranking").replace("across", "by");
+    let chart = "show = { part = \"bar_chart\", from = \"daily\", across = \"day\" }\n";
+    let ranking = chart
+        .replace("bar_chart", "horizontal_bar_chart")
+        .replace("across", "by");
     for (card, line, message) in [
         (
             format!("{chart}[card.style]\ngrid = true\ncolours.Sat = \"pink\""),
@@ -469,7 +471,7 @@ fn a_mistake_in_a_look_says_its_line() {
         (
             format!("{ranking}style = {{ up = {{ to = 1 }} }}"),
             3,
-            "`ranking` does not take `up`. It takes `colours`, `names`, `order` and `format`",
+            "`horizontal_bar_chart` does not take `up`. It takes `colours`, `names`, `order` and `format`",
         ),
         (
             format!("{chart}style = 3"),

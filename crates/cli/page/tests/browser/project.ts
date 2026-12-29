@@ -333,7 +333,7 @@ gives = "svg"
   "sales.csv": "day,cups\n1,3\n2,4\n3,5\n",
   "daily.sql": `SELECT day, cups, '${HOSTILE}' AS note FROM sales ORDER BY day\n`,
   "total.sql": "SELECT sum(cups)::INTEGER AS cups FROM daily\n",
-  "views/cups.toml": `[[card]]\ntitle = "Ready-made"\nshow = { part = "points", from = "daily", across = "day", of = "cups" }\n`,
+  "views/cups.toml": `[[card]]\ntitle = "Ready-made"\nshow = { part = "scatter_plot", from = "daily", across = "day", of = "cups" }\n`,
 };
 
 /** Has a story that tries to be HTML, to run something and to load something. */
@@ -407,7 +407,7 @@ draw = [{ line = "cups", from = "daily" }]
 
 [[card]]
 title = "Ready-made"
-show = { part = "bars", from = "daily", across = "day", of = "cups" }
+show = { part = "bar_chart", from = "daily", across = "day", of = "cups" }
 [card.style]
 names = { cups = ${JSON.stringify(HOSTILE)} }
 `,

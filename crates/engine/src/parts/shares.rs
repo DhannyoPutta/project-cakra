@@ -1,6 +1,6 @@
 //! What a whole is made of, as a ring or as boxes.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::comparing::{Slice, Tile};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series};
 use super::ranking::{BY, OF, Ranked};
@@ -10,13 +10,13 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const DONUT: Part = Part {
-    name: "donut",
-    title: "Donut",
+    name: "donut_chart",
+    title: "Donut chart",
     group: Group::Compare,
     about: "A ring with the share of each group, the largest one first. Take it for a whole with \
-            two to five parts. More than five become `Other`, and `ranking` shows them better.",
+            two to five parts. More than five become `Other`, and `horizontal_bar_chart` shows them better.",
     settings: &[FROM, BY, OF],
-    example: r#"show = { part = "donut", from = "orders", by = "drink" }"#,
+    example: r#"show = { part = "donut_chart", from = "orders", by = "drink" }"#,
     looks: &[look::SHARES],
     clash: NO_CLASH,
     count: donut,
@@ -27,7 +27,7 @@ pub(super) const TREEMAP: Part = Part {
     title: "Treemap",
     group: Group::Compare,
     about: "A box for each group, as large as its share of the whole. Take it for a whole with \
-            more parts than a `donut` can show. Very small ones become `Other`.",
+            more parts than a `donut_chart` can show. Very small ones become `Other`.",
     settings: &[FROM, BY, OF],
     example: r#"show = { part = "treemap", from = "sales", by = "product", of = "euros" }"#,
     looks: &[look::SHARES],
@@ -167,8 +167,8 @@ fn shares(
     let by = visible(&ranked.by);
     if ranked.least < 0.0 {
         return Err(Failure::new(format!(
-            "a share of a whole cannot be below zero, and some of `{by}` are. Use `ranking` or \
-             `waterfall`"
+            "a share of a whole cannot be below zero, and some of `{by}` are. Use `horizontal_bar_chart` or \
+             `waterfall_chart`"
         )));
     }
     let Some(all) = ranked.whole else {
@@ -226,7 +226,7 @@ mod tests {
     fn they_have_the_same_shares_as_pandas() {
         let (sql, says) = expected("groups");
         let sums = numbers(&says["ranked_sums"]);
-        let got = figure(&sql, "donut, by = \"drink\", of = \"cups\"").expect("a donut");
+        let got = figure(&sql, "donut_chart, by = \"drink\", of = \"cups\"").expect("a donut");
         let (ring, all) = slices(&got);
         assert!(close(all, sums.iter().sum()));
         let map = figure(&sql, "treemap, by = \"drink\", of = \"cups\"").expect("a treemap");
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn a_ring_has_at_most_five_parts() {
         let sql = "SELECT 'g' || i AS g, 10 - i AS n FROM range(7) AS r(i)";
-        let got = figure(sql, "donut, by = \"g\", of = \"n\"").expect("a donut");
+        let got = figure(sql, "donut_chart, by = \"g\", of = \"n\"").expect("a donut");
         let names: Vec<&str> = chart(&got).series.iter().map(|one| &one.name[..]).collect();
         assert_eq!(names, ["g0", "g1", "g2", "g3", "Other"]);
         assert_eq!(chart(&got).series[4].colour, Colour::Grey);
@@ -254,12 +254,12 @@ mod tests {
         );
         assert!(got.left_out.is_empty());
         let five = format!("{sql} WHERE i < 5");
-        let got = figure(&five, "donut, by = \"g\"").expect("a donut");
+        let got = figure(&five, "donut_chart, by = \"g\"").expect("a donut");
         assert_eq!(slices(&got).0.len(), 5);
         assert_eq!(chart(&got).series[4].name, "g4");
         // The table can have a group that is called like that.
         let own = sql.replace("'g' || i", "CASE i WHEN 0 THEN 'Other' ELSE 'g' || i END");
-        let got = figure(&own, "donut, by = \"g\", of = \"n\"").expect("a donut");
+        let got = figure(&own, "donut_chart, by = \"g\", of = \"n\"").expect("a donut");
         assert_eq!(chart(&got).series[4].name, "All others");
     }
 
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn what_has_no_shares_is_said() {
-        for part in ["donut", "treemap"] {
+        for part in ["donut_chart", "treemap"] {
             let show = format!("{part}, by = \"g\", of = \"n\"");
             let less = "FROM (VALUES ('a', 3), ('b', -1)) AS t(g, n)";
             let why = figure(less, &show).expect_err("below zero");

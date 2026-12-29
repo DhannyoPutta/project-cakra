@@ -1,6 +1,6 @@
 //! How something goes on, with what was expected and what happened meanwhile.
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Rule, Series};
 use super::reading::{Reading, counted};
 use super::rows::{DAY, Rows, Scale, TAKE_IF_MANY, Wanted, described, rows};
@@ -10,8 +10,8 @@ use crate::duck::draw::{MOST, band, shape};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "line",
-    title: "Line",
+    name: "line_chart",
+    title: "Line chart",
     group: Group::Time,
     about: "A line from left to right, or one for each group, with a range behind it and marks for \
             what happened if you like. Take it for numbers over time.",
@@ -51,7 +51,7 @@ pub(super) const PART: Part = Part {
             "the column of `with` with the name of each event",
         ),
     ],
-    example: r#"show = { part = "line", from = "daily", across = "day", of = "cups", by = "city" }"#,
+    example: r#"show = { part = "line_chart", from = "daily", across = "day", of = "cups", by = "city" }"#,
     looks: &[look::AXES, look::LINES],
     clash,
     count,
@@ -300,7 +300,7 @@ mod tests {
         let (sql, says) = expected("groups");
         let got = figure(
             &sql,
-            "line, across = \"n\", by = \"drink\", of = \"cups\", take = \"average\"",
+            "line_chart, across = \"n\", by = \"drink\", of = \"cups\", take = \"average\"",
         )
         .expect("lines");
         for (line, name) in lines(&got).into_iter().zip(&chart(&got).series) {
@@ -317,13 +317,17 @@ mod tests {
     fn several_rows_at_one_place_need_a_word() {
         let sql =
             "FROM (VALUES (1, 2.0), (1, 4.0), (2, NULL), (3, 'nan'::DOUBLE), (4, 1.0)) AS t(x, n)";
-        let why = figure(sql, "line, across = \"x\", of = \"n\"").expect_err("twice");
+        let why = figure(sql, "line_chart, across = \"x\", of = \"n\"").expect_err("twice");
         assert_eq!(
             why,
             "`t` has several rows with the same `x`. Say with `take` what to show of them, such as \
              `take = \"sum\"`"
         );
-        let got = figure(sql, "line, across = \"x\", of = \"n\", take = \"sum\"").expect("a line");
+        let got = figure(
+            sql,
+            "line_chart, across = \"x\", of = \"n\", take = \"sum\"",
+        )
+        .expect("a line");
         // A day without a number is a gap, and not a straight way across.
         assert_eq!(
             lines(&got)[0].points,
@@ -338,7 +342,7 @@ mod tests {
         let sql =
             "SELECT i AS x, CASE WHEN i = 4321 THEN 900 ELSE i % 3 END AS n, -i AS low, i AS high
                    FROM range(9000) AS r(i)";
-        let show = "line, across = \"x\", of = \"n\", low = \"low\", high = \"high\"";
+        let show = "line_chart, across = \"x\", of = \"n\", low = \"low\", high = \"high\"";
         let got = figure(sql, show).expect("a line");
         let line = lines(&got)[0];
         assert!(line.points.len() <= 1000, "{}", line.points.len());
@@ -356,7 +360,7 @@ mod tests {
         let sql = "SELECT DATE '2026-01-01' + i::INTEGER AS day, i AS n FROM range(10) AS r(i)";
         let events = "FROM (VALUES (DATE '2026-01-05', 'new menu'), (DATE '2025-01-05', 'before'),
                       (NULL, 'never')) AS t(day, what)";
-        let show = "line, across = \"day\", of = \"n\", with = \"e\", event = \"what\"";
+        let show = "line_chart, across = \"day\", of = \"n\", with = \"e\", event = \"what\"";
         let got = figure_with(sql, events, show).expect("a line");
         let rules: Vec<_> = chart(&got)
             .marks
@@ -371,7 +375,7 @@ mod tests {
         assert_eq!(rules[0].at, lines(&got)[0].points[4].0);
         // Also if the events have the time of the day.
         let moment = "SELECT TIMESTAMP '2026-01-05 12:00:00' AS day";
-        let show = "line, across = \"day\", of = \"n\", with = \"e\"";
+        let show = "line_chart, across = \"day\", of = \"n\", with = \"e\"";
         assert!(figure_with(sql, moment, show).is_ok());
         let why = figure_with(sql, "SELECT 'Mon' AS day", show).expect_err("no time");
         assert_eq!(why, "`day` in `e` has VARCHAR, but `day` in `t` has DATE");
@@ -385,18 +389,18 @@ mod tests {
         let one = "SELECT 1 AS x, 1 AS n, 'a' AS g";
         for (show, why) in [
             (
-                "line, across = \"x\", of = \"n\", low = \"n\"",
+                "line_chart, across = \"x\", of = \"n\", low = \"n\"",
                 "needs both `low` and `high`",
             ),
             (
-                "line, across = \"x\", of = \"n\", low = \"n\", high = \"n\", by = \"g\"",
+                "line_chart, across = \"x\", of = \"n\", low = \"n\", high = \"n\", by = \"g\"",
                 "either a range or groups",
             ),
             (
-                "line, across = \"x\", of = \"n\", event = \"g\"",
+                "line_chart, across = \"x\", of = \"n\", event = \"g\"",
                 "but no `with`",
             ),
-            ("line, across = \"x\"", "`line` needs `of`"),
+            ("line_chart, across = \"x\"", "`line_chart` needs `of`"),
         ] {
             let got = figure(one, show).expect_err(show);
             assert!(got.contains(why), "{show}: {got}");
@@ -405,17 +409,17 @@ mod tests {
             "SELECT 1 AS x, 1 AS n WHERE false",
             "SELECT 1 AS x, NULL::INTEGER AS n",
         ] {
-            let got = figure(none, "line, across = \"x\", of = \"n\"").expect("nothing");
+            let got = figure(none, "line_chart, across = \"x\", of = \"n\"").expect("nothing");
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
-        assert!(figure(one, "line, across = \"g\", of = \"n\"").is_ok());
+        assert!(figure(one, "line_chart, across = \"g\", of = \"n\"").is_ok());
     }
 
     /// Rare groups become one line, so their rows meet though each group has only one.
     #[test]
     fn many_groups_without_a_word_say_why_rows_meet() {
         let sql = "SELECT i // 7 AS x, i AS n, 'g' || i % 7 AS g FROM range(14) AS r(i)";
-        let show = "line, across = \"x\", of = \"n\", by = \"g\"";
+        let show = "line_chart, across = \"x\", of = \"n\", by = \"g\"";
         let why = figure(sql, show).expect_err("they meet");
         assert_eq!(
             why,
@@ -437,7 +441,7 @@ mod tests {
     fn an_event_during_the_last_day_is_there() {
         let sql = "SELECT DATE '2026-01-01' + i::INTEGER AS day, i AS n FROM range(10) AS r(i)";
         let events = "FROM (VALUES (TIMESTAMP '2026-01-10 15:00:00'), (TIMESTAMP '2026-01-11 00:00:00')) AS t(day)";
-        let show = "line, across = \"day\", of = \"n\", with = \"e\"";
+        let show = "line_chart, across = \"day\", of = \"n\", with = \"e\"";
         let got = figure_with(sql, events, show).expect("a line");
         let rules: Vec<f64> = chart(&got)
             .marks

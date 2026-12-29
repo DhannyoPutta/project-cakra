@@ -4219,7 +4219,7 @@
    "area": 0.7777546296296297
   }
  },
- "precision_recall": {
+ "precision_recall_curve": {
   "columns": {
    "came": [
     "no",
@@ -5004,7 +5004,7 @@
    "average": 0.6807566971043113
   }
  },
- "calibration": {
+ "calibration_curve": {
   "columns": {
    "came": [
     "no",
@@ -6152,7 +6152,7 @@
    "nine_of_ten": 22.660000000000014
   }
  },
- "compare_models": {
+ "model_comparison": {
   "columns": {
    "drink": [
     "Tea",
@@ -7392,7 +7392,7 @@
    ]
   }
  },
- "correlations": {
+ "correlation_matrix": {
   "columns": {
    "cups": [
     251.0,
@@ -7738,7 +7738,7 @@
    ]
   }
  },
- "hexbin": {
+ "hexbin_plot": {
   "columns": {
    "warm": [
     16.8,
@@ -10055,7 +10055,7 @@
    ]
   }
  },
- "area": {
+ "area_chart": {
   "columns": {
    "day": [
     9,
@@ -10454,7 +10454,7 @@
    "missing": 50
   }
  },
- "density": {
+ "density_plot": {
   "columns": {
    "day": [
     "Mon",
@@ -15208,7 +15208,7 @@
    }
   }
  },
- "violin": {
+ "violin_plot": {
   "columns": {
    "day": [
     "Mon",
@@ -15796,7 +15796,7 @@
    ]
   }
  },
- "cumulative_share": {
+ "ecdf_plot": {
   "columns": {
    "minutes": [
     10.6,

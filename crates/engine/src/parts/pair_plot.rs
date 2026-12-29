@@ -1,6 +1,6 @@
 //! A few columns with numbers, each against each other.
 
-use super::correlations::{Numbers, columns, some_of, strongest, together};
+use super::correlation_matrix::{Numbers, columns, some_of, strongest, together};
 use super::figure::{Axis, Body, Chart, Colour, Column, Figure, Mark, Series};
 use super::histogram::even_bins;
 use super::reading::{Reading, counted};
@@ -9,7 +9,7 @@ use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
     name: "pair_plot",
-    title: "Everything against everything",
+    title: "Pair plot",
     group: Group::Relation,
     about: "The first four columns with numbers, each against each other as points, and how often \
             which numbers come in each. Take it for a first look at a table.",

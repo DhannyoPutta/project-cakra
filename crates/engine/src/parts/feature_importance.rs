@@ -1,6 +1,6 @@
 //! What a model looks at, the strongest first.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Length, Mark, Reach, Said, Series, Val};
 use super::reading::{Reading, counted};
 use super::{FROM, Group, Part, Setting, Show, Takes, look};
@@ -8,7 +8,7 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "importance",
+    name: "feature_importance",
     title: "Feature importance",
     group: Group::Model,
     about: "Lying bars for how much each thing counts that a model looks at, the strongest on top. \
@@ -33,7 +33,7 @@ pub(super) const PART: Part = Part {
         ),
         Setting::free("high", Takes::Numbers, "the column with its upper end"),
     ],
-    example: r#"show = { part = "importance", from = "weights", by = "feature", of = "weight" }"#,
+    example: r#"show = { part = "feature_importance", from = "weights", by = "feature", of = "weight" }"#,
     looks: &[look::LYING],
     clash,
     count,
@@ -145,7 +145,7 @@ mod tests {
     use crate::parts::testing::{chart, figure, lengths, why_nothing};
     use crate::parts::{Kind, Mark, Reach, Said, Val};
 
-    const SHOW: &str = "importance, by = \"what\", of = \"n\"";
+    const SHOW: &str = "feature_importance, by = \"what\", of = \"n\"";
 
     #[test]
     fn the_strongest_is_on_top_also_below_zero() {
@@ -207,7 +207,7 @@ mod tests {
         );
         assert_eq!(
             why.expect_err("half"),
-            "`importance` needs both `low` and `high`"
+            "`feature_importance` needs both `low` and `high`"
         );
     }
 }

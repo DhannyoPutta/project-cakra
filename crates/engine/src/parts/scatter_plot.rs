@@ -1,6 +1,6 @@
 //! Two numbers of each row against each other.
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::figure::{
     Answers, Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Said, Series, Val,
 };
@@ -13,8 +13,8 @@ use crate::duck::table::Column;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "points",
-    title: "Points",
+    name: "scatter_plot",
+    title: "Scatter plot",
     group: Group::Relation,
     about: "One point for each row, by two of its numbers. Take it to see whether one number goes \
             with another, with a straight line through them if you like.",
@@ -46,7 +46,7 @@ pub(super) const PART: Part = Part {
             "whether to draw the straight line that fits best (least squares)",
         ),
     ],
-    example: r#"show = { part = "points", from = "daily", across = "temperature", of = "cups", trend = true }"#,
+    example: r#"show = { part = "scatter_plot", from = "daily", across = "temperature", of = "cups", trend = true }"#,
     looks: &[look::AXES, look::POINTS],
     clash: NO_CLASH,
     count,
@@ -375,7 +375,11 @@ mod tests {
     #[test]
     fn the_trend_is_the_same_as_in_scipy() {
         let (sql, says) = expected("trend");
-        let got = figure(&sql, "points, across = \"x\", of = \"y\", trend = true").expect("points");
+        let got = figure(
+            &sql,
+            "scatter_plot, across = \"x\", of = \"y\", trend = true",
+        )
+        .expect("points");
         let says = |name: &str| says[name].as_f64().expect(name);
         assert_eq!(got.now[0].name, "y for each 1 more x");
         let Val::Number(slope) = got.now[0].value else {
@@ -395,7 +399,7 @@ mod tests {
     fn each_point_has_its_name_and_its_group() {
         let sql = "FROM (VALUES (1, 2, 'a', 'Mon'), (2, 3, 'b', 'Tue'), (3, NULL, 'a', 'Wed'),
                    (4, 5, 'a', NULL)) AS t(x, y, g, d)";
-        let show = "points, across = \"x\", of = \"y\", by = \"g\", name = \"d\"";
+        let show = "scatter_plot, across = \"x\", of = \"y\", by = \"g\", name = \"d\"";
         let got = figure(sql, show).expect("points");
         assert_eq!(
             dots(&got, 0),
@@ -406,7 +410,11 @@ mod tests {
         );
         assert_eq!(dots(&got, 1).0, [(2.0, 3.0)]);
         let days = "SELECT 1 AS x, 2 AS y, DATE '2026-01-05' AS d";
-        let got = figure(days, "points, across = \"x\", of = \"y\", name = \"d\"").expect("points");
+        let got = figure(
+            days,
+            "scatter_plot, across = \"x\", of = \"y\", name = \"d\"",
+        )
+        .expect("points");
         assert_eq!(dots(&got, 0).1, ["5 January 2026"]);
         let got = figure(sql, show).expect("points");
         assert_eq!(got.about, "y by x, 3 points");
@@ -416,7 +424,7 @@ mod tests {
     #[test]
     fn of_very_many_the_same_ones_come_each_time() {
         let sql = "SELECT i AS x, i * 2 AS y FROM range(25000) AS r(i)";
-        let show = "points, across = \"x\", of = \"y\", trend = true";
+        let show = "scatter_plot, across = \"x\", of = \"y\", trend = true";
         let got = figure(sql, show).expect("points");
         assert_eq!(dots(&got, 0).0.len(), 20_000);
         assert_eq!(got.left_out, ["20,000 of 25,000 points shown"]);
@@ -427,7 +435,11 @@ mod tests {
     #[test]
     fn a_trend_over_days_is_for_each_day() {
         let sql = "SELECT DATE '2026-01-01' + i::INTEGER AS d, i * 3 AS y FROM range(9) AS r(i)";
-        let got = figure(sql, "points, across = \"d\", of = \"y\", trend = true").expect("points");
+        let got = figure(
+            sql,
+            "scatter_plot, across = \"d\", of = \"y\", trend = true",
+        )
+        .expect("points");
         assert_eq!(got.now[0].name, "y for each day");
         let Val::Number(slope) = got.now[0].value else {
             panic!("no number")
@@ -437,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_trend_needs_two_places() {
-        let show = "points, across = \"x\", of = \"y\", trend = true";
+        let show = "scatter_plot, across = \"x\", of = \"y\", trend = true";
         for one in [
             "SELECT 1 AS x, 2 AS y",
             "SELECT 1 AS x, i AS y FROM range(3) AS r(i)",
@@ -455,7 +467,11 @@ mod tests {
     #[test]
     fn a_trend_over_words_is_said_to_be_missing() {
         let sql = "FROM (VALUES ('a', 2), ('b', 3)) AS t(x, y)";
-        let got = figure(sql, "points, across = \"x\", of = \"y\", trend = true").expect("points");
+        let got = figure(
+            sql,
+            "scatter_plot, across = \"x\", of = \"y\", trend = true",
+        )
+        .expect("points");
         assert_eq!(
             got.left_out,
             ["no trend, because `x` has no numbers or dates"]
@@ -467,7 +483,7 @@ mod tests {
     #[test]
     fn points_come_from_left_to_right() {
         let sql = "SELECT (i * 7919) % 101 AS x, i AS y FROM range(100) AS r(i)";
-        let got = figure(sql, "points, across = \"x\", of = \"y\"").expect("points");
+        let got = figure(sql, "scatter_plot, across = \"x\", of = \"y\"").expect("points");
         assert!(dots(&got, 0).0.is_sorted());
     }
 
@@ -476,7 +492,7 @@ mod tests {
         let sql = "FROM (VALUES
             (DATE '2026-01-05', 0.1 + 0.2, 'Ana', 10234, 2.5, NULL, TIMESTAMP '2026-01-05 10:30:00'),
             (DATE '2026-01-06', 7, 'Ben', 9, 1, 'late', NULL)) AS t(day, y, who, id, price, note, sold)";
-        let show = "points, across = \"day\", of = \"y\", name = \"who\"";
+        let show = "scatter_plot, across = \"day\", of = \"y\", name = \"who\"";
         // JSON can lose the last digit on the way.
         let got = row(sql, show, (1_767_571_200_000.0, 0.3)).expect("a row");
         let time = Val::When {
@@ -502,7 +518,7 @@ mod tests {
     #[test]
     fn several_rows_at_one_point_are_counted_and_many_columns_are_cut() {
         let sql = "SELECT 1 AS x, 2 AS y, i AS id FROM range(3) AS r(i)";
-        let show = "points, across = \"x\", of = \"y\"";
+        let show = "scatter_plot, across = \"x\", of = \"y\"";
         let got = row(sql, show, (1.0, 2.0)).expect("rows");
         assert_eq!(got, [Said::rows("Rows here", 3)]);
         let wide = "SELECT 1 AS x, 2 AS y, 3 AS a, 4 AS b, 5 AS c, 6 AS d, 7 AS e, 8 AS f, 9 AS g, 10 AS h";
@@ -514,7 +530,7 @@ mod tests {
         let got = row(words, show, (1.0, 1.0)).expect("a row");
         assert_eq!(got, [Said::words("z", "y")]);
         // The group is the name of the point already.
-        let grouped = "points, across = \"x\", of = \"y\", by = \"z\"";
+        let grouped = "scatter_plot, across = \"x\", of = \"y\", by = \"z\"";
         assert_eq!(row(words, grouped, (1.0, 1.0)).expect("a row"), []);
         let bars = row(sql, "histogram, of = \"y\"", (1.0, 2.0)).expect("nothing");
         assert_eq!(bars, []);

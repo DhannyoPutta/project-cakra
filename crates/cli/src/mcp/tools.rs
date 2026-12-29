@@ -135,7 +135,7 @@ pub fn all(rows: bool) -> Vec<Tool> {
                 to take which. With `part`, says how that one is written, what it takes, and how \
                 its colours, scales and more can be changed. Ask before you write one.",
             takes: json!({
-                "part": text("The name of one of them, such as `bars`"),
+                "part": text("The name of one of them, such as `histogram`"),
             }),
             needs: &[],
             only_reads: true,

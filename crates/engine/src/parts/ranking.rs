@@ -1,6 +1,6 @@
 //! The largest ones first, with their names beside the bars or dots, or in a table.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Length, Mark, Said, Series, Val};
 use super::reading::{Reading, counted};
 use super::rows::{TAKE, described, number_of};
@@ -27,39 +27,39 @@ pub(super) const OF: Setting = Setting::free(
 );
 
 pub(super) const PART: Part = Part {
-    name: "ranking",
-    title: "Ranking",
+    name: "horizontal_bar_chart",
+    title: "Horizontal bar chart",
     group: Group::Compare,
     about: "Lying bars with the largest one on top and its number beside it. Take it for what \
             sells most, or for groups with long names. Of many groups it shows the first ones.",
     settings: SETTINGS,
-    example: r#"show = { part = "ranking", from = "sales", by = "drink", of = "cups" }"#,
+    example: r#"show = { part = "horizontal_bar_chart", from = "sales", by = "drink", of = "cups" }"#,
     looks: &[look::LYING],
     clash,
     count: |reading| lying(reading, |series, lengths| Mark::Lengths { series, lengths }),
 };
 
 pub(super) const DOTS: Part = Part {
-    name: "dots",
-    title: "Ranking with dots",
+    name: "lollipop_chart",
+    title: "Lollipop chart",
     group: Group::Compare,
     about: "The largest one on top, each as a dot at the end of a line. It says the same as \
-            `ranking` with less colour. Take it where many rows of thick bars are too much.",
+            `horizontal_bar_chart` with less colour. Take it where many rows of thick bars are too much.",
     settings: SETTINGS,
-    example: r#"show = { part = "dots", from = "sales", by = "drink", of = "cups" }"#,
+    example: r#"show = { part = "lollipop_chart", from = "sales", by = "drink", of = "cups" }"#,
     looks: &[look::LYING],
     clash,
     count: |reading| lying(reading, |series, lengths| Mark::Drops { series, lengths }),
 };
 
 pub(super) const BAR_TABLE: Part = Part {
-    name: "bar_table",
-    title: "Table with bars",
+    name: "table_with_data_bars",
+    title: "Table with data bars",
     group: Group::Table,
     about: "A table with the largest group on top, and a bar beside each number. Take it where \
             people want to read the numbers and still see at once which one is large.",
     settings: SETTINGS,
-    example: r#"show = { part = "bar_table", from = "sales", by = "shop", of = "cups" }"#,
+    example: r#"show = { part = "table_with_data_bars", from = "sales", by = "shop", of = "cups" }"#,
     looks: &[look::TABLE],
     clash,
     count: bar_table,
@@ -293,7 +293,8 @@ mod tests {
     #[test]
     fn it_ranks_the_same_as_pandas() {
         let (sql, says) = expected("groups");
-        let got = figure(&sql, "ranking, by = \"drink\", of = \"cups\"").expect("a ranking");
+        let got =
+            figure(&sql, "horizontal_bar_chart, by = \"drink\", of = \"cups\"").expect("a ranking");
         let (names, lengths) = lengths(&got);
         assert_eq!(serde_json::json!(names), says["ranked"]);
         for (one, other) in lengths.iter().zip(numbers(&says["ranked_sums"])) {
@@ -304,7 +305,7 @@ mod tests {
     #[test]
     fn the_first_ones_are_shown_and_the_others_counted() {
         let sql = "SELECT 'g' || (i % 12) AS g, i % 12 AS n FROM range(24) AS r(i)";
-        let got = figure(sql, "ranking, by = \"g\", of = \"n\"").expect("a ranking");
+        let got = figure(sql, "horizontal_bar_chart, by = \"g\", of = \"n\"").expect("a ranking");
         let (names, all) = lengths(&got);
         assert_eq!(
             (names.len(), &names[0][..], all[0].value),
@@ -313,14 +314,14 @@ mod tests {
         // Of all of them, and not only of those that are shown.
         assert_eq!(all[0].said, [Said::part("n", 22.0, 132.0, "all")]);
         assert_eq!(got.left_out, ["2 more not shown"]);
-        let got = figure(sql, "ranking, by = \"g\", most = 1").expect("a ranking");
+        let got = figure(sql, "horizontal_bar_chart, by = \"g\", most = 1").expect("a ranking");
         assert_eq!(lengths(&got).0, ["g0"]);
     }
 
     #[test]
     fn numbers_below_zero_have_no_share() {
         let sql = "FROM (VALUES ('a', -2), ('b', 1), (NULL, 4), ('c', NULL)) AS t(g, n)";
-        let got = figure(sql, "ranking, by = \"g\", of = \"n\"").expect("a ranking");
+        let got = figure(sql, "horizontal_bar_chart, by = \"g\", of = \"n\"").expect("a ranking");
         let (names, all) = lengths(&got);
         assert_eq!(names, ["b", "a"]);
         assert_eq!(
@@ -328,9 +329,14 @@ mod tests {
             [Said::number("n", -2.0), Said::rows("Rows", 1)]
         );
         assert_eq!(got.left_out, ["2 rows without a value left out"]);
-        let none = figure("SELECT 1 AS g WHERE false", "ranking, by = \"g\"").expect("nothing");
+        let none = figure(
+            "SELECT 1 AS g WHERE false",
+            "horizontal_bar_chart, by = \"g\"",
+        )
+        .expect("nothing");
         assert!(why_nothing(&none).starts_with("There is nothing"));
-        let why = figure(sql, "ranking, by = \"g\", take = \"sum\"").expect_err("no numbers");
+        let why = figure(sql, "horizontal_bar_chart, by = \"g\", take = \"sum\"")
+            .expect_err("no numbers");
         assert!(why.contains("has `take` but no `of`"), "{why}");
     }
 
@@ -338,11 +344,11 @@ mod tests {
     fn dots_and_the_table_say_the_same_as_the_bars() {
         let (sql, says) = expected("groups");
         let settings = "by = \"drink\", of = \"cups\", take = \"average\"";
-        let bars = figure(&sql, &format!("ranking, {settings}")).expect("a ranking");
-        let dots = figure(&sql, &format!("dots, {settings}")).expect("dots");
+        let bars = figure(&sql, &format!("horizontal_bar_chart, {settings}")).expect("a ranking");
+        let dots = figure(&sql, &format!("lollipop_chart, {settings}")).expect("dots");
         assert_eq!(lengths(&bars), lengths(&dots));
         assert!(matches!(chart(&dots).marks[0], Mark::Drops { .. }));
-        let table = figure(&sql, &format!("bar_table, {settings}")).expect("a table");
+        let table = figure(&sql, &format!("table_with_data_bars, {settings}")).expect("a table");
         assert_eq!((&table.now, &table.about), (&bars.now, &bars.about));
         let table = sheet(&table);
         assert_eq!(heads(table), ["drink", "", "average cups"]);
@@ -358,7 +364,7 @@ mod tests {
     #[test]
     fn a_bar_in_a_table_begins_at_nothing() {
         let bars = |sql: &str| -> Vec<(f64, f64)> {
-            let got = figure(sql, "bar_table, by = \"g\", of = \"n\"").expect("a table");
+            let got = figure(sql, "table_with_data_bars, by = \"g\", of = \"n\"").expect("a table");
             let rows = sheet(&got).rows.iter();
             let bars = rows.map(|row| match row.cells[0].shows {
                 Shows::Bar { from, to } => (from, to),
@@ -374,7 +380,7 @@ mod tests {
         let most = "FROM (VALUES ('a', 1.7e308), ('b', -1.7e308)) AS t(g, n)";
         assert_eq!(bars(most), [(0.5, 1.0), (0.0, 0.5)]);
         let none = "SELECT NULL::INTEGER AS g, 1 AS n";
-        let none = figure(none, "bar_table, by = \"g\", of = \"n\"").expect("nothing");
+        let none = figure(none, "table_with_data_bars, by = \"g\", of = \"n\"").expect("nothing");
         assert!(why_nothing(&none).starts_with("There is nothing"));
     }
 }

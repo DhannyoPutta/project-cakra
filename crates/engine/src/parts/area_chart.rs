@@ -1,8 +1,8 @@
 //! How an amount goes on, filled down to nothing, also for several groups on each other.
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::figure::{Axis, Body, Chart, Figure, Line, Mark, Series, Stand};
-use super::line::ends;
+use super::line_chart::ends;
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, TAKE, Wanted, described, number_of, rows};
 use super::{FROM, Group, Part, Setting, Show, Takes, look};
@@ -10,12 +10,12 @@ use crate::duck::draw::{MOST, shape};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "area",
-    title: "Filled line",
+    name: "area_chart",
+    title: "Area chart",
     group: Group::Time,
     about: "A line that is filled down to 0, or one area for each group on top of each other. Take \
             it for amounts over time that add up, such as cups of each drink. To compare groups \
-            with each other, `line` is easier to read.",
+            with each other, `line_chart` is easier to read.",
     settings: &[
         FROM,
         Setting::needed(
@@ -39,7 +39,7 @@ pub(super) const PART: Part = Part {
             "whether the groups stand on each other as they are, or as shares of 100%",
         ),
     ],
-    example: r#"show = { part = "area", from = "sales", across = "day", of = "cups", by = "drink", groups = "stacked" }"#,
+    example: r#"show = { part = "area_chart", from = "sales", across = "day", of = "cups", by = "drink", groups = "stacked" }"#,
     looks: &[look::AXES, look::LINES, &["order"]],
     clash,
     count,
@@ -52,7 +52,7 @@ fn clash(show: &Show) -> Option<&'static str> {
         return Some("has `groups`, and for these it needs `by`, the column with the groups");
     }
     if has("by") && !is_sum {
-        return Some("can only put sums on each other. Leave out `take`, or use `line`");
+        return Some("can only put sums on each other. Leave out `take`, or use `line_chart`");
     }
     None
 }
@@ -145,7 +145,7 @@ fn places(
     let has_groups = !rows.groups.is_empty();
     if has_groups && least.is_some_and(|least| least < 0.0) {
         return Err(Failure::new(
-            "areas on each other need numbers that are not below zero. Use `line`",
+            "areas on each other need numbers that are not below zero. Use `line_chart`",
         ));
     }
     let totals = format!("SELECT p AS x, sum(v) AS n0 FROM ({own}) GROUP BY p");
@@ -193,8 +193,8 @@ mod tests {
 
     #[test]
     fn it_adds_up_like_pandas_and_counts_missing_ones_as_0() {
-        let (sql, says) = expected("area");
-        let show = "area, across = \"day\", of = \"cups\", by = \"drink\"";
+        let (sql, says) = expected("area_chart");
+        let show = "area_chart, across = \"day\", of = \"cups\", by = \"drink\"";
         let got = figure(&sql, show).expect("areas");
         assert_eq!(chart(&got).bars, Stand::Stacked);
         for (line, series) in lines(&got).into_iter().zip(&chart(&got).series) {
@@ -216,11 +216,11 @@ mod tests {
     #[test]
     fn one_area_can_go_below_0_and_has_gaps() {
         let sql = "FROM (VALUES (1, 2.0), (1, 4.0), (2, NULL), (3, -1.0)) AS t(x, n)";
-        let got = figure(sql, "area, across = \"x\", of = \"n\"").expect("an area");
+        let got = figure(sql, "area_chart, across = \"x\", of = \"n\"").expect("an area");
         assert_eq!(values(lines(&got)[0]), [Some(6.0), None, Some(-1.0)]);
         assert_eq!(chart(&got).bars, Stand::Beside);
         assert_eq!(got.left_out, ["1 row without a value left out"]);
-        let average = "area, across = \"x\", of = \"n\", take = \"average\"";
+        let average = "area_chart, across = \"x\", of = \"n\", take = \"average\"";
         let got = figure(sql, average).expect("an area");
         assert_eq!(lines(&got)[0].rows, [2, 0, 1]);
         assert_eq!(got.about, "average n");
@@ -230,7 +230,7 @@ mod tests {
     fn a_place_where_no_group_has_a_value_is_a_gap() {
         let sql =
             "FROM (VALUES (1, 'a', 2), (1, 'b', 3), (2, 'a', NULL), (3, 'b', 4)) AS t(x, g, n)";
-        let got = figure(sql, "area, across = \"x\", of = \"n\", by = \"g\"").expect("areas");
+        let got = figure(sql, "area_chart, across = \"x\", of = \"n\", by = \"g\"").expect("areas");
         assert_eq!(values(lines(&got)[0]), [Some(2.0), None, Some(0.0)]);
         assert_eq!(values(lines(&got)[1]), [Some(3.0), None, Some(4.0)]);
         assert_eq!(
@@ -246,7 +246,7 @@ mod tests {
     fn many_places_are_the_same_for_all_groups() {
         let sql = "SELECT i // 2 AS x, i % 2 AS g, CASE WHEN i = 8642 THEN 900 ELSE 1 END AS n
                    FROM range(20000) AS r(i)";
-        let got = figure(sql, "area, across = \"x\", of = \"n\", by = \"g\"").expect("areas");
+        let got = figure(sql, "area_chart, across = \"x\", of = \"n\", by = \"g\"").expect("areas");
         let [one, other] = &lines(&got)[..] else {
             panic!("two areas")
         };
@@ -262,28 +262,29 @@ mod tests {
         let sql = "SELECT 1 AS x, -1 AS n, 'g' AS g";
         for (show, why) in [
             (
-                "area, across = \"x\", of = \"n\", by = \"g\"",
-                "need numbers that are not below zero. Use `line`",
+                "area_chart, across = \"x\", of = \"n\", by = \"g\"",
+                "need numbers that are not below zero. Use `line_chart`",
             ),
             (
-                "area, across = \"x\", of = \"n\", groups = \"shares\"",
+                "area_chart, across = \"x\", of = \"n\", groups = \"shares\"",
                 "it needs `by`",
             ),
             (
-                "area, across = \"x\", of = \"n\", by = \"g\", take = \"median\"",
+                "area_chart, across = \"x\", of = \"n\", by = \"g\", take = \"median\"",
                 "can only put sums on each other",
             ),
         ] {
             let got = figure(sql, show).expect_err(show);
             assert!(got.contains(why), "{show}: {got}");
         }
-        let one = figure(sql, "area, across = \"x\", of = \"n\"").expect("one row");
+        let one = figure(sql, "area_chart, across = \"x\", of = \"n\"").expect("one row");
         assert_eq!(values(lines(&one)[0]), [Some(-1.0)]);
         for none in [
             "SELECT 1 AS x, 1 AS n, 'g' AS g WHERE false",
             "SELECT 1 AS x, NULL::INTEGER AS n, 'g' AS g",
         ] {
-            let got = figure(none, "area, across = \"x\", of = \"n\", by = \"g\"").expect("none");
+            let got =
+                figure(none, "area_chart, across = \"x\", of = \"n\", by = \"g\"").expect("none");
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
     }

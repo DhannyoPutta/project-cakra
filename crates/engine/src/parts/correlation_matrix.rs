@@ -8,12 +8,12 @@ use crate::duck::table::is_number;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "correlations",
-    title: "Correlations",
+    name: "correlation_matrix",
+    title: "Correlation matrix",
     group: Group::Relation,
     about: "How strongly each two columns with numbers go up and down together, from -1 (always \
             opposite) over 0 (not at all) to 1 (always the same way). Take it to find out what is \
-            worth a closer look with `points`.",
+            worth a closer look with `scatter_plot`.",
     settings: &[
         FROM,
         Setting::free(
@@ -26,7 +26,7 @@ pub(super) const PART: Part = Part {
              `straight`",
         ),
     ],
-    example: r#"show = { part = "correlations", from = "daily" }"#,
+    example: r#"show = { part = "correlation_matrix", from = "daily" }"#,
     looks: &[&["names", "amounts", "format"]],
     clash: NO_CLASH,
     count,
@@ -322,10 +322,10 @@ mod tests {
 
     #[test]
     fn it_says_the_same_as_pandas() {
-        let (sql, says) = expected("correlations");
+        let (sql, says) = expected("correlation_matrix");
         for (method, show) in [
-            ("straight", "correlations"),
-            ("ranks", "correlations, method = \"ranks\""),
+            ("straight", "correlation_matrix"),
+            ("ranks", "correlation_matrix, method = \"ranks\""),
         ] {
             let got = figure(&sql, show).expect(method);
             let ours = strengths(&got);
@@ -346,7 +346,7 @@ mod tests {
     fn ranks_are_the_same_with_and_without_gaps() {
         let full = "SELECT i % 7 AS a, (i * i) % 11 AS b, -i AS c FROM range(50) AS r(i)";
         let gap = format!("{full} UNION ALL SELECT NULL, 1, 1 UNION ALL SELECT 1, NULL, NULL");
-        let show = "correlations, method = \"ranks\"";
+        let show = "correlation_matrix, method = \"ranks\"";
         let (one, other) = (
             figure(full, show).expect("full"),
             figure(&gap, show).expect("gaps"),
@@ -361,7 +361,7 @@ mod tests {
     fn a_column_with_one_value_is_said_to_be_missing() {
         let sql =
             "SELECT i AS a, 3 AS b, -i AS c, NULL::DOUBLE AS d, 'x' AS e FROM range(5) AS r(i)";
-        let got = figure(sql, "correlations").expect("cells");
+        let got = figure(sql, "correlation_matrix").expect("cells");
         assert_eq!(cells(&got).len(), 3);
         assert_eq!(
             got.left_out,
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(got.now[1].name, "c and a");
         // Here `b` only changes where `a` is empty.
         let sql = "FROM (VALUES (1, 5), (2, 5), (3, 5), (NULL, 6)) AS t(a, b)";
-        let got = figure(sql, "correlations").expect("cells");
+        let got = figure(sql, "correlation_matrix").expect("cells");
         assert_eq!(cells(&got)[1].said[0], Said::words("Correlation", "none"));
         assert_eq!(cells(&got)[1].said[2], Said::rows("Rows with both", 3));
         assert!(got.now.is_empty());
@@ -383,7 +383,7 @@ mod tests {
             .map(|i| format!("(i * {i} + 1) % 13 AS c{i}"))
             .collect();
         let sql = format!("SELECT {} FROM range(40) AS r(i)", columns.join(", "));
-        let got = figure(&sql, "correlations").expect("cells");
+        let got = figure(&sql, "correlation_matrix").expect("cells");
         assert_eq!(cells(&got).len(), 78);
         assert_eq!(
             got.left_out,
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn little_and_very_large_numbers() {
-        let why = figure("SELECT 1 AS a, 'x' AS b", "correlations").expect_err("one column");
+        let why = figure("SELECT 1 AS a, 'x' AS b", "correlation_matrix").expect_err("one column");
         assert_eq!(
             why,
             "`t` has 1 column with numbers, and this needs at least two"
@@ -406,12 +406,12 @@ mod tests {
             "SELECT 1 AS a, 2 AS b",
             "SELECT NULL::DOUBLE AS a, 'nan'::DOUBLE AS b",
         ] {
-            let got = figure(none, "correlations").expect(none);
+            let got = figure(none, "correlation_matrix").expect(none);
             assert!(why_nothing(&got).starts_with("There is nothing to compare"));
         }
         let sql = "FROM (VALUES (1.7e308, 1e-300), (-1.7e308, -1e-300), (0.0, 0.0)) AS t(a, b)";
         assert!(close(
-            strengths(&figure(sql, "correlations").expect("cells"))[1].2,
+            strengths(&figure(sql, "correlation_matrix").expect("cells"))[1].2,
             1.0
         ));
     }

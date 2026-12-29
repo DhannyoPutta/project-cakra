@@ -1,17 +1,17 @@
 //! Every row of a group as a point.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::curves;
 use super::figure::{Answers, Axis, Body, Chart, Figure, Mark, Said, Series, Spread, Style};
-use super::points::MOST;
 use super::reading::{Reading, counted};
 use super::rows::{Wanted, rows};
+use super::scatter_plot::MOST;
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "every_point",
-    title: "Every point",
+    name: "strip_plot",
+    title: "Strip plot",
     group: Group::Spread,
     about: "Every row as a point above its group, with a line at the median. The points are spread \
             a little to the sides, which means nothing, so that they do not hide each other. Take \
@@ -25,7 +25,7 @@ pub(super) const PART: Part = Part {
             "the column with the groups. Without it, all points are in one",
         ),
     ],
-    example: r#"show = { part = "every_point", from = "visits", of = "minutes", by = "day" }"#,
+    example: r#"show = { part = "strip_plot", from = "visits", of = "minutes", by = "day" }"#,
     looks: &[look::AXES, look::POINTS, &["order"]],
     clash: NO_CLASH,
     count,
@@ -149,7 +149,7 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, numbers, row, why_nothing};
     use crate::parts::{Figure, Mark, Said, Spread};
 
-    const SHOW: &str = "every_point, of = \"n\", by = \"g\"";
+    const SHOW: &str = "strip_plot, of = \"n\", by = \"g\"";
 
     fn dots(figure: &Figure) -> &[(f64, f64)] {
         match &chart(figure).marks[0] {
@@ -167,8 +167,8 @@ mod tests {
 
     #[test]
     fn every_row_is_there_and_the_line_is_the_median() {
-        let (sql, says) = expected("violin");
-        let got = figure(&sql, "every_point, of = \"minutes\", by = \"day\"").expect("points");
+        let (sql, says) = expected("violin_plot");
+        let got = figure(&sql, "strip_plot, of = \"minutes\", by = \"day\"").expect("points");
         assert_eq!(dots(&got).len(), 120);
         for (one, says) in middles(&got)
             .iter()
@@ -212,7 +212,7 @@ mod tests {
     fn little_and_much_data_is_said() {
         let one = figure(
             "FROM (VALUES (-5), (NULL)) AS t(n)",
-            "every_point, of = \"n\"",
+            "strip_plot, of = \"n\"",
         );
         let one = one.expect("a point");
         assert_eq!(dots(&one), [(0.0, -5.0)]);
@@ -242,7 +242,7 @@ mod tests {
             [Said::words("who", "Ben")]
         );
         // Without groups, the group is one of the other columns.
-        let all = row(sql, "every_point, of = \"n\"", (0.1, 2.5)).expect("a row");
+        let all = row(sql, "strip_plot, of = \"n\"", (0.1, 2.5)).expect("a row");
         assert_eq!(all, [Said::words("g", "b"), Said::words("who", "Cem")]);
     }
 }

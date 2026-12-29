@@ -10,8 +10,8 @@ use crate::duck::table::Column;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "facts",
-    title: "Facts",
+    name: "key_facts",
+    title: "Key facts",
     group: Group::Table,
     about: "A few names with their values, such as how many rows and days there are. A table with \
             one row gives a fact for each of its columns. With more rows, name the two columns.",
@@ -24,7 +24,7 @@ pub(super) const PART: Part = Part {
             "the column with the values, which can also be words or days",
         ),
     ],
-    example: r#"show = { part = "facts", from = "summary" }"#,
+    example: r#"show = { part = "key_facts", from = "summary" }"#,
     looks: &[look::TABLE],
     clash: |show| {
         let has = |name: &str| show.settings.contains_key(name);
@@ -78,7 +78,7 @@ fn one_row(reading: &Reading<'_>, columns: &[Column]) -> Result<Facts, Failure> 
     })?;
     if rows.len() > 1 {
         return Err(Failure::new(format!(
-            "`{}` has more than one row, so `facts` needs `name` and `of`, the columns with the \
+            "`{}` has more than one row, so `key_facts` needs `name` and `of`, the columns with the \
              names and the values",
             visible(&reading.table().called)
         )));
@@ -127,7 +127,7 @@ mod tests {
     fn one_row_gives_a_fact_for_each_column() {
         let sql = "SELECT 9120 AS \"Rows\", DATE '2026-12-28' AS \"Newest\", 'Harbour' AS \"Shop\",
                    NULL AS \"Note\", 12345678901234567 AS \"Order\", 0.1 AS \"Share\", true AS \"Open\"";
-        let got = figure(sql, "facts").expect("facts");
+        let got = figure(sql, "key_facts").expect("facts");
         let table = sheet(&got);
         assert_eq!(
             names(table),
@@ -151,11 +151,11 @@ mod tests {
     #[test]
     fn two_columns_give_a_fact_for_each_row() {
         let sql = "FROM (VALUES ('Rows', '9,120'), (NULL, '4'), ('Empty', NULL)) AS t(what, it)";
-        let got = figure(sql, "facts, name = \"what\", of = \"it\"").expect("facts");
+        let got = figure(sql, "key_facts, name = \"what\", of = \"it\"").expect("facts");
         assert_eq!(names(sheet(&got)), ["Rows", "without a name", "Empty"]);
         assert_eq!(words(&sheet(&got).rows[0].cells[0]), "9,120");
         let many = "SELECT i AS what, i AS it FROM range(52) AS r(i)";
-        let got = figure(many, "facts, name = \"what\", of = \"it\"").expect("facts");
+        let got = figure(many, "key_facts, name = \"what\", of = \"it\"").expect("facts");
         assert_eq!(sheet(&got).rows.len(), 50);
         assert_eq!(got.left_out, ["2 more rows not shown"]);
     }
@@ -163,17 +163,20 @@ mod tests {
     #[test]
     fn what_cannot_be_shown_is_said() {
         let two = "SELECT i AS a FROM range(2) AS r(i)";
-        let why = figure(two, "facts").expect_err("two rows");
+        let why = figure(two, "key_facts").expect_err("two rows");
         assert!(
-            why.contains("`t` has more than one row, so `facts` needs"),
+            why.contains("`t` has more than one row, so `key_facts` needs"),
             "{why}"
         );
-        let why = figure(two, "facts, name = \"a\"").expect_err("one column");
-        assert_eq!(why, "`facts` needs both `name` and `of`, or none of them");
-        let none = figure(&format!("{two} WHERE false"), "facts").expect("nothing");
+        let why = figure(two, "key_facts, name = \"a\"").expect_err("one column");
+        assert_eq!(
+            why,
+            "`key_facts` needs both `name` and `of`, or none of them"
+        );
+        let none = figure(&format!("{two} WHERE false"), "key_facts").expect("nothing");
         assert!(why_nothing(&none).contains("has no rows"));
         let wide: Vec<String> = (0..51).map(|i| format!("{i} AS c{i}")).collect();
-        let got = figure(&format!("SELECT {}", wide.join(", ")), "facts").expect("facts");
+        let got = figure(&format!("SELECT {}", wide.join(", ")), "key_facts").expect("facts");
         assert_eq!(got.left_out, ["1 more column not shown"]);
     }
 }

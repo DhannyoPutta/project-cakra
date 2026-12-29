@@ -31,7 +31,7 @@ fn all() -> String {
         }
         text += &format!("  {:width$}  {}\n", part.name, part.in_short());
     }
-    text + "\n`cakrawala parts bars` says what `bars` takes.\n\
+    text + "\n`cakrawala parts histogram` says what `histogram` takes.\n\
             `cakrawala parts style` says how to change colours, scales and more."
 }
 

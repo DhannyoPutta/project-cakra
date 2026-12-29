@@ -10,8 +10,8 @@ use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "compare_models",
-    title: "Two models compared",
+    name: "model_comparison",
+    title: "Model comparison",
     group: Group::Model,
     about: "How often two models are right on the same rows, with precision, recall and F1. Take it \
             to see whether a new model is better than the one before. With more than two classes, \
@@ -31,7 +31,7 @@ pub(super) const PART: Part = Part {
         ),
         POSITIVE,
     ],
-    example: r#"show = { part = "compare_models", from = "guesses", truth = "drink", predicted = "new_guess", other = "old_guess" }"#,
+    example: r#"show = { part = "model_comparison", from = "guesses", truth = "drink", predicted = "new_guess", other = "old_guess" }"#,
     looks: &[&["colours", "names", "order", "format", "legend"]],
     clash: NO_CLASH,
     count,
@@ -199,7 +199,7 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, lengths, numbers, why_nothing};
     use crate::parts::{Figure, Said, Val};
 
-    const SHOW: &str = "compare_models, truth = \"t\", predicted = \"a\", other = \"b\"";
+    const SHOW: &str = "model_comparison, truth = \"t\", predicted = \"a\", other = \"b\"";
 
     fn values(figure: &Figure, series: usize) -> Vec<f64> {
         lengths(figure, series)
@@ -210,8 +210,8 @@ mod tests {
 
     #[test]
     fn it_says_the_same_as_scikit_learn() {
-        let (sql, says) = expected("compare_models");
-        let show = "compare_models, truth = \"drink\", predicted = \"new\", other = \"old\"";
+        let (sql, says) = expected("model_comparison");
+        let show = "model_comparison, truth = \"drink\", predicted = \"new\", other = \"old\"";
         for (name, more) in [("all_classes", ""), ("tea", ", positive = \"Tea\"")] {
             let got = figure(&sql, &format!("{show}{more}")).expect(name);
             for series in [0, 1] {

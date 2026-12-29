@@ -40,7 +40,7 @@ test("a part begins with a table and with columns that fit", () => {
 });
 
 test("what somebody said stays, unless they chose another table", () => {
-  const show = { part: "points", settings: { from: "daily", across: "day", of: "cups", by: "gone" } };
+  const show = { part: "scatter_plot", settings: { from: "daily", across: "day", of: "cups", by: "gone" } };
   assert.deepEqual(fillSettings(show, points, columns, false), show);
   assert.deepEqual(fillSettings(show, points, columns, true).settings, { from: "daily", across: "day", of: "cups" });
   const other = begin(box, "sales", show, points);

@@ -33,33 +33,33 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Number with a small line",
-    show: `{ part = "number_with_line", from = "sales", across = "day", of = "cups", take = "sum" }`,
+    show: `{ part = "number_with_sparkline", from = "sales", across = "day", of = "cups", take = "sum" }`,
     says: "12 cups, 3 January 2026",
     points: [[0.5, 0.5, "2 January 2026cups20"]],
   },
   {
     title: "Progress",
-    show: `{ part = "progress", from = "sales", of = "cups", goal = 84 }`,
+    show: `{ part = "progress_bar", from = "sales", of = "cups", goal = 84 }`,
     says: "50% of 84 cups",
     points: [[0.2, 0.5, "cupsReached42 of 84Share of goal50%"]],
   },
   {
     title: "Bars beside each other",
-    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    show: `{ part = "bar_chart", from = "sales", across = "day", by = "drink", of = "cups" }`,
     about: "cups by day and drink",
     now: `3 JanuaryCoffee 9${HOSTILE} 3`,
     points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4`]],
   },
   {
     title: "Shares",
-    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "shares" }`,
+    show: `{ part = "bar_chart", from = "sales", across = "day", by = "drink", of = "cups", groups = "shares" }`,
     about: "cups by day and drink",
     now: `3 JanuaryCoffee 9 of 12 (75%)${HOSTILE} 3 of 12 (25%)`,
     points: [[0.05, 0.2, `${HOSTILE}, 1 January 2026cups4 of 10Share of 1 January40%`], [0.05, 0.75, "Coffee, 1 January 2026cups6 of 10Share of 1 January60%"]],
   },
   {
     title: "Stacked",
-    show: `{ part = "bars", from = "sales", across = "day", by = "drink", of = "cups", groups = "stacked" }`,
+    show: `{ part = "bar_chart", from = "sales", across = "day", by = "drink", of = "cups", groups = "stacked" }`,
     about: "cups by day and drink",
     now: `3 JanuaryCoffee 9${HOSTILE} 3All 12`,
     // Above all of them, the nearest one counts.
@@ -67,21 +67,21 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Averages",
-    show: `{ part = "bars", from = "visits", by = "guests", of = "minutes", take = "average" }`,
+    show: `{ part = "bar_chart", from = "visits", by = "guests", of = "minutes", take = "average" }`,
     note: "Rain keeps people away, but not on Saturdays, when they come early and stay for longer than usual.",
     now: "3average minutes 6.17Rows 3",
     points: [[0.05, 0.5, "1average minutes0.75Rows4"]],
   },
   {
     title: "Ranking",
-    show: `{ part = "ranking", from = "sales", by = "drink", of = "cups" }`,
+    show: `{ part = "horizontal_bar_chart", from = "sales", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: "Coffeecups 27 of 42 (64.3%)",
     points: [[0.5, 0.75, `${HOSTILE}cups15 of 42Share of all35.7%`]],
   },
   {
     title: "Line with an event",
-    show: `{ part = "line", from = "sales", across = "day", of = "cups", take = "sum", with = "events", event = "what" }`,
+    show: `{ part = "line_chart", from = "sales", across = "day", of = "cups", take = "sum", with = "events", event = "what" }`,
     about: "cups",
     now: "3 Januarycups 12",
     points: [
@@ -98,7 +98,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Points with a trend",
-    show: `{ part = "points", from = "visits", across = "minutes", of = "guests", trend = true }`,
+    show: `{ part = "scatter_plot", from = "visits", across = "minutes", of = "guests", trend = true }`,
     about: "guests by minutes, 10 points",
     now: "guests for each 1 more minutes 0.321",
     points: [[0.86, 0.32, "minutes 8guests3"]],
@@ -106,20 +106,20 @@ export const EXAMPLES: Example[] = [
   {
     // The drink is not in the chart. It comes when the pointer rests, and stays a text.
     title: "What else a point has",
-    show: `{ part = "points", from = "sales", across = "day", of = "cups" }`,
+    show: `{ part = "scatter_plot", from = "sales", across = "day", of = "cups" }`,
     about: "cups by day, 6 points",
     points: [[0.869, 0.704, `3 January 2026cups3drink${HOSTILE}`], [0.439, 0.222, "2 January 2026cups12drinkCoffee"]],
   },
   {
     title: "Bubbles",
-    show: `{ part = "bubbles", from = "sales", across = "day", of = "cups", size = "cups", name = "drink" }`,
+    show: `{ part = "bubble_chart", from = "sales", across = "day", of = "cups", size = "cups", name = "drink" }`,
     about: "cups by day, larger for more cups",
     now: "Coffeeday 2 January 2026cups 12cups 12",
     points: [[0.44, 0.222, "Coffeeday2 January 2026cups12cups12"], [0.819, 0.704, `${HOSTILE}day3 January 2026cups3cups3`]],
   },
   {
     title: "Very many points",
-    show: `{ part = "hexbin", from = "visits", across = "minutes", of = "guests" }`,
+    show: `{ part = "hexbin_plot", from = "visits", across = "minutes", of = "guests" }`,
     about: "guests by minutes, 10 rows, lighter for more",
     now: "Mostminutes 8guests 3Rows 1",
     points: [[0.853, 0.095, "minutes 8guests3Rows1 of 10Share of all10%"]],
@@ -133,14 +133,14 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Dots",
-    show: `{ part = "dots", from = "sales", by = "drink", of = "cups" }`,
+    show: `{ part = "lollipop_chart", from = "sales", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: "Coffeecups 27 of 42 (64.3%)",
     points: [[0.5, 0.75, `${HOSTILE}cups15 of 42Share of all35.7%`]],
   },
   {
     title: "Before and after",
-    show: `{ part = "before_after", from = "shops", by = "shop", before = "old_menu", after = "new_menu" }`,
+    show: `{ part = "dumbbell_chart", from = "shops", by = "shop", before = "old_menu", after = "new_menu" }`,
     about: "old_menu and new_menu by shop",
     legend: "BeforeAfter",
     now: "Centre 20 to 30More 10In percent 50%",
@@ -148,7 +148,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Waterfall",
-    show: `{ part = "waterfall", from = "money", by = "what", of = "amount", whole = "is_whole" }`,
+    show: `{ part = "waterfall_chart", from = "money", by = "what", of = "amount", whole = "is_whole" }`,
     about: "amount by what",
     legend: "MoreLessWhole",
     now: "Endamount 110More than Start 10In percent 10%",
@@ -156,13 +156,13 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Waterfall of changes",
-    show: `{ part = "waterfall", from = "changes", by = "what", of = "amount" }`,
+    show: `{ part = "waterfall_chart", from = "changes", by = "what", of = "amount" }`,
     now: "All togetheramount 25",
     points: [[0.75, 0.5, "All togetheramount25"]],
   },
   {
     title: "Donut",
-    show: `{ part = "donut", from = "sales", by = "drink", of = "cups" }`,
+    show: `{ part = "donut_chart", from = "sales", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: "Coffeecups 27 of 42 (64.3%)",
     points: [[0.8, 0.4, "Coffeecups27 of 42Share of all64.3%"], [0.8, 0.6, `${HOSTILE}cups15 of 42Share of all35.7%`]],
@@ -176,7 +176,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Funnel",
-    show: `{ part = "funnel", from = "path", by = "step", of = "people" }`,
+    show: `{ part = "funnel_chart", from = "path", by = "step", of = "people" }`,
     about: "people by step",
     now: "Paidpeople 90 of 200 (45%)",
     points: [
@@ -187,12 +187,12 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Facts",
-    show: `{ part = "facts", from = "best" }`,
+    show: `{ part = "key_facts", from = "best" }`,
     table: ["cups|42", `drink|${HOSTILE}`, "rain|empty"].join("\n"),
   },
   {
     title: "Table with bars",
-    show: `{ part = "bar_table", from = "sales", by = "drink", of = "cups" }`,
+    show: `{ part = "table_with_data_bars", from = "sales", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: "Coffeecups 27 of 42 (64.3%)",
     table: ["drink||cups", "Coffee||27", `${HOSTILE}||15`].join("\n"),
@@ -200,7 +200,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Table with colours",
-    show: `{ part = "coloured_table", from = "sales", by = "drink", across = "day", of = "cups" }`,
+    show: `{ part = "highlight_table", from = "sales", by = "drink", across = "day", of = "cups" }`,
     about: "cups by drink and day",
     now: "Most Coffee, 2026-01-02cups 12",
     table: ["|2026-01-01|2026-01-02|2026-01-03", "Coffee|6|12|9", `${HOSTILE}|4|8|3`].join("\n"),
@@ -223,7 +223,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Missing values",
-    show: `{ part = "missing", from = "stock" }`,
+    show: `{ part = "missing_values", from = "stock" }`,
     about: "each line is a row, from the first to the last",
     legend: "ThereEmpty",
     now: "priceEmpty 1 of 4 (25%)",
@@ -231,7 +231,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Two results",
-    show: `{ part = "compare_tables", before = "yesterday", after = "today", by = "drink" }`,
+    show: `{ part = "table_diff", before = "yesterday", after = "today", by = "drink" }`,
     about: "yesterday and today, matched by drink",
     now: "Different 3 of 4 (75%)Changed 1Gone 1New 1",
     table: ["drink|cups, yesterday|cups, today|", "Coffee|9|12|changed", `${HOSTILE}|3||gone`, "Milk||4|new", "Tea|5|5|same"].join("\n"),
@@ -239,7 +239,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Correlations",
-    show: `{ part = "correlations", from = "days" }`,
+    show: `{ part = "correlation_matrix", from = "days" }`,
     about: "from -1, opposite, to 1, the same, 4 rows",
     now: `Strongest${HOSTILE} and cups -1`,
     points: [[0.593, 0.75, `${HOSTILE} and guestsCorrelation-0.308Rows with both4`], [0.4, 0.1, "cups with itselfCorrelation1Rows with both4"]],
@@ -261,7 +261,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Precision and recall",
-    show: `{ part = "precision_recall", from = "scores", truth = "came", score = "score" }`,
+    show: `{ part = "precision_recall_curve", from = "scores", truth = "came", score = "score" }`,
     about: "came, how many hits are right against how many are found",
     legend: "score 0.83Guessing",
     now: "Average precisionscore 0.833",
@@ -269,7 +269,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Calibration",
-    show: `{ part = "calibration", from = "scores", truth = "came", score = "score", bins = 2 }`,
+    show: `{ part = "calibration_curve", from = "scores", truth = "came", score = "score", bins = 2 }`,
     about: "came, how often it came true against what was said",
     legend: "scorePerfect",
     now: "Farthest off 50 to 100%Came true 2 of 3 (66.7%)",
@@ -285,14 +285,14 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Feature importance",
-    show: `{ part = "importance", from = "weights", by = "feature", of = "weight", low = "low", high = "high" }`,
+    show: `{ part = "feature_importance", from = "weights", by = "feature", of = "weight", low = "low", high = "high" }`,
     about: "weight by feature",
     now: "temperatureweight 0.4From 0.3 to 0.5",
     points: [[0.5, 0.75, `${HOSTILE}weight-0.2From-0.3 to -0.1`]],
   },
   {
     title: "Real against predicted",
-    show: `{ part = "real_predicted", from = "cups", truth = "cups", predicted = "guess" }`,
+    show: `{ part = "actual_vs_predicted", from = "cups", truth = "cups", predicted = "guess" }`,
     about: "guess against cups, 4 rows",
     legend: "guessExactly right",
     now: "Off on average 2R² 0.952",
@@ -300,14 +300,14 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Residuals",
-    show: `{ part = "residuals", from = "cups", truth = "cups", predicted = "guess" }`,
+    show: `{ part = "residual_plot", from = "cups", truth = "cups", predicted = "guess" }`,
     about: "guess minus cups, too high above the line, 4 rows",
     now: "Too high on average 09 of 10 are within 3.4",
     points: [[0.411, 0.864, "guess 26guess minus cups-4cups30shopHarbour"]],
   },
   {
     title: "Two models compared",
-    show: `{ part = "compare_models", from = "judged", truth = "came", predicted = "new", other = "old" }`,
+    show: `{ part = "model_comparison", from = "judged", truth = "came", predicted = "new", other = "old" }`,
     about: "came, true is to be found, on the same 5 rows",
     legend: "newold",
     now: "Rightnew 0.8old 0.4Difference 0.4",
@@ -319,7 +319,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Tuning runs",
-    show: `{ part = "tuning", from = "runs", of = "right" }`,
+    show: `{ part = "optimization_history", from = "runs", of = "right" }`,
     about: "right of 4 runs, higher is better",
     legend: "One runBest so far",
     now: `Best run 3right 0.8depth 6note ${HOSTILE}`,
@@ -354,14 +354,14 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Area",
-    show: `{ part = "area", from = "sales", across = "day", of = "cups", take = "sum" }`,
+    show: `{ part = "area_chart", from = "sales", across = "day", of = "cups", take = "sum" }`,
     about: "cups",
     now: "3 Januarycups 12",
     points: [[0.05, 0.5, "1 January 2026cups10"]],
   },
   {
     title: "Stacked areas",
-    show: `{ part = "area", from = "sales", across = "day", by = "drink", of = "cups" }`,
+    show: `{ part = "area_chart", from = "sales", across = "day", by = "drink", of = "cups" }`,
     about: "cups by drink",
     now: `3 JanuaryCoffee 9${HOSTILE} 3All 12`,
     points: [[0.05, 0.5, `1 January 2026Coffee6${HOSTILE}4All10`]],
@@ -378,7 +378,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Calendar",
-    show: `{ part = "calendar", from = "weeks", across = "week", of = "cups" }`,
+    show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
     now: "Most 12 January 2026cups 108",
     points: [
@@ -388,7 +388,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Timeline",
-    show: `{ part = "timeline", from = "plan", name = "task", start = "start", end = "end", by = "who" }`,
+    show: `{ part = "gantt_chart", from = "plan", name = "task", start = "start", end = "end", by = "who" }`,
     about: "task, from start to end by who, 1 row left out, because it ends before it starts",
     now: "Longest Design8 days",
     points: [
@@ -398,7 +398,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Candlestick",
-    show: `{ part = "candlestick", from = "beans", across = "day", open = "open", high = "high", low = "low", close = "close" }`,
+    show: `{ part = "candlestick_chart", from = "beans", across = "day", open = "open", high = "high", low = "low", close = "close" }`,
     about: "prices by day",
     now: "3 JanuaryOpen 8High 9Low 8Close 8",
     points: [
@@ -408,14 +408,14 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Density",
-    show: `{ part = "density", from = "visits", of = "minutes" }`,
+    show: `{ part = "density_plot", from = "visits", of = "minutes" }`,
     about: "minutes, share of the rows in a range of 1",
     now: "Median 3Middle half 1.13 to 4.75Rows 10",
     points: [[0.3, 0.5, "minutes 4.3Share11.3%Rowsabout 1 of 10"]],
   },
   {
     title: "Violin",
-    show: `{ part = "violin", from = "sales", of = "cups", by = "drink" }`,
+    show: `{ part = "violin_plot", from = "sales", of = "cups", by = "drink" }`,
     about: "cups by drink, wider means more rows",
     now: `${HOSTILE}Median 4Middle half 3.5 to 6`,
     points: [
@@ -426,7 +426,7 @@ export const EXAMPLES: Example[] = [
   {
     // The day is not in the chart. It comes when the pointer rests.
     title: "Every point",
-    show: `{ part = "every_point", from = "sales", of = "cups", by = "drink" }`,
+    show: `{ part = "strip_plot", from = "sales", of = "cups", by = "drink" }`,
     about: "cups by drink, 6 rows, the line is the median",
     now: `${HOSTILE}Rows 3Median 4`,
     points: [
@@ -436,7 +436,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Ridges",
-    show: `{ part = "ridges", from = "sales", of = "cups", by = "drink" }`,
+    show: `{ part = "ridgeline_plot", from = "sales", of = "cups", by = "drink" }`,
     about: "cups by drink, higher means more rows",
     now: `${HOSTILE}Median 4Middle half 3.5 to 6`,
     points: [
@@ -446,7 +446,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: "Cumulative share",
-    show: `{ part = "cumulative_share", from = "visits", of = "minutes", share = 90 }`,
+    show: `{ part = "ecdf_plot", from = "visits", of = "minutes", share = 90 }`,
     about: "minutes, share of 10 rows up to each number",
     now: "9 of 10 within 5.5",
     points: [

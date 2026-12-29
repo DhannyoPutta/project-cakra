@@ -1,6 +1,6 @@
 //! A cell for each day, in weeks.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Day, Figure, Kind, Mark, Ramp, Said, Val};
 use super::reading::{Reading, counted};
 use super::rows::{DAY, Scale, TAKE, Wanted, described, rows, time_column};
@@ -8,8 +8,8 @@ use super::{FROM, Group, Part, Setting, Show, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "calendar",
-    title: "Calendar",
+    name: "calendar_heatmap",
+    title: "Calendar heatmap",
     group: Group::Time,
     about: "A cell for each day in weeks from left to right, with Monday on top, lighter for more. \
             Take it to see which days stand out. Of a longer time, the newest 53 weeks are shown.",
@@ -23,7 +23,7 @@ pub(super) const PART: Part = Part {
         ),
         TAKE,
     ],
-    example: r#"show = { part = "calendar", from = "sales", across = "day", of = "cups" }"#,
+    example: r#"show = { part = "calendar_heatmap", from = "sales", across = "day", of = "cups" }"#,
     looks: &[look::DAYS],
     clash,
     count,
@@ -169,7 +169,7 @@ mod tests {
         }
     }
 
-    const SHOW: &str = "calendar, across = \"d\", of = \"n\"";
+    const SHOW: &str = "calendar_heatmap, across = \"d\", of = \"n\"";
 
     #[test]
     fn a_week_begins_on_monday() {
@@ -199,7 +199,7 @@ mod tests {
         };
         assert_eq!(got.now[0].value, most);
         assert_eq!(got.left_out, ["1 row without a value left out"]);
-        let rows = figure(sql, "calendar, across = \"d\"").expect("a calendar");
+        let rows = figure(sql, "calendar_heatmap, across = \"d\"").expect("a calendar");
         assert_eq!(days(&rows).0[0].value, Some(2.0));
         assert_eq!(rows.about, "rows by d");
     }

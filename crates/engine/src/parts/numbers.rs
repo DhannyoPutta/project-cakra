@@ -1,8 +1,8 @@
 //! One large number: how it changed, how it got there, and how far it is to a goal.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Body, Change, Figure, Kind, Large, Said, Trail, Val};
-use super::line::{ends, points};
+use super::line_chart::{ends, points};
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, TAKE, TAKE_IF_MANY, Wanted, described, number_of, rows};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
@@ -29,21 +29,21 @@ pub(super) const WITH_CHANGE: Part = Part {
 };
 
 pub(super) const WITH_LINE: Part = Part {
-    name: "number_with_line",
-    title: "Number with a small line",
+    name: "number_with_sparkline",
+    title: "Number with sparkline",
     group: Group::Number,
     about: "The newest number, with a small line of how it got there. Take it for a number that \
             somebody looks at every day.",
     settings: &[FROM, ACROSS, OF, TAKE_IF_MANY],
-    example: r#"show = { part = "number_with_line", from = "daily", across = "day", of = "cups" }"#,
+    example: r#"show = { part = "number_with_sparkline", from = "daily", across = "day", of = "cups" }"#,
     looks: &[look::NUMBER],
     clash: NO_CLASH,
     count: |reading| newest(reading, true),
 };
 
 pub(super) const PROGRESS: Part = Part {
-    name: "progress",
-    title: "Progress to a goal",
+    name: "progress_bar",
+    title: "Progress bar",
     group: Group::Number,
     about: "How much of a goal is reached, as a bar.",
     settings: &[
@@ -52,7 +52,7 @@ pub(super) const PROGRESS: Part = Part {
         TAKE,
         Setting::needed("goal", Takes::Number, "the number to reach, above zero"),
     ],
-    example: r#"show = { part = "progress", from = "daily", of = "cups", goal = 5000 }"#,
+    example: r#"show = { part = "progress_bar", from = "daily", of = "cups", goal = 5000 }"#,
     looks: &[look::NUMBER],
     clash: |show| {
         let is_wrong =
@@ -236,7 +236,8 @@ mod tests {
     #[test]
     fn the_small_line_has_the_same_numbers() {
         let sql = "SELECT i AS x, i * i AS n FROM range(5) AS r(i)";
-        let got = figure(sql, "number_with_line, across = \"x\", of = \"n\"").expect("a number");
+        let got =
+            figure(sql, "number_with_sparkline, across = \"x\", of = \"n\"").expect("a number");
         let line = large(&got).line.as_ref().expect("a line");
         assert_eq!(line.points[4], (4.0, Some(16.0)));
         assert_eq!(large(&got).value, Val::Number(16.0));
@@ -246,19 +247,20 @@ mod tests {
     #[test]
     fn a_goal_is_above_zero() {
         let sql = "FROM (VALUES (3000), (600), (NULL)) AS t(cups)";
-        let got = figure(sql, "progress, of = \"cups\", goal = 5000").expect("progress");
+        let got = figure(sql, "progress_bar, of = \"cups\", goal = 5000").expect("progress");
         assert_eq!(
             (&large(&got).value, large(&got).goal),
             (&Val::Number(3600.0), Some(5000.0))
         );
         assert_eq!(got.left_out, ["1 row without a value left out"]);
-        let why = figure(sql, "progress, of = \"cups\", goal = 0").expect_err("nothing to reach");
-        assert_eq!(why, "`progress` needs a `goal` above zero");
+        let why =
+            figure(sql, "progress_bar, of = \"cups\", goal = 0").expect_err("nothing to reach");
+        assert_eq!(why, "`progress_bar` needs a `goal` above zero");
         for none in [
             "SELECT 1 AS cups WHERE false",
             "SELECT NULL::INTEGER AS cups",
         ] {
-            let got = figure(none, "progress, of = \"cups\", goal = 5").expect("nothing");
+            let got = figure(none, "progress_bar, of = \"cups\", goal = 5").expect("nothing");
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
     }

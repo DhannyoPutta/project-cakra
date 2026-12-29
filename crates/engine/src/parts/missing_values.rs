@@ -10,13 +10,13 @@ use crate::duck::table::Column;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "missing",
-    title: "What is missing",
+    name: "missing_values",
+    title: "Missing values",
     group: Group::Table,
     about: "Which columns are empty and in which rows, from the first row to the last. Take it \
             before a model, to see whether values are missing here and there or for a whole time.",
     settings: &[FROM],
-    example: r#"show = { part = "missing", from = "visits" }"#,
+    example: r#"show = { part = "missing_values", from = "visits" }"#,
     looks: &[&["colours", "names", "order", "legend"]],
     clash: NO_CLASH,
     count,
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn it_finds_the_same_as_pandas() {
         let (sql, says) = expected("profile");
-        let got = figure(&sql, "missing").expect("bands");
+        let got = figure(&sql, "missing_values").expect("bands");
         let (names, all) = bands(&got);
         assert_eq!(names.len(), 3);
         for (at, name) in names.iter().enumerate() {
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn a_band_counts_its_own_rows() {
         let sql = "SELECT i AS a, CASE WHEN i >= 20 THEN i END AS b FROM range(250) AS r(i)";
-        let got = figure(sql, "missing").expect("bands");
+        let got = figure(sql, "missing_values").expect("bands");
         let (names, all) = bands(&got);
         assert_eq!((names.len(), all.len()), (2, 100));
         assert_eq!(all.iter().map(|band| band.rows).sum::<u64>(), 250);
@@ -172,7 +172,7 @@ mod tests {
             got.now,
             [Said::words("", "b"), Said::share("Empty", 20, 250, "all")]
         );
-        let few = figure("SELECT 1 AS a FROM range(3)", "missing").expect("bands");
+        let few = figure("SELECT 1 AS a FROM range(3)", "missing_values").expect("bands");
         assert_eq!(bands(&few).1.len(), 3);
         assert_eq!(few.now, [Said::words("", "Nothing is empty")]);
     }
@@ -183,17 +183,17 @@ mod tests {
             .map(|c| format!("CASE WHEN i >= {c} THEN i END AS c{c}"))
             .collect();
         let sql = format!("SELECT {} FROM range(30) AS r(i)", columns.join(", "));
-        let got = figure(&sql, "missing").expect("bands");
+        let got = figure(&sql, "missing_values").expect("bands");
         let (names, _) = bands(&got);
         assert_eq!((names.len(), &names[0][..]), (10, "c10"));
         assert_eq!(
             got.left_out,
             ["10 more columns, which miss less, not shown"]
         );
-        let none = figure("SELECT 1 AS a WHERE false", "missing").expect("nothing");
+        let none = figure("SELECT 1 AS a WHERE false", "missing_values").expect("nothing");
         assert!(why_nothing(&none).contains("no rows"));
         // What is no number is missing too.
-        let odd = figure("SELECT 'nan'::DOUBLE AS a", "missing").expect("bands");
+        let odd = figure("SELECT 'nan'::DOUBLE AS a", "missing_values").expect("bands");
         assert_eq!(bands(&odd).1[0].empty, [1]);
     }
 }

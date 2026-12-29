@@ -1,20 +1,20 @@
 //! Where very many points are, with a colour for how many.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Answers, Axis, Body, Chart, Figure, Hexagon, Kind, Mark, Ramp, Said};
-use super::points::WANTED;
 use super::reading::{Reading, counted};
 use super::rows::rows;
+use super::scatter_plot::WANTED;
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
 use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "hexbin",
-    title: "Very many points",
+    name: "hexbin_plot",
+    title: "Hexbin plot",
     group: Group::Relation,
     about: "Hexagons over two numbers of each row, lighter for more rows. Take it instead of \
-            `points` if there are so many that they cover each other.",
+            `scatter_plot` if there are so many that they cover each other.",
     settings: &[
         FROM,
         Setting::needed(
@@ -28,7 +28,7 @@ pub(super) const PART: Part = Part {
             "the column with the numbers that go up",
         ),
     ],
-    example: r#"show = { part = "hexbin", from = "hours", across = "temperature", of = "cups" }"#,
+    example: r#"show = { part = "hexbin_plot", from = "hours", across = "temperature", of = "cups" }"#,
     looks: &[&[
         "up", "across", "format", "lines", "areas", "notes", "amounts", "legend", "grid", "height",
     ]],
@@ -158,7 +158,7 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, numbers, why_nothing};
     use crate::parts::{Figure, Hexagon, Mark, Said};
 
-    const SHOW: &str = "hexbin, across = \"x\", of = \"y\"";
+    const SHOW: &str = "hexbin_plot, across = \"x\", of = \"y\"";
 
     fn hexagons(figure: &Figure) -> &[Hexagon] {
         match &chart(figure).marks[0] {
@@ -169,8 +169,8 @@ mod tests {
 
     #[test]
     fn it_counts_like_matplotlib() {
-        let (sql, says) = expected("hexbin");
-        let got = figure(&sql, "hexbin, across = \"warm\", of = \"sold\"").expect("hexagons");
+        let (sql, says) = expected("hexbin_plot");
+        let got = figure(&sql, "hexbin_plot, across = \"warm\", of = \"sold\"").expect("hexagons");
         let theirs = says["hexagons"].as_array().expect("a list");
         assert_eq!(hexagons(&got).len(), theirs.len());
         for (one, other) in hexagons(&got).iter().zip(theirs) {

@@ -1,6 +1,6 @@
 //! Two groups against each other, with a colour for how much.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Cell, Chart, Figure, Kind, Mark, Ramp, Said, Tone, Val};
 use super::reading::Reading;
 use super::rows::{

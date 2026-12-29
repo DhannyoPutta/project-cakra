@@ -1,8 +1,8 @@
 //! How a model gets better from round to round, and from when on it only learns by heart.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Rule, Said, Series};
-use super::line::{ends, points};
+use super::line_chart::{ends, points};
 use super::reading::{Reading, counted};
 use super::rows::{Rows, Scale, Wanted, parts, rows};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};

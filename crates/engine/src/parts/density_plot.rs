@@ -1,6 +1,6 @@
 //! How numbers spread, as a smooth curve for each group.
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::curves::{self, Own, SMOOTH};
 use super::figure::{Axis, Body, Chart, Figure, Line, Mark, Percent, Said, Series, Val};
 use super::reading::{Reading, counted, plain};
@@ -9,8 +9,8 @@ use super::{FROM, Group, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "density",
-    title: "Density curve",
+    name: "density_plot",
+    title: "Density plot",
     group: Group::Spread,
     about: "Where most numbers of a column are, as a smooth curve, or one for each group. Take it \
             to compare how two or three groups spread. For one group, `histogram` shows the rows \
@@ -25,7 +25,7 @@ pub(super) const PART: Part = Part {
         ),
         SMOOTH,
     ],
-    example: r#"show = { part = "density", from = "visits", of = "minutes", by = "weekend" }"#,
+    example: r#"show = { part = "density_plot", from = "visits", of = "minutes", by = "weekend" }"#,
     looks: &[look::AXES, look::LINES, &["order"]],
     clash: curves::clash,
     count,
@@ -168,10 +168,10 @@ mod tests {
 
     #[test]
     fn it_is_the_curve_of_scipy() {
-        for name in ["density", "density_many"] {
+        for name in ["density_plot", "density_many"] {
             let (sql, says) = expected(name);
             for (smooth, key) in [("", "usual"), (", smooth = 0.5", "half")] {
-                let show = format!("density, of = \"minutes\", by = \"day\"{smooth}");
+                let show = format!("density_plot, of = \"minutes\", by = \"day\"{smooth}");
                 let got = figure(&sql, &show).expect("curves");
                 assert!(got.about.ends_with("in a range of 1"), "{}", got.about);
                 let places = numbers(&says["at"]);
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn the_height_is_about_the_share_of_the_rows_in_that_range() {
         let (sql, says) = expected("density_many");
-        let got = figure(&sql, "density, of = \"minutes\", by = \"day\"").expect("curves");
+        let got = figure(&sql, "density_plot, of = \"minutes\", by = \"day\"").expect("curves");
         for (line, series) in lines(&got).into_iter().zip(&chart(&got).series) {
             let all = numbers(&says["in_range"][&series.name]);
             for (place, share) in numbers(&says["at"]).into_iter().zip(all) {
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(said(0.382, 300)[1], Said::words("Rows", "about 115 of 300"));
         assert_eq!(said(1e-4, 1200)[1], Said::words("Rows", "under 1 of 1,200"));
         let sql = "SELECT 20000 + i * 10 AS n FROM range(1000) AS r(i)";
-        let got = figure(sql, "density, of = \"n\"").expect("a curve");
+        let got = figure(sql, "density_plot, of = \"n\"").expect("a curve");
         assert_eq!(got.about, "n, share of the rows in a range of 1000");
         assert_eq!(got.now[0], Said::number("Median", 24_995.0));
         // The area below it is all of the rows.
@@ -239,7 +239,7 @@ mod tests {
         let sql =
             "SELECT 'a' AS g, i AS n FROM range(9) AS r(i) UNION ALL SELECT 'b', 5 FROM range(3)
                    UNION ALL SELECT 'a', NULL";
-        let show = "density, of = \"n\", by = \"g\"";
+        let show = "density_plot, of = \"n\", by = \"g\"";
         let got = figure(sql, show).expect("a curve");
         assert_eq!(lines(&got).len(), 1);
         assert_eq!(
@@ -274,7 +274,7 @@ mod tests {
     fn a_far_tail_is_counted_and_nothing_is_below_0_that_cannot_be() {
         let sql =
             "SELECT CASE WHEN i = 0 THEN 1000000 ELSE i % 20 END AS n FROM range(2000) AS r(i)";
-        let got = figure(sql, "density, of = \"n\"").expect("a curve");
+        let got = figure(sql, "density_plot, of = \"n\"").expect("a curve");
         let line = lines(&got)[0];
         assert_eq!(line.points[0].0, 0.0);
         assert!(
@@ -283,7 +283,7 @@ mod tests {
             got.left_out
         );
         let sql = "SELECT i - 50 AS n FROM range(101) AS r(i)";
-        let got = figure(sql, "density, of = \"n\"").expect("a curve");
+        let got = figure(sql, "density_plot, of = \"n\"").expect("a curve");
         assert!(lines(&got)[0].points[0].0 < -50.0);
     }
 
@@ -296,8 +296,8 @@ mod tests {
             "SELECT 1798000000000000000 + i * 1000000000 AS n FROM range(500) AS r(i)",
             "SELECT i * 1e-9 AS n FROM range(500) AS r(i)",
         ] {
-            let got =
-                figure(sql, "density, of = \"n\"").unwrap_or_else(|why| panic!("{sql}: {why}"));
+            let got = figure(sql, "density_plot, of = \"n\"")
+                .unwrap_or_else(|why| panic!("{sql}: {why}"));
             if let crate::parts::Body::Chart(_) = got.body {
                 let line = lines(&got)[0];
                 assert!(
@@ -315,11 +315,11 @@ mod tests {
         for wrong in ["0", "-1", "11"] {
             let why = figure(
                 "SELECT 1 AS n",
-                &format!("density, of = \"n\", smooth = {wrong}"),
+                &format!("density_plot, of = \"n\", smooth = {wrong}"),
             );
             assert_eq!(
                 why.expect_err(wrong),
-                "`density` takes a `smooth` from 0.1 to 10"
+                "`density_plot` takes a `smooth` from 0.1 to 10"
             );
         }
     }
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn the_curve_says_its_share_with_a_count() {
         let sql = "SELECT i % 10 AS n FROM range(300) AS r(i)";
-        let got = figure(sql, "density, of = \"n\"").expect("a curve");
+        let got = figure(sql, "density_plot, of = \"n\"").expect("a curve");
         let line = lines(&got)[0];
         let Val::Percent { percent } = line.said[0][0].value else {
             panic!("no share")
@@ -339,7 +339,7 @@ mod tests {
     fn a_narrow_group_beside_a_wide_one_has_a_curve_too() {
         let sql = "SELECT 'narrow' AS g, 5025 + (i % 21 - 10) / 100 AS n FROM range(1000) r(i)
                    UNION ALL SELECT 'wide', i * 10 FROM range(1000) r(i)";
-        let got = figure(sql, "density, of = \"n\", by = \"g\"").expect("a chart");
+        let got = figure(sql, "density_plot, of = \"n\", by = \"g\"").expect("a chart");
         let Mark::Line(line) = &chart(&got).marks[0] else {
             panic!("no line")
         };

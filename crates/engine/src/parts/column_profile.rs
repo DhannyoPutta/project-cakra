@@ -1,9 +1,9 @@
 //! What each column of a table is like: how its values spread, and how many are empty.
 
-use super::facts::more;
 use super::figure::{Axis, Body, Figure, Kind, Said, Val};
 use super::histogram;
-use super::missing::is_empty;
+use super::key_facts::more;
+use super::missing_values::is_empty;
 use super::reading::{Reading, counted};
 use super::sheet::{Head, MOST_ROWS, Sheet, SheetCell, SheetRow, Shows, Weight};
 use super::{FROM, Group, NO_CLASH, Part, look};
@@ -13,7 +13,7 @@ use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
     name: "column_profile",
-    title: "Columns of a table",
+    title: "Column profile",
     group: Group::Table,
     about: "A line for each column: a small histogram and the median, or how many different words \
             there are and the most frequent one, and how many rows are empty. Take it to get to \

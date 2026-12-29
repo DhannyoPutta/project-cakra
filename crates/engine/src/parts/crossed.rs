@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Body, Figure, Said, Val};
 use super::ranking::{OF, clash, without_value};
 use super::reading::{Reading, counted};
@@ -30,13 +30,13 @@ const SETTINGS: &[Setting] = &[
 ];
 
 pub(super) const COLOURED: Part = Part {
-    name: "coloured_table",
-    title: "Coloured table",
+    name: "highlight_table",
+    title: "Highlight table",
     group: Group::Table,
     about: "A number for each pair of two groups, on a lighter colour for more. Take it instead \
             of a `heatmap` where people want to read the numbers too.",
     settings: SETTINGS,
-    example: r#"show = { part = "coloured_table", from = "sales", by = "shop", across = "hour", of = "cups" }"#,
+    example: r#"show = { part = "highlight_table", from = "sales", by = "shop", across = "hour", of = "cups" }"#,
     looks: &[look::TABLE, &["amounts"]],
     clash,
     count: coloured,
@@ -270,7 +270,7 @@ mod tests {
                 format!("by = \"shop\", across = \"day\", of = \"cups\", take = \"{take}\"");
             let pivot = figure(&sql, &format!("pivot_table, {settings}")).expect(take);
             let pivot = sheet(&pivot);
-            let coloured = figure(&sql, &format!("coloured_table, {settings}")).expect(take);
+            let coloured = figure(&sql, &format!("highlight_table, {settings}")).expect(take);
             let coloured = sheet(&coloured);
             for row in &pivot.rows {
                 let all = numbers(&says[take][&row.name]);
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn a_colour_goes_from_nothing_to_the_largest() {
-        let show = "coloured_table, by = \"g\", across = \"x\", of = \"n\"";
+        let show = "highlight_table, by = \"g\", across = \"x\", of = \"n\"";
         let strengths = |sql: &str| -> Vec<Option<f64>> {
             let got = figure(sql, show).expect("a table");
             let cells = sheet(&got).rows.iter().flat_map(|row| &row.cells);
@@ -357,7 +357,7 @@ mod tests {
         let got = figure(many, "pivot_table, by = \"g\", across = \"x\"").expect("a table");
         assert_eq!(got.left_out, ["only 50 of more than 1000 rows shown"]);
         let none = "SELECT 1 AS g, 1 AS x WHERE false";
-        for part in ["pivot_table", "coloured_table"] {
+        for part in ["pivot_table", "highlight_table"] {
             let none = figure(none, &format!("{part}, by = \"g\", across = \"x\""));
             assert!(why_nothing(&none.expect("nothing")).starts_with("There is nothing"));
         }

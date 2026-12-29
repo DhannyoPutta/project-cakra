@@ -1,6 +1,6 @@
 //! How the numbers of each group spread, as a shape on both sides.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::curves::{self, SMOOTH};
 use super::figure::{Axis, Body, Chart, Figure, Kind, Mark, Series, Spread, Style};
 use super::reading::Reading;
@@ -9,8 +9,8 @@ use super::{FROM, Group, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "violin",
-    title: "Violins",
+    name: "violin_plot",
+    title: "Violin plot",
     group: Group::Spread,
     about: "A shape for each group that is wide where many of its numbers are, with the median and \
             the middle half. Take it instead of `box_plot` if groups can have more than one peak.",
@@ -24,7 +24,7 @@ pub(super) const PART: Part = Part {
         ),
         SMOOTH,
     ],
-    example: r#"show = { part = "violin", from = "visits", of = "minutes", by = "day" }"#,
+    example: r#"show = { part = "violin_plot", from = "visits", of = "minutes", by = "day" }"#,
     looks: &[look::AXES, &["order"]],
     clash: curves::clash,
     count,
@@ -122,8 +122,8 @@ mod tests {
 
     #[test]
     fn it_is_as_wide_as_the_curve_of_scipy() {
-        let (sql, says) = expected("violin");
-        let got = figure(&sql, "violin, of = \"minutes\", by = \"day\"").expect("violins");
+        let (sql, says) = expected("violin_plot");
+        let got = figure(&sql, "violin_plot, of = \"minutes\", by = \"day\"").expect("violins");
         for (one, says) in boxes(&got)
             .iter()
             .zip(says["days"].as_array().expect("days"))
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn a_group_with_one_number_has_only_its_middle() {
         let sql = "FROM (VALUES ('a', -5), ('b', 1), ('b', 2), ('a', NULL)) AS t(g, n)";
-        let got = figure(sql, "violin, of = \"n\", by = \"g\"").expect("violins");
+        let got = figure(sql, "violin_plot, of = \"n\", by = \"g\"").expect("violins");
         assert!(boxes(&got)[0].curve.is_empty());
         assert_eq!(boxes(&got)[0].middle, -5.0);
         assert_eq!(boxes(&got)[1].curve.len(), 101);
@@ -154,10 +154,10 @@ mod tests {
                 "no curve for a, because it has only one number"
             ]
         );
-        let none = figure("SELECT 1 AS n WHERE false", "violin, of = \"n\"").expect("nothing");
+        let none = figure("SELECT 1 AS n WHERE false", "violin_plot, of = \"n\"").expect("nothing");
         assert!(why_nothing(&none).starts_with("There is nothing"));
         let many = "SELECT i AS g, 1 AS n FROM range(31) AS r(i)";
-        let why = figure(many, "violin, of = \"n\", by = \"g\"").expect_err("too many");
+        let why = figure(many, "violin_plot, of = \"n\", by = \"g\"").expect_err("too many");
         assert!(why.contains("there is room for 30"), "{why}");
     }
 }

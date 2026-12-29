@@ -1,6 +1,6 @@
 //! How many are left after each step, such as from looking at a page to buying something.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Length, Mark, Said, Series};
 use super::ordered::ordered;
 use super::reading::Reading;
@@ -9,8 +9,8 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "funnel",
-    title: "Funnel",
+    name: "funnel_chart",
+    title: "Funnel chart",
     group: Group::Compare,
     about: "How many are left after each step, and which share of the step before that is. Take \
             it for things that people do one after the other, where some leave each time.",
@@ -27,7 +27,7 @@ pub(super) const PART: Part = Part {
             "the column that says how many there are at each step",
         ),
     ],
-    example: r#"show = { part = "funnel", from = "visits", by = "step", of = "visitors" }"#,
+    example: r#"show = { part = "funnel_chart", from = "visits", by = "step", of = "visitors" }"#,
     looks: &[look::LYING],
     clash: NO_CLASH,
     count,
@@ -99,7 +99,7 @@ mod tests {
     use crate::parts::testing::{chart, figure, why_nothing};
     use crate::parts::{Figure, Kind, Length, Mark, Said};
 
-    const SHOW: &str = "funnel, by = \"step\", of = \"visitors\"";
+    const SHOW: &str = "funnel_chart, by = \"step\", of = \"visitors\"";
 
     fn stages(figure: &Figure) -> &[Length] {
         match &chart(figure).marks[0] {

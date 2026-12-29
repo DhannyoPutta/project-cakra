@@ -15,8 +15,8 @@ use crate::proposal::compare::differs;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "compare_tables",
-    title: "Two tables compared",
+    name: "table_diff",
+    title: "Table diff",
     group: Group::Table,
     about: "Which rows changed, are gone or are new between two tables, with the values before \
             and after. Take it for yesterday and today, or for two ways to work out the same.",
@@ -34,7 +34,7 @@ pub(super) const PART: Part = Part {
              results have it",
         ),
     ],
-    example: r#"show = { part = "compare_tables", before = "yesterday", after = "today", by = "id" }"#,
+    example: r#"show = { part = "table_diff", before = "yesterday", after = "today", by = "id" }"#,
     looks: &[look::TABLE],
     clash: NO_CLASH,
     count,
@@ -493,7 +493,7 @@ mod tests {
 
     fn compared(before: &str, after: &str) -> Result<Figure, String> {
         let both = [("before", before), ("after", after)];
-        crate::parts::testing::compared(&both, "compare_tables, by = \"id\"")
+        crate::parts::testing::compared(&both, "table_diff, by = \"id\"")
     }
 
     fn last_words(figure: &Figure) -> Vec<&str> {

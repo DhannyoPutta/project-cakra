@@ -338,7 +338,7 @@ for (const { name, start } of browsers) {
 
   test(`${name}: a ready-made part stands in a story, with a look of its own`, async () => {
     await putBack(served.address);
-    const card = `title = "By day"\nshow = { part = "points", from = "daily", across = "day", of = "cups" }\n[style]\nup = { name = "Sold" }\n`;
+    const card = `title = "By day"\nshow = { part = "scatter_plot", from = "daily", across = "day", of = "cups" }\n[style]\nup = { name = "Sold" }\n`;
     await writeStory(served.address, "daily", `Before.\n\n\`\`\`card\n${card}\`\`\`\n\nAfter.\n`);
     await open("daily");
     await until(browser, `document.querySelector("${CARD} .part-answers")`, await text(browser, STORY));

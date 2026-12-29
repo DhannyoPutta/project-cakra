@@ -29,7 +29,7 @@ pub const COLOURS: &[&str] = &[
 /// A whole card with a look, because the place of the table is easier to see than to say.
 pub const ON_A_CARD: &str = r#"[[card]]
 title = "Minutes each day"
-show = { part = "bars", from = "visits", across = "day", of = "minutes" }
+show = { part = "bar_chart", from = "visits", across = "day", of = "minutes" }
 
 [card.style]
 colours = { Sat = "orange" }

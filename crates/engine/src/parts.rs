@@ -19,57 +19,57 @@ use crate::duck::table::Table;
 use crate::run::Failure;
 use crate::similar::{did_you_mean, similar};
 
-mod area;
-mod bars;
-mod before_after;
+mod area_chart;
+mod bar_chart;
 mod box_plot;
-mod bubbles;
-mod calendar;
-mod calibration;
-mod candlestick;
+mod bubble_chart;
+mod calendar_heatmap;
+mod calibration_curve;
+mod candlestick_chart;
 mod column_profile;
-mod compare_models;
-mod compare_tables;
 mod comparing;
 mod confusion_matrix;
-mod correlations;
+mod correlation_matrix;
 mod crossed;
-mod cumulative_share;
 mod curves;
-mod density;
-mod every_point;
-mod facts;
+mod density_plot;
+mod dumbbell_chart;
+mod ecdf_plot;
+mod feature_importance;
 mod figure;
-mod funnel;
+mod funnel_chart;
+mod gantt_chart;
 mod heatmap;
-mod hexbin;
+mod hexbin_plot;
 mod histogram;
-mod importance;
+mod key_facts;
 mod learning_curve;
-mod line;
+mod line_chart;
 pub mod look;
-mod missing;
+mod missing_values;
+mod model_comparison;
 mod numbers;
+mod optimization_history;
 mod ordered;
 mod pair_plot;
-mod points;
-mod precision_recall;
+mod precision_recall_curve;
 mod predicted;
 mod ranking;
 mod reading;
-mod ridges;
+mod ridgeline_plot;
 mod roc_curve;
 mod rows;
+mod scatter_plot;
 mod scores;
 mod shares;
 mod sheet;
 mod small_multiples;
+mod strip_plot;
+mod table_diff;
 #[cfg(test)]
 mod testing;
-mod timeline;
-mod tuning;
-mod violin;
-mod waterfall;
+mod violin_plot;
+mod waterfall_chart;
 
 pub use comparing::*;
 pub use figure::*;
@@ -81,50 +81,50 @@ pub const ALL: &[Part] = &[
     numbers::WITH_CHANGE,
     numbers::WITH_LINE,
     numbers::PROGRESS,
-    bars::PART,
+    bar_chart::PART,
     ranking::PART,
     ranking::DOTS,
-    before_after::PART,
-    waterfall::PART,
+    dumbbell_chart::PART,
+    waterfall_chart::PART,
     shares::DONUT,
     shares::TREEMAP,
-    funnel::PART,
-    facts::PART,
+    funnel_chart::PART,
+    key_facts::PART,
     ranking::BAR_TABLE,
     crossed::COLOURED,
     crossed::PIVOT,
     column_profile::PART,
-    missing::PART,
-    compare_tables::PART,
-    line::PART,
-    area::PART,
+    missing_values::PART,
+    table_diff::PART,
+    line_chart::PART,
+    area_chart::PART,
     small_multiples::PART,
-    calendar::PART,
-    timeline::PART,
-    candlestick::PART,
+    calendar_heatmap::PART,
+    gantt_chart::PART,
+    candlestick_chart::PART,
     histogram::PART,
-    density::PART,
+    density_plot::PART,
     box_plot::PART,
-    violin::PART,
-    every_point::PART,
-    ridges::PART,
-    cumulative_share::PART,
-    points::PART,
-    bubbles::PART,
-    hexbin::PART,
+    violin_plot::PART,
+    strip_plot::PART,
+    ridgeline_plot::PART,
+    ecdf_plot::PART,
+    scatter_plot::PART,
+    bubble_chart::PART,
+    hexbin_plot::PART,
     heatmap::PART,
-    correlations::PART,
+    correlation_matrix::PART,
     pair_plot::PART,
     confusion_matrix::PART,
     roc_curve::PART,
-    precision_recall::PART,
-    calibration::PART,
+    precision_recall_curve::PART,
+    calibration_curve::PART,
     learning_curve::PART,
-    importance::PART,
+    feature_importance::PART,
     predicted::REAL,
     predicted::RESIDUALS,
-    compare_models::PART,
-    tuning::PART,
+    model_comparison::PART,
+    optimization_history::PART,
 ];
 
 /// The one that messages take as an example.
@@ -252,7 +252,12 @@ pub fn find(name: &str) -> Option<&'static Part> {
 
 /// What to say about a name that no part has.
 pub fn unknown(name: &str) -> String {
-    let meant = similar(name, ALL.iter().map(|part| part.name));
+    let start = format!("{}_", name.to_lowercase());
+    let mut longer = ALL.iter().filter(|part| part.name.starts_with(&start));
+    let meant = match (longer.next(), longer.next()) {
+        (Some(only), None) => Some(only.name),
+        _ => similar(name, ALL.iter().map(|part| part.name)),
+    };
     let help = meant.map_or_else(
         || "`cakrawala parts` lists all of them".to_owned(),
         did_you_mean,
@@ -422,18 +427,20 @@ pub(crate) fn row(
     let part = show.check().map_err(Failure::new)?;
     let reading = reading(duckdb, tables, show);
     let (place, at) = match part.name {
-        "points" | "bubbles" => (points::place(&reading, points::WANTED)?, at),
+        "scatter_plot" | "bubble_chart" => {
+            (scatter_plot::place(&reading, scatter_plot::WANTED)?, at)
+        }
         // How far to the side it stands says nothing.
-        "every_point" => {
-            let place = points::place(&reading, every_point::wanted(&reading))?;
+        "strip_plot" => {
+            let place = scatter_plot::place(&reading, strip_plot::wanted(&reading))?;
             (place, (at.0.round(), at.1))
         }
-        "real_predicted" => (predicted::real_place(&reading)?, at),
-        "residuals" => (predicted::residual_place(&reading)?, at),
-        "tuning" => (tuning::place(&reading)?, at),
+        "actual_vs_predicted" => (predicted::real_place(&reading)?, at),
+        "residual_plot" => (predicted::residual_place(&reading)?, at),
+        "optimization_history" => (optimization_history::place(&reading)?, at),
         _ => return Ok(Vec::new()),
     };
-    points::row(&reading, &place, at)
+    scatter_plot::row(&reading, &place, at)
 }
 
 fn reading<'a>(duckdb: &'a duckdb::Connection, tables: Vec<Table>, show: &'a Show) -> Reading<'a> {
@@ -450,6 +457,34 @@ mod tests {
     use super::*;
 
     /// The list is what an AI goes by, so nothing in it may be missing or wrong.
+    /// So nobody has to learn a second name for the files (D55).
+    /// Many know these charts without the word at the end.
+    #[test]
+    fn a_name_without_its_last_word_is_understood() {
+        for (short, long) in [
+            ("bar", "bar_chart"),
+            ("scatter", "scatter_plot"),
+            ("Line", "line_chart"),
+            ("scater_plot", "scatter_plot"),
+        ] {
+            let help = format!("there is no part `{short}`. Did you mean `{long}`?");
+            assert_eq!(unknown(short), help);
+        }
+        for other in ["", "chart", "number"] {
+            assert!(unknown(other).ends_with("lists all of them"), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_named_in_a_file_like_its_title() {
+        for part in ALL {
+            let title = part.title.to_lowercase();
+            let words = title.split(|sign: char| !sign.is_alphanumeric());
+            let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+            assert_eq!(part.name, words.join("_"));
+        }
+    }
+
     #[test]
     fn every_part_has_an_example_that_can_be_read() {
         for part in ALL {

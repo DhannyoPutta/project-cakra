@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::bars::{NOTHING, series_of};
+use super::bar_chart::{NOTHING, series_of};
 use super::curves::{self, Own};
 use super::figure::{Axis, Body, Chart, Figure, Line, Mark, Percent, Said, Series};
 use super::reading::Reading;
@@ -11,8 +11,8 @@ use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "cumulative_share",
-    title: "Share up to a number",
+    name: "ecdf_plot",
+    title: "ECDF plot",
     group: Group::Spread,
     about: "How many percent of the rows are at most each number, as a line from 0% to 100%. Take \
             it for questions such as how long 9 of 10 people wait at most.",
@@ -31,7 +31,7 @@ pub(super) const PART: Part = Part {
              are",
         ),
     ],
-    example: r#"show = { part = "cumulative_share", from = "visits", of = "minutes", share = 90 }"#,
+    example: r#"show = { part = "ecdf_plot", from = "visits", of = "minutes", share = 90 }"#,
     looks: &[look::AXES, look::LINES, &["order"]],
     clash: NO_CLASH,
     count,
@@ -228,8 +228,8 @@ mod tests {
 
     #[test]
     fn it_is_the_same_as_in_scipy() {
-        let (sql, says) = expected("cumulative_share");
-        let got = figure(&sql, "cumulative_share, of = \"minutes\", share = 90").expect("a line");
+        let (sql, says) = expected("ecdf_plot");
+        let got = figure(&sql, "ecdf_plot, of = \"minutes\", share = 90").expect("a line");
         let line = lines(&got)[0];
         let places: Vec<f64> = line.points.iter().map(|(at, _)| *at).collect();
         assert_eq!(places, numbers(&says["places"]));
@@ -241,7 +241,7 @@ mod tests {
             .into_iter()
             .zip(numbers(&says["within"]))
         {
-            let show = format!("cumulative_share, of = \"minutes\", share = {share}");
+            let show = format!("ecdf_plot, of = \"minutes\", share = {share}");
             let got = figure(&sql, &show).expect("a line");
             assert_eq!(
                 got.now[0].value,
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn of_many_numbers_each_shown_place_is_exact() {
         let sql = "SELECT 'g' || i % 2 AS g, i AS n FROM range(100000) AS r(i)";
-        let got = figure(sql, "cumulative_share, of = \"n\", by = \"g\"").expect("lines");
+        let got = figure(sql, "ecdf_plot, of = \"n\", by = \"g\"").expect("lines");
         for (group, line) in lines(&got).into_iter().enumerate() {
             assert_eq!(line.points.len(), 500);
             assert_eq!(line.points.last(), Some(&(99_999.0, Some(100.0))));
@@ -272,8 +272,7 @@ mod tests {
     #[test]
     fn groups_have_a_share_at_every_place() {
         let sql = "FROM (VALUES ('a', 1), ('b', 2), ('a', 3), ('b', 3), ('b', NULL)) AS t(g, n)";
-        let got =
-            figure(sql, "cumulative_share, of = \"n\", by = \"g\", share = 50").expect("lines");
+        let got = figure(sql, "ecdf_plot, of = \"n\", by = \"g\", share = 50").expect("lines");
         let points: Vec<_> = lines(&got).iter().map(|line| line.points.clone()).collect();
         assert_eq!(
             points[0],
@@ -302,7 +301,7 @@ mod tests {
         let sql =
             "SELECT CASE WHEN i < 2 THEN 1000000 WHEN i < 4 THEN -1000000 ELSE i % 10 END AS n
                    FROM range(1000) AS r(i)";
-        let got = figure(sql, "cumulative_share, of = \"n\"").expect("a line");
+        let got = figure(sql, "ecdf_plot, of = \"n\"").expect("a line");
         let line = lines(&got)[0];
         assert_eq!(line.points.len(), 10);
         // Two are below and two above what is shown.
@@ -325,15 +324,14 @@ mod tests {
         ] {
             assert_eq!(part_of(percent), words);
         }
-        let one =
-            figure("SELECT -7 AS n", "cumulative_share, of = \"n\", share = 99").expect("one");
+        let one = figure("SELECT -7 AS n", "ecdf_plot, of = \"n\", share = 99").expect("one");
         assert_eq!(lines(&one)[0].points, [(-7.0, Some(100.0))]);
         assert_eq!(one.now[0], Said::number("99 of 100 within", -7.0));
         for none in ["SELECT 1 AS n WHERE false", "SELECT NULL::INTEGER AS n"] {
-            let got = figure(none, "cumulative_share, of = \"n\"").expect("nothing");
+            let got = figure(none, "ecdf_plot, of = \"n\"").expect("nothing");
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
-        let why = figure("SELECT 1 AS n", "cumulative_share, of = \"n\", share = 100");
+        let why = figure("SELECT 1 AS n", "ecdf_plot, of = \"n\", share = 100");
         assert!(why.expect_err("100").contains("whole number from 1 to 99"));
     }
 }

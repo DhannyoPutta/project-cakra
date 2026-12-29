@@ -1,17 +1,17 @@
 //! How good each run of a search for the best settings was.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Answers, Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Said, Series};
 use super::learning_curve::whole;
-use super::points::{self, Place};
 use super::reading::{Reading, counted};
 use super::rows::{Parts, Rows, Scale, Wanted, parts};
+use super::scatter_plot::{self, Place};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "tuning",
-    title: "Tuning runs",
+    name: "optimization_history",
+    title: "Optimization history",
     group: Group::Model,
     about: "A point for how good each run was, and a line for the best one so far. Take it after a \
             search for good settings, to see whether more runs would still help. The settings of \
@@ -37,7 +37,7 @@ pub(super) const PART: Part = Part {
             "which number is the best. Without it, the largest one. For an error it is the smallest",
         ),
     ],
-    example: r#"show = { part = "tuning", from = "runs", of = "accuracy" }"#,
+    example: r#"show = { part = "optimization_history", from = "runs", of = "accuracy" }"#,
     looks: &[look::AXES, look::POINTS],
     clash: NO_CLASH,
     count,
@@ -70,7 +70,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         ..Line::default()
     })];
     // The best one has the colour of the line, and is not there twice.
-    for mark in points::dots(reading, &rows, 1)? {
+    for mark in scatter_plot::dots(reading, &rows, 1)? {
         marks.push(match mark {
             Mark::Dots {
                 series,
@@ -104,9 +104,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         },
         Said::number(of, best.1),
     ];
-    now.extend(points::row(reading, &place(reading)?, best)?);
+    now.extend(scatter_plot::row(reading, &place(reading)?, best)?);
     let mut left_out = rows.left_out();
-    left_out.extend(points::sampled(&rows));
+    left_out.extend(scatter_plot::sampled(&rows));
     let side = if is_largest { "higher" } else { "lower" };
     Ok(Figure {
         about: format!(
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_best_so_far_goes_up_in_stairs() {
-        let got = figure(RUNS, "tuning, of = \"score\"").expect("runs");
+        let got = figure(RUNS, "optimization_history, of = \"score\"").expect("runs");
         assert_eq!(got.about, "score of 5 runs, higher is better");
         assert_eq!(got.left_out, ["1 row without a value left out"]);
         assert_eq!(
@@ -257,13 +257,13 @@ mod tests {
                 Said::words("word", "c"),
             ]
         );
-        let other = row(RUNS, "tuning, of = \"score\"", (6.0, 0.7)).expect("a row");
+        let other = row(RUNS, "optimization_history, of = \"score\"", (6.0, 0.7)).expect("a row");
         assert_eq!(other[0], Said::words("depth", "7"));
     }
 
     #[test]
     fn of_an_error_the_smallest_is_the_best() {
-        let show = "tuning, of = \"score\", across = \"depth\", best = \"smallest\"";
+        let show = "optimization_history, of = \"score\", across = \"depth\", best = \"smallest\"";
         let got = figure(RUNS, show).expect("runs");
         assert_eq!(got.about, "score of 5 runs, lower is better");
         assert_eq!(got.now[0], Said::words("Best depth", "3"));
@@ -274,18 +274,18 @@ mod tests {
             [Said::words("word", "f")]
         );
         // Words have places too.
-        let show = "tuning, of = \"score\", across = \"word\"";
+        let show = "optimization_history, of = \"score\", across = \"word\"";
         let got = figure(RUNS, show).expect("runs");
         assert_eq!(got.now[0], Said::words("Best word", "c"));
     }
 
     #[test]
     fn one_run_and_none() {
-        let got = figure("SELECT -2.5 AS n", "tuning, of = \"n\"").expect("one");
+        let got = figure("SELECT -2.5 AS n", "optimization_history, of = \"n\"").expect("one");
         assert_eq!(dots(&got, 1).0, []);
         assert_eq!(dots(&got, 2).0, [(1.0, -2.5)]);
         for none in ["SELECT 1 AS n WHERE false", "SELECT NULL::DOUBLE AS n"] {
-            let got = figure(none, "tuning, of = \"n\"").expect(none);
+            let got = figure(none, "optimization_history, of = \"n\"").expect(none);
             assert!(why_nothing(&got).starts_with("There is nothing"));
         }
     }
@@ -294,7 +294,7 @@ mod tests {
     fn of_very_many_runs_the_line_has_few_steps_and_the_best() {
         let got = figure(
             "SELECT i AS n FROM range(30000) AS r(i)",
-            "tuning, of = \"n\"",
+            "optimization_history, of = \"n\"",
         );
         let got = got.expect("runs");
         assert!(line(&got, 0).points.len() <= 2001);

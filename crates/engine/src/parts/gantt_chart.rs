@@ -1,6 +1,6 @@
 //! What takes from when to when.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Figure, Kind, Mark, Said, Series, Span, Val};
 use super::reading::{Reading, counted};
 use super::rows::{
@@ -11,8 +11,8 @@ use crate::duck::draw::Across;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "timeline",
-    title: "Timeline",
+    name: "gantt_chart",
+    title: "Gantt chart",
     group: Group::Time,
     about: "A lying bar for each task or period, from its start to its end. Take it for plans, and \
             to see what goes on at the same time.",
@@ -44,7 +44,7 @@ pub(super) const PART: Part = Part {
             "whether a line stands at the day on which you look at it",
         ),
     ],
-    example: r#"show = { part = "timeline", from = "tasks", name = "task", start = "start", end = "end", by = "who", today = true }"#,
+    example: r#"show = { part = "gantt_chart", from = "tasks", name = "task", start = "start", end = "end", by = "who", today = true }"#,
     looks: &[look::CLASSES],
     clash: NO_CLASH,
     count,
@@ -245,7 +245,7 @@ mod tests {
     use crate::parts::testing::{chart, figure, why_nothing};
     use crate::parts::{Figure, Kind, Mark, Said, Span, Val};
 
-    const SHOW: &str = "timeline, name = \"task\", start = \"a\", end = \"b\"";
+    const SHOW: &str = "gantt_chart, name = \"task\", start = \"a\", end = \"b\"";
 
     fn spans(figure: &Figure, i: usize) -> &[Span] {
         match &chart(figure).marks[i] {
@@ -358,7 +358,7 @@ mod tests {
         let sql = "SELECT 'task ' || i AS task, DATE '2026-01-01' AS start,
                           CASE WHEN i > 1100 THEN DATE '2026-01-02' END AS \"end\"
                    FROM range(1500) r(i)";
-        let show = "timeline, name = \"task\", start = \"start\", end = \"end\"";
+        let show = "gantt_chart, name = \"task\", start = \"start\", end = \"end\"";
         let got = figure(sql, show).expect("a chart");
         assert_eq!(
             chart(&got).up.kind,

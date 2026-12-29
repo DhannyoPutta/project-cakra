@@ -314,7 +314,7 @@ fn nothing_of_the_history_is_shown_before_the_yes() {
         (
             "/figure/row",
             json!({ "past": 1, "at": [1, 1], "show": {
-                "part": "points", "settings": { "from": "total", "across": "cups", "of": "cups" },
+                "part": "scatter_plot", "settings": { "from": "total", "across": "cups", "of": "cups" },
             } }),
         ),
     ] {

@@ -1,6 +1,6 @@
 //! Two numbers for each group with a line between them, such as before and after a change.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::comparing::Move;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series, Val};
 use super::ranking::without_value;
@@ -11,8 +11,8 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "before_after",
-    title: "Before and after",
+    name: "dumbbell_chart",
+    title: "Dumbbell chart",
     group: Group::Compare,
     about: "Two dots for each group with a line between them, orange where it got less. Take it \
             to see who changed how much, such as before and after a new menu.",
@@ -32,7 +32,7 @@ pub(super) const PART: Part = Part {
              Without it, each name must have only one row",
         ),
     ],
-    example: r#"show = { part = "before_after", from = "shops", by = "shop", before = "old_menu", after = "new_menu" }"#,
+    example: r#"show = { part = "dumbbell_chart", from = "shops", by = "shop", before = "old_menu", after = "new_menu" }"#,
     looks: &[look::LYING, &["legend"]],
     clash: NO_CLASH,
     count,
@@ -178,7 +178,7 @@ mod tests {
     use crate::parts::testing::{chart, close, expected, figure, numbers, why_nothing};
     use crate::parts::{Figure, Kind, Mark, Move, Said, Val};
 
-    const SHOW: &str = "before_after, by = \"shop\", before = \"old\", after = \"new\"";
+    const SHOW: &str = "dumbbell_chart, by = \"shop\", before = \"old\", after = \"new\"";
 
     fn moves(figure: &Figure) -> (&[String], &[Move]) {
         let Kind::Words { words } = &chart(figure).up.kind else {

@@ -1,6 +1,6 @@
 //! How a number came to be another one: a bar for each change, where the one before it ended.
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::comparing::Fall;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series, Val};
 use super::ordered::ordered;
@@ -9,8 +9,8 @@ use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "waterfall",
-    title: "Waterfall",
+    name: "waterfall_chart",
+    title: "Waterfall chart",
     group: Group::Compare,
     about: "What was added and what was taken away, one after the other, and what that comes to. \
             Take it to explain why a number changed, such as the profit since last year.",
@@ -33,7 +33,7 @@ pub(super) const PART: Part = Part {
              profit of last year. Without it, a last bar shows all changes together",
         ),
     ],
-    example: r#"show = { part = "waterfall", from = "profit", by = "what", of = "euros", whole = "is_whole" }"#,
+    example: r#"show = { part = "waterfall_chart", from = "profit", by = "what", of = "euros", whole = "is_whole" }"#,
     looks: &[look::FALLS],
     clash: NO_CLASH,
     count,
@@ -184,7 +184,7 @@ mod tests {
     const PROFIT: &str = "FROM (VALUES ('Last year', 820, true), ('New shop', 240, false),
         ('Prices', 95, NULL), ('Rent', -180, false), ('Staff', -70, false),
         ('This year', 905, true)) AS t(what, euros, is_whole)";
-    const SHOW: &str = "waterfall, by = \"what\", of = \"euros\", whole = \"is_whole\"";
+    const SHOW: &str = "waterfall_chart, by = \"what\", of = \"euros\", whole = \"is_whole\"";
 
     #[test]
     fn each_bar_begins_where_the_last_one_ended() {
@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn without_a_whole_there_is_one_at_the_end() {
         let sql = "FROM (VALUES ('a', 0.1), ('b', 0.2), ('c', -0.5), ('c', NULL)) AS t(w, n)";
-        let got = figure(sql, "waterfall, by = \"w\", of = \"n\"").expect("a waterfall");
+        let got = figure(sql, "waterfall_chart, by = \"w\", of = \"n\"").expect("a waterfall");
         assert_eq!(names(&got), ["a", "b", "c", "All together"]);
         let last = falls(&got).last().expect("a bar");
         assert_eq!((last.series, last.from), (WHOLE, 0.0));
@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(got.now.len(), 2);
         let one = figure(
             "SELECT 'a' AS w, 0 AS n",
-            "waterfall, by = \"w\", of = \"n\"",
+            "waterfall_chart, by = \"w\", of = \"n\"",
         );
         assert_eq!(
             ends(&one.expect("one")),
@@ -251,7 +251,10 @@ mod tests {
         // In a computer, this comes to 5.5e-17 and not to 0.
         let sql = "FROM (VALUES ('a', 0.1::DOUBLE, false), ('b', 0.2, false), ('c', -0.3, false),
                    ('d', 0, true)) AS t(what, n, w)";
-        let got = figure(sql, "waterfall, by = \"what\", of = \"n\", whole = \"w\"");
+        let got = figure(
+            sql,
+            "waterfall_chart, by = \"what\", of = \"n\", whole = \"w\"",
+        );
         assert!(got.expect("a chart").left_out.is_empty());
     }
 

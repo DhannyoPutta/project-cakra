@@ -2312,7 +2312,7 @@ fn the_row_of_a_point_is_read_for_the_page() {
     let demo = cafe();
     let board = Board::start(&demo, true);
     let ask = |settings: Value, at: Value| {
-        let show = json!({ "part": "points", "settings": settings });
+        let show = json!({ "part": "scatter_plot", "settings": settings });
         board.post("/api/at/1/figure/row", &json!({ "show": show, "at": at }))
     };
     let show = json!({ "from": "sales", "across": "cups", "of": "cups" });

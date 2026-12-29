@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use super::bars::NOTHING;
+use super::bar_chart::NOTHING;
 use super::figure::{Axis, Body, Chart, Colour, Figure, Kind, Mark, Said, Series, Spread, Style};
 use super::reading::{Reading, counted};
 use super::rows::{Scale, Wanted, parts};
@@ -11,8 +11,8 @@ use crate::approval::visible;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
-    name: "candlestick",
-    title: "Candles",
+    name: "candlestick_chart",
+    title: "Candlestick chart",
     group: Group::Time,
     about: "Four prices of each day: the bar goes from the first to the last one, and the thin line \
             to the highest and the lowest. Take it for prices that need one row for each day. Of \
@@ -29,7 +29,7 @@ pub(super) const PART: Part = Part {
         Setting::needed("low", Takes::Numbers, "the column with the lowest price"),
         Setting::needed("close", Takes::Numbers, "the column with the last price"),
     ],
-    example: r#"show = { part = "candlestick", from = "prices", across = "day", open = "open", high = "high", low = "low", close = "close" }"#,
+    example: r#"show = { part = "candlestick_chart", from = "prices", across = "day", open = "open", high = "high", low = "low", close = "close" }"#,
     looks: &[look::AXES],
     clash: NO_CLASH,
     count,
@@ -190,7 +190,7 @@ mod tests {
     use crate::parts::{Figure, Mark, Said, Spread};
 
     const SHOW: &str =
-        "candlestick, across = \"d\", open = \"o\", high = \"h\", low = \"l\", close = \"c\"";
+        "candlestick_chart, across = \"d\", open = \"o\", high = \"h\", low = \"l\", close = \"c\"";
 
     fn boxes(figure: &Figure, i: usize) -> &[Spread] {
         match &chart(figure).marks[i] {
