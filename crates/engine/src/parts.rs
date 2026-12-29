@@ -29,6 +29,10 @@ mod candlestick;
 mod compare_models;
 mod confusion_matrix;
 mod correlations;
+mod cumulative_share;
+mod curves;
+mod density;
+mod every_point;
 mod figure;
 mod heatmap;
 mod hexbin;
@@ -44,6 +48,7 @@ mod precision_recall;
 mod predicted;
 mod ranking;
 mod reading;
+mod ridges;
 mod roc_curve;
 mod rows;
 mod scores;
@@ -52,6 +57,7 @@ mod small_multiples;
 mod testing;
 mod timeline;
 mod tuning;
+mod violin;
 
 pub use figure::*;
 pub(crate) use reading::Reading;
@@ -70,7 +76,12 @@ pub const ALL: &[Part] = &[
     timeline::PART,
     candlestick::PART,
     histogram::PART,
+    density::PART,
     box_plot::PART,
+    violin::PART,
+    every_point::PART,
+    ridges::PART,
+    cumulative_share::PART,
     points::PART,
     bubbles::PART,
     hexbin::PART,
@@ -374,11 +385,16 @@ pub(crate) fn row(
 ) -> Result<Vec<Said>, Failure> {
     let part = show.check().map_err(Failure::new)?;
     let reading = reading(duckdb, tables, show);
-    let place = match part.name {
-        "points" | "bubbles" => points::place(&reading)?,
-        "real_predicted" => predicted::real_place(&reading)?,
-        "residuals" => predicted::residual_place(&reading)?,
-        "tuning" => tuning::place(&reading)?,
+    let (place, at) = match part.name {
+        "points" | "bubbles" => (points::place(&reading, points::WANTED)?, at),
+        // How far to the side it stands says nothing.
+        "every_point" => {
+            let place = points::place(&reading, every_point::wanted(&reading))?;
+            (place, (at.0.round(), at.1))
+        }
+        "real_predicted" => (predicted::real_place(&reading)?, at),
+        "residuals" => (predicted::residual_place(&reading)?, at),
+        "tuning" => (tuning::place(&reading)?, at),
         _ => return Ok(Vec::new()),
     };
     points::row(&reading, &place, at)

@@ -317,7 +317,7 @@ fn around(number: f64) -> (f64, f64) {
 }
 
 /// The next of 1, 2, 2.5 and 5, or ten times these.
-fn round_up(wanted: f64) -> f64 {
+pub(super) fn round_up(wanted: f64) -> f64 {
     let power = 10_f64.powf(wanted.log10().floor());
     let units = [1.0, 2.0, 2.5, 5.0, 10.0];
     let units = units.map(|unit| unit * power);

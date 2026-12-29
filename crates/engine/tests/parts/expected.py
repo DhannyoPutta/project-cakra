@@ -177,4 +177,52 @@ add(
     missing=int(wide.isna().sum().sum()),
 )
 
+
+def curve(numbers, smooth=1.0):
+    """Scott's rule is the usual one of scipy, and `smooth` widens it."""
+    usual = stats.gaussian_kde(numbers)
+    return stats.gaussian_kde(numbers, bw_method=usual.factor * smooth)
+
+
+for name, rows in {"density": 150, "density_many": 1500}.items():
+    waits = {"Mon": random.gamma(6.0, 0.7, rows), "Sun": random.normal(7.0, 1.2, rows // 3)}
+    waits = {day: np.round(np.abs(one), 3) for day, one in waits.items()}
+    at = np.arange(0.5, 11, 0.5)
+    add(
+        name,
+        {"day": np.repeat(list(waits), [len(one) for one in waits.values()]), "minutes": np.concatenate(list(waits.values()))},
+        at=at,
+        usual={day: curve(one)(at).tolist() for day, one in waits.items()},
+        half={day: curve(one, 0.5)(at).tolist() for day, one in waits.items()},
+        # How many are really from half below to half above a place.
+        in_range={day: [float(np.mean(np.abs(one - place) <= 0.5)) for place in at] for day, one in waits.items()},
+    )
+
+waits = {day: np.round(random.lognormal(1.2, 0.5, 40) + i, 2) for i, day in enumerate(days[:3])}
+shapes = {day: curve(one)(np.linspace(one.min(), one.max(), 101)) for day, one in waits.items()}
+add(
+    "violin",
+    {"day": np.repeat(days[:3], 40), "minutes": np.concatenate(list(waits.values()))},
+    days=[
+        {
+            "ends": [float(np.quantile(one, at)) for at in (0, 0.25, 0.5, 0.75, 1)],
+            "wide": (shapes[day] / shapes[day].max()).tolist(),
+        }
+        for day, one in waits.items()
+    ],
+)
+
+# With one digit, many are the same.
+waits = np.round(random.gamma(3.0, 1.5, 130), 1)
+shares = stats.ecdf(waits).cdf
+percents = [1, 5, 10, 20, 25, 50, 75, 90, 95, 99]
+add(
+    "cumulative_share",
+    {"minutes": waits},
+    places=shares.quantiles,
+    shares=shares.probabilities,
+    percents=percents,
+    within=[float(np.quantile(waits, one / 100, method="inverted_cdf")) for one in percents],
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

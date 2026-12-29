@@ -63,7 +63,7 @@ pub(super) const WANTED: Wanted<'static> = Wanted {
 const MOST_OTHERS: usize = 6;
 
 /// Of more, some are picked, and the card says so.
-const MOST: u64 = 20_000;
+pub(super) const MOST: u64 = 20_000;
 
 /// A straight line through the points of one group.
 struct Trend {
@@ -224,8 +224,9 @@ pub(super) struct Place {
     pub known: &'static [&'static str],
 }
 
-pub(super) fn place(reading: &Reading<'_>) -> Result<Place, Failure> {
-    let Parts { place, number, .. } = parts(reading, WANTED)?;
+/// `wanted` says which columns the two numbers are from.
+pub(super) fn place(reading: &Reading<'_>, wanted: Wanted<'_>) -> Result<Place, Failure> {
+    let Parts { place, number, .. } = parts(reading, wanted)?;
     Ok(Place {
         from: reading.from().to_owned(),
         across: place.0,

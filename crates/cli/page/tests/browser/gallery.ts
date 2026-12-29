@@ -297,6 +297,54 @@ export const EXAMPLES: Example[] = [
       [0.8, 0.5, "3 January 2026Open8High9Low8Close8"],
     ],
   },
+  {
+    title: "Density",
+    show: `{ part = "density", from = "visits", of = "minutes" }`,
+    about: "minutes, share of the rows in a range of 1",
+    now: "Median 3Middle half 1.13 to 4.75Rows 10",
+    points: [[0.3, 0.5, "minutes 4.3Share11.3%Rowsabout 1 of 10"]],
+  },
+  {
+    title: "Violin",
+    show: `{ part = "violin", from = "sales", of = "cups", by = "drink" }`,
+    about: "cups by drink, wider means more rows",
+    now: `${HOSTILE}Median 4Middle half 3.5 to 6`,
+    points: [
+      [0.05, 0.5, "CoffeeMedian9Middle half7.5 to 10.5Rows3"],
+      [0.8, 0.5, `${HOSTILE}Median4Middle half3.5 to 6Rows3`],
+    ],
+  },
+  {
+    // The day is not in the chart. It comes when the pointer rests.
+    title: "Every point",
+    show: `{ part = "every_point", from = "sales", of = "cups", by = "drink" }`,
+    about: "cups by drink, 6 rows, the line is the median",
+    now: `${HOSTILE}Rows 3Median 4`,
+    points: [
+      [0.26, 0.15, "Coffeecups12day2 January 2026"],
+      [0.68, 0.4, `${HOSTILE}cups8day2 January 2026`],
+    ],
+  },
+  {
+    title: "Ridges",
+    show: `{ part = "ridges", from = "sales", of = "cups", by = "drink" }`,
+    about: "cups by drink, higher means more rows",
+    now: `${HOSTILE}Median 4Middle half 3.5 to 6`,
+    points: [
+      [0.6, 0.3, "CoffeeMedian9Middle half7.5 to 10.5Rows3"],
+      [0.6, 0.6, `${HOSTILE}Median4Middle half3.5 to 6Rows3`],
+    ],
+  },
+  {
+    title: "Cumulative share",
+    show: `{ part = "cumulative_share", from = "visits", of = "minutes", share = 90 }`,
+    about: "minutes, share of 10 rows up to each number",
+    now: "9 of 10 within 5.5",
+    points: [
+      [0.02, 0.5, "minutes 0Rows up to here1 of 10Share of all10%"],
+      [0.86, 0.5, "minutes 8Rows up to here10 of 10Share of all100%"],
+    ],
+  },
 ];
 
 export const CHARTS: Record<string, string> = {
