@@ -27,6 +27,12 @@ enum Corner {
     Up(usize),
 }
 
+impl Ground {
+    pub fn corners(&self) -> usize {
+        self.edges.iter().chain(&self.lines).map(Vec::len).sum()
+    }
+}
+
 impl Grid {
     /// All that is known, however high.
     pub fn whole(&self) -> Vec<Points> {
@@ -75,22 +81,24 @@ impl Grid {
             edges: Vec::new(),
             lines: Vec::new(),
         };
-        while let Some(start) = next
-            .iter()
-            .find(|(_, all)| !all.is_empty())
-            .map(|(corner, _)| *corner)
-        {
-            let mut ring = Vec::new();
-            let mut at = start;
-            while let Some((to, is_line)) = next.get_mut(&at).and_then(Vec::pop) {
-                ring.push((at, is_line));
-                at = to;
-                if at == start {
+        let starts: Vec<Corner> = next.keys().copied().collect();
+        for start in starts {
+            // Two rings can meet in a corner.
+            loop {
+                let mut ring = Vec::new();
+                let mut at = start;
+                while let Some((to, is_line)) = next.get_mut(&at).and_then(Vec::pop) {
+                    ring.push((at, is_line));
+                    at = to;
+                    if at == start {
+                        break;
+                    }
+                }
+                if ring.is_empty() {
                     break;
                 }
+                self.add(&mut ground, &ring, level);
             }
-            next.retain(|_, all| !all.is_empty());
-            self.add(&mut ground, &ring, level);
         }
         ground
     }

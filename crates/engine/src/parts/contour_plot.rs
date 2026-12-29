@@ -50,6 +50,9 @@ pub(super) const PART: Part = Part {
 const MOST_PLACES: usize = 100;
 /// More lines are too close to each other.
 const MOST_LINES: f64 = 10.0;
+/// Of all lines and edges together. A calm map of 100 by 100 places has about 10,000, and one
+/// as uneven as this shows nothing but noise.
+const MOST_CORNERS: usize = 50_000;
 
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let wanted = Wanted {
@@ -109,15 +112,26 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         each.collect::<Vec<Vec<(f64, f64)>>>()
     };
     let levels = levels(least, most);
-    let hills = levels.iter().map(|&level| {
+    let mut hills = Vec::new();
+    let mut corners = 0;
+    for &level in &levels {
         let ground = grid.higher(level);
-        Hill {
+        corners += ground.corners();
+        if corners > MOST_CORNERS {
+            return Err(Failure::new(format!(
+                "`{}` in `{table}` goes up and down too often for lines of the same height. Add a \
+                 step that rounds `{}` and `{}` more, and takes the average of each pair",
+                visible(&reading.column("of")?.name),
+                visible(across),
+                visible(by)
+            )));
+        }
+        hills.push(Hill {
             level,
             edges: short(ground.edges),
             lines: short(ground.lines),
-        }
-    });
-    let hills: Vec<Hill> = hills.collect();
+        });
+    }
     let mut left_out = rows.left_out();
     let empty = grid.values.iter().filter(|one| one.is_none()).count();
     if empty > 0 {
@@ -419,5 +433,19 @@ mod tests {
         assert!(figure(large, SHOW).is_ok());
         let small = "SELECT x, y, x * 1e-300 AS n FROM range(3) AS a(x), range(3) AS b(y)";
         assert!(!hills(&figure(small, SHOW).expect("small")).is_empty());
+    }
+
+    #[test]
+    fn a_map_that_goes_up_and_down_everywhere_is_refused() {
+        let rough = "SELECT x, y, hash(x * 1000 + y) % 1000 AS n FROM range(100) AS a(x), range(100) AS b(y)";
+        assert_eq!(
+            figure(rough, SHOW).expect_err("rough"),
+            "`n` in `t` goes up and down too often for lines of the same height. Add a step that \
+             rounds `x` and `y` more, and takes the average of each pair"
+        );
+        // A calm map as large as this has room, also with several hills.
+        let calm =
+            "SELECT x, y, sin(x / 8) * cos(y / 8) AS n FROM range(100) AS a(x), range(100) AS b(y)";
+        assert!(!hills(&figure(calm, SHOW).expect("calm")).is_empty());
     }
 }
