@@ -1089,3 +1089,18 @@ Agreed to by the owner from drawings. Settles what D53 left open.
 - **A person may name any colour.** The name of a colour in the theme changes with the skin, and one like `#c58af9` stays. This loosens D43, which leaves green, yellow and red out. The defaults still never use these three.
 - **The values of a mark show in a small box beside the pointer.** The line below a chart stays, with the newest or most important value.
 - **Settings that are not in the example** are named in the same way when they are built, and `cakrawala parts` lists them.
+
+### D55. Ready-made parts have standard names (29 December 2026)
+Asked for by the owner, who agreed to the list. Settles the names that D53 left open.
+
+- **A part has the name that people know from other tools**, such as Scatter plot, Dumbbell chart or Gantt chart, and not one of our own, such as "Points" or "Timeline". So people and AI find it at once, and what they read elsewhere about such a chart holds here too.
+- **In a file, the name is the title in small letters with underscores**, as in `scatter_plot`. Nobody has to learn a second name.
+- **The sentence that says what a part is for stays plain**, so a search for "spread" still finds a histogram.
+
+### D56. Charts can stand on the canvas (29 December 2026)
+Asked for by the owner, for workflows where one wants to look at a result at once, and agreed to from a drawing. Adds to D32, where a card of the canvas shows only a picture or a single value.
+
+- **A chart card stands beside its step, with a wire from the result it draws.** To add one, one pulls the wire of a result to an empty place and lets go, or presses "+ Chart".
+- **There is one kind of card, "Chart", and not one for each chart.** One picks the chart from pictures while adding the card, so it shows at once, and can change to another chart later.
+- **A chart card is not a step.** It draws the result again when the step has run, and changing it runs nothing.
+- **It is built directly after step 4 and before the lasso**, because it uses the parts of step 4.

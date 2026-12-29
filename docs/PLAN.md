@@ -210,6 +210,9 @@ Everything that people press, read and look at comes from one set of parts, and 
 
 Later parts of the library: maps of the world and of countries, networks, sound and rarer charts. The borders for the maps have to come from somewhere, with a licence that allows it, and that is looked for then.
 
+### Step 4.5: charts on the canvas
+A card with a chart beside the step whose result it draws, so that one sees at a glance what came out (D56). **Gate:** pull a wire from a result to an empty place, pick a chart, change the step and run it: the chart shows the new result without another click, and changing the chart runs no step.
+
 The order of steps 5 to 7, and whether the first release comes before them, is not decided yet.
 
 ### Step 5: lasso
