@@ -1119,6 +1119,7 @@ Agreed to by the owner. They were on the list of step 4 as "later".
 - **These thirteen:** ranks over time, trend and season, Q-Q plot, parallel coordinates, contours, SHAP values, silhouette, spectrogram, directions in a field, decision tree, dendrogram, network, and a picture with measurements.
 - **A drawing at real size comes first**, as for all parts. They get the names that people know (D55): `bump_chart`, `seasonal_decomposition`, `q_q_plot`, `parallel_coordinates`, `contour_plot`, `shap_beeswarm_plot`, `silhouette_plot`, `spectrogram`, `quiver_plot`, `decision_tree`, `dendrogram`, `network_graph` and `image_measurements`. The owner agreed to the drawings and names on 30 December 2026.
 - **They draw what a step has made and train nothing.** A decision tree, for example, is a table with its splits.
+- **How some of them count (30 December 2026):** a decision tree takes the answer in the first row as "yes". Of a seasonal decomposition, every place in time has to be there. A silhouette plot uses all columns with numbers, and above 10 columns it counts fewer rows, picked by chance, and says so. A contour plot with more than 50,000 corners is refused, because its lines would only be noise.
 - **Maps, the lasso and sound wait.** The maps need borders with a licence that allows it, and the lasso is a step of its own.
 
 ### D59. `cakrawala check` also draws each card once (29 December 2026)
@@ -1142,3 +1143,11 @@ Agreed to by the owner. Each one gets a drawing at real size before it is built.
 - **The wires of the chosen card stand out**, and the others fade.
 - **Later:** choosing several cards at once, a menu on the right mouse button and a list of all keys.
 - **How complexity is written stays as it is**, as in `O(n log n)`, without a line below it that offers help.
+
+### D62. People choose the theme and the background of the canvas (30 December 2026)
+Agreed to by the owner from drawings. Settles how one changes the theme of D57.
+
+- **A button at the right end of the row of projects** opens a small menu: dark, light, or the same as this computer. The board begins with the dark theme.
+- **In the same menu one picks the background of the canvas.** The first drawing of the light theme had a very pale one, where the owner could hardly see the lines. The light theme has Silver (the first one), Sky and Sand, and the dark theme Charcoal (the first one, as before), Black, Grey, Navy and Forest.
+- **An own colour is possible too.** The page works out the grid, the wires and the words on it, so that they can be seen on every colour. Cards and panels stay as the theme has them.
+- **Each theme remembers its own background.** The choice is kept for the user, in `look.json` in the folder of the user, and not in the project. So a project looks for each person as they like it.
