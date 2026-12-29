@@ -379,7 +379,7 @@ for (const { name, start } of browsers) {
       return 1;
     })()`);
     await click(browser, UNDO);
-    await until(browser, `${toast}?.textContent === "The disk is full.Undo"`);
+    await until(browser, `${toast}?.textContent === "the disk is full.Undo"`);
     assert.equal(await browser.js(is(card("told"))), null);
     await click(browser, UNDO);
     await until(browser, is(card("told")));
