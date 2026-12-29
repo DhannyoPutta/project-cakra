@@ -67,7 +67,7 @@ test("arrows have a look, a closer look and no odd numbers", () => {
   assert.equal(wake(drawn(water)).find(-50, -50), null);
 });
 
-const threads = (series: number, middles: (number | null)[], ...lines: (number | null)[][]): Mark => ({ is: "threads", series, ends: [[0, 10], [-5, 5], [3, 3]], middles, rows: lines.length, lines });
+const threads = (series: number, middles: (number | null)[], ...lines: (number | null)[][]): Mark => ({ is: "threads", series, ends: [[0, 10], [-5, 5], [3, 3]], middles, rows: lines.length, numbers: middles.map((_, i) => lines.filter((line) => line[i] !== null).length), lines });
 const coffees = figureOf(
   { across: { is: "words", name: null, words: ["acidity", "body", "price"] }, series: [{ name: "Ethiopia", colour: "blue" }, { name: "Brazil", colour: "orange" }] },
   threads(0, [5, 0, 3], [0, -5, 3], [10, 5, 3]), threads(1, [2, null, 3], [2, null, 3]),
@@ -90,6 +90,15 @@ test("each row is a line over the scales, and the thick one is the median", () =
   const [, brazil] = pathsOf(plot);
   assert.equal(brazil!.match(/M/g)!.length, 2, "an empty number is a gap");
   assert.equal(numbersOf(coffees), "group,acidity,body,price\nEthiopia,0,-5,3\nEthiopia,10,5,3\nBrazil,2,,3\n");
+});
+
+test("a median of fewer rows than another one says so", () => {
+  const some = figureOf({ across: { is: "words", name: null, words: ["acidity", "body", "price"] }, series: [{ name: "Rows", colour: "blue" }] }, threads(0, [5, 4, null], [0, 4, null], [10, null, null]));
+  assert.equal(told(drawn(some))[0], "median, acidity 5 (2 rows), body 4 (1 row), price empty");
+  const same = figureOf({ across: { is: "words", name: null, words: ["acidity", "body", "price"] }, series: [{ name: "Rows", colour: "blue" }] }, threads(0, [5, 4, null], [0, 4, null], [10, 4, null], [null, null, null]));
+  assert.equal(told(drawn(same))[0], "median of 2 rows, acidity 5, body 4, price empty");
+  // In another order, each keeps its own count.
+  assert.equal(told(drawn(looked(some, { order: ["body", "acidity"] })))[0], "median, body 4 (1 row), acidity 5 (2 rows)");
 });
 
 test("scales can have another order and other names, and groups can be left out", () => {
@@ -166,15 +175,6 @@ test("questions stand over their answers, and results have the colour of what th
   assert.notEqual(JSON.stringify(green.shapes), JSON.stringify(plot.shapes));
 });
 
-test("a tree without amounts, or with very long words, still has room", () => {
-  const plain = drawn(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("w".repeat(3000), null, 0), ...[1, 2, 3, 4, 5, 6].map((i) => node(`${i}`.repeat(99), 0, 1, { is_result: true }))] }));
-  assert(plain.labels.every(({ words }) => words.length < 60));
-  assert(!pathsOf(plain).join("").includes("NaN"));
-  assert.equal(numbersOf(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("a", null, 0)] })), "text\na\n");
-});
-
-const knot = (up: number, series: number, across: number, down: number, value: number) => ({ up, series, across, down, value, said: [said("times", value)] });
-const link = (from: number, to: number, value: number) => ({ from, to, value, said: [said("times", value)] });
 test("a result whose colour stands for several says its own answer", () => {
   const several = figureOf(
     { series: [{ name: "Back", colour: "blue" }, { name: "6 others", colour: "grey" }] },
@@ -189,6 +189,15 @@ test("a result whose colour stands for several says its own answer", () => {
   assert.equal(numbersOf(several), "text,says,guests,score\nwaits long,Late,600,0.73\n,Back,,\n,Lost,9,\n");
 });
 
+test("a tree without amounts, or with very long words, still has room", () => {
+  const plain = drawn(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("w".repeat(3000), null, 0), ...[1, 2, 3, 4, 5, 6].map((i) => node(`${i}`.repeat(99), 0, 1, { is_result: true }))] }));
+  assert(plain.labels.every(({ words }) => words.length < 60));
+  assert(!pathsOf(plain).join("").includes("NaN"));
+  assert.equal(numbersOf(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("a", null, 0)] })), "text\na\n");
+});
+
+const knot = (up: number, series: number, across: number, down: number, value: number) => ({ up, series, across, down, value, said: [said("times", value)] });
+const link = (from: number, to: number, value: number) => ({ from, to, value, said: [said("times", value)] });
 const team = figureOf(
   { up: { is: "words", name: null, words: ["Ana", "Ben", "Cai"] }, series: [{ name: "Harbour", colour: "blue" }, { name: "Old town", colour: "orange" }] },
   { is: "links", knots: [knot(0, 0, 0, 0.5, 9), knot(1, 0, 0.5, 0.5, 7), knot(2, 1, 1, 0.5, 2)], links: [link(0, 1, 7), link(0, 2, 2)] },

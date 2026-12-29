@@ -265,8 +265,8 @@ export type Mark =
   /** Dots with lines between them. */
   | { is: "links"; knots: Knot[]; links: Stream[] }
   /** Rows of a group as lines over upright scales, one for each word of `across`. Each list has a
-   * number for each scale, and `middles` are the medians. */
-  | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; lines: (number | null)[][] }
+   * number for each scale, and `middles` are the medians of `numbers` rows. */
+  | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; numbers: number[]; lines: (number | null)[][] }
   /** `wide` is from one to the next, and `high` from one to the next but one above it. */
   | { is: "hexagons"; name: string; hexagons: Hexagon[]; wide: number; high: number; all: number; ramp: Ramp }
   /** One cell for each day, in weeks from left to right. */

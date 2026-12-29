@@ -16,9 +16,11 @@ pub struct Threads {
     /// Where the scale of each column ends, below and above.
     pub ends: Vec<(f64, f64)>,
     pub middles: Vec<Option<f64>>,
-    /// How many rows are in the middles, also those without a line.
+    /// How many rows there are, also those without a line.
     pub rows: u64,
     pub lines: Vec<Vec<Option<f64>>>,
+    /// How many rows have a number in each column, which is what its middle is made of.
+    pub numbers: Vec<u64>,
 }
 
 pub(super) const PART: Part = Part {
@@ -110,12 +112,17 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             middles: vec![None; shown.len()],
             rows: 0,
             lines: Vec::new(),
+            numbers: Vec::new(),
         })
         .collect();
-    let medians: Vec<String> = (0..shown.len()).map(|i| format!("median(c{i})")).collect();
+    let of_each = |what: &str| {
+        let all = (0..shown.len()).map(|i| format!("{what}(c{i})"));
+        all.collect::<Vec<String>>().join(", ")
+    };
     let medians = format!(
-        "SELECT s, count(*)::UBIGINT, {} FROM ({own}) GROUP BY s",
-        medians.join(", ")
+        "SELECT s, count(*)::UBIGINT, {}, {} FROM ({own}) GROUP BY s",
+        of_each("median"),
+        of_each("count")
     );
     let read = |row: &duckdb::Row<'_>, from: usize| -> duckdb::Result<Vec<Option<f64>>> {
         (0..shown.len()).map(|i| row.get(from + i)).collect()
@@ -124,6 +131,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         let own = &mut each[row.get::<_, usize>(0)?];
         own.rows = row.get(1)?;
         own.middles = read(row, 2)?;
+        let numbers = (0..shown.len()).map(|i| row.get(2 + shown.len() + i));
+        own.numbers = numbers.collect::<duckdb::Result<_>>()?;
         Ok(())
     })?;
     let some = match there > LINES {
@@ -286,5 +295,12 @@ mod tests {
         );
         let large = "FROM (VALUES ('x', 1.7e308, 1), ('y', -1.7e308, 2)) AS t(g, a, b)";
         assert!(figure(large, "parallel_coordinates, by = \"g\"").is_ok());
+    }
+
+    #[test]
+    fn a_median_says_of_how_many_rows_it_is() {
+        let sql = "FROM (VALUES ('x', 1, 2), ('x', 3, NULL), ('x', 5, NULL)) AS t(g, a, b)";
+        let got = figure(sql, "parallel_coordinates, by = \"g\"").expect("lines");
+        assert_eq!(threads(&got)[0].numbers, [3, 1]);
     }
 }

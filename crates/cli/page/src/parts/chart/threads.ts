@@ -74,19 +74,26 @@ export function threadsOf({ across, series, marks: all, finish = {} }: Chart, wi
     label(i, bottom + 18, written(marks[0]!.ends[i]![0]), false),
   ]);
 
-  const hitOf = (index: number, values: (number | null)[], head: string): Hit => {
+  const hitOf = (index: number, values: (number | null)[], head: string, more: (i: number) => string = () => ""): Hit => {
     const spots = spotsOf(values);
     return {
       area: null, far: farOf(spots), at: spots[Math.floor((spots.length - 1) / 2)]!, chosen: { is: "path", path: pathOf(values) },
-      tell: () => ({ head, rows: names.map((name, i) => ({ name, words: values[i] === null ? "empty" : written(values[i]!), ...(i === 0 && series.length > 1 && { colour: colourOf(index) }) })) }),
+      tell: () => ({ head, rows: names.map((name, i) => ({ name, words: values[i] === null ? "empty" : `${written(values[i]!)}${more(i)}`, ...(i === 0 && series.length > 1 && { colour: colourOf(index) }) })) }),
     };
   };
   const nameOf = (index: number) => (series.length > 1 ? `${series[index]!.name}, ` : "");
+  /** A column with something empty has a median of fewer rows, so then each says its own count. */
+  const medianOf = ({ series: index, middles, numbers }: MarkOf<"threads">): Hit => {
+    const [first = 0, ...others] = numbers.filter((rows) => rows > 0);
+    return others.every((rows) => rows === first)
+      ? hitOf(index, middles, `${nameOf(index)}median of ${countWords(first, "row")}`)
+      : hitOf(index, middles, `${nameOf(index)}median`, (i) => ` (${countWords(numbers[i]!, "row")})`);
+  };
   return {
     width, height, right: width, top: TOP, bottom, lines: [], labels, shapes, reach: NEAR,
     // The medians first, because they say most.
     hits: () => [
-      ...marks.filter(({ middles }) => !isAlone(middles)).map(({ series: index, middles, rows }) => hitOf(index, middles, `${nameOf(index)}median of ${countWords(rows, "row")}`)),
+      ...marks.filter(({ middles }) => !isAlone(middles)).map(medianOf),
       ...marks.flatMap(({ series: index, lines }) => lines.map((values) => hitOf(index, values, `${nameOf(index)}one row`))),
     ],
     newest: () => [{ name: "", value: countWords(marks.reduce((sum, { rows }) => sum + rows, 0), "row") }],
