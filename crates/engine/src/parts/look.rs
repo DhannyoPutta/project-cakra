@@ -13,7 +13,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::Part;
+use super::{Show, find};
 use crate::approval::visible;
 use crate::similar::{did_you_mean, similar};
 
@@ -410,23 +410,29 @@ pub enum Step {
 
 /// Checks a look that is written on a card. A part must take all of it, because otherwise nobody
 /// would know why nothing changes. A chart made of layers takes everything.
-pub fn check_for(look: &Map<String, Value>, part: Option<&Part>) -> Result<(), Wrong> {
+pub fn check_for(look: &Map<String, Value>, show: Option<&Show>) -> Result<(), Wrong> {
     check(look)?;
-    let Some(part) = part else { return Ok(()) };
-    match look.keys().find(|key| !part.takes_look(key)) {
-        Some(key) => Err(Wrong {
-            path: vec![Step::Name(key.clone())],
-            message: format!(
-                "`{}` does not take `{key}`. It takes {}",
-                part.name,
-                listed(
-                    ALL.iter()
-                        .map(|field| field.name)
-                        .filter(|name| part.takes_look(name))
-                )
-            ),
-        }),
-        None => Ok(()),
+    let Some((show, part)) = show.and_then(|show| Some((show, find(&show.part)?))) else {
+        return Ok(());
+    };
+    let wrong = |key: &str, message: String| Wrong {
+        path: vec![Step::Name(key.to_owned())],
+        message,
+    };
+    if let Some(key) = look.keys().find(|key| !part.takes_look(key)) {
+        let known = ALL.iter().map(|field| field.name);
+        let known = listed(known.filter(|name| part.takes_look(name)));
+        let message = format!("`{}` does not take `{key}`. It takes {known}", part.name);
+        return Err(wrong(key, message));
+    }
+    // Only the area of a single group has a line at its top.
+    let is_stacked = part.name == "area_chart" && show.settings.contains_key("by");
+    match look.keys().find(|key| LINES.contains(&key.as_str())) {
+        Some(key) if is_stacked => Err(wrong(
+            key,
+            format!("`{key}` changes nothing here. Areas of several groups have no lines"),
+        )),
+        _ => Ok(()),
     }
 }
 

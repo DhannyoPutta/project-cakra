@@ -445,6 +445,7 @@ fn a_mistake_in_a_look_says_its_line() {
     let ranking = chart
         .replace("bar_chart", "horizontal_bar_chart")
         .replace("across", "by");
+    let areas = "show = { part = \"area_chart\", from = \"daily\", across = \"day\", of = \"n\", by = \"kind\" }\n";
     for (card, line, message) in [
         (
             format!("{chart}[card.style]\ngrid = true\ncolours.Sat = \"pink\""),
@@ -472,6 +473,11 @@ fn a_mistake_in_a_look_says_its_line() {
             format!("{ranking}style = {{ up = {{ to = 1 }} }}"),
             3,
             "`horizontal_bar_chart` does not take `up`. It takes `colours`, `names`, `order` and `format`",
+        ),
+        (
+            format!("{areas}style = {{ height = 200, thick = 3 }}"),
+            3,
+            "`thick` changes nothing here. Areas of several groups have no lines",
         ),
         (
             format!("{chart}style = 3"),

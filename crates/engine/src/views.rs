@@ -582,8 +582,7 @@ impl Reader<'_> {
                 "`style` must be a table like `{ height = 240 }`, or name a result that is JSON";
             return Err(self.wrong(item.span(), message));
         };
-        let part = card.show.as_ref().and_then(|show| parts::find(&show.part));
-        match look::check_for(&own, part) {
+        match look::check_for(&own, card.show.as_ref()) {
             Ok(()) => Ok(Style::Own(own)),
             Err(wrong) => Err(self.wrong(place_of(item, &wrong.path), wrong.message)),
         }
