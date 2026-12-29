@@ -80,15 +80,22 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         .iter()
         .map(|i| format!("{:?}", (*i as f64 - 0.5) / all as f64));
     let shares: Vec<String> = shares.collect();
+    // Several rows can have the same number, and none of them is below the others.
     let sql = format!(
-        "SELECT unnest(quantile_disc(n, [{}])) FROM ({numbers})",
+        "WITH places AS (
+             SELECT unnest(range({})) AS i, unnest(quantile_disc(n, [{}])) AS n FROM ({numbers})
+         ), each AS (
+             SELECT n, sum(count(*)) OVER (ORDER BY n) - count(*) AS below FROM ({numbers}) GROUP BY n
+         )
+         SELECT n, below::UBIGINT FROM places JOIN each USING (n) ORDER BY i",
+        places.len(),
         shares.join(", ")
     );
-    let values: Vec<f64> = reading.all(&sql, |row| row.get(0))?;
+    let values: Vec<(f64, u64)> = reading.all(&sql, |row| Ok((row.get(0)?, row.get(1)?)))?;
 
     let mut points = Vec::with_capacity(places.len());
     let (mut band, mut said) = (Vec::new(), Vec::new());
-    for (i, value) in places.iter().zip(values) {
+    for (i, (value, below)) in places.iter().zip(values) {
         let at = on_curve(normal((*i as f64 - 0.5) / all as f64));
         let (low, high) = by_chance(*i, all);
         // Where nothing is below 0, such as with minutes, chance does not go there either.
@@ -106,7 +113,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                     to: high,
                 },
             },
-            Said::share("Rows below it", i - 1, all, "all"),
+            Said::share("Rows below it", below, all, "all"),
         ]);
     }
     let (first, last) = (points[0].0, points[points.len() - 1].0);
@@ -293,5 +300,26 @@ mod tests {
         let got = figure("FROM (VALUES (-3), (NULL), (-1)) AS t(n)", SHOW).expect("two");
         assert_eq!(dots(&got, 2).0.len(), 2);
         assert_eq!(got.left_out, ["1 row without a value left out"]);
+    }
+
+    #[test]
+    fn rows_with_the_same_number_are_not_below_each_other() {
+        let below = |figure: &Figure| -> Vec<Said> {
+            let Mark::Dots { said, .. } = &chart(figure).marks[2] else {
+                panic!("no points")
+            };
+            said.iter().map(|one| one[3].clone()).collect()
+        };
+        let got = figure("SELECT unnest([5, 1, 3, 3, 3, 9]) AS n", SHOW).expect("points");
+        let wanted = [0, 1, 1, 1, 4, 5].map(|rows| Said::share("Rows below it", rows, 6, "all"));
+        assert_eq!(below(&got), wanted);
+        // Of many, where the first one of them is not drawn.
+        let many = "SELECT i // 500 AS n FROM range(10000) AS r(i)";
+        let got = figure(many, SHOW).expect("points");
+        let (points, _) = dots(&got, 2);
+        for (one, (_, value)) in below(&got).iter().zip(points) {
+            let rows = *value as u64 * 500;
+            assert_eq!(*one, Said::share("Rows below it", rows, 10_000, "all"));
+        }
     }
 }
