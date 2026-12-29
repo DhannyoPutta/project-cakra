@@ -129,6 +129,9 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "field": return mark.quieter.map((quieter, i) => [
       ...at(mark.from + (Math.floor(i / mark.rows) + 0.5) * mark.wide), ...ours({ [mark.unit]: mark.low + ((i % mark.rows) + 0.5) * mark.high, decibels: -quieter }),
     ]);
+    case "hills": return mark.values.flatMap((own, i) => (own === null ? [] : [[
+      ...at(mark.across[i % mark.across.length]!), { of: "up", name: up.name ?? "up", value: mark.up[Math.floor(i / mark.across.length)]! }, { of: "said", name: mark.ramp.name, value: own },
+    ]]));
     case "corner": return [ours({ line: mark.name, at: placeOn(across, mark.at) })];
     case "moves": return mark.moves.map(({ up: row, before, after }) => [
       ...ours({ name: placeOn(up, row) }), { of: 0, name: series[0]?.name ?? "before", value: before }, { of: 1, name: series[1]?.name ?? "after", value: after },

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2", "statsmodels==0.15.0"]
+# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2", "contourpy==1.4.0", "statsmodels==0.15.0"]
 # ///
 """Makes `expected.json`: data, and what well-known packages say about it. The tests of the parts
 compare our numbers with these. Run it with `uv run expected.py` after adding something."""
@@ -9,6 +9,7 @@ import json
 import warnings
 from pathlib import Path
 
+import contourpy
 import numpy as np
 import pandas as pd
 from matplotlib import cbook
@@ -389,5 +390,28 @@ level = np.round(np.sin(2 * np.pi * (60 + 30 * second) * second) + 0.3 * np.sin(
 pitch, middle, power = signal.spectrogram(level, 500, window="hann", nperseg=128, noverlap=128 - 5, detrend="constant", scaling="density", mode="psd")
 quieter = 10 * np.log10(power.max() / power[:, ::20])
 add("spectrogram", {"second": second, "level": level}, pitch=pitch, middle=middle, quieter=np.round(quieter, 6))
+
+# How long the lines of a height are, and how large the ground is that is higher. A line is straight
+# from side to side of a cell. Where two hills meet in one, the average of its corners decides.
+east, north = np.linspace(2, 8, 13), np.linspace(-1, 3, 9)
+wide, high = np.meshgrid(east, north)
+height = np.round(6 * np.exp(-((wide - 6) ** 2 + (high - 2) ** 2) / 3) + 4 * np.sin(3 * wide) * np.cos(2 * high), 3)
+hills = contourpy.contour_generator(wide, high, height, fill_type="OuterOffset", line_type="Separate")
+
+
+def ground(level):
+    around = lambda ring: 0.5 * abs(np.dot(ring[:-1, 0], ring[1:, 1]) - np.dot(ring[1:, 0], ring[:-1, 1]))
+    # The first ring is the outer edge, and the others are holes in it.
+    return sum(
+        (around(points[start:end]) if i == 0 else -around(points[start:end]))
+        for points, offsets in zip(*hills.filled(level, 1e9))
+        for i, (start, end) in enumerate(zip(offsets, offsets[1:]))
+    )
+
+
+levels = [float(one) for one in range(-2, 9, 2)]
+long = [float(sum(np.hypot(*np.diff(line, axis=0).T).sum() for line in hills.lines(level))) for level in levels]
+columns = {"east": wide.ravel(), "north": high.ravel(), "height": height.ravel()}
+add("contour_plot", columns, levels=levels, long=long, ground=[float(ground(level)) for level in levels])
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

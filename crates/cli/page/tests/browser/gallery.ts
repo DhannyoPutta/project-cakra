@@ -429,6 +429,13 @@ export const EXAMPLES: Example[] = [
     points: [[0.46, 0.48, "second 0.2Pitch20 hertzQuieter by0 dB"], [0.46, 0.06, "second 0.2Pitch40 hertzQuieter byat least 80 dB"]],
   },
   {
+    title: "Map of hills",
+    show: `{ part = "contour_plot", from = "tried", across = "heat", by = "seconds", of = "points" }`,
+    about: "points by heat and seconds",
+    now: "Highest points 8heat 92seconds 28",
+    points: [[0.46, 0.48, "heat 92seconds28points8"], [0.02, 0.87, "heat 90seconds26points2"]],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -706,6 +713,9 @@ data = "reasons.csv"
 [nodes.sound]
 data = "sound.csv"
 
+[nodes.tried]
+data = "tried.csv"
+
 [nodes.months]
 data = "months.csv"
 
@@ -802,6 +812,8 @@ data = "ways.csv"
   "reasons.csv": table("thing,was,adds", [["heat", 1, 4], ["heat", 2, -4], [HOSTILE, 5, 1]]),
   // 20 times up and down in each second.
   "sound.csv": table("second,level", times(32, 0).map((_, i) => [i / 80, [0, 1, 0, -1][i % 4]!])),
+  // Best in the middle, and one less for each step away from it.
+  "tried.csv": table("heat,seconds,points", times(25, 0).map((_, i) => [90 + (i % 5), 26 + Math.floor(i / 5), 8 - Math.abs((i % 5) - 2) * 2 - Math.abs(Math.floor(i / 5) - 2)])),
   "months.csv": table("month,drink,cups", [
     ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
     ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],

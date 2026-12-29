@@ -34,6 +34,7 @@ mod certain;
 mod column_profile;
 mod comparing;
 mod confusion_matrix;
+mod contour_plot;
 mod correlation_matrix;
 mod crossed;
 mod curves;
@@ -49,6 +50,7 @@ mod forest_plot;
 mod funnel_chart;
 mod gantt_chart;
 mod heatmap;
+mod heights;
 mod hexbin_plot;
 mod histogram;
 mod image_grid;
@@ -140,6 +142,7 @@ pub const ALL: &[Part] = &[
     bubble_chart::PART,
     hexbin_plot::PART,
     heatmap::PART,
+    contour_plot::PART,
     correlation_matrix::PART,
     pair_plot::PART,
     confusion_matrix::PART,

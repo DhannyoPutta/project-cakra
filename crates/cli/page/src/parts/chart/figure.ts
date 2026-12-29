@@ -106,6 +106,18 @@ export type Field = {
   unit: string;
 };
 
+type Ring = [number, number][];
+/** All that is higher than a line on a map: the edges of that ground, where one inside another is a
+ * hole, and the line itself, which does not go along the edges of the map. */
+export type Hill = { level: number; edges: Ring[]; lines: Ring[] };
+/** `values` are the numbers at each place, row by row from the lowest on, and `top` is the place of
+ * the highest one. The ground has the colour of what is under the first line. */
+export type Hills = {
+  hills: Hill[]; ground: Ring[];
+  across: number[]; up: number[]; values: (number | null)[];
+  top: number; ramp: Ramp;
+};
+
 /** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
 export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
 
@@ -207,6 +219,7 @@ export type Mark =
   /** Points in each row of `up`, beside each other where they would lie on each other. */
   | { is: "swarms"; swarms: Swarm[]; adds: string; value: string }
   | ({ is: "field" } & Field)
+  | ({ is: "hills" } & Hills)
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

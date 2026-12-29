@@ -207,3 +207,30 @@ test("a part of a spectrogram can be looked at more closely", () => {
   assert.equal(plot.partOf!(0, plot.right), null);
   assert.deepEqual(told(looked(sound, { across: { from: 2 } })).length, 3);
 });
+
+/** Three by three places with one hill in the middle. */
+const hill = made([{
+  is: "hills", across: [0, 1, 2], up: [10, 20, 30], values: [0, 0, null, 0, 4, 0, 0, 0, 0], top: 4,
+  ground: [[[0, 10], [1, 10], [1, 20], [2, 20], [2, 30], [0, 30]]],
+  hills: [{ level: 2, edges: [[[0.5, 20], [1, 15], [1.5, 20], [1, 25]]], lines: [[[0.5, 20], [1, 15], [1.5, 20], [1, 25], [0.5, 20]]] }],
+  ramp: { from: 2, to: 2, name: "points" },
+}], { across: { ...NUMBER, name: "heat" } as Axis, up: { ...NUMBER, name: "seconds" } as Axis });
+
+test("a map has a lighter colour for higher ground, a dot on top and its number", () => {
+  const plot = drawn(hill);
+  const [ground, higher] = plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape] : []));
+  assert.notEqual(ground!.colour, higher!.colour);
+  assert(plot.labels.some(({ words, ink }) => words === "4" && ink !== undefined));
+  assert.deepEqual(told(plot).slice(0, 3), ["heat 0, seconds 10, points 0", "heat 1, seconds 10, points 0", "heat 0, seconds 20, points 0"]);
+  assert.equal(told(plot).length, 8);
+  assert.equal(plot.hits()[3]!.at.x, plot.right / 2);
+  assert.equal(numbersOf(figureOf(hill))!.split("\n").slice(0, 2).join("|"), "heat,seconds,points|0,10,0");
+});
+
+test("a map can have other names, ends and colours", () => {
+  const own = looked(hill, { names: { heat: "Heat", points: "Taste" }, across: { from: 1 }, up: { from: 20, name: "Time" }, amounts: { colour: "teal" }, format: "0.0" });
+  assert.deepEqual(told(own), ["Heat 1, Time 20, Taste 4.0", "Heat 2, Time 20, Taste 0.0", "Heat 1, Time 30, Taste 0.0", "Heat 2, Time 30, Taste 0.0"]);
+  const colourOf = (plot: Plot) => plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape.colour] : []))[1];
+  assert.notEqual(colourOf(own), colourOf(drawn(hill)));
+  drawn(hill, 90);
+});

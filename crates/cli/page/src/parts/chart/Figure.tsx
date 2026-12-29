@@ -80,7 +80,7 @@ function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[
       {plot !== null && typeof plot !== "string" && plot.says && <p className="soft part-about">{plot.says}</p>}
       <div className="part-with-legend" data-legend={legend}>
         {hasLegend(chart) && <Legend chart={chart} hidden={hidden} onTurn={(index) => setLeft(turned(chart, left, index))} />}
-        {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
+        {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} isOpen={mark.is === "hills"} />)}
         {legend !== "none" && chart.marks.some(({ is }) => is === "swarms") && <LowHigh />}
         {legend !== "none" && chart.marks.some(({ is }) => is === "field") && <p className="part-amounts soft">quiet<i />loud</p>}
         <div ref={place} className="part-chart">
@@ -149,14 +149,14 @@ const LowHigh = () => (
   </p>
 );
 
-type AmountsProps = { ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmounts; written: (value: number) => string };
+type AmountsProps = { /** Whether something can be less or more than the ends. */ isOpen?: boolean; ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmounts; written: (value: number) => string };
 
 /** What the weakest and the strongest colour stand for. */
-function Amounts({ ramp, own, written }: AmountsProps) {
+function Amounts({ ramp, own, written, isOpen = false }: AmountsProps) {
   const { from, to, name } = ramp;
   // A few of them are enough for the eye.
   const isUsual = own === undefined && ramp.middle === undefined;
   const stops = isUsual ? undefined : Array.from({ length: 13 }, (_, i) => amountOn(ramp, own, from + (i / 12) * (to - from)).fill);
   const style = stops && ({ "--ramp": `linear-gradient(90deg, ${stops.join(", ")})` } as CSSProperties);
-  return <p className="part-amounts soft">{written(from)}<i style={style} />{written(to)} {name}</p>;
+  return <p className="part-amounts soft">{isOpen && "under "}{written(from)}<i style={style} />{isOpen && "over "}{written(to)} {name}</p>;
 }

@@ -54,3 +54,13 @@ pub struct Field {
     /// What the rows are, such as `hertz`.
     pub unit: String,
 }
+
+/// All that is higher than a line on a map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hill {
+    pub level: f64,
+    /// The edges of the ground that is higher. One inside another is a hole in it.
+    pub edges: Vec<Vec<(f64, f64)>>,
+    /// The line itself, which does not go along the edges of the map.
+    pub lines: Vec<Vec<(f64, f64)>>,
+}

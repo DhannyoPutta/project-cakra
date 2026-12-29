@@ -11,6 +11,7 @@ import { fieldOf } from "./field.ts";
 import { fitsOf } from "./fits.ts";
 import { forestOf } from "./forest.ts";
 import { gridOf } from "./grid.ts";
+import { hillsOf } from "./hills.ts";
 import { lengthsOf } from "./lengths.ts";
 import { movesOf } from "./moves.ts";
 import { pairsOf } from "./pairs.ts";
@@ -133,6 +134,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "fit": return fitsOf({ ...chart, marks }, width);
       case "swarms": return swarmsOf(chart, mark, width);
       case "field": return fieldOf(chart, mark, width, height);
+      case "hills": return hillsOf(chart, mark, width, height);
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }

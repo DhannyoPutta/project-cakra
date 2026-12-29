@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
-use super::finding::{Field, Fit, Swarm};
+use super::finding::{Field, Fit, Hill, Swarm};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -316,6 +316,22 @@ pub enum Mark {
     },
     /// How loud each pitch is at each time.
     Field(Field),
+    /// A map with lines of the same height. The ground has the colour of what is under the first
+    /// line.
+    Hills {
+        /// The lowest line first.
+        hills: Vec<Hill>,
+        /// The edges of the ground, without the places where nothing is known.
+        ground: Vec<Vec<(f64, f64)>>,
+        /// Where something is known: the places from left to right and up, and the number at each,
+        /// row by row from the lowest on.
+        across: Vec<f64>,
+        up: Vec<f64>,
+        values: Vec<Option<f64>>,
+        /// Which of the values is the highest.
+        top: usize,
+        ramp: Ramp,
+    },
     /// Bars beside each other without room between them.
     Bins {
         series: usize,

@@ -241,7 +241,7 @@ function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string
       const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };
       if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
       if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
-      if (mark.is === "days") return { ...mark, ...ramp };
+      if (mark.is === "days" || mark.is === "hills") return { ...mark, ...ramp };
       if (mark.is === "swarms") return { ...mark, adds: nameOf(mark.adds), value: nameOf(mark.value) };
       if (mark.is === "slices") return { ...mark, name: nameOf(mark.name) };
       return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
@@ -291,7 +291,7 @@ function drawnOn<C extends Chart>(chart: C, look: Look, missed: Set<string>): { 
 }
 
 /** The strongest and the weakest colour stand for these amounts now. */
-function amounts(mark: Mark & { is: "cells" | "hexagons" | "days" }, look: Look["amounts"]): Mark {
+function amounts(mark: Mark & { is: "cells" | "hexagons" | "days" | "hills" }, look: Look["amounts"]): Mark {
   if (!mark.ramp || !look) return mark;
   const { ramp } = mark;
   const next = { ...ramp, from: look.from ?? ramp.from, to: look.to ?? ramp.to };
