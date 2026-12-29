@@ -9,6 +9,7 @@
   max-height: min(70vh, 100%);
   padding: var(--gaps-xs);
   overflow: auto;
+  overscroll-behavior: contain;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   border-radius: var(--shapes-roundPanel);
   outline: none;

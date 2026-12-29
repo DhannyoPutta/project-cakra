@@ -203,6 +203,10 @@ gives = "txt"
 [nodes.many]
 code = "many.py"
 inputs = ["numbers"]
+
+[nodes.city]
+code = "city.py"
+inputs = ["numbers"]
 `,
   "numbers.csv": "n\n1\n2\n",
   "forecast.py": `from typing import Literal
@@ -219,6 +223,7 @@ parser.add_argument("--days", type=int, default=5)
 parser.add_argument("--quiet", action="store_true")
 print(parser.parse_args().days)
 `,
+  "city.py": `from typing import Literal\n\ndef run(numbers, city: Literal[${Array.from({ length: 60 }, (_, i) => `"city ${i + 1}"`).join(", ")}] = "city 1"):\n    return numbers\n`,
   "many.py": `def run(numbers, ${Array.from({ length: 13 }, (_, i) => `n${i + 1}: int = ${i + 1}`).join(", ")}):\n    return numbers\n`,
   "pyproject.toml": '[project]\nname = "p"\nversion = "0"\nrequires-python = ">=3.10"\n',
   "uv.lock": 'version = 1\nrevision = 3\nrequires-python = ">=3.10"\n\n[[package]]\nname = "p"\nversion = "0"\nsource = { virtual = "." }\n',

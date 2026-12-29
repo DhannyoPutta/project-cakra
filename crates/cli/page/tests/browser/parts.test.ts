@@ -109,6 +109,25 @@ for (const { name, start } of browsers) {
     assert(lineBottom <= bottom && bottom <= height, `${lineBottom} ${bottom} ${height}`);
   });
 
+  test(`${name}: the wheel at the end of a long list does not move the page`, async () => {
+    await open();
+    await browser.js(`(document.querySelector('${list("Many")}').focus(), 1)`);
+    await browser.key("Enter");
+    await browser.key("End");
+    const { x, y, isLonger } = await browser.js<{ x: number; y: number; isLonger: boolean }>(`(({ x, y }) => ({
+      x: x + 20, y: y + 40, isLonger: document.documentElement.scrollHeight > innerHeight,
+    }))(document.querySelector(".part-lines").getBoundingClientRect())`);
+    assert(isLonger);
+    const before = await browser.js("scrollY");
+    await browser.mouse("move", x, y);
+    for (let i = 0; i < 3; i += 1) {
+      await browser.wheel(x, y, { y: 300 });
+      await nap(100);
+    }
+    assert.equal(await browser.js("scrollY"), before);
+    assert.equal(await browser.js(`document.querySelector(".part-lines") !== null`), true);
+  });
+
   test(`${name}: what is typed arrives, and a number stays between its ends`, async () => {
     await open();
     await click(browser, field("Name"));

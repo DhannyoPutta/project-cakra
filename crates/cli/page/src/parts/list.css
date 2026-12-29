@@ -96,6 +96,7 @@
   margin: 0;
   padding: var(--gaps-xs);
   overflow: hidden auto;
+  overscroll-behavior: contain;
   border: var(--shapes-line) solid var(--colours-tagEdge);
   border-radius: var(--shapes-roundPanel);
   background: var(--colours-card);

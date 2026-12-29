@@ -67,8 +67,9 @@ class Line {
 }
 
 /** Starts a program and waits until it says where it listens. */
-async function start(program: string, words: string[]) {
+async function start(program: string, words: string[], settings = "") {
   const home = mkdtempSync(join(tmpdir(), "cakrawala-browser-"));
+  writeFileSync(join(home, "user.js"), settings);
   const child = spawn(program, words.map((word) => word.replace("HOME", home)), {
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -167,7 +168,8 @@ async function chrome(): Promise<Browser> {
 async function firefox(program: string): Promise<Browser> {
   const { address, end } = await start(program, [
     "--headless", "--no-remote", "--remote-debugging-port=0", "--profile", "HOME",
-  ]);
+    // The wheel goes the same way as that of a user, or `overscroll-behavior` would do nothing.
+  ], 'user_pref("remote.events.async.wheel.enabled", true);');
   const line = await Line.to(`${address}/session`);
   const unhandledPromptBehavior = { default: "accept" };
   await line.ask("session.new", { capabilities: { alwaysMatch: { unhandledPromptBehavior } } });

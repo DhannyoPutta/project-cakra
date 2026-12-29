@@ -363,6 +363,8 @@ export function Canvas({
   useEffect(() => {
     const elements = [glass.current!, above.current!];
     const turn = (event: WheelEvent) => {
+      // An open list of a card lies above the board, and scrolls itself.
+      if ((event.target as Element).closest("[popover]")) return;
       event.preventDefault();
       // Firefox counts in lines only for those who ask for that first.
       const { deltaMode } = event;
