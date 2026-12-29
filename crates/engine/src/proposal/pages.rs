@@ -1,6 +1,6 @@
-//! Views, charts of the canvas and stories in a branch and in a proposal. They explain the results and belong to no
-//! step, so each of them is taken or left out for itself. Its name there is its file, such as
-//! `views/week.toml`, and no step has a name like that.
+//! Views, charts of the canvas and stories in a branch and in a proposal. They explain the results
+//! and belong to no step, so each of them is taken or left out for itself. Its name there is its file,
+//! such as `views/week.toml`, and no step has a name like that.
 
 use std::collections::BTreeSet;
 use std::fs;
