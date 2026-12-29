@@ -169,6 +169,7 @@ async function firefox(program: string): Promise<Browser> {
   const { address, end } = await start(program, [
     "--headless", "--no-remote", "--remote-debugging-port=0", "--profile", "HOME",
     // The wheel goes the same way as that of a user, or `overscroll-behavior` would do nothing.
+    // It then only works where the window really is, which can be smaller than the page.
   ], 'user_pref("remote.events.async.wheel.enabled", true);');
   const line = await Line.to(`${address}/session`);
   const unhandledPromptBehavior = { default: "accept" };

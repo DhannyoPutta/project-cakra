@@ -210,18 +210,23 @@ for (const { name, start } of browsers) {
   });
 
   test(`${name}: the wheel over an open list of a card scrolls the list and not the board`, async () => {
-    await goTo("city");
+    await goTo("many");
     const board = `${is(".world")}.style.transform`;
     const before = await browser.js(board);
-    await click(browser, field("city", "city"));
+    await click(browser, field("many", "city"));
     await until(browser, is(".part-lines"));
     const { x, y } = await browser.js<{ x: number; y: number }>(
-      `(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(${is(".part-lines")}.getBoundingClientRect())`,
+      `(({ x, y, width }) => ({ x: x + width / 2, y: y + 40 }))(${is(".part-lines")}.getBoundingClientRect())`,
     );
     const top = `${is(".part-lines")}?.scrollTop`;
     const end = `${is(".part-lines")}.scrollTop + ${is(".part-lines")}.clientHeight >= ${is(".part-lines")}.scrollHeight - 1`;
-    await browser.wheel(x, y, { y: 120 });
-    await until(browser, `${top} > 0`, `the list goes on, and the board stays at ${before}, now ${await browser.js(board)}`);
+    // What just opened needs a moment before it hears the wheel.
+    for (let tries = 0; !(await browser.js(`${top} > 0`)); tries += 1) {
+      assert(tries < 20, "the list stays where it is");
+      await browser.wheel(x, y, { y: 120 });
+      await nap(100);
+      assert.equal(await browser.js(board), before);
+    }
     // Also where the list ends.
     for (let tries = 0; !(await browser.js(end)); tries += 1) {
       assert(tries < 100);
@@ -234,7 +239,7 @@ for (const { name, start } of browsers) {
     assert.equal(await browser.js(board), before);
     await browser.key("Escape");
     // The board is there again.
-    const own = await browser.js<{ x: number; y: number }>(`(({ x, y }) => ({ x: x + 5, y: y + 5 }))(${is(field("city", "city"))}.getBoundingClientRect())`);
+    const own = await browser.js<{ x: number; y: number }>(`(({ x, y }) => ({ x: x + 5, y: y + 5 }))(${is(field("many", "city"))}.getBoundingClientRect())`);
     await browser.wheel(own.x, own.y, { y: 120 });
     await until(browser, `${board} !== ${JSON.stringify(before)}`);
     await browser.js(`[...document.querySelectorAll(".corner button")].find((one) => one.textContent === "100%").click()`);
