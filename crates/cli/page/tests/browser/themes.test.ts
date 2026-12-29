@@ -6,7 +6,8 @@ import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, still, tab, text, until } from "./hands.ts";
 import { putBack, serveProject, type Served } from "./project.ts";
-import { themes } from "../../src/wear.ts";
+import { dark } from "../../src/themes/dark.ts";
+import { light } from "../../src/themes/light.ts";
 
 const BUTTON = `[aria-label="How the board looks"]`;
 const field = (name: string) => `.part-popup label:has([aria-label="${name}"])`;
@@ -51,7 +52,7 @@ for (const { name, start } of browsers) {
   });
 
   test(`${name}: the light theme shows at once, also in a chart, and nothing begins anew`, async () => {
-    assert.equal(await browser.js(behind), rgb(themes.dark.canvases["Charcoal"].back));
+    assert.equal(await browser.js(behind), rgb(dark.canvases["Charcoal"].back));
     await click(browser, tab("Views"));
     // Its colours are worked out by the page.
     const cell = `[...document.querySelectorAll(".views .part-answers path")].find((path) => /^#|^rgb/.test(path.getAttribute("fill") ?? path.style.getPropertyValue("fill")))`;
@@ -62,8 +63,8 @@ for (const { name, start } of browsers) {
     await click(browser, BUTTON);
     assert.equal(await browser.js(`document.activeElement.className`), "part-popup");
     await pick(browser, "Light");
-    await until(browser, `${behind} === "${rgb(themes.light.canvases["Silver"]!.back)}"`);
-    assert.equal(await browser.js(panel), rgb(themes.light.colours.panel));
+    await until(browser, `${behind} === "${rgb(light.canvases["Silver"]!.back)}"`);
+    assert.equal(await browser.js(panel), rgb(light.colours.panel));
     assert.notEqual(await browser.js(paint), before);
     assert.equal(await browser.js(`window.card === document.querySelector(".views .view-card")`), true);
     // It stays open for the next choice.
@@ -72,18 +73,18 @@ for (const { name, start } of browsers) {
 
   test(`${name}: each theme remembers what is behind its cards`, async () => {
     await click(browser, field("Sky"));
-    await until(browser, `${behind} === "${rgb(themes.light.canvases["Sky"]!.back)}"`);
+    await until(browser, `${behind} === "${rgb(light.canvases["Sky"]!.back)}"`);
     assert.equal(await text(browser, ".part-swatches small"), "Sky");
     await pick(browser, "Dark");
-    await until(browser, `${behind} === "${rgb(themes.dark.canvases["Charcoal"].back)}"`);
+    await until(browser, `${behind} === "${rgb(dark.canvases["Charcoal"].back)}"`);
     await click(browser, field("Navy"));
-    await until(browser, `${behind} === "${rgb(themes.dark.canvases["Navy"].back)}"`);
+    await until(browser, `${behind} === "${rgb(dark.canvases["Navy"].back)}"`);
     await pick(browser, "Light");
-    await until(browser, `${behind} === "${rgb(themes.light.canvases["Sky"]!.back)}"`);
+    await until(browser, `${behind} === "${rgb(light.canvases["Sky"]!.back)}"`);
     // The arrow keys go from one colour to the next.
     await browser.js(`(document.querySelector('.part-popup [aria-label="Sky"]').focus(), 1)`);
     await browser.key("ArrowRight");
-    await until(browser, `${behind} === "${rgb(themes.light.canvases["Sand"]!.back)}"`);
+    await until(browser, `${behind} === "${rgb(light.canvases["Sand"]!.back)}"`);
   });
 
   test(`${name}: an own colour gets lines that can be seen, and all of it is there the next time`, async () => {
@@ -95,7 +96,7 @@ for (const { name, start } of browsers) {
     await until(browser, `${behind} === "${rgb("#24403a")}"`);
     assert.equal(await text(browser, ".part-swatches small"), "Own colour, #24403a");
     const wire = `getComputedStyle(document.documentElement).getPropertyValue("--canvas-wire")`;
-    assert.notEqual(await browser.js(wire), themes.light.canvases["Silver"]!.wire);
+    assert.notEqual(await browser.js(wire), light.canvases["Silver"]!.wire);
     await kept(served, 'data-theme="light" data-dark="Navy" data-light="#24403a"');
     await browser.key("Escape");
     assert.equal(await browser.js(`document.querySelector(".part-popup")`), null);
@@ -103,14 +104,14 @@ for (const { name, start } of browsers) {
     await open();
     await still(browser);
     assert.equal(await browser.js(behind), rgb("#24403a"));
-    assert.equal(await browser.js(panel), rgb(themes.light.colours.panel));
+    assert.equal(await browser.js(panel), rgb(light.colours.panel));
   });
 
   test(`${name}: it can be the same as on the computer`, async () => {
     await click(browser, BUTTON);
     await pick(browser, "Same as this computer");
     const isLight = await browser.js<boolean>(`matchMedia("(prefers-color-scheme: light)").matches`);
-    await until(browser, `${panel} === "${rgb((isLight ? themes.light : themes.dark).colours.panel)}"`);
+    await until(browser, `${panel} === "${rgb((isLight ? light : dark).colours.panel)}"`);
     // It is kept too if the page goes away at once.
     await open();
     await kept(served, 'data-theme="computer" data-dark="Navy" data-light="#24403a"');
