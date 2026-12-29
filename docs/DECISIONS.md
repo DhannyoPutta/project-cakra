@@ -1117,7 +1117,8 @@ Agreed to by the owner, after seeing the theme with which step 4 tested that one
 Agreed to by the owner. They were on the list of step 4 as "later".
 
 - **These thirteen:** ranks over time, trend and season, Q-Q plot, parallel coordinates, contours, SHAP values, silhouette, spectrogram, directions in a field, decision tree, dendrogram, network, and a picture with measurements.
-- **A drawing at real size comes first**, as for all parts. They get the names that people know (D55).
+- **A drawing at real size comes first**, as for all parts. They get the names that people know (D55): `bump_chart`, `seasonal_decomposition`, `q_q_plot`, `parallel_coordinates`, `contour_plot`, `shap_beeswarm_plot`, `silhouette_plot`, `spectrogram`, `quiver_plot`, `decision_tree`, `dendrogram`, `network_graph` and `image_measurements`. The owner agreed to the drawings and names on 30 December 2026.
+- **They draw what a step has made and train nothing.** A decision tree, for example, is a table with its splits.
 - **Maps, the lasso and sound wait.** The maps need borders with a licence that allows it, and the lasso is a step of its own.
 
 ### D59. `cakrawala check` also draws each card once (29 December 2026)
@@ -1125,3 +1126,19 @@ Agreed to by the owner, after an AI made a card that had nothing it could draw, 
 
 - **The check draws each card of the views once and names those that fail**, with the reason that the board would show. So a person or an AI finds them before anybody opens the board.
 - **It runs no step.** A card whose step has not run yet is not a mistake.
+
+### D60. A chart of the canvas is a small file (30 December 2026)
+Agreed to by the owner from a drawing. Settles how the charts of D56 are kept.
+
+- **Each chart is a file of its own**, `charts/NAME.toml`, with the same settings as a card of a view. So it is in the history, can be shared, and an AI can write one.
+- **Its place on the canvas is in `layout/chart-NAME.toml`**, as for steps. Moving a chart changes nothing else.
+- **A step keeps its own result while a chart draws it.** SQL that only other SQL uses normally runs inside of those and keeps nothing, so there would be nothing to draw.
+
+### D61. The canvas stays readable when there is much on it (30 December 2026)
+Agreed to by the owner. Each one gets a drawing at real size before it is built.
+
+- **Zoomed out, a card shows only its name and its grade**, large enough to read.
+- **After a delete there is a button to undo it**, for steps, charts and wires.
+- **The wires of the chosen card stand out**, and the others fade.
+- **Later:** choosing several cards at once, a menu on the right mouse button and a list of all keys.
+- **How complexity is written stays as it is**, as in `O(n log n)`, without a line below it that offers help.
