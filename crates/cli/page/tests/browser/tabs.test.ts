@@ -107,6 +107,12 @@ for (const { name, start } of browsers) {
       await browser.key("Escape");
       await until(browser, `document.querySelector(".part-popup") === null`);
       assert.equal(await browser.js("document.activeElement.getAttribute('aria-label')"), "Open another project");
+      // Also from the + itself, where the keyboard can be while the menu is open.
+      await click(browser, `[aria-label="Open another project"]`);
+      await until(browser, `document.querySelector(".part-popup button")`);
+      await browser.js(`(document.querySelector('[aria-label="Open another project"]').focus(), 1)`);
+      await browser.key("Escape");
+      await until(browser, `document.querySelector(".part-popup") === null`);
       await click(browser, `[aria-label="Open another project"]`);
       await until(browser, `document.querySelector(".part-popup button")`);
       await click(browser, ".part-popup button");

@@ -42,8 +42,18 @@ export function Popup({ title, x, y, opener, onClose, children }: Props) {
     const click = (event: PointerEvent) => {
       if (isLeft(event.target as Node)) close.current();
     };
+    // The keyboard can be on what opened it, which is not in here.
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      close.current();
+    };
     window.addEventListener("pointerdown", click);
-    return () => window.removeEventListener("pointerdown", click);
+    opener.addEventListener("keydown", press);
+    return () => {
+      window.removeEventListener("pointerdown", click);
+      opener.removeEventListener("keydown", press);
+    };
   }, [opener]);
   return (
     <div
