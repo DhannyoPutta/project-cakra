@@ -189,8 +189,11 @@ pub(super) fn few(
     is_whole: bool,
     bars: u64,
 ) -> Result<Vec<Bin>, Failure> {
+    // Above this, a number cannot hold every whole one, and two bars would begin at the same place.
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    let is_exact = least.abs().max(most.abs()) < EXACT;
     // A few whole numbers get a bar each, because there is nothing between them.
-    let bins = match is_whole && most - least < bars as f64 {
+    let bins = match is_whole && is_exact && most - least < bars as f64 {
         true => Bins {
             edges: (0..=(most - least) as u64 + 1)
                 .map(|i| least + i as f64)
@@ -531,7 +534,6 @@ mod tests {
             }
         }
     }
-}
 
     #[test]
     fn rows_without_a_number_are_said() {
@@ -544,3 +546,4 @@ mod tests {
             ["1 row without a value left out"]
         );
     }
+}

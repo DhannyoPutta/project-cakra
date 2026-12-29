@@ -129,7 +129,7 @@ fn spread(reading: &Reading<'_>, column: &Column) -> Result<[SheetCell; 2], Fail
 /// How many different ones there are, and the most frequent one.
 fn words(reading: &Reading<'_>, column: &Column) -> Result<[SheetCell; 2], Failure> {
     let sql = format!(
-        "WITH words AS (SELECT {} AS w, count(*) AS c FROM {} WHERE {} IS NOT NULL GROUP BY w)
+        "WITH words AS (SELECT {} AS w, count(*) AS c FROM {} WHERE {} IS NOT NULL GROUP BY 1)
          SELECT w, c, (SELECT count(*) FROM words), (SELECT sum(c)::UBIGINT FROM words)
          FROM words ORDER BY c DESC, w LIMIT 1",
         column.words(),
@@ -243,5 +243,25 @@ mod tests {
         let got = figure(&format!("SELECT {}", wide.join(", ")), "column_profile");
         let got = got.expect("a table");
         assert_eq!(got.left_out, ["2 more columns not shown"]);
+    }
+
+    #[test]
+    fn a_column_called_w_takes_nothing_from_the_others() {
+        let sql = "FROM (VALUES (1, 'tea'), (2, 'tea'), (3, 'coffee')) AS t(w, drink)";
+        let got = figure(sql, "column_profile").expect("a table");
+        assert_eq!(words(&sheet(&got).rows[1].cells[0]), "2 words, most: tea");
+    }
+
+    #[test]
+    fn no_row_of_very_large_whole_numbers_is_lost() {
+        // Not each of these has a place of its own as a number with a point.
+        for first in ["100000000000000000", "10000000000000000"] {
+            let sql = format!("SELECT {first} + i AS id FROM range(10) AS r(i)");
+            let got = figure(&sql, "column_profile").expect("a table");
+            let (_, bars) = bins(&got, 0);
+            let rows: f64 = bars.iter().map(|bar| bar.value).sum();
+            assert_eq!(rows, 10.0, "{first}");
+            assert!(bars.iter().all(|bar| bar.from < bar.to), "{first}");
+        }
     }
 }
