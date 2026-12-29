@@ -10,6 +10,7 @@ import { closerTo, within, type Part } from "./closer.ts";
 import { amountOn, cssOf } from "./colours.ts";
 import type { Amounts as OfAmounts, Chart as OfChart, Figure as Shown, Mark, MarkOf, Said } from "./figure.ts";
 import { numberFormat } from "./format.ts";
+import { hasLegend, hiddenIn, turned } from "./legend.ts";
 import { Large } from "./Large.tsx";
 import { Images, Text, type AskImage } from "./Marked.tsx";
 import { styled, type Look } from "./look.ts";
@@ -58,28 +59,21 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
 
 function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title: string; ask?: AskRow }) {
   const [place, width] = useWidth();
-  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  const hidden = useMemo(() => hiddenIn(chart, left), [chart, left]);
   // Of another chart, such as after a run, all shows again.
   const [closer, setCloser] = useState<{ of: OfChart; part: Part } | null>(null);
   const part = closer?.of === chart ? closer.part : null;
   const near = useMemo(() => (part ? closerTo(chart, part) : chart), [chart, part]);
   const plot = useMemo(() => (width > 0 ? plotOf(near, width, HEIGHT, hidden) : null), [near, width, hidden]);
-  const turn = (index: number) => {
-    const next = new Set(hidden);
-    if (!next.delete(index)) next.add(index);
-    // An empty chart says nothing.
-    if (next.size < chart.series.length) setHidden(next);
-  };
   const newest = useMemo(() => ((now.length > 0 && part === null) || plot === null || typeof plot === "string" ? now : plot.newest()), [plot, now, part]);
   const { legend = "top", format, amounts } = chart.finish ?? {};
   const written = format ? numberFormat(format) : numberWords;
-  // A ring has the names beside it.
-  const hasOwnNames = chart.marks.some(({ is }) => is === "slices");
   return (
     <>
       {plot !== null && typeof plot !== "string" && plot.says && <p className="soft part-about">{plot.says}</p>}
       <div className="part-with-legend" data-legend={legend}>
-        {legend !== "none" && chart.series.length > 1 && !chart.is_split && !hasOwnNames && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
+        {hasLegend(chart) && <Legend chart={chart} hidden={hidden} onTurn={(index) => setLeft(turned(chart, left, index))} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
