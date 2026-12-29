@@ -6,6 +6,7 @@ import type { Chart, Point, Said } from "./figure.ts";
 import { bandsOf } from "./bands.ts";
 import { calendarOf } from "./calendar.ts";
 import { fallsOf } from "./falls.ts";
+import { forestOf } from "./forest.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
 import { movesOf } from "./moves.ts";
@@ -112,6 +113,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "drops": return lengthsOf({ ...chart, marks }, width);
       case "stages": return stagesOf(chart, mark, width);
       case "moves": return movesOf(chart, mark, width);
+      case "estimates": return forestOf(chart, mark, width);
       case "falls": return fallsOf(chart, mark, width, height);
       case "slices": return ringOf(chart, mark, width, height);
       case "tiles": return tilesOf(chart, mark, width, height);

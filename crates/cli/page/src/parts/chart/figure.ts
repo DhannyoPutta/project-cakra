@@ -87,6 +87,9 @@ export type Tile = { up: number; value: number; strength: number; is_rest: boole
 /** Rows of a table that follow each other, and how many are empty in each column of `across`. */
 export type Band = { first: number; rows: number; empty: number[] };
 
+/** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
+export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
+
 /** What the weakest and the strongest colour stand for. */
 export type Ramp = {
   from: number;
@@ -149,6 +152,8 @@ export type Mark =
   | { is: "slices"; slices: Slice[]; all: number; name: string }
   | { is: "tiles"; series: number; tiles: Tile[] }
   | { is: "bands"; bands: Band[] }
+  /** One in each row of an `up` with words. In a ratio, nothing differs at 1 and not at 0. */
+  | { is: "estimates"; series: number; estimates: Estimate[]; is_ratio: boolean }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

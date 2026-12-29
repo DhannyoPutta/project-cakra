@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -267,6 +268,13 @@ pub enum Mark {
     /// From where to where the ends of lying bars could be.
     Reaches {
         reaches: Vec<Reach>,
+    },
+    /// A number on its range, one in each row of an `up` with words.
+    Estimates {
+        series: usize,
+        estimates: Vec<Estimate>,
+        /// Nothing differs at 1 and not at 0, and twice as much is as far from it as half of it.
+        is_ratio: bool,
     },
     /// Bars beside each other without room between them.
     Bins {

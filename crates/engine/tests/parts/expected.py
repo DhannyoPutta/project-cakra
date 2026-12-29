@@ -271,4 +271,23 @@ add(
     days={day: [float(one.mean()), *map(float, ranges[day])] for day, one in sold.items()},
 )
 
+
+def together(value, low, high):
+    """What several estimates say together, each counted by its inverse variance (a fixed effect)."""
+    usual = stats.norm.ppf(0.975)
+    middle, weights = np.average(value, weights=(2 * usual / (high - low)) ** 2, returned=True)
+    return np.array([middle, *stats.norm.interval(0.95, loc=middle, scale=weights**-0.5)])
+
+
+value, error = np.round(random.normal(4, 5, 9), 1), random.uniform(1, 6, 9)
+low, high = np.round(value - 1.96 * error, 2), np.round(value + 1.96 * error, 2)
+shops = [f"Shop {i}" for i in range(9)]
+add("forest_plot", {"s": shops, "n": value, "a": low, "b": high}, overall=together(value, low, high))
+value, low, high = (np.round(np.exp(one / 10), 4) for one in (value, low, high))
+add(
+    "forest_plot_ratio",
+    {"s": shops, "n": value, "a": low, "b": high},
+    overall=np.exp(together(*map(np.log, (value, low, high)))),
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

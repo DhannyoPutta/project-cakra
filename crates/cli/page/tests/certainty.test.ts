@@ -46,3 +46,44 @@ test("an average stands on its range, and one without a range is only a dot", ()
   const part = plot.partOf!(plot.right * 0.4, plot.right)!;
   assert.deepEqual(told(drawn(closerTo(averages, part))), ["Tue, Average 25", "Sun, Average 18"]);
 });
+
+const estimates = (is_ratio: boolean, ...all: [from: number, value: number, to: number, is_overall?: boolean][]): Mark => ({
+  is: "estimates", series: 0, is_ratio,
+  estimates: all.map(([from, value, to, is_overall = false], up) => ({ up, from, value, to, is_overall, said: [said("percent", value)] })),
+});
+const shops = figureOf({ across: { ...NUMBER, name: "percent" }, up: words("Harbour", "Station", "Overall") }, estimates(false, [3, 8, 16], [-11, -3, 5], [3, 6, 9, true]));
+const labelsOf = ({ labels }: Plot) => labels.map(({ words }) => words);
+
+test("estimates stand on their ranges, with the overall one as a diamond", () => {
+  const plot = drawn(shops, 300);
+  assert.deepEqual(labelsOf(plot), ["Harbour", "+8", "Station", "-3", "Overall", "+6", "the same", "-10", "10"]);
+  assert.deepEqual(told(plot), ["Harbour, percent 8", "Station, percent -3", "Overall, percent 6"]);
+  // The dashed line is above its words.
+  const rule = Number(/^M([\d.]+),/.exec(pathsOf(plot, "rule")[0]!)![1]);
+  assert(Math.abs(rule - plot.labels.find(({ words }) => words === "the same")!.x) < 0.1);
+  const [squares, diamond] = pathsOf(plot, "bars") as [string, string];
+  assert.deepEqual([squares.match(/M/g)!.length, diamond.match(/L/g)!.length], [2, 3]);
+  // Nothing reaches the numbers on the right.
+  const ends = [...pathsOf(plot, "whiskers")[0]!.matchAll(/H([\d.]+)/g)].map(([, x]) => Number(x));
+  assert(Math.max(...ends) < 300 - 2 * 6.6, String(ends));
+  assert.equal(plot.partOf, undefined);
+  assert.equal(numbersOf(shops), "name,percent,low,high\nHarbour,8,3,16\nStation,-3,-11,5\nOverall,6,3,9\n");
+});
+
+test("other names, another order and own colours hold for estimates", () => {
+  const plot = drawn(looked(shops, { order: ["Overall", "Harbour"], names: { Overall: "All shops" }, colours: { Harbour: "orange" }, format: "0%" }));
+  assert.deepEqual(labelsOf(plot).slice(0, 4), ["All shops", "+600%", "Harbour", "+800%"]);
+  const colours = plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape.colour] : []));
+  assert.deepEqual(colours, ["var(--colours-seriesOrange)", "var(--colours-text)"]);
+});
+
+test("twice as much is as far from no difference as half of it", () => {
+  const plot = drawn(figureOf({ up: words("a") }, estimates(true, [0.25, 0.5, 4])), 330);
+  const x = Object.fromEntries(plot.labels.filter(({ y }) => y > plot.bottom).map(({ x, words }) => [words, x])) as Record<string, number>;
+  assert.deepEqual(Object.keys(x).sort(), ["0.5", "2", "the same"]);
+  assert(Math.abs(x["the same"]! * 2 - x["0.5"]! - x["2"]!) < 0.1);
+  assert(labelsOf(plot).includes("0.5"));
+  // From very little to very much, and nothing that differs at all.
+  assert(labelsOf(drawn(figureOf({ up: words("a") }, estimates(true, [1e-9, 1, 1e9])))).length <= 8);
+  assert(!pathsOf(drawn(figureOf({ up: words("a") }, estimates(false, [0, 0, 0]))), "bars").join("").includes("NaN"));
+});

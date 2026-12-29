@@ -29,6 +29,7 @@ mod bubble_chart;
 mod calendar_heatmap;
 mod calibration_curve;
 mod candlestick_chart;
+mod certain;
 mod column_profile;
 mod comparing;
 mod confusion_matrix;
@@ -41,6 +42,7 @@ mod ecdf_plot;
 mod error_bar_plot;
 mod feature_importance;
 mod figure;
+mod forest_plot;
 mod funnel_chart;
 mod gantt_chart;
 mod heatmap;
@@ -78,6 +80,7 @@ mod testing;
 mod violin_plot;
 mod waterfall_chart;
 
+pub use certain::*;
 pub use comparing::*;
 pub use figure::*;
 pub use marked::*;
@@ -134,6 +137,7 @@ pub const ALL: &[Part] = &[
     model_comparison::PART,
     optimization_history::PART,
     error_bar_plot::PART,
+    forest_plot::PART,
     annotated_text::PART,
     annotated_image::PART,
     image_grid::PART,
