@@ -16,13 +16,15 @@ type Value = Show["settings"][string];
 
 const isColumn = ({ takes }: Setting) => takes.is === "numbers" || takes.is === "column";
 
-/** The parts that have all these words, by group. */
+/** The parts that have all these words, by group. Those with the words in their name come first. */
 export function search(parts: PartKind[], words: string): [string, PartKind[]][] {
   const all = words.toLowerCase().split(/\s+/).filter(Boolean);
+  const has = (...texts: string[]) => all.every((word) => texts.join(" ").toLowerCase().includes(word));
+  const isNamed = ({ title, name }: PartKind) => has(title, name);
+  const found = parts.filter((part) => has(part.title, part.name, part.group, part.about));
   const groups = new Map<string, PartKind[]>();
-  for (const part of parts) {
-    const said = [part.title, part.name, part.group, part.about].join(" ").toLowerCase();
-    if (all.every((word) => said.includes(word))) groups.set(part.group, [...(groups.get(part.group) ?? []), part]);
+  for (const part of [...found.filter(isNamed), ...found.filter((part) => !isNamed(part))]) {
+    groups.set(part.group, [...(groups.get(part.group) ?? []), part]);
   }
   return [...groups];
 }

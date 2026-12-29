@@ -174,7 +174,7 @@ for (const { name, start } of browsers) {
     await until(browser, `document.activeElement?.matches(".pick-one input")`);
     assert.equal(await browser.js(`[...document.querySelectorAll(".tile")].filter((one) => !one.querySelector("path")).length`), 0);
     await type("histogram");
-    await until(browser, `document.querySelectorAll(".tile").length === 1`);
+    await until(browser, `document.querySelectorAll(".tile").length < 6 && document.querySelector(".tile")?.textContent === "Histogram"`);
     await browser.key("Enter");
     // The columns come by themselves, and the chart shows at once.
     await until(browser, `document.querySelector(".two .view-card path.part-bars")`);

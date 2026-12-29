@@ -18,6 +18,11 @@ test("parts are found by all words of their name, group and text", () => {
   assert.deepEqual(found(""), [["Spread", "histogram", "box_plot"], ["Relation", "points"]]);
   assert.deepEqual(found("BOX spread"), [["Spread", "box_plot"]]);
   assert.deepEqual(found("points spread"), []);
+  // Others only speak about it. Enter takes the first.
+  const dots = { ...part("dots", "Relation"), about: "Unlike a histogram, shows each row." };
+  const density = { ...part("density", "Spread"), about: "Unlike a histogram, compares groups." };
+  const first = search([dots, density, ...parts], "histogram").map(([group, parts]) => [group, ...parts.map(({ name }) => name)]);
+  assert.deepEqual(first, [["Spread", "histogram", "density"], ["Relation", "dots"]]);
 });
 
 test("a part begins with a table and with columns that fit", () => {
