@@ -2,7 +2,14 @@
 
 import type { Axis, Chart, Figure, Images, Large, Mark, MarkedText, Said, Sheet, Val } from "../chart/figure.ts";
 
-type Row = Record<string, string | number | null>;
+type Value = string | number | null;
+/** One value of a row. `of` tells a column that the project named from one of ours that is called
+ * the same. */
+type Cell = { of: "" | "across" | "up" | "said" | "place" | number; name: string; value: Value };
+type Row = Cell[];
+
+const ours = (cells: Record<string, Value>): Row => Object.entries(cells).map(([name, value]) => ({ of: "", name, value }));
+const sayings = (said: Said[], of: Cell["of"] = "said"): Row => said.map(({ name, value }) => ({ of, name, value: plain(value) }));
 
 /** CSV, or nothing if there are no numbers. The columns are called like what they are in the chart. */
 export function numbersOf(figure: Figure): string | null {
@@ -14,8 +21,28 @@ export function numbersOf(figure: Figure): string | null {
 
 function ofRows(rows: Row[]): string | null {
   if (rows.length === 0) return null;
-  const names = [...new Set(rows.flatMap(Object.keys))].filter((name) => rows.some((row) => (row[name] ?? "") !== ""));
-  return written([names, ...rows.map((row) => names.map((name) => row[name] ?? ""))]);
+  const columnOf = ({ of, name }: Cell) => `${of} ${name}`;
+  const isEmpty = ({ value }: Cell) => (value ?? "") === "";
+  const columns = new Map(rows.flat().map((cell) => [columnOf(cell), cell.name]));
+  const filled = new Set(rows.flat().filter((cell) => !isEmpty(cell)).map(columnOf));
+  const seen = [...columns].filter(([column]) => filled.has(column));
+  return written([apart(seen.map(([, name]) => name)), ...rows.map((row) => {
+    const own = new Map(row.map((cell) => [columnOf(cell), cell.value]));
+    return seen.map(([column]) => own.get(column) ?? "");
+  })]);
+}
+
+/** The same names, but a second one that is called like one before becomes such as `group 2`. */
+function apart(names: string[]): string[] {
+  const taken = new Set(names);
+  const used = new Set<string>();
+  return names.map((name) => {
+    let next = name;
+    if (used.has(name)) for (let i = 2; taken.has(next); i += 1) next = `${name} ${i}`;
+    taken.add(next);
+    used.add(next);
+    return next;
+  });
 }
 
 const written = (lines: (string | number)[][]) => lines.map((line) => line.map(quoted).join(",")).join("\n") + "\n";
@@ -25,7 +52,7 @@ function ofTable({ heads, rows }: Sheet): (string | number)[][] {
   const isSeen = (at: number) => rows.some(({ cells }) => ["value", "empty", "amount"].includes(cells[at]!.is));
   const seen = heads.slice(1).map((_, at) => at).filter(isSeen);
   return [
-    [heads[0]!.name || "name", ...seen.map((at) => heads[at + 1]!.name || "value")],
+    apart([heads[0]!.name || "name", ...seen.map((at) => heads[at + 1]!.name || "value")]),
     ...rows.map(({ name, cells }) => [name, ...seen.map((at) => {
       const cell = cells[at]!;
       return cell.is === "value" || cell.is === "amount" ? plain(cell.value) : "";
@@ -40,63 +67,70 @@ const quoted = (one: string | number) => {
 
 /** A row for each mark, or for each image that has none. */
 function ofMarks(figure: MarkedText | Images): Row[] {
-  const sayings = (said: Said[]): Row => Object.fromEntries(said.map(({ name, value }) => [name, plain(value)]));
-  const kind = (series: number): Row => (figure.kind === "" ? {} : { [figure.kind]: figure.series[series]!.name });
-  if ("pieces" in figure) return figure.pieces.flatMap(({ text, mark }) => (mark ? [{ words: text, ...kind(mark.series), ...sayings(mark.said) }] : []));
+  const kind = (series: number): Row => (figure.kind === "" ? [] : ours({ [figure.kind]: figure.series[series]!.name }));
+  if ("pieces" in figure) return figure.pieces.flatMap(({ text, mark }) => (mark ? [[...ours({ words: text }), ...kind(mark.series), ...sayings(mark.said)]] : []));
   return figure.images.flatMap(({ file, name, said, places }): Row[] => {
-    const own = { file, name, ...sayings(said) };
-    return places.length === 0 ? [own] : places.map(({ series, said, ...edges }) => ({ ...own, ...kind(series), ...edges, ...sayings(said) }));
+    const own = [...ours({ file, name }), ...sayings(said)];
+    return places.length === 0 ? [own] : places.map(({ series, said, ...edges }) => [...own, ...kind(series), ...ours(edges), ...sayings(said, "place")]);
   });
 }
 
 function ofNumber({ value, line, goal, change }: Large): Row[] {
-  const rows: Row[] = [{ what: "value", value: plain(value) }];
-  if (goal !== null) rows.push({ what: "goal", value: goal });
-  if (change) rows.push({ what: "change", value: plain(change.by) });
+  const rows = [ours({ what: "value", value: plain(value) })];
+  if (goal !== null) rows.push(ours({ what: "goal", value: goal }));
+  if (change) rows.push(ours({ what: "change", value: plain(change.by) }));
   const { points = [], across } = line ?? {};
-  return across ? [...rows, ...points.map(([at, value]): Row => ({ what: "line", [across.name ?? "at"]: placeOn(across, at), value }))] : rows;
+  if (!across) return rows;
+  return [...rows, ...points.map(([at, value]): Row => [...ours({ what: "line" }), { of: "across", name: across.name ?? "at", value: placeOn(across, at) }, ...ours({ value })])];
 }
 
 function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
   // One group needs no column that says the same in every row.
-  const group = (index: number): Row => (series.length > 1 ? { group: series[index]!.name } : {});
+  const group = (index: number): Row => (series.length > 1 ? ours({ group: series[index]!.name }) : []);
   const [first, second] = [across.name ?? (across.is === "time" ? (across.is_day ? "day" : "time") : "name"), up.name ?? "value"];
-  const value = first === second ? "value" : second;
-  const at = (place: number): Row => ({ [first]: placeOn(across, place) });
+  const at = (place: number): Row => [{ of: "across", name: first, value: placeOn(across, place) }];
+  const height = (value: Value, name = "value"): Row => [{ of: "up", name, value }];
+  const value = (own: Value) => height(own, first === second ? "value" : second);
   switch (mark.is) {
     case "line":
     case "bars":
       if (mark.is === "line" && mark.is_guide) return [];
-      return mark.points.map(([place, own], i) => ({ ...at(place), ...group(mark.series), [value]: own, rows: mark.rows?.[i] ?? null }));
-    case "dots": return mark.points.map(([place, own], i) => ({ name: mark.names?.[i] ?? null, ...at(place), ...group(mark.series), [value]: own }));
-    case "area": return mark.points.map(([place, lower, upper]) => ({ ...at(place), ...group(mark.series), lower, upper }));
-    case "bins": return mark.bins.map(({ from, to, value }) => ({ from: placeOn(across, from), to: placeOn(across, to), ...group(mark.series), value }));
+      return mark.points.map(([place, own], i) => [...at(place), ...group(mark.series), ...value(own), ...ours({ rows: mark.rows?.[i] ?? null })]);
+    case "dots": return mark.points.map(([place, own], i) => [...ours({ name: mark.names?.[i] ?? null }), ...at(place), ...group(mark.series), ...value(own)]);
+    case "area": return mark.points.map(([place, lower, upper]) => [...at(place), ...group(mark.series), ...ours({ lower, upper })]);
+    case "bins": return mark.bins.map(({ from, to, value }) => [...ours({ from: placeOn(across, from), to: placeOn(across, to) }), ...group(mark.series), ...height(value)]);
     case "boxes":
       if (mark.style === "middle") return [];
       // Its four numbers have names of their own.
-      if (mark.style === "candle") return mark.boxes.map(({ at: place, said }) => ({ ...at(place), ...Object.fromEntries(said.map(({ name, value }) => [name, plain(value)])) }));
-      if (mark.style === "range") return mark.boxes.map(({ at: place, low, middle, high }) => ({ ...at(place), average: middle, low, high }));
-      return mark.boxes.map(({ at: place, low, from, middle, to, high }) => ({ ...at(place), ...group(mark.series), low, from, middle, to, high }));
+      if (mark.style === "candle") return mark.boxes.map(({ at: place, said }) => [...at(place), ...sayings(said)]);
+      if (mark.style === "range") return mark.boxes.map(({ at: place, low, middle, high }) => [...at(place), ...ours({ average: middle, low, high })]);
+      return mark.boxes.map(({ at: place, low, from, middle, to, high }) => [...at(place), ...group(mark.series), ...ours({ low, from, middle, to, high })]);
     case "lengths":
     case "drops":
-    case "stages": return mark.lengths.map(({ up: row, value }) => ({ name: placeOn(up, row), ...group(mark.series), value }));
-    case "cells": return mark.cells.map((cell) => ({ [up.name ?? "row"]: placeOn(up, cell.up), ...at(cell.across), value: cell.words[0] === undefined ? null : plain(cell.words[0]) }));
-    case "rule": return mark.name === "" ? [] : [{ line: mark.name, at: placeOn(mark.is_upright ? across : up, mark.at) }];
-    case "bubbles": return mark.bubbles.map(({ at: place, value: own, size, name }) => ({ name, ...at(place), ...group(mark.series), [value]: own, [mark.size]: size }));
-    case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => ({ ...at(place), [value]: own, rows }));
-    case "pairs": return mark.rows.map((row) => Object.fromEntries(mark.columns.map(({ name }, i) => [name, row[i] ?? null])));
-    case "reaches": return mark.reaches.map(({ up: row, from, to }) => ({ name: placeOn(up, row), from, to }));
-    case "days": return mark.days.map(({ at: day, value }) => ({ day: timeOf(day, true), [mark.ramp.name]: value }));
-    case "spans": return mark.spans.map(({ up: row, from, to }) => ({ name: placeOn(up, row), ...group(mark.series), from: placeOn(across, from), to: placeOn(across, to) }));
-    case "ridges": return mark.ridges.flatMap(({ up: row, points }) => points.map(([place, height]) => ({ name: placeOn(up, row), ...at(place), height })));
-    case "corner": return [{ line: mark.name, at: placeOn(across, mark.at) }];
-    case "moves": return mark.moves.map(({ up: row, before, after }) => ({ name: placeOn(up, row), [series[0]?.name ?? "before"]: before, [series[1]?.name ?? "after"]: after }));
-    case "estimates": return mark.estimates.map(({ up: row, value: own, from, to }) => ({ name: placeOn(up, row), [first]: own, low: from, high: to }));
-    case "streams": return mark.streams.map(({ from, to, value: own }) => ({ from: placeOn(up, from), to: placeOn(up, to), value: own }));
-    case "falls": return mark.falls.map(({ at: place, from, to, series: index }) => ({ ...at(place), ...group(index), from, to }));
-    case "slices": return mark.slices.map(({ series: index, value }) => ({ name: series[index]!.name, [mark.name]: value }));
-    case "tiles": return mark.tiles.map(({ up: row, value }) => ({ name: placeOn(up, row), value }));
-    case "bands": return mark.bands.map(({ first, rows, empty }) => ({ first_row: first, rows, ...Object.fromEntries(empty.map((many, i) => [`empty in ${placeOn(across, i)}`, many])) }));
+    case "stages": return mark.lengths.map(({ up: row, value }) => [...ours({ name: placeOn(up, row) }), ...group(mark.series), ...ours({ value })]);
+    case "cells": return mark.cells.map((cell) => [
+      { of: "up", name: up.name ?? "row", value: placeOn(up, cell.up) }, ...at(cell.across), ...ours({ value: cell.words[0] === undefined ? null : plain(cell.words[0]) }),
+    ]);
+    case "rule": return mark.name === "" ? [] : [ours({ line: mark.name, at: placeOn(mark.is_upright ? across : up, mark.at) })];
+    case "bubbles": return mark.bubbles.map(({ at: place, value: own, size, name }) => [
+      ...ours({ name }), ...at(place), ...group(mark.series), ...value(own), { of: "said", name: mark.size, value: size },
+    ]);
+    case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => [...at(place), ...value(own), ...ours({ rows })]);
+    case "pairs": return mark.rows.map((row) => mark.columns.map(({ name }, i) => ({ of: i, name, value: row[i] ?? null })));
+    case "reaches": return mark.reaches.map(({ up: row, from, to }) => ours({ name: placeOn(up, row), from, to }));
+    case "days": return mark.days.map(({ at: day, value }) => [...ours({ day: timeOf(day, true) }), ...height(value, mark.ramp.name)]);
+    case "spans": return mark.spans.map(({ up: row, from, to }) => [...ours({ name: placeOn(up, row) }), ...group(mark.series), ...ours({ from: placeOn(across, from), to: placeOn(across, to) })]);
+    case "ridges": return mark.ridges.flatMap(({ up: row, points }) => points.map(([place, height]) => [...ours({ name: placeOn(up, row) }), ...at(place), ...ours({ height })]));
+    case "corner": return [ours({ line: mark.name, at: placeOn(across, mark.at) })];
+    case "moves": return mark.moves.map(({ up: row, before, after }) => [
+      ...ours({ name: placeOn(up, row) }), { of: 0, name: series[0]?.name ?? "before", value: before }, { of: 1, name: series[1]?.name ?? "after", value: after },
+    ]);
+    case "estimates": return mark.estimates.map(({ up: row, value: own, from, to }) => [...ours({ name: placeOn(up, row) }), { of: "across", name: first, value: own }, ...ours({ low: from, high: to })]);
+    case "streams": return mark.streams.map(({ from, to, value: own }) => ours({ from: placeOn(up, from), to: placeOn(up, to), value: own }));
+    case "falls": return mark.falls.map(({ at: place, from, to, series: index }) => [...at(place), ...group(index), ...ours({ from, to })]);
+    case "slices": return mark.slices.map(({ series: index, value }) => [...ours({ name: series[index]!.name }), ...height(value, mark.name)]);
+    case "tiles": return mark.tiles.map(({ up: row, value }) => ours({ name: placeOn(up, row), value }));
+    case "bands": return mark.bands.map(({ first, rows, empty }) => [...ours({ first_row: first, rows }), ...empty.map((many, i) => ({ of: i, name: `empty in ${placeOn(across, i)}`, value: many }))]);
     case "today":
     case "zone":
     case "note": return [];

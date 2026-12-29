@@ -37,6 +37,40 @@ test("a table is saved as it is read, without the bars that only show its number
     ],
   };
   assert.equal(numbersOf(sheet), "shop,cups\nHarbour,1284\nMarket,\n");
+  const twice: Figure = { ...sheet, heads: sheet.heads.map((head) => ({ ...head, name: "cups" })) };
+  assert.equal(numbersOf(twice), "cups,cups 2\nHarbour,1284\nMarket,\n");
+});
+
+test("two columns with one name are both there, and the second one has another name", () => {
+  const two = [{ name: "Tea", colour: "blue" }, { name: "Coffee", colour: "orange" }];
+  const axis = (name: string): Axis => ({ is: "words", name, words: ["north"] });
+  const bars = figure({
+    across: axis("group"), series: two,
+    marks: [{ is: "bars", series: 0, points: [[0, 3]], rows: [9] }, { is: "bars", series: 1, points: [[0, 4]], rows: [8] }],
+  });
+  assert.equal(numbersOf(bars), "group,group 2,cups,rows\nnorth,Tea,3,9\nnorth,Coffee,4,8\n");
+  const rows = figure({ across: axis("rows"), up: { ...number, name: "value" }, marks: [{ is: "bars", series: 0, points: [[0, 3]], rows: [9] }] });
+  assert.equal(numbersOf(rows), "rows,value,rows 2\nnorth,3,9\n");
+  // One that is called so already keeps its name.
+  const pairs = figure({ marks: [{ is: "pairs", series: 0, columns: ["a", "a", "a 2"].map((name) => ({ name, bins: [] })), rows: [[1, 2, 3]] }] });
+  assert.equal(numbersOf(pairs), "a,a 3,a 2\n1,2,3\n");
+  // The same column of two marks is one, also if only one of them has a name in front.
+  const named = figure({
+    across: { ...number, name: "name" }, marks: [{ is: "dots", series: 0, points: [[1, 5]], names: ["Bern"] }, { is: "line", series: 0, points: [[2, 6]] }],
+  });
+  assert.equal(numbersOf(named), "name,name 2,cups\nBern,1,5\n,2,6\n");
+});
+
+test("marks keep the columns that are called like something of the text or the image", () => {
+  const said = [{ name: "words", value: "own" }, { name: "kind", value: 7 }];
+  const about = { about: "", left_out: [], now: [], kind: "kind", series: [{ name: "drink", colour: "blue" }] };
+  assert.equal(numbersOf({ ...about, is: "text", pieces: [{ text: "tea", mark: { series: 0, said } }] }), "words,kind,words 2,kind 2\ntea,drink,own,7\n");
+  const image = { file: "a.png", name: "a", said: [{ name: "file", value: "of the row" }, { name: "sure", value: 1 }] };
+  const place = { left: 1, top: 2, right: 3, bottom: 4, series: 0, said: [{ name: "sure", value: 2 }, { name: "left", value: "door" }] };
+  assert.equal(
+    numbersOf({ ...about, is: "images", of: "photos", unit: "pixels", images: [{ ...image, places: [place] }] }),
+    "file,name,file 2,sure,kind,left,top,right,bottom,sure 2,left 2\na.png,a,of the row,1,drink,1,2,3,4,2,door\n",
+  );
 });
 
 test("a file is called like its card, with a name that every system can write", () => {
