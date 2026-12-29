@@ -53,8 +53,8 @@ const MOST_LETTERS: usize = 10_000;
 const MOST_MARKS: usize = 500;
 
 struct Found {
-    start: Option<f64>,
-    end: Option<f64>,
+    start: f64,
+    end: f64,
     group: Option<usize>,
     score: Option<f64>,
 }
@@ -102,7 +102,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let marks = reading.all(
         &format!(
             "SELECT a, b, s, score FROM ({rows}) 
-             WHERE t = ({own}) AND (a IS NOT NULL OR b IS NOT NULL)
+             WHERE t = ({own}) AND a IS NOT NULL AND b IS NOT NULL
              ORDER BY a, b DESC, i LIMIT {}",
             MOST_MARKS + 1
         ),
@@ -115,12 +115,24 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             })
         },
     )?;
+    // Counted on their own, so that they do not take the place of marks that can be shown.
+    let open: u64 = reading.one(
+        &format!("SELECT count(*) FROM ({rows}) WHERE t = ({own}) AND (a IS NULL) <> (b IS NULL)"),
+        |row| row.get(0),
+    )?;
     let letters: Vec<char> = letters.chars().collect();
     let mut left_out = Vec::new();
     if length > letters.len() as u64 {
         left_out.push(format!(
             "only the first {}",
             counted(MOST_LETTERS as u64, "letter", "letters")
+        ));
+    }
+    if open > 0 {
+        left_out.push(counted(
+            open,
+            "mark has no start or no end",
+            "marks have no start or no end",
         ));
     }
     let (pieces, shown, missed) = pieces(reading, &letters, length, &marks)?;
@@ -161,19 +173,9 @@ fn pieces(
 ) -> Result<(Vec<Piece>, u64, Vec<String>), Failure> {
     let words = |from: usize, to: usize| letters[from..to].iter().collect::<String>();
     let (mut pieces, mut at) = (Vec::new(), 0);
-    let [
-        mut shown,
-        mut open,
-        mut behind,
-        mut outside,
-        mut over,
-        mut without,
-    ] = [0; 6];
+    let [mut shown, mut behind, mut outside, mut over, mut without] = [0; 5];
     for mark in marks.iter().take(MOST_MARKS) {
-        let (Some(start), Some(end)) = (mark.start, mark.end) else {
-            open += 1;
-            continue;
-        };
+        let Found { start, end, .. } = *mark;
         if start < 0.0 || start >= end || end > length as f64 {
             outside += 1;
             continue;
@@ -212,11 +214,6 @@ fn pieces(
     }
     let mut missed = Vec::new();
     for (count, one, many) in [
-        (
-            open,
-            "mark has no start or no end",
-            "marks have no start or no end",
-        ),
         (
             behind,
             "mark is in the letters that are not shown",
@@ -359,6 +356,12 @@ mod tests {
         );
         let got = figure(&sql, SHOW).expect("a text");
         assert_eq!(got.left_out, ["2 marks have no start or no end"]);
+        // However many these are, they do not take the place of others.
+        let many = "SELECT 'One two' AS t, unnest(repeat([0], 600) || [4]) AS a, 'x' AS kind,
+                           CASE WHEN a = 4 THEN 7 END AS b";
+        let got = figure(many, SHOW).expect("a text");
+        assert_eq!(read(&got), [("One ", "-"), ("two", "x")]);
+        assert_eq!(got.left_out, ["600 marks have no start or no end"]);
         let long = "SELECT repeat('é', 20000) AS t, a, a + 5 AS b, 'x' AS kind
                     FROM (VALUES (0), (9998), (15000), (19998)) AS v(a)";
         let got = figure(long, SHOW).expect("a text");
