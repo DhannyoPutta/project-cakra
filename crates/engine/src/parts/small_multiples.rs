@@ -5,7 +5,7 @@ use super::figure::{Axis, Body, Chart, Colour, Figure, Line, Mark, Series};
 use super::line_chart::ends;
 use super::reading::Reading;
 use super::rows::{
-    Parts, Rows, Scale, TAKE_IF_MANY, Wanted, described, names, number_of, parts, position,
+    Parts, Rows, Scale, TAKE_IF_MANY, Wanted, described, largest, names, number_of, parts, position,
 };
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::duck::draw::in_parts;
@@ -46,12 +46,7 @@ const PARTS: u64 = 100;
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let by = reading.column("by")?;
     let all = names(reading, by)?;
-    let mut by_size: Vec<&(String, u64)> = all.iter().collect();
-    // Those with as many rows stay in their order.
-    by_size.sort_by_key(|(_, rows)| std::cmp::Reverse(*rows));
-    by_size.truncate(MOST_CHARTS);
-    let shown = all.iter().filter(|one| by_size.contains(one));
-    let shown: Vec<String> = shown.map(|(name, _)| name.clone()).collect();
+    let shown = largest(reading, by, &all, MOST_CHARTS)?;
     let wanted = Wanted {
         across: Some("across"),
         of: Some("of"),
@@ -247,5 +242,20 @@ mod tests {
                 .len(),
             1000
         );
+    }
+
+    #[test]
+    fn the_largest_group_is_found_behind_a_thousand_others() {
+        let sql = "SELECT i AS x, 1 AS n, CASE WHEN i < 1100 THEN 's' || i ELSE 'BIG' END AS g
+                   FROM range(3000) AS r(i)";
+        let show = "small_multiples, across = \"x\", of = \"n\", by = \"g\"";
+        let got = figure(sql, show).expect("charts");
+        let series = &chart(&got).series;
+        assert_eq!(series.len(), 12);
+        assert_eq!((&series[0].name[..], &series[11].name[..]), ("s0", "BIG"));
+        let show = "line_chart, across = \"x\", of = \"n\", by = \"g\"";
+        let got = figure(sql, show).expect("lines");
+        let names: Vec<&str> = chart(&got).series.iter().map(|one| &one.name[..]).collect();
+        assert_eq!(names[names.len() - 2..], ["BIG", "all others"]);
     }
 }

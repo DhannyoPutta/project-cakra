@@ -167,11 +167,7 @@ fn group_of(reading: &Reading<'_>, column: &Column) -> Result<(String, Vec<Strin
         let all: Vec<String> = all.into_iter().map(|(name, _)| name).collect();
         return Ok((position(column, &all), all));
     }
-    let mut by_size: Vec<&(String, u64)> = all.iter().collect();
-    by_size.sort_by_key(|(_, rows)| std::cmp::Reverse(*rows));
-    let kept = &by_size[..MOST_GROUPS - 1];
-    let kept = all.iter().filter(|one| kept.contains(one));
-    let mut kept: Vec<String> = kept.map(|(name, _)| name.clone()).collect();
+    let mut kept = largest(reading, column, &all, MOST_GROUPS - 1)?;
     let group = format!(
         "CASE WHEN {} IS NOT NULL THEN coalesce({}, {}) END",
         column.words(),
@@ -195,21 +191,52 @@ pub(super) fn position(column: &Column, names: &[String]) -> String {
     )
 }
 
-/// The different names in a column, each with its rows. Numbers and days go by their size,
-/// weekdays and months as in a calendar, and all others as they come in the table.
-pub(super) fn names(reading: &Reading<'_>, column: &Column) -> Result<Vec<(String, u64)>, Failure> {
+/// Those with the most rows, in the order of `all`, which is what `names` gave. Of names with as
+/// many rows, the first ones are taken.
+pub(super) fn largest(
+    reading: &Reading<'_>,
+    column: &Column,
+    all: &[(String, u64)],
+    most: usize,
+) -> Result<Vec<String>, Failure> {
+    if all.len() > MOST_NAMES {
+        // The largest one can be among those that `names` did not look at.
+        let sql = format!(
+            "SELECT w, c FROM ({} ORDER BY c DESC, o, w LIMIT {most}) ORDER BY o, w",
+            each_name(reading, column)
+        );
+        return reading.all(&sql, |row| row.get(0));
+    }
+    let mut by_size: Vec<&(String, u64)> = all.iter().collect();
+    by_size.sort_by_key(|(_, rows)| std::cmp::Reverse(*rows));
+    by_size.truncate(most);
+    let kept = all.iter().filter(|one| by_size.contains(one));
+    Ok(kept.map(|(name, _)| name.clone()).collect())
+}
+
+/// Each different name `w`, with its rows `c` and its place `o` among the others.
+fn each_name(reading: &Reading<'_>, column: &Column) -> String {
     let order = match column.across() {
         Across::Word => "min(i)",
         _ => "min(v)",
     };
+    format!(
+        "SELECT w, count(*) AS c, {order} AS o FROM (
+             SELECT {} AS w, {} AS v, row_number() OVER () AS i FROM {}
+         ) WHERE w IS NOT NULL GROUP BY w",
+        column.words(),
+        column.sql(),
+        reading.from()
+    )
+}
+
+/// The different names in a column, each with its rows. Numbers and days go by their size,
+/// weekdays and months as in a calendar, and all others as they come in the table.
+pub(super) fn names(reading: &Reading<'_>, column: &Column) -> Result<Vec<(String, u64)>, Failure> {
     let mut names = reading.all(
         &format!(
-            "SELECT w, count(*) FROM (
-                 SELECT {} AS w, {} AS v, row_number() OVER () AS i FROM {}
-             ) WHERE w IS NOT NULL GROUP BY w ORDER BY {order}, w LIMIT {MOST_NAMES} + 1",
-            column.words(),
-            column.sql(),
-            reading.from()
+            "SELECT w, c FROM ({}) ORDER BY o, w LIMIT {MOST_NAMES} + 1",
+            each_name(reading, column)
         ),
         |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
     )?;
