@@ -411,6 +411,18 @@
   background: var(--ramp);
 }
 
+.part-lowhigh {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: var(--heights-low);
+}
+
+.part-lowhigh i {
+  flex: none;
+  border-radius: var(--shapes-roundMark);
+}
+
 .part-large b {
   color: var(--colours-text);
   font-size: var(--fonts-look);

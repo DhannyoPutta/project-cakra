@@ -17,6 +17,7 @@ import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
 import { showing } from "../saving/save.ts";
+import { halfOf, paintOf } from "./swarms.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
 
@@ -80,6 +81,7 @@ function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[
       <div className="part-with-legend" data-legend={legend}>
         {hasLegend(chart) && <Legend chart={chart} hidden={hidden} onTurn={(index) => setLeft(turned(chart, left, index))} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
+        {legend !== "none" && chart.marks.some(({ is }) => is === "swarms") && <LowHigh />}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
             <Answering
@@ -135,6 +137,16 @@ function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: {
     </ul>
   );
 }
+
+/** What the size and the colour of a point say. */
+const LowHigh = () => (
+  <p className="part-lowhigh soft">
+    low value{[0, 0.25, 0.5, 0.75, 1].map((strength) => {
+      const wide = 2 * halfOf(strength);
+      return <i key={strength} style={{ width: wide, height: wide, background: paintOf(strength) }} />;
+    })}high value
+  </p>
+);
 
 type AmountsProps = { ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmounts; written: (value: number) => string };
 

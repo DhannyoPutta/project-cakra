@@ -411,6 +411,16 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Reasons of a model",
+    show: `{ part = "shap_beeswarm_plot", from = "reasons", by = "thing", of = "adds", value = "was" }`,
+    about: "how much each thing adds to a guess, or takes away",
+    now: "heat, low values 4high values -4",
+    points: [
+      [0.98, 0.22, "heatadds+4was1"],
+      [0.76, 0.59, `${HOSTILE}adds+1was5`],
+    ],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -682,6 +692,9 @@ data = "each_day.csv"
 [nodes.found_groups]
 data = "found_groups.csv"
 
+[nodes.reasons]
+data = "reasons.csv"
+
 [nodes.months]
 data = "months.csv"
 
@@ -775,6 +788,7 @@ data = "ways.csv"
   "each_day.csv": table("day,cups", times(21, 0).map((_, i) => [`2026-01-${String(5 + i).padStart(2, "0")}`, 20 + i + (i % 7) - 3])),
   // 0 is 1 from the other one of its group, and on average 11 from the others: (11 - 1) / 11.
   "found_groups.csv": table("cups,group", [[0, "Coffee"], [1, "Coffee"], [10, HOSTILE], [12, HOSTILE]]),
+  "reasons.csv": table("thing,was,adds", [["heat", 1, 4], ["heat", 2, -4], [HOSTILE, 5, 1]]),
   "months.csv": table("month,drink,cups", [
     ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
     ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],

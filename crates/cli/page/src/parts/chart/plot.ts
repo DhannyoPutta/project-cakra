@@ -20,6 +20,7 @@ import { ringOf } from "./ring.ts";
 import { sankeyOf } from "./sankey.ts";
 import { scaledOf } from "./scaled.ts";
 import { stagesOf } from "./stages.ts";
+import { swarmsOf } from "./swarms.ts";
 import { tilesOf } from "./tiles.ts";
 import { timelineOf } from "./timeline.ts";
 
@@ -126,6 +127,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "ridges": return ridgesOf(chart, mark, width);
       case "ranks": return ranksOf({ ...chart, marks }, width);
       case "fit": return fitsOf({ ...chart, marks }, width);
+      case "swarms": return swarmsOf(chart, mark, width);
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }

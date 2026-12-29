@@ -94,6 +94,9 @@ export type Rank = { up: number; points: [at: number, place: number][]; said: Sa
  * has only some, evenly apart. */
 export type Fit = { rows: number; average: number; values: number[]; said: Said[] };
 
+/** How much each value of one thing added to a guess. `strength` goes from 0 for a low value to 1. */
+export type Swarm = { up: number; points: { adds: number; value: number | null; strength: number | null }[] };
+
 /** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
 export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
 
@@ -192,6 +195,8 @@ export type Mark =
   | { is: "ranks"; series: number; ranks: Rank[] }
   /** One for each group. They stand below each other, with a thin lying bar for each row. */
   | ({ is: "fit"; series: number } & Fit)
+  /** Points in each row of `up`, beside each other where they would lie on each other. */
+  | { is: "swarms"; swarms: Swarm[]; adds: string; value: string }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

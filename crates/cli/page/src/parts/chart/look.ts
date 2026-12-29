@@ -157,6 +157,7 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "ridges": return [{ ...mark, ridges: mark.ridges.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "swarms": return [{ ...mark, swarms: mark.swarms.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
     case "ranks": return [{
       ...mark,
       ranks: mark.ranks.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).map((one) => {
@@ -241,6 +242,7 @@ function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string
       if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
       if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
       if (mark.is === "days") return { ...mark, ...ramp };
+      if (mark.is === "swarms") return { ...mark, adds: nameOf(mark.adds), value: nameOf(mark.value) };
       if (mark.is === "slices") return { ...mark, name: nameOf(mark.name) };
       return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
     }),

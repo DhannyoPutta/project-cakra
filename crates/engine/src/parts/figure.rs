@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
-use super::finding::Fit;
+use super::finding::{Fit, Swarm};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -306,6 +306,14 @@ pub enum Mark {
     /// How well the rows of one group fit it, with a thin lying bar for each row. The groups stand
     /// below each other.
     Fit(Fit),
+    /// Points in each row of an `up` with words, beside each other where they would lie on each
+    /// other.
+    Swarms {
+        swarms: Vec<Swarm>,
+        /// What a point adds or takes away, and what says how low or high it is.
+        adds: String,
+        value: String,
+    },
     /// Bars beside each other without room between them.
     Bins {
         series: usize,

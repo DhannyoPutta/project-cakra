@@ -77,6 +77,7 @@ mod sankey_diagram;
 mod scatter_plot;
 mod scores;
 mod seasonal_decomposition;
+mod shap_beeswarm_plot;
 mod shares;
 mod sheet;
 mod silhouette_plot;
@@ -145,6 +146,7 @@ pub const ALL: &[Part] = &[
     calibration_curve::PART,
     learning_curve::PART,
     feature_importance::PART,
+    shap_beeswarm_plot::PART,
     predicted::REAL,
     predicted::RESIDUALS,
     model_comparison::PART,

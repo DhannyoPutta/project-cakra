@@ -359,4 +359,27 @@ fits = metrics.silhouette_samples(each, group)
 says = {"all": float(fits.mean()), "groups": {name: sorted(fits[group == name].tolist(), reverse=True) for name in near}}
 add("silhouette_plot", {"group": group.tolist(), "visits": each[:, 0], "spend": each[:, 1]}, **says)
 
+# As `shap.plots.beeswarm` colours the points: from the 5th percentile to the 95th, or if both are the
+# same from the 1st to the 99th, or else from the lowest to the highest. The strongest average is on top.
+rows = []
+for name, much in {"rain": 2, "heat": 9, "is_weekend": 6}.items():
+    value = (own.random(60) < 0.03).astype(float) if name == "is_weekend" else np.round(own.normal(10, 4, 60), 2)
+    adds = np.round(-much * (value - value.mean()) + own.normal(0, 1, 60), 3)
+    rows += [(name, float(one), float(add_)) for one, add_ in zip(value, adds)]
+reasons = pd.DataFrame(rows, columns=["feature", "value", "adds"])
+
+
+def strength(value):
+    for ends in ((5, 95), (1, 99), (0, 100)):
+        low, high = np.percentile(value, ends)
+        if low != high:
+            break
+    return np.clip((value - low) / (high - low), 0, 1).tolist()
+
+
+by_name = {name: part for name, part in reasons.groupby("feature")}
+order = sorted(by_name, key=lambda name: -by_name[name]["adds"].abs().mean())
+says = {name: sorted(zip(part["adds"].tolist(), strength(part["value"]), part["value"].tolist())) for name, part in by_name.items()}
+add("shap_beeswarm_plot", {name: reasons[name].tolist() for name in reasons}, order=order, points=says)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

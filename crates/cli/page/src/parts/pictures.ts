@@ -73,6 +73,7 @@ export const PICTURES: Record<string, Small> = {
   roc_curve: { line: rising, greyLine: "M4 36L86 5" },
   precision_recall_curve: { line: "M4 5H30V8H46V12H60V18H74V28H86", greyLine: "M4 26H86" },
   calibration_curve: { line: "M8 35L24 31L40 22L56 15L72 9L82 5", main: dots(2.2, [8, 35], [24, 31], [40, 22], [56, 15], [72, 9], [82, 5]), greyLine: "M4 37L86 4" },
+  shap_beeswarm_plot: { greyLine: "M45 2V38", main: dots(2.4, [68, 6], [73, 9], [75, 5], [80, 7], [24, 20], [29, 18], [30, 23], [35, 21], [52, 33], [56, 31]), other: dots(1.6, [12, 7], [16, 5], [18, 9], [23, 7], [58, 19], [62, 22], [65, 18], [36, 33], [39, 35], [40, 31]) },
   learning_curve: { line: "M4 5C14 24 26 27 44 27S70 26 86 23", greyLine: "M4 8C14 30 30 35 86 37" },
   feature_importance: { main: lying(3, 9, 6, 70, 50, 32, 16), greyLine: "M66 6H82M46 15H60M28 24H42M14 33H26" },
   actual_vs_predicted: { greyLine: "M6 37L84 4", main: dots(1.9, [14, 35], [20, 29], [28, 30], [34, 23], [42, 24], [49, 17], [56, 18], [63, 11], [71, 12], [78, 5]) },

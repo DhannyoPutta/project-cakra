@@ -7,6 +7,7 @@ import type { Axis, Chart, Figure, Mark } from "../src/parts/chart/figure.ts";
 import { hasLegend } from "../src/parts/chart/legend.ts";
 import { styled, type Look } from "../src/parts/chart/look.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
+import { halfOf, paintOf } from "../src/parts/chart/swarms.ts";
 import { numbersOf } from "../src/parts/saving/numbers.ts";
 
 const NUMBER: Axis = { is: "number", name: null, from: null, to: null, is_whole: false };
@@ -137,4 +138,37 @@ test("a group that fits can have another name and colour, and can stand alone", 
   assert.equal(told(own).length, 3);
   assert(own.shapes.some((shape) => shape.is === "bars" && shape.colour === "var(--colours-seriesTeal)"));
   drawn(made([fit(0, 1, 0)]), 90);
+});
+
+const reasons = made(
+  [{ is: "swarms", adds: "adds", value: "was", swarms: [
+    { up: 0, points: Array.from({ length: 8 }, (_, i) => ({ adds: 5 + (i % 4) / 100, value: i, strength: i / 7 })) },
+    { up: 1, points: [{ adds: -3, value: null, strength: null }, { adds: 0, value: 1, strength: 1 }] },
+  ] }],
+  { up: words("heat", "A thing with a name that is far too long for a small card") },
+);
+
+test("points that would lie on each other stand beside each other, in their own row", () => {
+  const plot = drawn(reasons);
+  const spots = plot.hits().map(({ at }) => at);
+  const row = spots.slice(0, 8);
+  // The radius goes from 1.4 to 2.8, and two of them can cover each other a little.
+  const gaps = row.flatMap((one, i) => row.slice(0, i).map((other) => Math.hypot(one.x - other.x, one.y - other.y)));
+  assert(Math.min(...gaps) > 2 * halfOf(0) * 0.88, String(Math.min(...gaps)));
+  assert(Math.max(...row.map(({ y }) => y)) < Math.min(...spots.slice(8).map(({ y }) => y)));
+  assert.deepEqual(drawn(reasons).hits().map(({ at }) => at), spots);
+  assert(plot.labels.some(({ words }) => words === "+4") && plot.labels.some(({ words }) => words === "0"));
+  assert.deepEqual(told(plot).slice(-2), ["A thing with a name that is far too long for a small card, adds -3, was none", "A thing with a name that is far too long for a small card, adds 0, was 1"]);
+  assert.equal(numbersOf(figureOf(reasons))!.split("\n")[1], "heat,5,0");
+});
+
+test("a low value is small and orange, and a high one large and blue", () => {
+  assert(halfOf(0) < halfOf(null) && halfOf(null) < halfOf(1));
+  const [red, , blue] = [1, 3, 5].map((at) => Number.parseInt(paintOf(0).slice(at, at + 2), 16));
+  const [red2, , blue2] = [1, 3, 5].map((at) => Number.parseInt(paintOf(1).slice(at, at + 2), 16));
+  assert(red! > blue! && blue2! > red2!);
+  assert.equal(paintOf(null), paintOf(0.5));
+  const own = looked(reasons, { names: { heat: "Heat", adds: "cups" }, order: ["heat"], format: "0.0" });
+  assert.equal(told(own)[0], "Heat, cups +5.0, was 0");
+  drawn(made([{ is: "swarms", adds: "a", value: "b", swarms: [{ up: 0, points: [{ adds: 0, value: 1, strength: 0.5 }] }] }], { up: words("x") }), 90);
 });
