@@ -26,6 +26,7 @@ mod confusion_matrix;
 mod figure;
 mod heatmap;
 mod histogram;
+mod learning_curve;
 mod line;
 pub mod look;
 mod numbers;
@@ -39,6 +40,7 @@ mod rows;
 mod scores;
 #[cfg(test)]
 mod testing;
+mod tuning;
 
 pub use figure::*;
 pub(crate) use reading::Reading;
@@ -59,8 +61,10 @@ pub const ALL: &[Part] = &[
     roc_curve::PART,
     precision_recall::PART,
     calibration::PART,
+    learning_curve::PART,
     predicted::REAL,
     predicted::RESIDUALS,
+    tuning::PART,
 ];
 
 /// The one that messages take as an example.
@@ -352,6 +356,7 @@ pub(crate) fn row(
         "points" => points::place(&reading)?,
         "real_predicted" => predicted::real_place(&reading)?,
         "residuals" => predicted::residual_place(&reading)?,
+        "tuning" => tuning::place(&reading)?,
         _ => return Ok(Vec::new()),
     };
     points::row(&reading, &place, at)

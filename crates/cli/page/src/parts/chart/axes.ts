@@ -105,8 +105,8 @@ export function belowOf(axis: Axis, ats: number[], { from, to, slot, right, y }:
   if (axis.is === "number") {
     const longest = Math.max(placeOf(from, false).length, placeOf(to, false).length, 3) * LETTER + 16;
     const ticks = axis.is_log ? upOf(axis, [from, to], false, false).ticks : ticksIn(from, to, Math.min(axis.is_whole ? 10 : 6, Math.floor(right / longest)), axis.is_whole);
-    // A whole number stands below the middle of its own bar.
-    const own = axis.is_whole ? ticks.filter((tick) => tick < to) : ticks;
+    // A whole number stands below the middle of its own bar, and the last edge has none.
+    const own = ticks.filter((tick) => middleOf(tick) <= right);
     if (own.length > 1) return own.map((tick) => inside(middleOf(tick), placeOf(tick, false)));
   }
   if (axis.is === "words") {

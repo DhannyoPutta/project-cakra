@@ -139,6 +139,14 @@ export const EXAMPLES: Example[] = [
     points: [[0.7, 0.4, "scoreSaid50 to 100%On average80%Came true2 of 3Share of these66.7%"]],
   },
   {
+    title: "Learning curve",
+    show: `{ part = "learning_curve", from = "rounds", across = "round", learned = "old_loss", new = "new_loss" }`,
+    about: "new_loss and old_loss by round",
+    legend: "New dataData it learned from",
+    now: "Best round 3New data 0.4Data it learned from 0.3",
+    points: [[0.45, 0.5, "round 3New data0.4Data it learned from0.3"]],
+  },
+  {
     title: "Real against predicted",
     show: `{ part = "real_predicted", from = "cups", truth = "cups", predicted = "guess" }`,
     about: "guess against cups, 4 rows",
@@ -152,6 +160,14 @@ export const EXAMPLES: Example[] = [
     about: "guess minus cups, too high above the line, 4 rows",
     now: "Too high on average 09 of 10 are within 3.4",
     points: [[0.411, 0.864, "guess 26guess minus cups-4cups30shopHarbour"]],
+  },
+  {
+    title: "Tuning runs",
+    show: `{ part = "tuning", from = "runs", of = "right" }`,
+    about: "right of 4 runs, higher is better",
+    legend: "One runBest so far",
+    now: `Best run 3right 0.8depth 6note ${HOSTILE}`,
+    points: [[0.29, 0.86, "run 2One run0.5depth4noteplain"], [0.585, 0.14, `run 3Best so far0.8depth6note${HOSTILE}`]],
   },
   {
     title: "Histogram",
@@ -207,6 +223,12 @@ data = "scores.csv"
 
 [nodes.cups]
 data = "cups.csv"
+
+[nodes.rounds]
+data = "rounds.csv"
+
+[nodes.runs]
+data = "runs.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -218,6 +240,8 @@ data = "cups.csv"
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
+  "rounds.csv": table("round,old_loss,new_loss", [[1, 0.8, 0.9], [2, 0.5, 0.6], [3, 0.3, 0.4], [4, 0.2, 0.5], [5, 0.1, 0.7]]),
+  "runs.csv": table("right,depth,note", [[0.6, 2, "plain"], [0.5, 4, "plain"], [0.8, 6, HOSTILE], [0.7, 8, "plain"]]),
   "visits.csv": table("minutes,guests", [
     [0, 1], [0.5, 1], [1, 1], [1.5, 1], [2.5, 2], [3.5, 2], [4, 2], [5, 3], [5.5, 3], [8, 3],
   ]),

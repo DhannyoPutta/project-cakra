@@ -446,6 +446,24 @@ impl Axis {
         }
     }
 
+    /// What a place on it is called.
+    pub fn at(&self, place: f64) -> Val {
+        match &self.kind {
+            // As it stands below the axis, where nobody wants 2,026 for a year.
+            Kind::Number { .. } if place.fract() == 0.0 && place.abs() < 1e15 => {
+                Val::Words(place.to_string())
+            }
+            Kind::Number { .. } => Val::Words(super::reading::plain(place)),
+            Kind::Time { is_day } => Val::When {
+                time: place,
+                is_day: *is_day,
+            },
+            Kind::Words { words } => {
+                Val::Words(words.get(place as usize).cloned().unwrap_or_default())
+            }
+        }
+    }
+
     /// From one number to another one, or as far as the marks go.
     pub fn number(from: Option<f64>, to: Option<f64>) -> Self {
         Self {

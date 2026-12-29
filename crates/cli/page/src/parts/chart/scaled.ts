@@ -92,7 +92,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const columns = stand === "beside" ? bars.length : 1;
   const { xOf, slot, from, to } = acrossOf(across, ats, right, bars, columns, bins);
   // A whole number is in the middle of its own bar, and not where that begins.
-  const middleOf = (at: number) => xOf(at + (across.is === "number" && across.is_whole ? 0.5 : 0));
+  const middleOf = (at: number) => xOf(at + (across.is === "number" && across.is_whole && bins.length > 0 ? 0.5 : 0));
   const [widest, share] = finish.values ? [WIDEST_SAYING, 0.88] : [WIDEST_BAR, 0.62];
   const thick = Math.max(1, Math.min(widest, (slot * share) / Math.max(1, columns)));
   const paintOf = (index: number, at?: number) => finish.tints?.get(at ?? -1) ?? series[index]!.colour;
