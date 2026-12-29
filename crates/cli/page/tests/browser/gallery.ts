@@ -421,6 +421,14 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Pitches of a sound",
+    show: `{ part = "spectrogram", from = "sound", across = "second", of = "level" }`,
+    about: "how loud each pitch of level is, in hertz",
+    now: "Loudest pitch 20at 0.16and 20at 0.29",
+    // The tone is in the middle, between 0 and 40 hertz.
+    points: [[0.46, 0.48, "second 0.2Pitch20 hertzQuieter by0 dB"], [0.46, 0.06, "second 0.2Pitch40 hertzQuieter byat least 80 dB"]],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -695,6 +703,9 @@ data = "found_groups.csv"
 [nodes.reasons]
 data = "reasons.csv"
 
+[nodes.sound]
+data = "sound.csv"
+
 [nodes.months]
 data = "months.csv"
 
@@ -789,6 +800,8 @@ data = "ways.csv"
   // 0 is 1 from the other one of its group, and on average 11 from the others: (11 - 1) / 11.
   "found_groups.csv": table("cups,group", [[0, "Coffee"], [1, "Coffee"], [10, HOSTILE], [12, HOSTILE]]),
   "reasons.csv": table("thing,was,adds", [["heat", 1, 4], ["heat", 2, -4], [HOSTILE, 5, 1]]),
+  // 20 times up and down in each second.
+  "sound.csv": table("second,level", times(32, 0).map((_, i) => [i / 80, [0, 1, 0, -1][i % 4]!])),
   "months.csv": table("month,drink,cups", [
     ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
     ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],

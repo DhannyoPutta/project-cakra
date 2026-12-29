@@ -52,6 +52,8 @@ export const PICTURES: Record<string, Small> = {
   gantt_chart: { main: box(4, 4, 32, 6) + box(38, 22, 28, 6), grey: box(24, 13, 26, 6), other: box(66, 31, 20, 6) },
   candlestick_chart: { line: "M12 12V34M38 4V26M64 6V22", main: box(8, 17, 8, 12) + box(34, 9, 8, 12) + box(60, 9, 8, 8), otherLine: "M25 10V30M51 6V28M77 12V32", other: box(21, 14, 8, 10) + box(47, 11, 8, 11) + box(73, 17, 8, 9) },
 
+  spectrogram: cells(5, 2, 8, 7.4, "1111111111", "2222211111", "1111122222", "3333211111", "1111133333"),
+
   histogram: { main: bars(6, 10, 9, 8, 20, 34, 38, 26, 15, 8, 4) },
   density_plot: { soft: `${hill(4, 38, 56, 34)}z${hill(34, 38, 52, 24)}z`, line: hill(4, 38, 56, 34), otherLine: hill(34, 38, 52, 24) },
   box_plot: { line: "M18 4V38M45 7V36M72 10V34", soft: box(10, 14, 16, 14) + box(37, 16, 16, 12) + box(64, 18, 16, 10), main: box(10, 20, 16, 2) + box(37, 21, 16, 2) + box(64, 22, 16, 2) },

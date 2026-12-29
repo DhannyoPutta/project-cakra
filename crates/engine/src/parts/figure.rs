@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Rank, Slice, Tile};
-use super::finding::{Fit, Swarm};
+use super::finding::{Field, Fit, Swarm};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
@@ -314,6 +314,8 @@ pub enum Mark {
         adds: String,
         value: String,
     },
+    /// How loud each pitch is at each time.
+    Field(Field),
     /// Bars beside each other without room between them.
     Bins {
         series: usize,

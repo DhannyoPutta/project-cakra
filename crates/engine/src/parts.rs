@@ -82,6 +82,7 @@ mod shares;
 mod sheet;
 mod silhouette_plot;
 mod small_multiples;
+mod spectrogram;
 mod strip_plot;
 mod student;
 mod table_diff;
@@ -126,6 +127,7 @@ pub const ALL: &[Part] = &[
     calendar_heatmap::PART,
     gantt_chart::PART,
     candlestick_chart::PART,
+    spectrogram::PART,
     histogram::PART,
     density_plot::PART,
     box_plot::PART,

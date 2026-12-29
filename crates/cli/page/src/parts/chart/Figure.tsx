@@ -82,6 +82,7 @@ function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[
         {hasLegend(chart) && <Legend chart={chart} hidden={hidden} onTurn={(index) => setLeft(turned(chart, left, index))} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         {legend !== "none" && chart.marks.some(({ is }) => is === "swarms") && <LowHigh />}
+        {legend !== "none" && chart.marks.some(({ is }) => is === "field") && <p className="part-amounts soft">quiet<i />loud</p>}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
             <Answering

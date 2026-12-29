@@ -7,6 +7,7 @@ import { bandsOf } from "./bands.ts";
 import { belowOfEach } from "./below.ts";
 import { calendarOf } from "./calendar.ts";
 import { fallsOf } from "./falls.ts";
+import { fieldOf } from "./field.ts";
 import { fitsOf } from "./fits.ts";
 import { forestOf } from "./forest.ts";
 import { gridOf } from "./grid.ts";
@@ -33,7 +34,10 @@ export type Shape =
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
   /** So many points that single ones cannot be told apart. */
-  | { is: "cloud"; spots: Spot[]; colour: string };
+  | { is: "cloud"; spots: Spot[]; colour: string }
+  /** Many cells without room between them: the edges of the columns from left to right, those of the
+   * rows from the lowest on, and the colours column by column. */
+  | { is: "field"; across: number[]; up: number[]; fills: string[] };
 
 export type Label = {
   x: number;
@@ -128,6 +132,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "ranks": return ranksOf({ ...chart, marks }, width);
       case "fit": return fitsOf({ ...chart, marks }, width);
       case "swarms": return swarmsOf(chart, mark, width);
+      case "field": return fieldOf(chart, mark, width, height);
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }

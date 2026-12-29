@@ -126,6 +126,9 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "ranks": return mark.ranks.flatMap(({ up: row, points, said }) => points.map(([place], i) => [...ours({ name: placeOn(up, row) }), ...at(place), ...sayings(said[i]!)]));
     case "fit": return mark.values.map((value) => [...group(mark.series), ...ours({ value })]);
     case "swarms": return mark.swarms.flatMap(({ up: row, points }) => points.map(({ adds, value }) => [...ours({ name: placeOn(up, row) }), { of: 0, name: mark.adds, value: adds }, { of: 1, name: mark.value, value }]));
+    case "field": return mark.quieter.map((quieter, i) => [
+      ...at(mark.from + (Math.floor(i / mark.rows) + 0.5) * mark.wide), ...ours({ [mark.unit]: mark.low + ((i % mark.rows) + 0.5) * mark.high, decibels: -quieter }),
+    ]);
     case "corner": return [ours({ line: mark.name, at: placeOn(across, mark.at) })];
     case "moves": return mark.moves.map(({ up: row, before, after }) => [
       ...ours({ name: placeOn(up, row) }), { of: 0, name: series[0]?.name ?? "before", value: before }, { of: 1, name: series[1]?.name ?? "after", value: after },

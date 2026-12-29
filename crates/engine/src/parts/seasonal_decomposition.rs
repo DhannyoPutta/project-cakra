@@ -467,14 +467,19 @@ const MONTHS: [&str; 12] = [
 ];
 
 fn words_of(place: f64, kind: &Kind) -> String {
-    let Kind::Time { is_day } = kind else {
-        return plain(place);
-    };
-    let (year, month, day) = date(place);
+    match kind {
+        Kind::Time { is_day } => time_in_words(place, *is_day),
+        _ => plain(place),
+    }
+}
+
+/// `25 January 2026`, and with the clock if it is not only about days.
+pub(super) fn time_in_words(time: f64, is_day: bool) -> String {
+    let (year, month, day) = date(time);
     let day = format!("{day} {} {year}", MONTHS[month as usize]);
     match is_day {
         true => day,
-        false => format!("{day}, {}", clock(place)),
+        false => format!("{day}, {}", clock(time)),
     }
 }
 

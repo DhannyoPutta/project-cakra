@@ -3,10 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { closerTo } from "../src/parts/chart/closer.ts";
+import { amountOf } from "../src/parts/chart/colours.ts";
 import type { Axis, Chart, Figure, Mark } from "../src/parts/chart/figure.ts";
 import { hasLegend } from "../src/parts/chart/legend.ts";
 import { styled, type Look } from "../src/parts/chart/look.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
+import { wake } from "../src/parts/chart/pointer.ts";
 import { halfOf, paintOf } from "../src/parts/chart/swarms.ts";
 import { numbersOf } from "../src/parts/saving/numbers.ts";
 
@@ -171,4 +174,36 @@ test("a low value is small and orange, and a high one large and blue", () => {
   const own = looked(reasons, { names: { heat: "Heat", adds: "cups" }, order: ["heat"], format: "0.0" });
   assert.equal(told(own)[0], "Heat, cups +5.0, was 0");
   drawn(made([{ is: "swarms", adds: "a", value: "b", swarms: [{ up: 0, points: [{ adds: 0, value: 1, strength: 0.5 }] }] }], { up: words("x") }), 90);
+});
+
+/** Three times and three pitches: 0, 10 and 20. The middle one is the loudest, and then the highest. */
+const field = { is: "field", from: 0, wide: 1, columns: 3, low: -5, high: 10, rows: 3, quieter: [20, 0, 20, 20, 3, 7, 20, 9, 5], quietest: 20, unit: "hertz" } as const;
+const sound = made([{ ...field, quieter: [...field.quieter] }], { across: { ...NUMBER, name: "second" } as Axis, up: { ...NUMBER, from: 0, to: 20 } as Axis });
+
+test("a spectrogram has the low pitches at the bottom, and is lighter where it is louder", () => {
+  const plot = drawn(sound);
+  const shape = plot.shapes[0]!;
+  assert(shape.is === "field");
+  assert.equal(shape.fills.length, 9);
+  assert.equal(shape.fills[1], amountOf("main", 1).fill);
+  assert.equal(shape.fills[0], amountOf("main", 0).fill);
+  assert(shape.up.every((y, i) => i === 0 || y < shape.up[i - 1]!) && shape.up[0] === plot.bottom && shape.up[3] === plot.top);
+  // The arrow keys go along the loudest ones first.
+  assert.deepEqual(told(plot).slice(0, 4), [
+    "second 0.5, Pitch 10 hertz, Quieter by 0 dB", "second 1.5, Pitch 10 hertz, Quieter by 3 dB",
+    "second 2.5, Pitch 20 hertz, Quieter by 5 dB", "second 0.5, Pitch 0 hertz, Quieter by at least 20 dB",
+  ]);
+  const awake = wake(plot);
+  assert.equal(awake.hits[awake.find(1, plot.bottom - 1)!]!.tell().rows[0]!.words, "0 hertz");
+  assert.equal(awake.find(plot.right + 5, 50), null);
+  assert.equal(numbersOf(figureOf(sound))!.split("\n").slice(0, 3).join("|"), "second,hertz,decibels|0.5,0,-20|0.5,10,0");
+});
+
+test("a part of a spectrogram can be looked at more closely", () => {
+  const plot = drawn(sound);
+  const part = plot.partOf!(plot.right / 2, plot.right)!;
+  assert.equal(part.from, 1.5);
+  assert.deepEqual(told(drawn(closerTo(sound, part))).map((one) => one.slice(0, 10)).slice(0, 2), ["second 1.5", "second 2.5"]);
+  assert.equal(plot.partOf!(0, plot.right), null);
+  assert.deepEqual(told(looked(sound, { across: { from: 2 } })).length, 3);
 });

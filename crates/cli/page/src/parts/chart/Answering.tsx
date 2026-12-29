@@ -178,7 +178,7 @@ function useOthers(hit: Hit | undefined, ask: AskRow | undefined): Said[] {
 /** All that does not move. */
 const Picture = memo(({ plot }: { plot: Plot }) => {
   const { width, height, right, lines, labels, shapes, window, opacity } = plot;
-  const clouds = shapes.filter((shape) => shape.is === "cloud");
+  const clouds = shapes.filter((shape) => shape.is === "cloud" || shape.is === "field");
   const across = lines.map((y, i) => <line key={i} className="part-across" x1={0} x2={right} y1={y} y2={y} />);
   return (
     <>
@@ -207,7 +207,8 @@ const Window = ({ box, children }: { box: Box | undefined; children: ReactNode }
 
 function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }): ReactNode {
   switch (shape.is) {
-    case "cloud": return null;
+    case "cloud":
+    case "field": return null;
     case "rule":
     case "event": return <path className={`part-${shape.is}`} d={shape.path} style={shape.colour ? { stroke: shape.colour } : undefined} />;
     case "zone": return <path className="part-zone" d={shape.path} style={{ fill: shape.colour }} />;
@@ -242,8 +243,23 @@ function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }
 /** Half as wide as a point of so many. */
 const SMALL = 1.8;
 
+/** Each cell begins at a whole pixel of the screen, or thin lines would show between them. */
+function paint(pen: CanvasRenderingContext2D, { across, up, fills }: Extract<Shape, { is: "field" }>, sharp: number, opacity: number) {
+  const whole = (at: number) => Math.round(at * sharp) / sharp;
+  const [xs, ys] = [across.map(whole), up.map(whole)];
+  const rows = up.length - 1;
+  pen.save();
+  pen.globalAlpha = opacity;
+  fills.forEach((fill, i) => {
+    const [column, row] = [Math.floor(i / rows), i % rows];
+    pen.fillStyle = fill;
+    pen.fillRect(xs[column]!, ys[row + 1]!, xs[column + 1]! - xs[column]!, ys[row]! - ys[row + 1]!);
+  });
+  pen.restore();
+}
+
 /** Many points, one over the other, so that one sees where most of them are. */
-function Clouds({ clouds, width, height, opacity }: { clouds: Extract<Shape, { is: "cloud" }>[]; width: number; height: number; opacity: number }) {
+function Clouds({ clouds, width, height, opacity }: { clouds: Extract<Shape, { is: "cloud" | "field" }>[]; width: number; height: number; opacity: number }) {
   const place = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const canvas = place.current!;
@@ -254,9 +270,14 @@ function Clouds({ clouds, width, height, opacity }: { clouds: Extract<Shape, { i
     const theme = getComputedStyle(canvas);
     pen.scale(sharp, sharp);
     // The less room each has, the more of them have to be on one place to be seen well.
-    const all = clouds.reduce((all, { spots }) => all + spots.length, 0);
+    const all = clouds.reduce((all, one) => all + (one.is === "cloud" ? one.spots.length : 0), 0);
     pen.globalAlpha = opacity * Math.max(0.08, Math.min(0.7, 0.09 * Math.sqrt((width * height) / all)));
-    for (const { spots, colour } of clouds) {
+    for (const cloud of clouds) {
+      if (cloud.is === "field") {
+        paint(pen, cloud, sharp, opacity);
+        continue;
+      }
+      const { spots, colour } = cloud;
       pen.fillStyle = colour.startsWith("var(") ? theme.getPropertyValue(colour.slice("var(".length, -1)) : colour;
       for (const { x, y } of spots) {
         pen.beginPath();

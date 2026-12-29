@@ -34,3 +34,23 @@ pub struct Reason {
     /// From 0 for a low value to 1 for a high one. Without a value there is none.
     pub strength: Option<f64>,
 }
+
+/// Colours on a grid without room between the cells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    /// Where the first column begins, and how wide each one is.
+    pub from: f64,
+    pub wide: f64,
+    pub columns: usize,
+    /// Where the lowest row begins, and how high each one is.
+    pub low: f64,
+    pub high: f64,
+    pub rows: usize,
+    /// How many decibels quieter than the loudest each cell is, column by column from the lowest
+    /// row on.
+    pub quieter: Vec<u8>,
+    /// What is as quiet as this or even quieter has the darkest colour.
+    pub quietest: u8,
+    /// What the rows are, such as `hertz`.
+    pub unit: String,
+}

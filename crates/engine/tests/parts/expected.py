@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from matplotlib import cbook
 from matplotlib import pyplot as plt
-from scipy import stats
+from scipy import signal, stats
 from sklearn import metrics
 from sklearn.calibration import calibration_curve
 from statsmodels.tsa.seasonal import seasonal_decompose
@@ -381,5 +381,13 @@ by_name = {name: part for name, part in reasons.groupby("feature")}
 order = sorted(by_name, key=lambda name: -by_name[name]["adds"].abs().mean())
 says = {name: sorted(zip(part["adds"].tolist(), strength(part["value"]), part["value"].tolist())) for name, part in by_name.items()}
 add("shap_beeswarm_plot", {name: reasons[name].tolist() for name in reasons}, order=order, points=says)
+
+# The power of each pitch in windows of 128 numbers, each less its average, in decibels under the
+# loudest one. One window begins every 5 numbers. Every 20th one is enough to compare.
+second = np.arange(1200) / 500
+level = np.round(np.sin(2 * np.pi * (60 + 30 * second) * second) + 0.3 * np.sin(2 * np.pi * 200 * second) + own.normal(0, 0.05, 1200), 4)
+pitch, middle, power = signal.spectrogram(level, 500, window="hann", nperseg=128, noverlap=128 - 5, detrend="constant", scaling="density", mode="psd")
+quieter = 10 * np.log10(power.max() / power[:, ::20])
+add("spectrogram", {"second": second, "level": level}, pitch=pitch, middle=middle, quieter=np.round(quieter, 6))
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")
