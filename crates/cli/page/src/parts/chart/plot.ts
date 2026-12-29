@@ -3,13 +3,19 @@
 
 import type { Part } from "./closer.ts";
 import type { Chart, Point, Said } from "./figure.ts";
+import { bandsOf } from "./bands.ts";
 import { calendarOf } from "./calendar.ts";
+import { fallsOf } from "./falls.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
+import { movesOf } from "./moves.ts";
 import { pairsOf } from "./pairs.ts";
 import { panelsOf } from "./panels.ts";
 import { ridgesOf } from "./ridges.ts";
+import { ringOf } from "./ring.ts";
 import { scaledOf } from "./scaled.ts";
+import { stagesOf } from "./stages.ts";
+import { tilesOf } from "./tiles.ts";
 import { timelineOf } from "./timeline.ts";
 
 export type Spot = { x: number; y: number };
@@ -34,6 +40,8 @@ export type Label = {
   isOver?: boolean;
   /** On something with a colour: one that is easy to read there. */
   ink?: string;
+  /** Not as strong as others there. */
+  isCalm?: boolean;
 };
 
 /** What the box beside the pointer says. */
@@ -45,10 +53,12 @@ export type Hit = {
   area: Box | null;
   /** Whether the pointer is on it, if it has a size and is no box. Of several, the smallest counts. */
   on?: { size: number; has: (x: number, y: number) => boolean };
+  /** Whether it is there too, if it is not the whole box. */
+  isIn?: (x: number, y: number) => boolean;
   /** Where the box with the values stands beside it. */
   at: Spot;
   /** What is drawn again to show which one it is. */
-  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "dot"; colour: string } | { is: "around"; path: string };
+  chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "path"; path: string } | { is: "dot"; colour: string };
   tell: () => Told;
   /** The two numbers of its row, if it stands for a single one. */
   row?: Point;
@@ -96,14 +106,22 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
   const marks = chart.marks.filter((mark) => !("series" in mark) || !hidden.has(mark.series));
   const cells = marks.find((mark) => mark.is === "cells");
   if (cells) return gridOf(chart, cells, width);
-  const pairs = marks.find((mark) => mark.is === "pairs");
-  if (pairs) return pairsOf(chart, pairs, width);
-  if (marks.some((mark) => mark.is === "lengths")) return lengthsOf({ ...chart, marks }, width);
-  const days = marks.find((mark) => mark.is === "days");
-  if (days) return calendarOf(chart, days, width);
-  const ridges = marks.find((mark) => mark.is === "ridges");
-  if (ridges) return ridgesOf(chart, ridges, width);
-  if (marks.some((mark) => mark.is === "spans")) return timelineOf({ ...chart, marks }, width);
+  for (const mark of marks) {
+    switch (mark.is) {
+      case "lengths":
+      case "drops": return lengthsOf({ ...chart, marks }, width);
+      case "stages": return stagesOf(chart, mark, width);
+      case "moves": return movesOf(chart, mark, width);
+      case "falls": return fallsOf(chart, mark, width, height);
+      case "slices": return ringOf(chart, mark, width, height);
+      case "tiles": return tilesOf(chart, mark, width, height);
+      case "bands": return bandsOf(chart, mark, width, height);
+      case "pairs": return pairsOf(chart, mark, width);
+      case "days": return calendarOf(chart, mark, width);
+      case "ridges": return ridgesOf(chart, mark, width);
+      case "spans": return timelineOf({ ...chart, marks }, width);
+    }
+  }
   if (chart.is_split) return panelsOf(chart, width);
   return scaledOf({ ...chart, marks }, width, height);
 }

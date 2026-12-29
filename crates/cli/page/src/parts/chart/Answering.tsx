@@ -184,8 +184,8 @@ const Picture = memo(({ plot }: { plot: Plot }) => {
         <Window box={window}>
           {shapes.map((shape, i) => <Window key={i} box={"window" in shape ? shape.window : undefined}><Drawn shape={shape} opacity={opacity} /></Window>)}
         </Window>
-        {labels.map(({ x, y, words, anchor, isClear, isOver, ink }, i) => (
-          <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined}>{words}</text>
+        {labels.map(({ x, y, words, anchor, isClear, isOver, ink, isCalm }, i) => (
+          <text key={i} x={x} y={y} textAnchor={anchor} data-clear={isClear} data-over={isOver} style={ink ? { fill: ink } : undefined} data-first={ink !== undefined && !isCalm}>{words}</text>
         ))}
       </svg>
     </>
@@ -266,7 +266,7 @@ function Chosen({ hit: { chosen, at }, plot: { width, height, top, bottom } }: {
       {chosen.is === "box" && (
         <rect className="part-frame" x={chosen.box.x} y={chosen.box.y} width={chosen.box.wide} height={Math.max(1, chosen.box.high)} />
       )}
-      {chosen.is === "around" && <path className="part-frame" d={chosen.path} />}
+      {chosen.is === "path" && <path className="part-frame" d={chosen.path} />}
       {chosen.is === "dot" && <circle cx={at.x} cy={at.y} r={5} style={{ fill: chosen.colour }} />}
       {chosen.is === "place" && (
         <>
@@ -294,7 +294,7 @@ type TipProps = {
   onClose?: () => void;
 };
 
-function Tip({ told: { head, rows }, at, width, onClose }: TipProps) {
+export function Tip({ told: { head, rows }, at, width, onClose }: TipProps) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const { offsetWidth: wide, offsetHeight: high } = box.current!;

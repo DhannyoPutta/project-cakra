@@ -1,16 +1,32 @@
 // The numbers of a chart as a table, for a file that any other program can open.
 
-import type { Axis, Chart, Figure, Large, Mark, Val } from "../chart/figure.ts";
+import type { Axis, Chart, Figure, Large, Mark, Sheet, Val } from "../chart/figure.ts";
 
 type Row = Record<string, string | number | null>;
 
 /** CSV, or nothing if there are no numbers. The columns are called like what they are in the chart. */
 export function numbersOf(figure: Figure): string | null {
   if (figure.is === "nothing") return null;
+  if (figure.is === "table") return written(ofTable(figure));
   const rows = figure.is === "number" ? ofNumber(figure) : figure.marks.flatMap((mark) => ofMark(mark, figure));
   if (rows.length === 0) return null;
   const names = [...new Set(rows.flatMap(Object.keys))].filter((name) => rows.some((row) => (row[name] ?? "") !== ""));
-  return [names, ...rows.map((row) => names.map((name) => row[name] ?? ""))].map((line) => line.map(quoted).join(",")).join("\n") + "\n";
+  return written([names, ...rows.map((row) => names.map((name) => row[name] ?? ""))]);
+}
+
+const written = (lines: (string | number)[][]) => lines.map((line) => line.map(quoted).join(",")).join("\n") + "\n";
+
+/** What stands in it. A bar or a small histogram only shows a number that is there too. */
+function ofTable({ heads, rows }: Sheet): (string | number)[][] {
+  const isSeen = (at: number) => rows.some(({ cells }) => ["value", "empty", "amount"].includes(cells[at]!.is));
+  const seen = heads.slice(1).map((_, at) => at).filter(isSeen);
+  return [
+    [heads[0]!.name || "name", ...seen.map((at) => heads[at + 1]!.name || "value")],
+    ...rows.map(({ name, cells }) => [name, ...seen.map((at) => {
+      const cell = cells[at]!;
+      return cell.is === "value" || cell.is === "amount" ? plain(cell.value) : "";
+    })]),
+  ];
 }
 
 const quoted = (one: string | number) => {
@@ -45,7 +61,9 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
       // Its four numbers have names of their own.
       if (mark.style === "candle") return mark.boxes.map(({ at: place, said }) => ({ ...at(place), ...Object.fromEntries(said.map(({ name, value }) => [name, plain(value)])) }));
       return mark.boxes.map(({ at: place, low, from, middle, to, high }) => ({ ...at(place), ...group(mark.series), low, from, middle, to, high }));
-    case "lengths": return mark.lengths.map(({ up: row, value }) => ({ name: placeOn(up, row), ...group(mark.series), value }));
+    case "lengths":
+    case "drops":
+    case "stages": return mark.lengths.map(({ up: row, value }) => ({ name: placeOn(up, row), ...group(mark.series), value }));
     case "cells": return mark.cells.map((cell) => ({ [up.name ?? "row"]: placeOn(up, cell.up), ...at(cell.across), value: cell.words[0] === undefined ? null : plain(cell.words[0]) }));
     case "rule": return mark.name === "" ? [] : [{ line: mark.name, at: placeOn(mark.is_upright ? across : up, mark.at) }];
     case "bubbles": return mark.bubbles.map(({ at: place, value: own, size, name }) => ({ name, ...at(place), ...group(mark.series), [value]: own, [mark.size]: size }));
@@ -56,6 +74,11 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "spans": return mark.spans.map(({ up: row, from, to }) => ({ name: placeOn(up, row), ...group(mark.series), from: placeOn(across, from), to: placeOn(across, to) }));
     case "ridges": return mark.ridges.flatMap(({ up: row, points }) => points.map(([place, height]) => ({ name: placeOn(up, row), ...at(place), height })));
     case "corner": return [{ line: mark.name, at: placeOn(across, mark.at) }];
+    case "moves": return mark.moves.map(({ up: row, before, after }) => ({ name: placeOn(up, row), [series[0]?.name ?? "before"]: before, [series[1]?.name ?? "after"]: after }));
+    case "falls": return mark.falls.map(({ at: place, from, to, series: index }) => ({ ...at(place), ...group(index), from, to }));
+    case "slices": return mark.slices.map(({ series: index, value }) => ({ name: series[index]!.name, [mark.name]: value }));
+    case "tiles": return mark.tiles.map(({ up: row, value }) => ({ name: placeOn(up, row), value }));
+    case "bands": return mark.bands.map(({ first, rows, empty }) => ({ first_row: first, rows, ...Object.fromEntries(empty.map((many, i) => [`empty in ${placeOn(across, i)}`, many])) }));
     case "today":
     case "zone":
     case "note": return [];

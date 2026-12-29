@@ -7,6 +7,8 @@ import type { Amounts, Hue, Paint, Ramp } from "./figure.ts";
 /** The names of the theme for each colour that somebody can name. */
 const NAMED = {
   blue: "seriesBlue", orange: "seriesOrange", teal: "seriesTeal", purple: "seriesPurple", grey: "seriesGrey",
+  // Not for people to choose.
+  calm: "seriesCalm",
   green: "light", yellow: "note", red: "extreme",
 } as const;
 
@@ -37,6 +39,9 @@ const rampOf = (paint: Paint): Stop[] => {
   const own = read(hexOf(paint));
   return [[0, mix(read(card), own, 0.12)], [MIDDLE, own], [1, mix(own, read(onDark), 0.55)]];
 };
+
+/** A colour on the way from one to the other. */
+export const paintBetween = (one: Paint, other: Paint, share: number) => write(mix(read(hexOf(one)), read(hexOf(other)), share));
 
 const inkFor = (colour: Colour) => (contrast(colour, read(onLight)) > contrast(colour, read(onDark)) ? onLight : onDark);
 /** Words that are easy to read on this colour. */

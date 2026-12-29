@@ -1,0 +1,123 @@
+.part-sheet {
+  position: relative;
+  min-width: 0;
+}
+
+.part-scroll {
+  overflow-x: auto;
+}
+
+.part-scroll:focus-visible {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--gaps-xs);
+}
+
+.part-sheet .part-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fonts-calm);
+  font-variant-numeric: tabular-nums;
+}
+
+.part-sheet .part-table :is(th, td) {
+  position: static;
+  max-width: 420px;
+  padding: var(--gaps-xs) 0;
+  border: 0;
+  border-bottom: var(--shapes-line) solid var(--colours-rowEdge);
+  background: none;
+  font-weight: var(--fonts-plain);
+  line-height: var(--fonts-line);
+  text-align: left;
+  white-space: normal;
+}
+
+.part-sheet .part-table tbody :is(th, td) {
+  white-space: nowrap;
+}
+
+/* Only these go on below, or the short ones beside them would do so too. */
+.part-sheet .part-table tr [data-long="true"] {
+  min-width: 90px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.part-sheet .part-table :is(th, td):not(:first-child) {
+  padding-left: var(--gaps-m);
+}
+
+.part-sheet .part-table thead th {
+  color: var(--colours-soft);
+}
+
+.part-sheet .part-table [data-number="true"] {
+  text-align: right;
+}
+
+/* Two columns without a line above them: the names explain the values. */
+.part-sheet .part-table > tbody:first-child th {
+  color: var(--colours-soft);
+}
+
+.part-sheet .part-table [data-weight="soft"] {
+  color: var(--colours-soft);
+}
+
+.part-sheet .part-table :is([data-weight="strong"], [data-kind="all"] th) {
+  font-weight: var(--fonts-strong);
+}
+
+.part-sheet .part-table [data-is="bar"] {
+  width: 52%;
+  min-width: 60px;
+}
+
+.part-table [data-is="bar"] i {
+  display: block;
+  height: 9px;
+  border-radius: var(--shapes-roundBar);
+  background: var(--colours-seriesBlue);
+}
+
+.part-table svg {
+  display: block;
+  fill: var(--colours-seriesBlue);
+}
+
+.part-table .part-reach {
+  fill: transparent;
+}
+
+/* The word at the end of such a row says the same. */
+.part-table [data-kind="changed"] {
+  background: var(--colours-differs);
+}
+
+.part-table [data-kind="gone"] {
+  background: var(--colours-lineGone);
+}
+
+.part-table [data-kind="new"] {
+  background: var(--colours-lineNew);
+}
+
+.part-sheet .part-table[data-tinted="true"] {
+  width: calc(100% + var(--shapes-lineChosen));
+  margin-left: calc(-1 * var(--shapes-lineChosen));
+  border-collapse: separate;
+  border-spacing: var(--shapes-lineChosen);
+}
+
+.part-sheet .part-table[data-tinted="true"] :is(th, td) {
+  padding-right: var(--gaps-s);
+  border: 0;
+  border-radius: var(--shapes-roundWell);
+}
+
+.part-chosen {
+  position: absolute;
+  border-radius: var(--shapes-roundWell);
+  outline: var(--shapes-lineChosen) solid var(--colours-onDark);
+  pointer-events: none;
+}

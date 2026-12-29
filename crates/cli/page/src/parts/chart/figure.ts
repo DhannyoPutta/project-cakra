@@ -77,6 +77,15 @@ export type Ridge = { up: number; points: [number, number][]; said: Said[] };
 export type Length = { up: number; value: number; said: Said[] };
 /** From where to where the end of the bar in this row could be. */
 export type Reach = { up: number; from: number; to: number };
+/** Two values of one row. */
+export type Move = { up: number; before: number; after: number; said: Said[] };
+/** A bar that begins where the one before it ends. */
+export type Fall = { series: number; at: number; from: number; to: number; said: Said[] };
+export type Slice = { series: number; value: number; said: Said[] };
+/** A box as large as its amount. `strength` is how much it is of the largest one. */
+export type Tile = { up: number; value: number; strength: number; is_rest: boolean; said: Said[] };
+/** Rows of a table that follow each other, and how many are empty in each column of `across`. */
+export type Band = { first: number; rows: number; empty: number[] };
 
 /** What the weakest and the strongest colour stand for. */
 export type Ramp = {
@@ -128,6 +137,17 @@ export type Mark =
    * stand below each other in it. */
   | { is: "lengths"; series: number; lengths: Length[] }
   | { is: "reaches"; reaches: Reach[] }
+  /** The same with a dot at the end of a thin line. */
+  | { is: "drops"; series: number; lengths: Length[] }
+  /** The same, one after the other. The first thing that each says is its share of the one before. */
+  | { is: "stages"; series: number; lengths: Length[] }
+  /** Of the two series, the first one is before and the second one after. */
+  | { is: "moves"; moves: Move[] }
+  | { is: "falls"; falls: Fall[] }
+  /** A ring, with `all` of `name` in its middle. */
+  | { is: "slices"; slices: Slice[]; all: number; name: string }
+  | { is: "tiles"; series: number; tiles: Tile[] }
+  | { is: "bands"; bands: Band[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each
@@ -202,6 +222,24 @@ export type Chart = {
   finish?: Finish;
 };
 
+export type Shows =
+  | { is: "value"; value: Val; weight: "plain" | "strong" | "soft" }
+  /** There is a row, but no value in it. */
+  | { is: "empty" }
+  /** There is nothing that could have a value. */
+  | { is: "none" }
+  /** From one part of the width to another one, both from 0 to 1. */
+  | { is: "bar"; from: number; to: number }
+  | { is: "bins"; across: Axis; bins: Bin[] }
+  /** Lighter for more. */
+  | { is: "amount"; value: number; strength: number };
+/** `said` is what the pointer says, if that is more than what stands there. */
+export type SheetCell = Shows & { said?: Said[] };
+export type Head = { name: string; is_number: boolean; is_all?: boolean };
+export type SheetRow = { name: string; kind: "plain" | "all" | "changed" | "gone" | "new"; cells: SheetCell[] };
+/** A table to read. Its first column says what each row is, and is not in the cells. */
+export type Sheet = { heads: Head[]; rows: SheetRow[]; format?: string; amounts?: Amounts & { from?: number; to?: number } };
+
 /** One large number, and what it is held against. */
 export type Large = {
   value: Val;
@@ -218,4 +256,4 @@ export type Figure = {
   left_out: string[];
   /** The values that matter most. Without any, those at the last place. */
   now: Said[];
-} & (({ is: "chart" } & Chart) | ({ is: "number" } & Large) | { is: "nothing"; why: string });
+} & (({ is: "chart" } & Chart) | ({ is: "number" } & Large) | ({ is: "table" } & Sheet) | { is: "nothing"; why: string });

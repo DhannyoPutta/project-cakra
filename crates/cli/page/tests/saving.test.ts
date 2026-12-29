@@ -27,6 +27,18 @@ test("words with quotes stay one value, and what only helps to read is left out"
   assert.equal(numbersOf({ is: "nothing", why: "empty", about: "", left_out: [], now: [] }), null);
 });
 
+test("a table is saved as it is read, without the bars that only show its numbers", () => {
+  const sheet: Figure = {
+    is: "table", about: "", left_out: [], now: [],
+    heads: [{ name: "shop", is_number: false }, { name: "", is_number: false }, { name: "cups", is_number: true }],
+    rows: [
+      { name: "Harbour", kind: "plain", cells: [{ is: "bar", from: 0, to: 1 }, { is: "value", value: 1284, weight: "plain" }] },
+      { name: "Market", kind: "plain", cells: [{ is: "bar", from: 0, to: 0 }, { is: "empty" }] },
+    ],
+  };
+  assert.equal(numbersOf(sheet), "shop,cups\nHarbour,1284\nMarket,\n");
+});
+
 test("a file is called like its card, with a name that every system can write", () => {
   assert.equal(nameOf("Cups / day: “Köln”?"), "cups-day-köln");
   assert.equal(nameOf("..\\..\\x"), "x");

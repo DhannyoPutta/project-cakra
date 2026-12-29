@@ -3,6 +3,7 @@
 // figure, so every part gets a look from the same place.
 
 import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Series, Sign } from "./figure.ts";
+import { styledSheet } from "./sheet.ts";
 import { countWords } from "./words.ts";
 
 type Place = number | string;
@@ -27,6 +28,12 @@ export function styled(figure: Figure, look: Look, isShared: boolean): Figure {
   if (figure.is === "nothing") return figure;
   if (figure.is === "number") return { ...figure, ...(look.format && { format: look.format }) };
   const missed = new Set<string>();
+  if (figure.is === "table") {
+    const { sheet, isLess } = styledSheet(figure, look, missed);
+    const known = [...figure.heads, ...figure.rows].map(({ name }) => name).filter((name) => name !== "");
+    const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${listed([...missed], "or")}${fewOf([...new Set(known)])}`];
+    return { ...figure, ...sheet, now: isLess ? [] : figure.now, left_out: [...figure.left_out, ...(isLess ? ["only some are shown"] : []), ...unknown] };
+  }
   const { chart, isLess } = picked(figure, look, missed);
   const done = drawnOn(named(coloured(chart, look, missed), look.names ?? {}, missed), look, missed);
   const { height, grid, legend, values, thick, opacity, format } = look;
@@ -52,8 +59,10 @@ const FEW = 6;
 function knownOf({ across, up, series }: Chart): string {
   const words = [...wordsOf(across), ...wordsOf(up)];
   const all = [...new Set([...words, ...(series.length > 1 || words.length === 0 ? series.map(({ name }) => name) : [])])];
-  return all.length > 0 && all.length <= FEW ? `, only ${listed(all, "and")}` : "";
+  return fewOf(all);
 }
+
+const fewOf = (all: string[]) => (all.length > 0 && all.length <= FEW ? `, only ${listed(all, "and")}` : "");
 
 const wordsOf = (axis: Axis) => (axis.is === "words" ? axis.words : []);
 
@@ -73,6 +82,9 @@ function picked(figure: Chart, { order = [], across: ends = {} }: Look, missed: 
   const marks = figure.marks.flatMap((mark): Mark[] => {
     const own = "series" in mark ? { ...mark, series: series.indexOf(mark.series) } : mark;
     if ("series" in own && own.series < 0) return [];
+    if (mark.is === "slices") {
+      return [{ ...mark, slices: mark.slices.map((one) => ({ ...one, series: series.indexOf(one.series) })).filter((one) => one.series >= 0).sort((a, b) => a.series - b.series) }];
+    }
     return movedMark(own, figure.across.is === "words" ? across : null, figure.up.is === "words" ? up : null);
   });
   // Bars stand in the order of their marks. What has no series stays behind them.
@@ -123,7 +135,13 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
       return [mark.is === "bars" ? { ...mark, points, ...rows } : { ...mark, points, ...rows, ...(mark.said && { said: pick(mark.said)! }) }];
     }
     case "boxes": return [{ ...mark, boxes: mark.boxes.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
-    case "lengths": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "lengths":
+    case "drops":
+    case "stages": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "moves": return [{ ...mark, moves: mark.moves.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "tiles": return [{ ...mark, tiles: mark.tiles.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
+    case "falls": return [{ ...mark, falls: mark.falls.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
+    case "bands": return [{ ...mark, bands: across === null ? mark.bands : mark.bands.map((one) => ({ ...one, empty: across.map((at) => one.empty[at]!) })) }];
     case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "bubbles": return [{ ...mark, bubbles: mark.bubbles.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0) }];
     case "spans": return [{ ...mark, spans: mark.spans.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
@@ -186,6 +204,7 @@ function named<C extends Chart>(chart: C, names: Record<string, string>, missed:
       if (mark.is === "cells") return { ...mark, cells: mark.cells.map(cell), ...ramp };
       if (mark.is === "hexagons") return { ...mark, name: nameOf(mark.name), ...ramp };
       if (mark.is === "days") return { ...mark, ...ramp };
+      if (mark.is === "slices") return { ...mark, name: nameOf(mark.name) };
       return mark.is === "bubbles" ? { ...mark, size: nameOf(mark.size) } : mark;
     }),
   };

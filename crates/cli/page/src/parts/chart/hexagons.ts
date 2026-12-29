@@ -44,7 +44,7 @@ export function hexagonHit(one: Hexagon, mark: Hexagons, xOf: Scale, yOf: Scale,
   const [across, up] = [right - at.x, bottom - at.y];
   // From half of its height at the sides to all of it in the middle.
   const has = (x: number, y: number) => Math.abs(x - at.x) <= across && Math.abs(y - at.y) <= up * (1 - Math.abs(x - at.x) / across / 2);
-  return { area: null, at, tell, on: { size: across, has }, chosen: { is: "around", path: pathOf(place) } };
+  return { area: null, at, tell, on: { size: across, has }, chosen: { is: "path", path: pathOf(place) } };
 }
 
 /** The middle of one, as exact as it matters for steps of this size. */

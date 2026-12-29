@@ -16,7 +16,7 @@ export function wake(plot: Plot): Awake {
   const hits = plot.hits();
   const areas = hits.flatMap(({ area }, i) => (area ? [{ area, i }] : []));
   const find = (x: number, y: number) => {
-    const inside = areas.find(({ area }) =>
+    const inside = areas.find(({ area, i }) => (hits[i]!.isIn?.(x, y) ?? true) &&
       x >= area.x - EDGE && x <= area.x + area.wide + EDGE && y >= area.y - EDGE && y <= area.y + area.high + EDGE);
     if (inside) return inside.i;
     // All of them each time: for 20,000 points it takes less than a millisecond, and sorting them

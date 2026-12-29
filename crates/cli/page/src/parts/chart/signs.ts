@@ -8,7 +8,7 @@ import type { Spot } from "./plot.ts";
 const HALF = 3.4;
 
 export const circlePath = ({ x, y }: Spot, r: number) => `M${spot(x - r, y)}a${r},${r} 0 1 0 ${2 * r},0a${r},${r} 0 1 0 ${-2 * r},0Z`;
-const round = (r: number) => (at: Spot) => circlePath(at, r);
+export const round = (r: number) => (at: Spot) => circlePath(at, r);
 
 const PATHS: Record<Sign, (at: Spot) => string> = {
   dot: round(HALF),

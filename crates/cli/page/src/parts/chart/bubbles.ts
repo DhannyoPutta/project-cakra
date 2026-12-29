@@ -64,6 +64,6 @@ export const circleHit = ({ at, value, r }: Circle, { xOf, yOf }: Drawn, tell: H
   return {
     area: null, at: { x, y }, tell, row: [at, value],
     on: { size: r, has: (px, py) => (px - x) ** 2 + (py - y) ** 2 <= r ** 2 },
-    chosen: { is: "around", path: circlePath({ x, y }, r) },
+    chosen: { is: "path", path: circlePath({ x, y }, r) },
   };
 };

@@ -2,7 +2,7 @@
 // picture until the pointer or the keyboard comes to it.
 
 import "./chart.css";
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "../../react.ts";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "../../react.ts";
 import { Named } from "../../Named.tsx";
 import { Button } from "../Button.tsx";
 import { Answering } from "./Answering.tsx";
@@ -13,6 +13,7 @@ import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
 import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow } from "./plot.ts";
+import { Sheet } from "./Sheet.tsx";
 import { showing } from "../saving/save.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
@@ -44,6 +45,8 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
       {about !== "" && <p className="soft part-about"><Named text={about} /></p>}
       {figure.is === "nothing" && <p className="soft">{figure.why}</p>}
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}
+      {figure.is === "table" && <Sheet sheet={figure} title={title} />}
+      {figure.is === "table" && figure.now.length > 0 && <Now said={figure.now} written={figure.format ? numberFormat(figure.format) : numberWords} />}
       {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} {...(ask && { ask })} />}
     </div>
   );
@@ -66,11 +69,13 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
   const newest = useMemo(() => ((now.length > 0 && part === null) || plot === null || typeof plot === "string" ? now : plot.newest()), [plot, now, part]);
   const { legend = "top", format, amounts } = chart.finish ?? {};
   const written = format ? numberFormat(format) : numberWords;
+  // A ring has the names beside it.
+  const hasOwnNames = chart.marks.some(({ is }) => is === "slices");
   return (
     <>
       {plot !== null && typeof plot !== "string" && plot.says && <p className="soft part-about">{plot.says}</p>}
       <div className="part-with-legend" data-legend={legend}>
-        {legend !== "none" && chart.series.length > 1 && !chart.is_split && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
+        {legend !== "none" && chart.series.length > 1 && !chart.is_split && !hasOwnNames && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
@@ -85,16 +90,23 @@ function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title:
         </div>
       </div>
       {typeof plot !== "string" && (
-        <p className="part-now soft">
-          {newest.map(({ name, value }, i) => (
-            <span key={i}>{name === "" ? valueWords(value) : <>{name} <b>{valueWords(value, written)}</b></>}</span>
-          ))}
+        <Now said={newest} written={written}>
           {part && <Button kind="text" className="part-all" onClick={() => setCloser(null)}>Show all</Button>}
-        </p>
+        </Now>
       )}
     </>
   );
 }
+
+/** The values that matter most. */
+const Now = ({ said, written, children }: { said: Said[]; written: (value: number) => string; children?: ReactNode }) => (
+  <p className="part-now soft">
+    {said.map(({ name, value }, i) => (
+      <span key={i}>{name === "" ? valueWords(value) : <>{name} <b>{valueWords(value, written)}</b></>}</span>
+    ))}
+    {children}
+  </p>
+);
 
 /** What each colour is. A press leaves one out, and the rest gets its room. */
 function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: { chart: OfChart; hidden: ReadonlySet<number>; onTurn: (index: number) => void }) {
@@ -103,11 +115,12 @@ function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: {
     // Areas on each other are as strong as bars.
     return mark?.is === "line" && mark.is_filled && bars !== "beside" ? "bars" : mark?.is;
   };
+  const isMoves = marks.some(({ is }) => is === "moves");
   return (
     <ul className="part-legend">
       {series.map(({ name, colour, note }, i) => {
         const is = markOf(i);
-        const words = <><i data-is={is} style={{ background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
+        const words = <><i data-is={isMoves ? "dots" : is} style={{ background: cssOf(colour) }} />{name}{note && ` ${note}`}</>;
         return (
           <li key={i}>
             {is === undefined ? <span>{words}</span> : (

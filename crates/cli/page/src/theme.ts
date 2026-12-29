@@ -78,6 +78,8 @@ export const theme = {
     seriesTeal: "#1f9e8f",
     seriesPurple: "#a04a9c",
     seriesGrey: "#8a8a8a",
+    // What is there, so calm that what is missing stands out.
+    seriesCalm: "#33465e",
     // An amount in a chart, from little to much, and the same for what is wrong. With six digits,
     // because the colours between them are worked out.
     amountLow: "#242e3e",
