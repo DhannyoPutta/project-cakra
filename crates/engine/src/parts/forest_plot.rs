@@ -56,6 +56,9 @@ pub(super) const PART: Part = Part {
 /// More lines cannot be read, and without some of them the overall result would look wrong.
 const MOST: u64 = 40;
 
+/// What a row with the overall result is often called, in small letters.
+const OVERALL: &str = "overall";
+
 const NOTHING: &str =
     "There is nothing to draw yet, because no row has an estimate with both ends of its range.";
 
@@ -83,13 +86,18 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             )));
         };
         overall = Some((rows.remove(at), None));
+    } else if let Some(row) = rows.iter().find(|row| row.name.to_lowercase() == OVERALL) {
+        // To count it again as one of the studies would give a wrong result.
+        left_out.push(format!(
+            "no overall result, because a row is called `{}`. If it has that result, name it with \
+             the setting `overall`",
+            row.name
+        ));
     } else if rows.len() > 1 {
         match together(&rows, is_ratio) {
             Ok((value, from, to)) => {
-                let is_taken = rows.iter().any(|row| row.name == "Overall");
-                let name = if is_taken { "All together" } else { "Overall" };
                 let row = Row {
-                    name: name.to_owned(),
+                    name: "Overall".to_owned(),
                     value,
                     from,
                     to,
@@ -329,11 +337,6 @@ mod tests {
             ["no overall result, because a range has no width"]
         );
         assert_eq!(estimates(&flat).1.len(), 2);
-        let taken = "FROM (VALUES ('Overall', 1, 0, 2), ('b', 2, 1, 3)) AS t(s, n, a, b)";
-        assert_eq!(
-            estimates(&figure(taken, SHOW).expect("lines")).0[2],
-            "All together"
-        );
         let large = "FROM (VALUES ('a', 0, -1.7e308, 1.7e308), ('b', 0, -1.7e308, 1.7e308)) AS t(s, n, a, b)";
         let large = figure(large, SHOW).expect("lines");
         assert_eq!(
@@ -377,5 +380,21 @@ mod tests {
             SHOW,
         );
         assert_eq!(long.expect("long").now[1].value, Val::Number(1.0));
+    }
+
+    #[test]
+    fn an_overall_row_is_not_counted_again() {
+        let sql =
+            "FROM (VALUES ('a', 1, 0, 2), ('b', 2, 1, 3), ('overall', 1.5, 1, 2)) AS t(s, n, a, b)";
+        let got = figure(sql, SHOW).expect("lines");
+        assert_eq!(estimates(&got).0, ["a", "b", "overall"]);
+        assert!(estimates(&got).1.iter().all(|one| !one.is_overall));
+        assert_eq!(
+            got.left_out,
+            [
+                "no overall result, because a row is called `overall`. If it has that result, name it \
+              with the setting `overall`"
+            ]
+        );
     }
 }
