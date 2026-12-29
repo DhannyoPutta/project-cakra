@@ -249,6 +249,22 @@ export type Large = {
   format?: string;
 };
 
+/** What a mark in a text or an image says. */
+export type Label = { series: number; said: Said[] };
+
+/** What the marks are, and what one of them is called, such as `kind`. */
+type Marked = { series: Series[]; kind: string; legend?: Finish["legend"] };
+
+/** A text cut at its marks. */
+export type MarkedText = Marked & { pieces: { text: string; mark?: Label }[] };
+
+/** A rectangle, from the upper left corner of the image on. */
+export type ImagePlace = { left: number; top: number; right: number; bottom: number } & Label;
+/** Without a `file`, the result is the image. */
+export type Image = { file: string | null; name: string; said: Said[]; places: ImagePlace[] };
+/** Images of the result `of`, beside each other, or one with marks in it. */
+export type Images = Marked & { of: string; images: Image[]; unit: "pixels" | "shares" };
+
 export type Figure = {
   /** What is measured. */
   about: string;
@@ -256,4 +272,4 @@ export type Figure = {
   left_out: string[];
   /** The values that matter most. Without any, those at the last place. */
   now: Said[];
-} & (({ is: "chart" } & Chart) | ({ is: "number" } & Large) | ({ is: "table" } & Sheet) | { is: "nothing"; why: string });
+} & (({ is: "chart" } & Chart) | ({ is: "number" } & Large) | ({ is: "table" } & Sheet) | ({ is: "text" } & MarkedText) | ({ is: "images" } & Images) | { is: "nothing"; why: string });

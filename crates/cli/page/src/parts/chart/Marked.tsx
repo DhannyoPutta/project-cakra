@@ -1,0 +1,112 @@
+// A text with marked words, and images beside each other or with marked places. The words and the
+// images of a project are only shown: a text is never read as HTML, and an image is only a picture.
+
+import "./marked.css";
+import { useState, type CSSProperties, type ReactNode } from "../../react.ts";
+import { useFile } from "../../load.ts";
+import { cssOf, inkOn, softOf } from "./colours.ts";
+import type { Finish, Image, Images as Shown, MarkedText, Series } from "./figure.ts";
+import { inOrder, keysOfImages, keysOfText, tagOf, tellImages, tellText } from "./marked.ts";
+import { Pointing } from "./Pointing.tsx";
+import { keyOf } from "./sheet.ts";
+import { valueWords } from "./words.ts";
+
+/** In pixels. The same as for a long text. */
+const HIGHEST = 420;
+
+/** Gives one image of a result. `what` changes whenever it can be another one. */
+export type AskImage = { what: string; load: (of: string, file: string | null, signal: AbortSignal) => Promise<Blob> };
+
+export const Text = ({ text, title }: { text: MarkedText; title: string }) => (
+  <WithNames series={text.kind === "" ? [] : text.series} legend={text.legend}>
+    <Pointing of={text} words={`Text: ${title}`} keys={() => keysOfText(text)} tell={(key) => tellText(text, key)}>
+      <p className="part-words">
+        {text.pieces.map(({ text: words, mark }, i) => {
+          if (!mark) return words;
+          const { colour } = text.series[mark.series]!;
+          return <mark key={i} data-at={keyOf(i)} style={{ background: softOf(colour), borderColor: cssOf(colour) }}>{words}</mark>;
+        })}
+      </p>
+    </Pointing>
+  </WithNames>
+);
+
+export function Images({ images: all, title, ask }: { images: Shown; title: string; ask: AskImage }) {
+  // Marks need all the room there is.
+  const isGrid = all.images.length > 1 || all.series.length === 0;
+  return (
+    <WithNames series={all.kind === "" ? [] : all.series} legend={all.legend}>
+      <Pointing of={all} words={`${isGrid ? "Images" : "Image"}: ${title}`} keys={() => keysOfImages(all)} tell={(key) => tellImages(all, key)}>
+        {isGrid ? (
+          <ul className="part-grid">
+            {all.images.map((one, i) => (
+              <li key={i} data-at={keyOf(i)}>
+                <Loaded of={all.of} image={one} ask={ask} />
+                <p><span>{one.name}</span>{one.said.map(({ value }, j) => <span key={j} className="soft">{valueWords(value)}</span>)}</p>
+              </li>
+            ))}
+          </ul>
+        ) : <Alone all={all} image={all.images[0]!} ask={ask} />}
+      </Pointing>
+    </WithNames>
+  );
+}
+
+function Alone({ all, image, ask }: { all: Shown; image: Image; ask: AskImage }) {
+  // Before the image is there, nobody knows how many pixels it has.
+  const [size, setSize] = useState<{ wide: number; high: number } | null>(null);
+  const whole = all.unit === "shares" ? { wide: 1, high: 1 } : size;
+  return (
+    <div className="part-alone" style={size ? { maxWidth: (HIGHEST * size.wide) / size.high } : undefined}>
+      <Loaded of={all.of} image={image} ask={ask} onSize={(wide, high) => setSize({ wide, high })} />
+      {size && whole && inOrder(image).map(({ place, at }) => {
+        const { name, colour } = all.series[place.series]!;
+        const share = (part: number, of: number) => `${(Math.max(0, Math.min(of, part)) / of) * 100}%`;
+        const style: CSSProperties = {
+          left: share(place.left, whole.wide), top: share(place.top, whole.high),
+          right: share(whole.wide - place.right, whole.wide), bottom: share(whole.high - place.bottom, whole.high),
+          borderColor: cssOf(colour),
+        };
+        // Its name has no room above it there.
+        const isHigh = (place.top / whole.high) * size.high < size.high * 0.12;
+        return (
+          <span key={at} className="part-place" data-at={keyOf(0, at)} style={style}>
+            {all.kind !== "" && <b data-inside={isHigh} title={name} style={{ background: cssOf(colour), color: inkOn(colour) }}>{tagOf(place, all.series)}</b>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+type LoadedProps = { of: string; image: Image; ask: AskImage; onSize?: (wide: number, high: number) => void };
+
+function Loaded({ of, image: { file, name }, ask, onSize }: LoadedProps) {
+  const [isOdd, setIsOdd] = useState(false);
+  const { address, problem } = useFile(JSON.stringify([of, file, ask.what]), (signal) => ask.load(of, file, signal));
+  if (problem || isOdd) return <span className="part-no-image soft">{problem ?? "This is no image that the browser can show"}</span>;
+  if (!address) return <span className="part-no-image" />;
+  return (
+    <img
+      src={address}
+      alt={name}
+      draggable={false}
+      onError={() => setIsOdd(true)}
+      onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => onSize?.(naturalWidth, naturalHeight)}
+    />
+  );
+}
+
+/** What each colour is. */
+function WithNames({ series, legend = "top", children }: { series: Series[]; legend?: Finish["legend"]; children: ReactNode }) {
+  return (
+    <div className="part-with-legend" data-legend={legend}>
+      {legend !== "none" && series.length > 0 && (
+        <ul className="part-legend">
+          {series.map(({ name, colour }, i) => <li key={i}><span><i style={{ background: cssOf(colour) }} />{name}</span></li>)}
+        </ul>
+      )}
+      <div className="part-chart">{children}</div>
+    </div>
+  );
+}

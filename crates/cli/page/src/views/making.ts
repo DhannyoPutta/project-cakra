@@ -4,7 +4,7 @@
 import { isNumber, isTime, type Column, type Show } from "./views.ts";
 
 export type Takes =
-  | { is: "table" | "numbers" | "column" | "number" | "yes" | "text" }
+  | { is: "table" | "images" | "numbers" | "column" | "number" | "yes" | "text" }
   | { is: "whole"; from: number; to: number }
   | { is: "one_of"; words: string[] };
 
@@ -30,20 +30,20 @@ export function search(parts: PartKind[], words: string): [string, PartKind[]][]
 }
 
 /** What a setting is called in the form. In the file it has its short name. */
-const WORDS: Record<string, string> = { from: "Result", of: "Numbers", by: "Groups", with: "Other result", bins: "Bars" };
+const WORDS: Record<string, string> = { from: "Result", of: "Numbers", by: "Groups", with: "Other result", bins: "Bars", nth: "Which one", most: "How many" };
 
 export const wordsFor = ({ name }: Setting) => WORDS[name] ?? (name[0]!.toUpperCase() + name.slice(1)).replaceAll("_", " ");
 
 /** A part with nothing but its table. What is needed and not chosen yet is empty. What was said
  * for the part before it stays if this one takes the same. */
-export function begin(part: PartKind, table: string, before: Show | null, old: PartKind | undefined): Show {
+export function begin(part: PartKind, firsts: { table: string; images: string }, before: Show | null, old: PartKind | undefined): Show {
   const settings: Show["settings"] = {};
   for (const setting of part.settings) {
     const { name, takes, is_needed } = setting;
     const same = old?.settings.find((one) => one.name === name);
     const said = same && JSON.stringify(same.takes) === JSON.stringify(takes) ? before?.settings[name] : undefined;
     if (said !== undefined) settings[name] = said;
-    else if (is_needed) settings[name] = takes.is === "table" ? table : takes.is === "one_of" ? takes.words[0]! : "";
+    else if (is_needed) settings[name] = takes.is === "table" || takes.is === "images" ? firsts[takes.is] : takes.is === "one_of" ? takes.words[0]! : "";
   }
   return { part: part.name, settings };
 }
@@ -66,8 +66,9 @@ export function fillSettings(show: Show, part: PartKind, known: Column[], isOthe
     for (const { name } of columns) if (!isKnown(settings[name])) delete settings[name];
   }
   const used = new Set(columns.map(({ name }) => settings[name]));
-  const take = (...likes: ((column: Column) => boolean)[]) => {
-    for (const like of likes) {
+  const take = (own: string, ...likes: ((column: Column) => boolean)[]) => {
+    // Whoever calls a column `start` means that one.
+    for (const like of [(column: Column) => likes[0]!(column) && column.name.toLowerCase() === own, ...likes]) {
       const found = known.find((column) => like(column) && !used.has(column.name));
       if (found) return found.name;
     }
@@ -78,7 +79,7 @@ export function fillSettings(show: Show, part: PartKind, known: Column[], isOthe
   needed.sort((one, other) => Number(one.takes.is === "column") - Number(other.takes.is === "column"));
   for (const { name, takes } of needed) {
     if (settings[name]) continue;
-    const found = takes.is === "numbers" ? take(isNumber) : take(isTime, (one) => !isNumber(one), () => true);
+    const found = takes.is === "numbers" ? take(name, isNumber) : take(name, isTime, (one) => !isNumber(one), () => true);
     settings[name] = found;
     used.add(found);
   }

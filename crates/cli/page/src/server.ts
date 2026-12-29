@@ -131,6 +131,8 @@ export type Server = {
   dataFiles(): Promise<string[]>;
   /** A result as a file that the page can show. It needs no name if there is only one. */
   fetchFile(step: string, result: string | null, signal: AbortSignal): Promise<Blob>;
+  /** An image of a folder, or a result that is one and needs no name. */
+  fetchImage(step: string, result: string | null, name: string | null, signal: AbortSignal): Promise<Blob>;
   /** An address that shows a page once, in a frame without any rights. */
   openPage(step: string, result: string, signal: AbortSignal): Promise<string>;
   /** Some rows of the table that a try gave last. */
@@ -182,6 +184,10 @@ export function serverAt(at: number, past?: number): Server {
     change: async (change, place) => void (await post(`${start}/change`, { change, place })),
     dataFiles: async () => (await ask(`${start}/data`)).json(),
     fetchFile: async (step, result, signal) => (await fileOf(step, result, signal)).blob(),
+    fetchImage: async (step, result, name, signal) => {
+      const query = new URLSearchParams(Object.entries({ result, name, past }).flatMap(([key, value]) => (value == null ? [] : [[key, String(value)]])));
+      return (await ask(`${start}/steps/${encodeURIComponent(step)}/image?${query}`, { signal })).blob();
+    },
     openPage: async (step, result, signal) => {
       const page = await (await fileOf(step, result, signal)).text();
       const headers = { "Content-Type": "text/plain; charset=utf-8" };

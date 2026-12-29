@@ -1,7 +1,11 @@
 // One card for each ready-made part, with data where the answers are known.
 
+import { crc32, deflateSync } from "node:zlib";
+
 /** What must be shown as it is. As HTML, it would set `window.isHtml` and be an element. */
 export const HOSTILE = `<img src="x" onerror="window.isHtml = 1"><from-project>bold</from-project>`;
+
+const COMMENT = `The flat white at the harbour was great, but somebody wrote ${HOSTILE} on my cup. Next time I take a tea.`;
 
 /** A table of the project, as rows of words. */
 const table = (names: string, rows: (string | number)[][]) => `${names}\n${rows.map((row) => row.map(quoted).join()).join("\n")}\n`;
@@ -454,7 +458,57 @@ export const EXAMPLES: Example[] = [
       [0.86, 0.5, "minutes 8Rows up to here10 of 10Share of all100%"],
     ],
   },
+  {
+    title: "Text with marks",
+    show: `{ part = "annotated_text", from = "comments", text = "comment", start = "from", end = "to", by = "kind", score = "sure" }`,
+    about: "text 1 of 2, 3 marks",
+    legend: `Drink${HOSTILE}Place`,
+    points: [[0.2, 0.1, "flat whitekindDrinksure97%"]],
+  },
+  {
+    title: "Image with marks",
+    show: `{ part = "annotated_image", images = "photos", from = "found", file = "file", left = "x1", top = "y1", right = "x2", bottom = "y2", by = "label", score = "sure" }`,
+    about: "counter.png, image 1 of 2, 2 marks",
+    legend: `cup${HOSTILE}`,
+    points: [
+      [0.3, 0.5, "cupsure97%Size80 × 60 pixels"],
+      [0.7, 0.5, `${HOSTILE}sure88%Size80 × 70 pixels`],
+    ],
+  },
+  {
+    title: "Images beside each other",
+    show: `{ part = "image_grid", images = "photos", from = "labels", file = "file", name = "label", score = "sure" }`,
+    about: "2 images",
+    points: [[0.1, 0.3, "cupsure97%Filecounter.png"]],
+  },
 ];
+
+/** An image with rectangles on it, as the bytes of a PNG file. */
+function png(wide: number, high: number, paint: [colour: number[], left: number, top: number, right: number, bottom: number][]): Uint8Array {
+  const rows = new Uint8Array(high * (wide * 3 + 1));
+  for (let y = 0; y < high; y += 1) {
+    for (let x = 0; x < wide; x += 1) {
+      const [colour] = paint.findLast(([, left, top, right, bottom]) => x >= left && x < right && y >= top && y < bottom)!;
+      rows.set(colour, y * (wide * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const size = (many: number) => [many >>> 24, (many >>> 16) & 255, (many >>> 8) & 255, many & 255];
+  const chunk = (name: string, bytes: Iterable<number>) => {
+    const own = [...new TextEncoder().encode(name), ...bytes];
+    return [...size(own.length - 4), ...own, ...size(crc32(new Uint8Array(own)))];
+  };
+  return new Uint8Array([
+    137, 80, 78, 71, 13, 10, 26, 10,
+    ...chunk("IHDR", [...size(wide), ...size(high), 8, 2, 0, 0, 0]), ...chunk("IDAT", deflateSync(rows)), ...chunk("IEND", []),
+  ]);
+}
+
+const [WALL, TABLE, CUP, CAKE] = [[62, 71, 80], [84, 66, 56], [150, 156, 162], [168, 128, 84]];
+
+export const IMAGES: Record<string, Uint8Array> = {
+  "photos/counter.png": png(300, 150, [[WALL, 0, 0, 300, 150], [TABLE, 0, 110, 300, 150], [CUP, 60, 60, 120, 105], [CAKE, 180, 50, 240, 110]]),
+  "photos/more/cake.png": png(120, 100, [[WALL, 0, 0, 120, 100], [CAKE, 30, 30, 90, 80]]),
+};
 
 export const CHARTS: Record<string, string> = {
   "cakrawala.toml": `[project]
@@ -526,6 +580,18 @@ data = "yesterday.csv"
 
 [nodes.today]
 data = "today.csv"
+
+[nodes.comments]
+data = "comments.csv"
+
+[nodes.photos]
+data = "photos"
+
+[nodes.found]
+data = "found.csv"
+
+[nodes.labels]
+data = "labels.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -542,6 +608,17 @@ data = "today.csv"
   "stock.csv": table("item,price", [[HOSTILE, 1], [HOSTILE, 2], ["Tea", 3], ["Milk", ""]]).replace('""\n', "\n"),
   "yesterday.csv": table("drink,cups", [["Coffee", 9], [HOSTILE, 3], ["Tea", 5]]),
   "today.csv": table("drink,cups", [["Coffee", 12], ["Milk", 4], ["Tea", 5]]),
+  "comments.csv": table("comment,from,to,kind,sure", [
+    ...[["The flat white", 4, "Drink", 0.97], [HOSTILE, 0, HOSTILE, 0.91], ["harbour", 0, "Place", 0.88]].map(([words, skip, kind, sure]) => {
+      const at = COMMENT.indexOf(String(words));
+      return [COMMENT, at + Number(skip), at + String(words).length, kind!, sure!];
+    }),
+    ["No mark at all", "", "", "", ""],
+  ]).replace('"","","",""', ",,,"),
+  "found.csv": table("file,x1,y1,x2,y2,label,sure", [
+    ["counter.png", 50, 50, 130, 110, "cup", 0.97], ["counter.png", 170, 45, 250, 115, HOSTILE, 0.88], ["more/cake.png", 30, 30, 90, 80, "cup", 0.5],
+  ]),
+  "labels.csv": table("file,label,sure", [["counter.png", "cup", 0.97], ["more/cake.png", HOSTILE, 0.88]]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),

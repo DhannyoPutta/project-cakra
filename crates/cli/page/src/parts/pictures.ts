@@ -76,13 +76,13 @@ export const PICTURES: Record<string, Small> = {
   model_comparison: { main: box(4, 3, 76, 5) + box(4, 16, 62, 5) + box(4, 29, 70, 5), grey: box(4, 9, 64, 4) + box(4, 22, 66, 4) + box(4, 35, 54, 4) },
   optimization_history: { line: "M4 34H16V22H34V13H58V7H86", grey: dots(1.8, [10, 34], [16, 22], [23, 28], [34, 13], [41, 20], [48, 17], [58, 7], [66, 14], [74, 11], [82, 18]) },
 
-  uncertainty: { line: "M16 14V32M36 10V26M56 6V20M76 11V31", main: dots(3, [16, 23], [36, 18], [56, 13], [76, 21]) },
-  forest: { greyLine: "M36 2V38", line: "M30 6H66M24 15H54M40 24H74", main: box(45, 3.5, 5, 5) + box(37, 12.5, 5, 5) + box(55, 21.5, 5, 5), grey: "M38 34l9-4l9 4l-9 4z" },
-  survival: { line: "M4 4H16V8H30V12H48V17H68V22H86", otherLine: "M4 4H12V12H26V19H40V26H60V31H86" },
-  sankey: { soft: "M10 4C40 4 50 4 80 4V16C50 16 40 16 10 16zM10 18C40 18 50 24 80 24V36C50 36 40 24 10 24z", main: box(5, 4, 5, 20) + box(80, 4, 5, 12), grey: box(5, 28, 5, 9) + box(80, 22, 5, 15) },
-  marked_text: { grey: box(4, 6, 18, 2.5) + box(46, 6, 40, 2.5) + box(4, 19, 40, 2.5) + box(4, 32, 26, 2.5) + box(64, 32, 14, 2.5), soft: box(25, 2, 18, 10) + box(33, 28, 28, 10), other: box(48, 15, 30, 10) },
-  marked_picture: { grey: box(4, 2, 82, 36), line: "M14 12h26v20h-26z", otherLine: "M50 8h26v24h-26z" },
-  picture_grid: { grey: [4, 26, 48, 70].map((x) => box(x, 3, 18, 15) + box(x, 22, 18, 15)).join("") },
+  error_bar_plot: { line: "M16 14V32M36 10V26M56 6V20M76 11V31", main: dots(3, [16, 23], [36, 18], [56, 13], [76, 21]) },
+  forest_plot: { greyLine: "M36 2V38", line: "M30 6H66M24 15H54M40 24H74", main: box(45, 3.5, 5, 5) + box(37, 12.5, 5, 5) + box(55, 21.5, 5, 5), grey: "M38 34l9-4l9 4l-9 4z" },
+  kaplan_meier_curve: { line: "M4 4H16V8H30V12H48V17H68V22H86", otherLine: "M4 4H12V12H26V19H40V26H60V31H86" },
+  sankey_diagram: { soft: "M10 4C40 4 50 4 80 4V16C50 16 40 16 10 16zM10 18C40 18 50 24 80 24V36C50 36 40 24 10 24z", main: box(5, 4, 5, 20) + box(80, 4, 5, 12), grey: box(5, 28, 5, 9) + box(80, 22, 5, 15) },
+  annotated_text: { grey: box(4, 6, 18, 2.5) + box(46, 6, 40, 2.5) + box(4, 19, 40, 2.5) + box(4, 32, 26, 2.5) + box(64, 32, 14, 2.5), soft: box(25, 2, 18, 10) + box(33, 28, 28, 10), other: box(48, 15, 30, 10) },
+  annotated_image: { grey: box(4, 2, 82, 36), line: "M14 12h26v20h-26z", otherLine: "M50 8h26v24h-26z" },
+  image_grid: { grey: [4, 26, 48, 70].map((x) => box(x, 3, 18, 15) + box(x, 22, 18, 15)).join("") },
 };
 
 function hexagons(...rows: string[]): Small {

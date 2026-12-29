@@ -65,6 +65,7 @@ type SettingsProps = {
   show: Show;
   part: PartKind;
   tables: string[];
+  images: string[];
   state: State;
   /** `how` gets what is there then, because the columns of a table can come later. */
   write: (how: (show: Show) => Show) => void;
@@ -77,7 +78,7 @@ const NOBODY = "by itself";
 /** The list of parts has them without a capital letter and a dot. */
 const whole = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}.`;
 
-export function PartSettings({ show, part, tables, state, write, onAnother, onDelete }: SettingsProps) {
+export function PartSettings({ show, part, tables, images, state, write, onAnother, onDelete }: SettingsProps) {
   const table = part.settings.find(({ takes }) => takes.is === "table");
   const from = String((table && show.settings[table.name]) ?? "");
   const { known, isOtherNow } = useFill(from, state, part.name, (columns, isOther) =>
@@ -93,7 +94,7 @@ export function PartSettings({ show, part, tables, state, write, onAnother, onDe
           <One
             setting={setting}
             value={show.settings[setting.name]}
-            tables={tables}
+            results={setting.takes.is === "images" ? images : tables}
             known={known}
             onPick={(value) => {
               if (setting === table) isOtherNow();
@@ -110,20 +111,21 @@ export function PartSettings({ show, part, tables, state, write, onAnother, onDe
 type OneProps = {
   setting: Setting;
   value: string | number | boolean | undefined;
-  tables: string[];
+  results: string[];
   known: Column[] | null;
   onPick: (value: string | number | boolean | null) => void;
 };
 
-function One({ setting, value, tables, known, onPick }: OneProps) {
+function One({ setting, value, results, known, onPick }: OneProps) {
   const { takes, is_needed, about } = setting;
   const words = wordsFor(setting);
   const said = value === undefined ? "" : String(value);
-  const isChosen = ["table", "numbers", "column"].includes(takes.is);
+  const isChosen = ["table", "images", "numbers", "column"].includes(takes.is);
   const none = !is_needed ? (isChosen ? "none" : NOBODY) : said === "" ? "choose one" : undefined;
   switch (takes.is) {
     case "table":
-      return <Select words={words} value={said} all={tables} none={none} onPick={onPick} />;
+    case "images":
+      return <Select words={words} value={said} all={results} none={none} onPick={onPick} />;
     case "numbers":
     case "column":
       return <ColumnOf words={words} value={said} known={known} none={none} isNumber={takes.is === "numbers"} onPick={onPick} />;

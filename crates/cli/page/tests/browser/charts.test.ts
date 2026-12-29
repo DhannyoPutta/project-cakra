@@ -28,8 +28,8 @@ for (const { name, start } of browsers) {
   EXAMPLES.forEach(({ title, about, now, legend, says, table, points = [] }, i) => {
     test(`${name}: ${title} says what is under the pointer`, async () => {
       const card = `.views .view-card:nth-child(${i + 1})`;
-      // A table has its cells instead of a picture.
-      const chart = `${card} ${table === undefined ? ".part-answers" : ".part-scroll"}`;
+      // A table has its cells instead of a picture, and texts and images are what they are.
+      const chart = `${card} :is(.part-answers, .part-scroll)`;
       if (says !== undefined) {
         await until(browser, `document.querySelector("${card} .part-large")`, `${title}: ${await text(browser, card)}`);
         assert.equal(await browser.js(`document.querySelector("${card} .part-figure").textContent`), says);
@@ -61,7 +61,7 @@ for (const { name, start } of browsers) {
       await browser.js(`(document.querySelector("${chart}").focus(), 1)`);
       await browser.key("ArrowRight");
       await until(browser, `document.querySelector("${card} .part-tip")`);
-      assert(table === undefined ? await browser.js(`document.querySelector("${chart}").ariaValueText`) : await text(browser, `${card} [role="status"]`));
+      assert(await browser.js(`document.querySelector("${chart}").ariaValueText || document.querySelector("${card} [role=status]").textContent`));
       await browser.js("(document.activeElement.blur(), 1)");
       assert.equal(await browser.js("window.isHtml"), undefined);
     });
@@ -139,8 +139,8 @@ for (const { name, start } of browsers) {
   });
 
   test(`${name}: a card is saved as a picture, a drawing and its numbers`, async () => {
-    const at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
-    const card = `.views .view-card:nth-child(${at})`;
+    let at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
+    const cardOf = () => `.views .view-card:nth-child(${at})`;
     await browser.js(`(() => {
       window.given_ = {};
       const real = URL.createObjectURL;
@@ -148,9 +148,9 @@ for (const { name, start } of browsers) {
       HTMLAnchorElement.prototype.click = function () { window.given_[this.download] = window.blob_; };
     })()`);
     const saved = async (words: string, file: string) => {
-      await browser.js(`(document.querySelector("${card} .more").scrollIntoView({ block: "center" }), 1)`);
-      await click(browser, `${card} .more`);
-      const line = `[...document.querySelectorAll("${card} .part-item")].find((one) => one.textContent === "${words}")`;
+      await browser.js(`(document.querySelector("${cardOf()} .more").scrollIntoView({ block: "center" }), 1)`);
+      await click(browser, `${cardOf()} .more`);
+      const line = `[...document.querySelectorAll("${cardOf()} .part-item")].find((one) => one.textContent === "${words}")`;
       await until(browser, line);
       await browser.js(`(${line}.id = "picked", 1)`);
       await click(browser, "#picked");
@@ -171,6 +171,19 @@ for (const { name, start } of browsers) {
     assert(seen.words.startsWith("Stacked") && seen.words.includes(HOSTILE), seen.words);
     assert.deepEqual([seen.odd, seen.paths > 1], [0, true]);
 
+    // The marked words and the pixels of the image are in it too.
+    at = EXAMPLES.findIndex(({ title }) => title === "Text with marks") + 1;
+    await saved("Save as drawing (SVG)", "text-with-marks.svg");
+    const marked = await browser.js<string>(`window.given_["text-with-marks.svg"].text()`);
+    assert(marked.includes("flat white") && marked.includes("harbour") && !marked.includes("<img"), marked);
+    at += 1;
+    await saved("Save as drawing (SVG)", "image-with-marks.svg");
+    const image = await browser.js<string>(`window.given_["image-with-marks.svg"].text()`);
+    assert(/<image [^>]*href="data:image\/png;base64,/.test(image) && !image.includes("<img"), image.slice(0, 2000));
+    // A name that is cut on the page is cut there too.
+    assert(/>&lt;img[^<]*…</.test(image), image.replace(/href="[^"]*"/g, ""));
+
+    at = EXAMPLES.findIndex(({ title }) => title === "Stacked") + 1;
     await saved("Save as picture (PNG)", "stacked.png");
     const [wide, high, colour] = await browser.js<[number, number, string]>(`(async () => {
       const picture = await createImageBitmap(window.given_["stacked.png"]);
@@ -180,7 +193,7 @@ for (const { name, start } of browsers) {
       return [picture.width, picture.height, [...pen.getImageData(4, 4, 1, 1).data].join(", ")];
     })()`);
     const shown = await browser.js<{ width: number; colour: string }>(
-      `((card) => ({ width: card.getBoundingClientRect().width, colour: getComputedStyle(card).backgroundColor }))(document.querySelector("${card}"))`,
+      `((card) => ({ width: card.getBoundingClientRect().width, colour: getComputedStyle(card).backgroundColor }))(document.querySelector("${cardOf()}"))`,
     );
     assert.equal(wide, Math.round(shown.width * 3));
     assert(high > 600, String(high));

@@ -9,11 +9,12 @@ import { Grid, type Rows } from "../panel/Table.tsx";
 import { Figure } from "../parts/chart/Figure.tsx";
 import type { Look } from "../parts/chart/look.ts";
 import type { AskRow } from "../parts/chart/plot.ts";
+import type { AskImage } from "../parts/chart/Marked.tsx";
 import { useMemo, type ReactNode } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { figureOf, type Drawn, type Layered } from "./layers.ts";
 import {
-  COLOURS, isThere, isWhole, sourceOf, stepOf, tablesOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Show, type Shows, type Source,
+  COLOURS, isThere, isWhole, sourceOf, stepOf, resultsOf, usedBy, valueOf, versionOf, type Colour, type Layer, type Show, type Shows, type Source,
 } from "./views.ts";
 
 export const colourOf = ({ colour }: Layer, index: number): Colour => colour ?? COLOURS[index % COLOURS.length]!;
@@ -214,19 +215,26 @@ function Layers({ layers, across, title, hasNote, look, isShared, state, coming 
 function Part({ show, title, hasNote, look, isShared, state, coming }: ChartProps & { show: Show }) {
   const server = useServer();
   const steps = state.steps ?? [];
-  const names = tablesOf(show);
+  const names = resultsOf(show);
   const sources = names.map((name) => sourceOf(name, steps));
   const missing = names.filter((_, i) => !sources[i] || !isThere(sources[i]));
   const versions = sources.map((source) => source && versionOf(source.step, state));
   const what = JSON.stringify([missing.length, show.part, show.settings, versions]);
   const { value: figure, problem } = useLoad(what, (signal) =>
     missing.length > 0 ? Promise.resolve(null) : server.figure({ part: show.part, settings: show.settings }, signal));
+  const askImage = useMemo((): AskImage => ({
+    what,
+    load: (of, file, signal) => {
+      const source = sourceOf(of, steps)!;
+      return server.fetchImage(source.step.name, source.result, file, signal);
+    },
+  }), [what]);
   const ask = useMemo((): AskRow => (row, signal) => server.rowOf({ part: show.part, settings: show.settings }, row, signal), [what]);
   if (missing.length > 0) return <None names={missing} steps={steps} coming={coming} />;
   const next = names.find((name) => isComing(name, coming));
   if (problem && next !== undefined) return <Soon name={next} why={problem} />;
   if (problem) return <Wrong line={show.line} message={problem} />;
-  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} ask={ask} /> : <div className="no-chart" />;
+  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} ask={ask} askImage={askImage} /> : <div className="no-chart" />;
 }
 
 /** The name in the file, or what tells it from the others. */

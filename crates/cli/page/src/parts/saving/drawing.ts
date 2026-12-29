@@ -55,11 +55,18 @@ function add(to: SVGElement, node: Node, from: Spot, last: { bottom: number }): 
     return to.append(make("image", { ...box, href: picture }));
   }
   const fill = style.backgroundImage.startsWith("linear-gradient(") ? gradient(to, style.backgroundImage) : style.backgroundColor;
-  if (width > 0 && height > 0 && !CLEAR.test(fill)) {
-    to.append(make("rect", { ...box, rx: Math.min(parseFloat(style.borderTopLeftRadius) || 0, width / 2, height / 2), fill }));
-  }
-  if (parseFloat(style.borderBottomWidth) > 0 && style.borderBottomStyle !== "none") {
-    to.append(make("rect", { x: box.x, y: box.y + height - 1, width, height: 1, fill: style.borderBottomColor }));
+  const [below, beside] = [style.borderBottomWidth, style.borderLeftWidth].map((wide) => parseFloat(wide) || 0) as [number, number];
+  // Marked words have a box in each line that they are in.
+  for (const { left, top, width, height } of node.getClientRects()) {
+    const [x, y] = [left - from.left, top - from.top];
+    const rx = Math.min(parseFloat(style.borderTopLeftRadius) || 0, width / 2, height / 2);
+    if (width > 0 && height > 0 && !CLEAR.test(fill)) to.append(make("rect", { x, y, width, height, rx, fill }));
+    if (below > 0 && beside > 0) {
+      const [wide, high] = [width - below, height - below];
+      to.append(make("rect", { x: x + below / 2, y: y + below / 2, width: wide, height: high, rx, fill: "none", stroke: style.borderBottomColor, "stroke-width": below }));
+    } else if (below > 0) {
+      to.append(make("rect", { x, y: y + height - below, width, height: below, fill: style.borderBottomColor }));
+    }
   }
   for (const child of node.childNodes) add(to, child, from, last);
 }
@@ -97,6 +104,10 @@ function addWords(to: SVGElement, node: Text, from: Spot, last: { bottom: number
   const style = getComputedStyle(around);
   const range = document.createRange();
   const lines: { words: string; x: number; top: number; bottom: number }[] = [];
+  const size = parseFloat(style.fontSize);
+  // Words that have no room end in `…`, which is not in the text.
+  const isCut = style.textOverflow === "ellipsis" && around.scrollWidth > around.clientWidth;
+  const end = isCut ? around.getBoundingClientRect().right - (parseFloat(style.paddingRight) || 0) - size * 0.9 : Infinity;
   let at = 0;
   for (const letter of node.data) {
     range.setStart(node, at);
@@ -108,12 +119,15 @@ function addWords(to: SVGElement, node: Text, from: Spot, last: { bottom: number
       if (line && /\s/.test(letter) && !/\s$/.test(line.words)) line.words += " ";
       continue;
     }
+    if (line && box.right > end) {
+      line.words = `${line.words.trimEnd()}…`;
+      break;
+    }
     if (line && Math.abs(box.top - line.top) <= 2) line.words += letter;
     else lines.push({ words: letter, x: box.left, top: box.top, bottom: box.bottom });
   }
   for (const { words, x, top, bottom } of lines) {
     last.bottom = Math.max(last.bottom, bottom - from.top);
-    const size = parseFloat(style.fontSize);
     const text = make("text", {
       x: x - from.left, y: (top + bottom) / 2 - from.top + size * 0.36, fill: style.color,
       "font-family": style.fontFamily, "font-size": size, "font-weight": style.fontWeight, "xml:space": "preserve",

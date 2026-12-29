@@ -1,0 +1,110 @@
+.part-words {
+  max-height: 420px;
+  margin: 0;
+  line-height: 2;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.part-words mark {
+  padding: var(--gaps-xs);
+  border-bottom: var(--shapes-lineChosen) solid;
+  border-radius: var(--shapes-roundBar);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.part-grid {
+  display: grid;
+  /* At most four beside each other. */
+  grid-template-columns: repeat(auto-fill, minmax(max(64px, 25% - var(--gaps-s)), 1fr));
+  gap: var(--gaps-s);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.part-grid li {
+  min-width: 0;
+}
+
+.part-grid img,
+.part-no-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 6 / 5;
+  border-radius: var(--shapes-roundWell);
+  background: var(--colours-track);
+  object-fit: contain;
+}
+
+.part-no-image {
+  padding: var(--gaps-s);
+  font-size: var(--fonts-small);
+  line-height: var(--fonts-line);
+  overflow: hidden;
+}
+
+.part-grid p {
+  display: flex;
+  gap: var(--gaps-xs);
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--fonts-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.part-grid p .soft {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-grid p span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* As large as the image, so that the marks are where they belong. */
+.part-alone {
+  position: relative;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.part-alone img {
+  display: block;
+  width: 100%;
+  border-radius: var(--shapes-roundWell);
+}
+
+.part-place {
+  position: absolute;
+  border: var(--shapes-lineChosen) solid;
+  border-radius: var(--shapes-roundBar);
+}
+
+.part-place b {
+  position: absolute;
+  bottom: 100%;
+  left: calc(-1 * var(--shapes-lineChosen));
+  max-width: 160px;
+  padding: 0 var(--gaps-xs);
+  border-radius: var(--shapes-roundBar);
+  font-size: var(--fonts-small);
+  font-weight: var(--fonts-strong);
+  line-height: var(--fonts-line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-place b[data-inside="true"] {
+  bottom: auto;
+  top: 0;
+  left: 0;
+}

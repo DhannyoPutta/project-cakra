@@ -329,6 +329,7 @@
 }
 
 .part-legend :is(button, span) {
+  display: inline-block;
   min-height: var(--heights-low);
   padding: 0 var(--gaps-xs);
   border: 0;

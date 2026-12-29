@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 import { usual, type Part } from "../../src/panel/areas.ts";
 import { nap } from "./browser.ts";
-import { CHARTS, HOSTILE } from "./gallery.ts";
+import { CHARTS, HOSTILE, IMAGES } from "./gallery.ts";
 import { LOOKS } from "./looks.ts";
 
 export { HOSTILE };
@@ -528,9 +528,9 @@ export async function serveProject(
   const place = mkdtempSync(join(tmpdir(), "cakrawala-board-"));
   const folder = join(place, name.toLowerCase());
   mkdirSync(folder);
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(folder, name)), { recursive: true });
-    writeFileSync(join(folder, name), text);
+  for (const [file, content] of Object.entries({ ...files, ...(name === "CHARTS" && IMAGES) })) {
+    mkdirSync(dirname(join(folder, file)), { recursive: true });
+    writeFileSync(join(folder, file), content);
   }
   const manifest = join(folder, "cakrawala.toml");
   // Nothing can run until the switch is off.

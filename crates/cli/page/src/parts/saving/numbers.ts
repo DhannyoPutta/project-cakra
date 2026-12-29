@@ -1,6 +1,6 @@
 // The numbers of a chart as a table, for a file that any other program can open.
 
-import type { Axis, Chart, Figure, Large, Mark, Sheet, Val } from "../chart/figure.ts";
+import type { Axis, Chart, Figure, Images, Large, Mark, MarkedText, Said, Sheet, Val } from "../chart/figure.ts";
 
 type Row = Record<string, string | number | null>;
 
@@ -8,7 +8,11 @@ type Row = Record<string, string | number | null>;
 export function numbersOf(figure: Figure): string | null {
   if (figure.is === "nothing") return null;
   if (figure.is === "table") return written(ofTable(figure));
-  const rows = figure.is === "number" ? ofNumber(figure) : figure.marks.flatMap((mark) => ofMark(mark, figure));
+  if (figure.is === "text" || figure.is === "images") return ofRows(ofMarks(figure));
+  return ofRows(figure.is === "number" ? ofNumber(figure) : figure.marks.flatMap((mark) => ofMark(mark, figure)));
+}
+
+function ofRows(rows: Row[]): string | null {
   if (rows.length === 0) return null;
   const names = [...new Set(rows.flatMap(Object.keys))].filter((name) => rows.some((row) => (row[name] ?? "") !== ""));
   return written([names, ...rows.map((row) => names.map((name) => row[name] ?? ""))]);
@@ -33,6 +37,17 @@ const quoted = (one: string | number) => {
   const words = String(one);
   return /[",\n\r]/.test(words) ? `"${words.replaceAll('"', '""')}"` : words;
 };
+
+/** A row for each mark, or for each image that has none. */
+function ofMarks(figure: MarkedText | Images): Row[] {
+  const sayings = (said: Said[]): Row => Object.fromEntries(said.map(({ name, value }) => [name, plain(value)]));
+  const kind = (series: number): Row => (figure.kind === "" ? {} : { [figure.kind]: figure.series[series]!.name });
+  if ("pieces" in figure) return figure.pieces.flatMap(({ text, mark }) => (mark ? [{ words: text, ...kind(mark.series), ...sayings(mark.said) }] : []));
+  return figure.images.flatMap(({ file, name, said, places }): Row[] => {
+    const own = { file, name, ...sayings(said) };
+    return places.length === 0 ? [own] : places.map(({ series, said, ...edges }) => ({ ...own, ...kind(series), ...edges, ...sayings(said) }));
+  });
+}
 
 function ofNumber({ value, line, goal, change }: Large): Row[] {
   const rows: Row[] = [{ what: "value", value: plain(value) }];

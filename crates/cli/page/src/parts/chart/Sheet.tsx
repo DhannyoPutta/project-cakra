@@ -3,55 +3,18 @@
 // comes to it.
 
 import "./sheet.css";
-import { memo, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
-import { Tip } from "./Answering.tsx";
+import { memo, type ReactNode } from "../../react.ts";
 import type { Bin, Sheet as Shown, SheetCell } from "./figure.ts";
 import { most } from "./paths.ts";
-import type { Box } from "./plot.ts";
+import { Pointing } from "./Pointing.tsx";
 import { keyOf, keysOf, paintsOf, tellOf, writtenIn, type Key } from "./sheet.ts";
 import { valueWords } from "./words.ts";
 
-export function Sheet({ sheet, title }: { sheet: Shown; title: string }) {
-  const place = useRef<HTMLDivElement>(null);
-  const [chosen, setChosen] = useState<{ key: Key; box: Box; wide: number } | null>(null);
-  const forget = () => setChosen(null);
-  useLayoutEffect(() => forget, [sheet]);
-  const choose = (key: Key | undefined, isKeyboard: boolean) => {
-    if (key === chosen?.key) return;
-    const own = key && place.current!.querySelector(`[data-at="${key}"]`);
-    if (!own) return forget();
-    // Never while a pointer is there, because the table would move away under it.
-    if (isKeyboard) own.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const [all, { left, top, width, height }] = [place.current!.getBoundingClientRect(), own.getBoundingClientRect()];
-    setChosen({ key, wide: all.width, box: { x: left - all.left, y: top - all.top, wide: width, high: height } });
-  };
-  const look = ({ target }: Pointed<HTMLDivElement>) => choose((target as Element).closest<HTMLElement>("[data-at]")?.dataset.at, false);
-  const goOn = (event: Pressed) => {
-    if (event.key === "Escape" && chosen) return forget();
-    const keys = keysOf(sheet);
-    const at = chosen ? keys.indexOf(chosen.key) : null;
-    const last = keys.length - 1;
-    const next = { ArrowLeft: (at ?? last + 1) - 1, ArrowRight: (at ?? -1) + 1, Home: 0, End: last }[event.key];
-    if (next === undefined || last < 0) return;
-    event.preventDefault();
-    choose(keys[Math.max(0, Math.min(last, next))], true);
-  };
-  const told = useMemo(() => chosen && tellOf(sheet, chosen.key), [sheet, chosen]);
-  return (
-    <div ref={place} className="part-sheet" onPointerMove={look} onPointerDown={look} onPointerLeave={forget}>
-      <div className="part-scroll" role="group" aria-label={`Table: ${title}`} tabIndex={0} onKeyDown={goOn} onBlur={forget} onScroll={forget}>
-        <Table sheet={sheet} title={title} />
-      </div>
-      <p className="unseen" role="status">{told && [told.head, ...told.rows.map(({ name, words }) => `${name} ${words}`)].join(", ")}</p>
-      {chosen && told && (
-        <>
-          <span className="part-chosen" style={{ left: chosen.box.x, top: chosen.box.y, width: chosen.box.wide, height: chosen.box.high }} />
-          <Tip told={told} at={{ x: chosen.box.x + chosen.box.wide / 2, y: chosen.box.y }} width={chosen.wide} />
-        </>
-      )}
-    </div>
-  );
-}
+export const Sheet = ({ sheet, title }: { sheet: Shown; title: string }) => (
+  <Pointing of={sheet} words={`Table: ${title}`} keys={() => keysOf(sheet)} tell={(key) => tellOf(sheet, key)}>
+    <Table sheet={sheet} title={title} />
+  </Pointing>
+);
 
 /** What has more letters than this can go on below. */
 const LONGEST = 14;

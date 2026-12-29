@@ -143,13 +143,13 @@ export function isThere({ step, result }: Source): boolean {
 
 /** All that a card shows, by name. */
 export const usedBy = ({ value, picture, table, draw, show, style }: Shows): string[] => [
-  ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? tablesOf(show) : []), typeof style === "string" ? style : null].filter((name) => name !== null && name !== "") as string[]),
+  ...new Set([value, picture, table, ...draw.map(({ from }) => from), ...(show ? resultsOf(show) : []), typeof style === "string" ? style : null].filter((name) => name !== null && name !== "") as string[]),
 ];
 
-/** The results that a part reads. A part without `from` compares two of them. A test of the engine
+/** The results that a part reads. One that compares two of them has no `from`. A test of the engine
  * checks that every part keeps to these names. */
-export const tablesOf = ({ settings }: Show): string[] =>
-  ("from" in settings ? [settings.from, settings.with] : [settings.before, settings.after]).filter((name) => typeof name === "string" && name !== "") as string[];
+export const resultsOf = ({ settings }: Show): string[] =>
+  [...("from" in settings || "images" in settings ? [settings.from, settings.with] : [settings.before, settings.after]), settings.images].filter((name) => typeof name === "string" && name !== "") as string[];
 
 /** Changes whenever the result of the step can be another one. A run that goes on changes
  * nothing yet. */
@@ -166,7 +166,7 @@ export function valueOf({ step, result }: Source): { value: string | null } | { 
   return isTable && isSeen ? { why: "is a table. A large value needs one row with one column" } : "soon";
 }
 
-export type Fits = "value" | "table" | "picture";
+export type Fits = "value" | "table" | "picture" | "images";
 
 /** What a file with the chart of a card is called, if the card has one. */
 export const savesAs = ({ title, draw, show }: Shows): string | undefined => (draw.length > 0 || show !== null ? title ?? show?.part ?? "chart" : undefined);
@@ -181,6 +181,8 @@ export function sourcesFor(fits: Fits, steps: Step[]): string[] {
         .filter(({ shows, type }) => {
           const isValue = type === "value" || type === "choice";
           if (fits === "value") return isValue || shows === "rows";
+          // Not a drawing in SVG, which can hold a program.
+          if (fits === "images") return type === "folder" || (shows === "picture" && type !== "svg");
           return shows === (fits === "table" ? "rows" : "picture");
         })
         .map((result) => (results.length === 1 ? name : `${name}.${result.name}`)),

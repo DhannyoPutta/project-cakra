@@ -11,6 +11,7 @@ import { amountOn, cssOf } from "./colours.ts";
 import type { Amounts as OfAmounts, Chart as OfChart, Figure as Shown, Mark, MarkOf, Said } from "./figure.ts";
 import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
+import { Images, Text, type AskImage } from "./Marked.tsx";
 import { styled, type Look } from "./look.ts";
 import { plotOf, type AskRow } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
@@ -31,9 +32,10 @@ type Props = {
   isShared?: boolean;
   /** Gives what else the row of a point has. */
   ask?: AskRow;
+  askImage?: AskImage;
 };
 
-export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask }: Props) {
+export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask, askImage }: Props) {
   const figure = useMemo(() => (look === null ? plain : styled(plain, look, isShared)), [plain, look, isShared]);
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
@@ -47,6 +49,8 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}
       {figure.is === "table" && <Sheet sheet={figure} title={title} />}
       {figure.is === "table" && figure.now.length > 0 && <Now said={figure.now} written={figure.format ? numberFormat(figure.format) : numberWords} />}
+      {figure.is === "text" && <Text text={figure} title={title} />}
+      {figure.is === "images" && askImage && <Images images={figure} title={title} ask={askImage} />}
       {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} {...(ask && { ask })} />}
     </div>
   );

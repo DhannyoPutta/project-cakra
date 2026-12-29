@@ -545,10 +545,17 @@ mod tests {
                     setting.name
                 );
                 // The page finds the results that a card needs by these names.
-                let names = match part.setting("from") {
+                let names = match part.setting("from").or(part.setting("images")) {
                     Some(_) => ["from", "with"],
                     None => ["before", "after"],
                 };
+                assert_eq!(
+                    setting.takes == Takes::Images,
+                    setting.name == "images",
+                    "{} {}",
+                    part.name,
+                    setting.name
+                );
                 assert_eq!(
                     setting.takes == Takes::Table,
                     names.contains(&setting.name),

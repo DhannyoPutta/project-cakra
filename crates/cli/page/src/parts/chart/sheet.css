@@ -1,4 +1,4 @@
-.part-sheet {
+.part-pointing {
   position: relative;
   min-width: 0;
 }
@@ -12,14 +12,14 @@
   outline-offset: var(--gaps-xs);
 }
 
-.part-sheet .part-table {
+.part-pointing .part-table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--fonts-calm);
   font-variant-numeric: tabular-nums;
 }
 
-.part-sheet .part-table :is(th, td) {
+.part-pointing .part-table :is(th, td) {
   position: static;
   max-width: 420px;
   padding: var(--gaps-xs) 0;
@@ -32,43 +32,43 @@
   white-space: normal;
 }
 
-.part-sheet .part-table tbody :is(th, td) {
+.part-pointing .part-table tbody :is(th, td) {
   white-space: nowrap;
 }
 
 /* Only these go on below, or the short ones beside them would do so too. */
-.part-sheet .part-table tr [data-long="true"] {
+.part-pointing .part-table tr [data-long="true"] {
   min-width: 90px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
-.part-sheet .part-table :is(th, td):not(:first-child) {
+.part-pointing .part-table :is(th, td):not(:first-child) {
   padding-left: var(--gaps-m);
 }
 
-.part-sheet .part-table thead th {
+.part-pointing .part-table thead th {
   color: var(--colours-soft);
 }
 
-.part-sheet .part-table [data-number="true"] {
+.part-pointing .part-table [data-number="true"] {
   text-align: right;
 }
 
 /* Two columns without a line above them: the names explain the values. */
-.part-sheet .part-table > tbody:first-child th {
+.part-pointing .part-table > tbody:first-child th {
   color: var(--colours-soft);
 }
 
-.part-sheet .part-table [data-weight="soft"] {
+.part-pointing .part-table [data-weight="soft"] {
   color: var(--colours-soft);
 }
 
-.part-sheet .part-table :is([data-weight="strong"], [data-kind="all"] th) {
+.part-pointing .part-table :is([data-weight="strong"], [data-kind="all"] th) {
   font-weight: var(--fonts-strong);
 }
 
-.part-sheet .part-table [data-is="bar"] {
+.part-pointing .part-table [data-is="bar"] {
   width: 52%;
   min-width: 60px;
 }
@@ -102,14 +102,14 @@
   background: var(--colours-lineNew);
 }
 
-.part-sheet .part-table[data-tinted="true"] {
+.part-pointing .part-table[data-tinted="true"] {
   width: calc(100% + var(--shapes-lineChosen));
   margin-left: calc(-1 * var(--shapes-lineChosen));
   border-collapse: separate;
   border-spacing: var(--shapes-lineChosen);
 }
 
-.part-sheet .part-table[data-tinted="true"] :is(th, td) {
+.part-pointing .part-table[data-tinted="true"] :is(th, td) {
   padding-right: var(--gaps-s);
   border: 0;
   border-radius: var(--shapes-roundWell);

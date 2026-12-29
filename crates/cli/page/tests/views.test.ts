@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY, finished, fillColumns, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, tablesOf, usedBy, valueOf, versionOf, type Shows,
+  EMPTY, finished, fillColumns, firstColumns, isThere, placeOf, saysNothing, sourceOf, sourcesFor, resultsOf, usedBy, valueOf, versionOf, type Shows,
 } from "../src/views/views.ts";
 import { cafeState } from "./cafe.ts";
 
@@ -12,6 +12,9 @@ test("each place on a card offers what fits", () => {
   assert.deepEqual(sourcesFor("table", steps), ["sales", "daily", "forecast.cups", "shopping"]);
   assert.deepEqual(sourcesFor("value", steps), ["sales", "daily", "forecast.busiest", "forecast.cups", "shopping"]);
   assert.deepEqual(sourcesFor("picture", steps), ["chart"]);
+  // A drawing in SVG can hold a program, so it is no image for a part.
+  const typed = (type: string) => steps.map((step) => (step.name === "chart" ? { ...step, results: step.results.map((one) => ({ ...one, type })) } : step));
+  assert.deepEqual([steps, typed("folder"), typed("svg")].map((all) => sourcesFor("images", all)), [["chart"], ["chart"], []]);
 });
 
 test("a large value is a value or a table with only one", () => {
@@ -83,7 +86,7 @@ test("a column that somebody wrote is never replaced on its own", () => {
 });
 
 test("a part reads what its settings name, and one that compares reads two", () => {
-  const settings = (settings: Record<string, string>) => tablesOf({ part: "any", settings } as Parameters<typeof tablesOf>[0]);
+  const settings = (settings: Record<string, string>) => resultsOf({ part: "any", settings } as Parameters<typeof resultsOf>[0]);
   assert.deepEqual(settings({ from: "sales", with: "events" }), ["sales", "events"]);
   assert.deepEqual(settings({ from: "shops", before: "old_menu", after: "new_menu" }), ["shops"]);
   assert.deepEqual(settings({ before: "yesterday", after: "today", by: "id" }), ["yesterday", "today"]);

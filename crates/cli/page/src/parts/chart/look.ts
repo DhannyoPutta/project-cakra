@@ -3,6 +3,7 @@
 // figure, so every part gets a look from the same place.
 
 import type { Amounts, Axis, Cell, Chart, Figure, Finish, Mark, Paint, Series, Sign } from "./figure.ts";
+import { styledMarks } from "./marked.ts";
 import { styledSheet } from "./sheet.ts";
 import { countWords } from "./words.ts";
 
@@ -33,6 +34,11 @@ export function styled(figure: Figure, look: Look, isShared: boolean): Figure {
     const known = [...figure.heads, ...figure.rows].map(({ name }) => name).filter((name) => name !== "");
     const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${listed([...missed], "or")}${fewOf([...new Set(known)])}`];
     return { ...figure, ...sheet, now: isLess ? [] : figure.now, left_out: [...figure.left_out, ...(isLess ? ["only some are shown"] : []), ...unknown] };
+  }
+  if (figure.is === "text" || figure.is === "images") {
+    const { figure: styled, known } = styledMarks(figure, look, missed);
+    const unknown = isShared || missed.size === 0 ? [] : [`nothing here is called ${listed([...missed], "or")}${fewOf(known)}`];
+    return { ...styled, left_out: [...figure.left_out, ...unknown] };
   }
   const { chart, isLess } = picked(figure, look, missed);
   const done = drawnOn(named(coloured(chart, look, missed), look.names ?? {}, missed), look, missed);

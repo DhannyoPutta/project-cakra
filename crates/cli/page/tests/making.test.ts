@@ -10,6 +10,7 @@ const part = (name: string, group: string, ...settings: Setting[]): PartKind =>
 const histogram = part("histogram", "Spread", setting("of", { is: "numbers" }), setting("bins", { is: "whole", from: 1, to: 200 }, false));
 const box = part("box_plot", "Spread", setting("of", { is: "numbers" }), setting("by", { is: "column" }, false));
 const points = part("points", "Relation", setting("across", { is: "column" }), setting("of", { is: "numbers" }), setting("by", { is: "column" }, false));
+const FIRSTS = { table: "daily", images: "photos" };
 const parts = [histogram, points, box];
 const columns = [{ name: "id", type: "BIGINT" }, { name: "day", type: "DATE" }, { name: "Cups", type: "DOUBLE" }, { name: "shop", type: "VARCHAR" }];
 
@@ -26,7 +27,7 @@ test("parts are found by all words of their name, group and text", () => {
 });
 
 test("a part begins with a table and with columns that fit", () => {
-  const empty = begin(points, "daily", null, undefined);
+  const empty = begin(points, FIRSTS, null, undefined);
   assert.deepEqual(empty.settings, { from: "daily", across: "", of: "" });
   assert.equal(isWholeShow(empty), false);
   const filled = fillSettings(empty, points, columns, false);
@@ -43,9 +44,9 @@ test("what somebody said stays, unless they chose another table", () => {
   const show = { part: "scatter_plot", settings: { from: "daily", across: "day", of: "cups", by: "gone" } };
   assert.deepEqual(fillSettings(show, points, columns, false), show);
   assert.deepEqual(fillSettings(show, points, columns, true).settings, { from: "daily", across: "day", of: "cups" });
-  const other = begin(box, "sales", show, points);
+  const other = begin(box, { ...FIRSTS, table: "sales" }, show, points);
   assert.deepEqual(other.settings, { from: "daily", of: "cups", by: "gone" });
-  assert.deepEqual(begin(histogram, "sales", { ...show, settings: { of: 5 } }, undefined).settings, { from: "sales", of: "" });
+  assert.deepEqual(begin(histogram, { ...FIRSTS, table: "sales" }, { ...show, settings: { of: 5 } }, undefined).settings, { from: "sales", of: "" });
 });
 
 test("a setting that is not needed goes out of the file when it is empty", () => {

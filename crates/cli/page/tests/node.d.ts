@@ -70,3 +70,7 @@ declare const Buffer: { from(text: string, as: "base64"): unknown };
 interface ImportMeta {
   dirname: string;
 }
+declare module "node:zlib" {
+  export function crc32(bytes: Uint8Array): number;
+  export function deflateSync(bytes: Uint8Array): Uint8Array;
+}

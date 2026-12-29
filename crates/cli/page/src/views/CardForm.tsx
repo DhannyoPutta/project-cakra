@@ -50,6 +50,7 @@ export function CardForm({ form, state, chosen }: Props) {
     form.write((shows) => ({ ...shows, draw: shows.draw.map((layer, i) => (i === at ? how(layer) : layer)) }));
   const tables = sourcesFor("table", steps);
   const pictures = sourcesFor("picture", steps);
+  const images = sourcesFor("images", steps);
   const { show } = shows;
   const part = parts?.find(({ name }) => name === show?.part);
   const isHalf = show !== null && !isWholeShow(show);
@@ -73,7 +74,7 @@ export function CardForm({ form, state, chosen }: Props) {
     set({ draw: [...shows.draw, { way: last?.way ?? "line", columns: [], from, name: null, colour: null }] });
   };
   const pickPart = (picked: PartKind) => {
-    set({ show: begin(picked, firstTable(), show, part) });
+    set({ show: begin(picked, { table: firstTable(), images: images[0] ?? "" }, show, part) });
     setPicking(false);
   };
   return (
@@ -101,7 +102,7 @@ export function CardForm({ form, state, chosen }: Props) {
           <PartSettings
             show={show}
             part={part}
-            tables={tables}
+            tables={tables} images={images}
             state={state}
             write={(how) => form.write((shows) => (shows.show ? { ...shows, show: how(shows.show) } : shows))}
             onAnother={() => setPicking(true)}
