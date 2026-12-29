@@ -93,6 +93,30 @@
   background: none;
 }
 
+.part-button[data-kind="plain"][aria-pressed="true"] {
+  border-color: var(--colours-main);
+  background: var(--colours-target);
+}
+
+.part-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gaps-s);
+  align-items: center;
+}
+
+/* Weaker than whatever a screen says about it. */
+:where(.part-press) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 .part-shape {
   flex: none;
   width: 16px;

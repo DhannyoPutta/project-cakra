@@ -2,8 +2,9 @@
 // the open list looks like the rest of the page.
 
 import "./list.css";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type Pressed } from "../react.ts";
+import { useId, useLayoutEffect, useRef, useState, type Pressed } from "../react.ts";
 import { theme } from "../theme.ts";
+import { useAway } from "./away.ts";
 import { Shape } from "./Button.tsx";
 import { lineWith, nextLine, putBeside, TOGETHER } from "./pick.ts";
 
@@ -13,6 +14,8 @@ export type Choice = {
   words?: string;
   /** Shows it in front of the words. Any colour of the theme. */
   colour?: string;
+  /** It only says something, and cannot be chosen. */
+  isOff?: boolean;
 };
 
 type Props = {
@@ -21,6 +24,11 @@ type Props = {
   value: string;
   all: readonly Choice[];
   onPick: (value: string) => void;
+  /** Stands there while nothing of the list is chosen. */
+  hint?: string;
+  /** `text` looks like a button among words, for one that adds something. `bare` is only the words
+   * and the sign, for one that stands in something with an edge already. */
+  kind?: "field" | "text" | "bare";
   /** Names or pieces of code. */
   isCode?: boolean;
   isLow?: boolean;
@@ -29,13 +37,13 @@ type Props = {
   className?: string;
 };
 
-export function List({ words, value, all, onPick, isCode, isLow, isOff, className = "" }: Props) {
+export function List({ words, value, all, onPick, hint, kind = "field", isCode, isLow, isOff, className = "" }: Props) {
   const id = useId();
   const opener = useRef<HTMLButtonElement>(null);
   /** The line under the pointer or the keys, while it is open. */
   const [at, setAt] = useState<number | null>(null);
   const typed = useRef({ letters: "", when: 0 });
-  const chosen = all.findIndex((one) => one.value === value);
+  const chosen = all.findIndex((one) => one.value === value && !one.isOff);
   const isOpen = at !== null;
   const open = () => {
     if (isOff || all.length === 0) return;
@@ -45,8 +53,9 @@ export function List({ words, value, all, onPick, isCode, isLow, isOff, classNam
   };
   const close = () => setAt(null);
   const take = (line: number) => {
-    close();
     const one = all[line];
+    if (one?.isOff) return;
+    close();
     if (one && one.value !== value) onPick(one.value);
   };
   /** What fits to the letters so far, from the line that is chosen now. */
@@ -90,6 +99,7 @@ export function List({ words, value, all, onPick, isCode, isLow, isOff, classNam
         aria-controls={isOpen ? id : undefined}
         aria-activedescendant={isOpen ? `${id}${at}` : undefined}
         aria-disabled={isOff || undefined}
+        data-kind={kind}
         data-low={isLow || undefined}
         data-value={value}
         onClick={() => (isOpen ? close() : open())}
@@ -97,8 +107,8 @@ export function List({ words, value, all, onPick, isCode, isLow, isOff, classNam
         onBlur={close}
       >
         {shown?.colour && <i style={{ background: shown.colour }} />}
-        <span>{shown ? wordsOf(shown) : value}</span>
-        <Shape of={theme.signs.hide} />
+        <span>{shown ? wordsOf(shown) : (hint ?? value)}</span>
+        {kind !== "text" && <Shape of={theme.signs.hide} />}
       </button>
       {isOpen && (
         <Lines id={id} words={words} all={all} at={at} chosen={chosen} isCode={isCode} opener={opener.current!} onPoint={setAt} onTake={take} onClose={close} />
@@ -140,20 +150,8 @@ function Lines({ id, words, all, at, chosen, isCode, opener, onPoint, onTake, on
   useLayoutEffect(() => {
     place.current!.children[at]?.scrollIntoView({ block: "nearest" });
   }, [at]);
-  const close = useRef(onClose);
-  close.current = onClose;
   // It does not follow what opened it.
-  useEffect(() => {
-    const move = (event: Event) => {
-      if (event.target !== place.current) close.current();
-    };
-    window.addEventListener("scroll", move, true);
-    window.addEventListener("resize", move);
-    return () => {
-      window.removeEventListener("scroll", move, true);
-      window.removeEventListener("resize", move);
-    };
-  }, []);
+  useAway(place, opener, onClose);
   return (
     <div ref={place} id={id} className={`part-lines ${isCode ? "code" : ""}`} popover="manual" role="listbox" aria-label={words}>
       {all.map((one, line) => (
@@ -162,6 +160,7 @@ function Lines({ id, words, all, at, chosen, isCode, opener, onPoint, onTake, on
           id={`${id}${line}`}
           role="option"
           aria-selected={line === chosen}
+          aria-disabled={one.isOff || undefined}
           data-at={line === at || undefined}
           data-value={one.value}
           title={wordsOf(one)}

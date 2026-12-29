@@ -47,6 +47,25 @@ body {
   color: var(--colours-note);
 }
 
+.soft {
+  color: var(--colours-soft);
+}
+
+.code {
+  font-family: var(--fonts-code);
+}
+
+.small {
+  font-size: var(--fonts-point);
+}
+
+/* One line, with dots where it is too long. */
+.cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Only for screen readers. */
 .unseen {
   position: absolute;

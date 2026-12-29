@@ -38,6 +38,30 @@
   outline-offset: 0;
 }
 
+/* Its words stand on the edge of what is above and below it, as those of a button. */
+.part-list[data-kind="text"] {
+  margin: 0 calc(-1 * var(--gaps-xs));
+  padding: 0 var(--gaps-xs);
+  border: 0;
+  background: none;
+  color: var(--colours-medium);
+}
+
+.part-list[data-kind="text"]:hover {
+  color: var(--colours-linkHover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.part-list[data-kind="bare"] {
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
 .part-list[aria-disabled="true"] {
   border-color: var(--colours-edge);
   background: var(--colours-fieldOff);
@@ -79,6 +103,9 @@
   color: var(--colours-text);
   font-size: var(--fonts-calm);
   line-height: var(--heights-item);
+  font-weight: var(--fonts-plain);
+  /* What it stands in can let the mouse through. */
+  pointer-events: auto;
 }
 
 .part-lines:not(.code) {
@@ -95,7 +122,12 @@
   cursor: pointer;
 }
 
-.part-lines [data-at] {
+.part-lines [aria-disabled="true"] {
+  color: var(--colours-onOff);
+  cursor: default;
+}
+
+.part-lines [data-at]:not([aria-disabled="true"]) {
   background: var(--colours-picked);
 }
 

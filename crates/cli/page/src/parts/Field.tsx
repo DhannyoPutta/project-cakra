@@ -10,7 +10,7 @@ type Both = {
   words: string;
   /** Shows the words above it. Otherwise something beside it says them already. */
   isNamed?: boolean;
-  /** Why what is in it cannot be used. A whole sentence. */
+  /** Why what is in it cannot be used. A whole sentence, or only yes if something else says why. */
   wrong?: ReactNode;
   isOff?: boolean;
   isFirst?: boolean | undefined;
@@ -30,25 +30,64 @@ type TextProps = Both & {
   isCode?: boolean;
   isSearch?: boolean;
   onKey?: (event: Pressed) => void;
+  /** Somebody goes somewhere else. */
+  onLeave?: () => void;
+  /** As wide as so many letters. */
+  letters?: number;
+  most?: number;
+  /** Whoever comes here can type over what is there. */
+  isPicked?: boolean;
+  /** What the browser suggests while one types. */
+  offers?: readonly string[] | undefined;
+  ref?: { current: HTMLInputElement | null };
 };
 
-export function TextField({ value, onType, hint, isCode, isSearch, onKey, ...both }: TextProps) {
+export function TextField({
+  value, onType, hint, isCode, isSearch, onKey, onLeave, letters, most, isPicked, offers, ref, ...both
+}: TextProps) {
   const own = useOwn(both);
+  const list = `${own.id}offers`;
   return (
-    <Around {...both} own={own} before={isSearch && <Shape of={theme.signs.search} />}>
+    <Around {...both} own={own} isFitted={letters !== undefined} before={isSearch && <Shape of={theme.signs.search} />}>
       <input
         {...own.input}
+        ref={ref}
         className={isCode ? "code" : undefined}
         type={isSearch ? "search" : "text"}
         value={value}
         placeholder={hint}
         spellCheck={isCode || isSearch ? false : undefined}
         onChange={(event) => onType(event.target.value)}
+        size={letters}
+        maxLength={most}
+        list={offers && list}
+        onFocus={isPicked ? (event) => event.target.select() : undefined}
+        onBlur={onLeave}
         onKeyDown={onKey}
       />
+      {offers && <datalist id={list}>{offers.map((one) => <option key={one} value={one} />)}</datalist>}
     </Around>
   );
 }
+
+type FilesProps = { kinds: string; onPick: (files: File[]) => void; ref: { current: HTMLInputElement | null } };
+
+/** Shows nothing. A click on it, from any button, asks for files of this computer. */
+export const PickFiles = ({ kinds, onPick, ref }: FilesProps) => (
+  <input
+    ref={ref}
+    type="file"
+    accept={kinds}
+    multiple
+    hidden
+    onChange={({ target }) => {
+      const all = [...(target.files ?? [])];
+      // The same one can be chosen again.
+      target.value = "";
+      if (all.length > 0) onPick(all);
+    }}
+  />
+);
 
 type NumberProps = Both & { value: number; onType: (value: number) => void; from?: number; to?: number; step?: number };
 
@@ -108,7 +147,7 @@ function useOwn({ words, isNamed, wrong, isOff, isFirst }: Both) {
     id,
     "aria-label": isNamed ? undefined : words,
     "aria-invalid": wrong ? true : undefined,
-    "aria-describedby": wrong ? why : undefined,
+    "aria-describedby": wrong && wrong !== true ? why : undefined,
     disabled: isOff,
     autoFocus: isFirst,
     autoComplete: "off",
@@ -119,13 +158,14 @@ function useOwn({ words, isNamed, wrong, isOff, isFirst }: Both) {
 type AroundProps = Both & {
   own: ReturnType<typeof useOwn>;
   isLong?: boolean;
+  isFitted?: boolean;
   before?: ReactNode;
   after?: ReactNode;
   children: ReactNode;
 };
 
-const Around = ({ words, isNamed, wrong, isOff, isLow, unit, className = "", own, isLong, before, after, children }: AroundProps) => (
-  <span className={`part-field ${className}`}>
+const Around = ({ words, isNamed, wrong, isOff, isLow, unit, className = "", own, isLong, isFitted, before, after, children }: AroundProps) => (
+  <span className={`part-field ${className}`} data-fits={isFitted || undefined}>
     {isNamed && <label htmlFor={own.id}>{words}</label>}
     <span
       className="part-box"
@@ -139,6 +179,6 @@ const Around = ({ words, isNamed, wrong, isOff, isLow, unit, className = "", own
       {unit && <span className="part-unit">{unit}</span>}
       {after}
     </span>
-    {wrong && <span id={own.why} className="part-why" role="alert">{wrong}</span>}
+    {wrong && wrong !== true && <span id={own.why} className="part-why" role="alert">{wrong}</span>}
   </span>
 );

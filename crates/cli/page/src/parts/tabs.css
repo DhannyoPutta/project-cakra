@@ -1,0 +1,117 @@
+.part-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0 var(--gaps-l);
+  /* The middle of the name, the tabs and the signs is on one line. */
+  align-items: center;
+  min-height: var(--heights-bar);
+  padding: 0 var(--gaps-s) 0 var(--gaps-l);
+  border-bottom: var(--shapes-line) solid var(--colours-edge);
+  font-size: var(--fonts-calm);
+  user-select: none;
+}
+
+.part-name {
+  max-width: 100%;
+  /* As high as the tabs. In a narrow area it stands above them. */
+  margin: 7px 0;
+  padding: 1px 6px;
+  border: var(--shapes-line) solid var(--colours-titleEdge);
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-title);
+  overflow: hidden;
+  /* As the tabs, or the middle of its letters would be half a pixel off. */
+  font-size: var(--fonts-calm);
+  font-weight: var(--fonts-strong);
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Each area says it, so it is quiet. */
+.part-name[data-quiet] {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  font-weight: var(--fonts-plain);
+}
+
+.part-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gaps-l);
+}
+
+.part-tab {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--colours-soft);
+  font: inherit;
+  font-size: var(--fonts-calm);
+  line-height: 19px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.part-tab[aria-selected="true"] {
+  color: var(--colours-text);
+}
+
+.part-tab:hover {
+  color: var(--colours-text);
+}
+
+/* Something above cuts off what is outside of it. */
+:is(.part-tab, .part-tops .part-button):focus-visible {
+  outline-offset: calc(-1 * var(--shapes-focus));
+}
+
+.part-tabs .part-tab {
+  /* The line of the open one lies on the edge of the row. */
+  height: var(--heights-bar);
+  margin-bottom: calc(-1 * var(--shapes-line));
+  border: solid transparent;
+  /* One less at the top, because of the edge below, or the words would not be in the middle. */
+  border-width: var(--shapes-line) 0 var(--shapes-lineChosen);
+}
+
+.part-tabs .part-tab[aria-selected="true"] {
+  border-bottom-color: var(--colours-main);
+}
+
+.part-tabs .part-tab[data-apart]:not(:first-child) {
+  position: relative;
+  margin-left: calc(var(--gaps-l) + var(--shapes-line));
+}
+
+.part-tabs .part-tab[data-apart]:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 11px;
+  bottom: 11px;
+  left: calc(-1 * var(--gaps-l) - var(--shapes-line));
+  border-left: var(--shapes-line) solid var(--colours-edge);
+}
+
+.part-tops {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.part-tops .part-tab {
+  display: flex;
+  flex: 1;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  color: inherit;
+}

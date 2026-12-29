@@ -1,0 +1,37 @@
+.part-popup {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: max-content;
+  min-width: 190px;
+  max-width: min(340px, 100%);
+  max-height: min(70vh, 100%);
+  padding: var(--gaps-xs);
+  overflow: auto;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundPanel);
+  outline: none;
+  background: var(--colours-card);
+  box-shadow: 0 6px 18px var(--colours-shadow);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-popup > h2 {
+  margin: 0;
+  padding: var(--gaps-xs) var(--gaps-s);
+  overflow: hidden;
+  color: var(--colours-soft);
+  font-size: var(--fonts-small);
+  font-weight: var(--fonts-plain);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.part-popup > p {
+  margin: 0;
+  padding: var(--gaps-xs) var(--gaps-s);
+  font-size: var(--fonts-small);
+  line-height: var(--fonts-lineSmall);
+}

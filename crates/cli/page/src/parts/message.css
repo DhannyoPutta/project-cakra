@@ -1,0 +1,84 @@
+.part-message {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gaps-s) var(--gaps-m);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+  padding: var(--gaps-xs) var(--gaps-m);
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-left: var(--shapes-lineMessage) solid var(--colours-main);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-card);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-message[data-is="note"] {
+  border-left-color: var(--colours-note);
+}
+
+.part-message[data-is="wrong"] {
+  border-left-color: var(--colours-extreme);
+}
+
+.part-message > div:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.part-message p {
+  margin: 0;
+}
+
+.part-message .part-buttons {
+  flex: none;
+  max-width: 100%;
+}
+
+.part-empty {
+  display: grid;
+  gap: var(--gaps-s);
+  place-content: center;
+  justify-items: center;
+  width: fit-content;
+  min-width: 216px;
+  max-width: min(100%, 420px);
+  min-height: 116px;
+  padding: var(--gaps-m) var(--gaps-l);
+  border: var(--shapes-line) solid var(--colours-edge);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+  color: var(--colours-soft);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+  text-align: center;
+  overflow-wrap: anywhere;
+  /* No word alone in the last line. */
+  text-wrap: balance;
+}
+
+.part-empty[data-failed] {
+  border-color: var(--colours-extreme);
+}
+
+.part-empty p {
+  margin: 0;
+}
+
+.part-far {
+  width: 140px;
+  height: 4px;
+  border-radius: var(--shapes-roundBar);
+  background: var(--colours-track);
+}
+
+.part-far i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--colours-main);
+}

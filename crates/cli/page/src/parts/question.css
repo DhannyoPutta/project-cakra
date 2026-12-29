@@ -1,0 +1,35 @@
+.part-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gaps-l);
+  min-height: 0;
+  padding: var(--gaps-m) var(--gaps-l) var(--gaps-l);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-panel);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+/* It takes the room that is there, so that the buttons stay in sight. */
+.part-asked {
+  display: grid;
+  flex: 1;
+  gap: var(--gaps-xs);
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.part-asked:focus-visible {
+  outline-offset: calc(-1 * var(--shapes-focus));
+}
+
+.part-asked > :is(p, h2) {
+  margin: 0;
+}
+
+.part-asked > h2 {
+  font-size: var(--fonts-title);
+  font-weight: var(--fonts-strong);
+}

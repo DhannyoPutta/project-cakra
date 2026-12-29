@@ -1,0 +1,39 @@
+.part-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-tag);
+  color: var(--colours-text);
+  font-family: var(--fonts-code);
+  font-size: var(--fonts-tag);
+  font-weight: var(--fonts-plain);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.part-chip {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+  max-width: min(100%, 340px);
+  height: var(--heights-item);
+  padding: 0 1px 0 var(--gaps-s);
+  border: var(--shapes-line) solid var(--colours-main);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-target);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A row of them can be cut off at its edge. */
+.part-chip .part-button:focus-visible {
+  outline-offset: calc(-1 * var(--shapes-focus));
+}

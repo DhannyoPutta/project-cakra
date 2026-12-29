@@ -14,7 +14,7 @@ h2 {
   font-size: var(--fonts-title);
 }
 
-section > div {
+main > section > div:not([class]) {
   display: flex;
   flex-wrap: wrap;
   gap: 16px 24px;
@@ -27,9 +27,18 @@ output {
 }
 
 section > .area {
+  display: flex;
   justify-content: end;
   width: 400px;
   height: 180px;
   overflow: hidden;
   border: 1px solid var(--colours-edge);
+}
+
+/* As on the page, where the names of the areas are not titles. */
+.project {
+  display: grid;
+  gap: 16px;
+  width: 330px;
+  justify-items: start;
 }

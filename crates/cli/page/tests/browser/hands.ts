@@ -29,6 +29,11 @@ export const text = (browser: Browser, where: string) =>
   browser.js<string>(`document.querySelector(${JSON.stringify(where)})?.textContent ?? ""`);
 
 export async function click(browser: Browser, where: string) {
+  await browser.js(`((one) => {
+    const { top, bottom } = one.getBoundingClientRect();
+    if (top < 0 || bottom > innerHeight) one.scrollIntoView({ block: "center" });
+    return 1;
+  })(document.querySelector(${JSON.stringify(where)}))`);
   const measure = () => browser.js<{ x: number; y: number }>(
     `(({ x, y, width }) => ({ x: x + width / 2, y: y + 12 }))(
       document.querySelector(${JSON.stringify(where)}).getBoundingClientRect())`,

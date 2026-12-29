@@ -1,0 +1,151 @@
+.part-one-of {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  max-width: 100%;
+  height: var(--heights-row);
+  padding: 2px;
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-well);
+  font-size: var(--fonts-calm);
+}
+
+.part-one-of[data-low] {
+  height: var(--heights-low);
+  padding: 1px;
+  font-size: var(--fonts-small);
+}
+
+.part-one-of label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--gaps-m);
+  border-radius: var(--shapes-roundItem);
+  color: var(--colours-soft);
+  line-height: var(--fonts-line);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.part-one-of[data-low] label {
+  padding: 0 var(--gaps-s);
+}
+
+.part-one-of label:hover {
+  color: var(--colours-text);
+}
+
+.part-one-of label[data-on] {
+  background: var(--colours-picked);
+  color: var(--colours-text);
+}
+
+/* It is there for the keyboard and for screen readers. */
+.part-one-of input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.part-one-of:has(:focus-visible) {
+  outline: var(--shapes-focus) solid var(--colours-main);
+  outline-offset: var(--shapes-focus);
+}
+
+.part-tick {
+  position: relative;
+  display: inline-flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--heights-low);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+  cursor: pointer;
+}
+
+.part-tick:has(:disabled) {
+  cursor: default;
+}
+
+.part-tick input {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: var(--shapes-line) solid var(--colours-boxEdge);
+  border-radius: var(--shapes-roundTag);
+  background: var(--colours-well);
+  cursor: inherit;
+}
+
+.part-tick input:is(:checked, :indeterminate) {
+  border-color: var(--colours-main);
+  background: var(--colours-main);
+}
+
+.part-tick input:disabled {
+  border-color: var(--colours-edge);
+  background: var(--colours-off);
+}
+
+/* It lies on the box, and shows only if that is ticked. */
+.part-tick > .part-shape {
+  position: absolute;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  color: var(--colours-onMain);
+  stroke-width: var(--shapes-lineMark);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.part-tick input:is(:checked, :indeterminate) + .part-shape {
+  opacity: 1;
+}
+
+.part-tick input:disabled + .part-shape {
+  color: var(--colours-onOff);
+}
+
+.part-tick input[role="switch"] {
+  position: relative;
+  width: 30px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--shapes-roundSwitch);
+  background: var(--colours-tagEdge);
+}
+
+.part-tick input[role="switch"]:checked {
+  background: var(--colours-main);
+}
+
+.part-tick input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--shapes-roundMark);
+  background: var(--colours-knob);
+  transition: transform 0.12s;
+}
+
+.part-tick input[role="switch"]:checked::after {
+  transform: translateX(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .part-tick input[role="switch"]::after {
+    transition: none;
+  }
+}

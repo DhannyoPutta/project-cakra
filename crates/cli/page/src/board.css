@@ -48,18 +48,6 @@
   margin: 0;
 }
 
-.soft {
-  color: var(--colours-soft);
-}
-
-.code {
-  font-family: var(--fonts-code);
-}
-
-.small {
-  font-size: var(--fonts-point);
-}
-
 .tag {
   display: inline-block;
   padding: 0 5px;

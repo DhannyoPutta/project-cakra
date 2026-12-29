@@ -4,7 +4,7 @@
 // words. `isLow` is for tight rows.
 
 import "./button.css";
-import type { ClickedButton, ReactNode } from "../react.ts";
+import type { ClickedButton, OfButton, ReactNode } from "../react.ts";
 
 type Both = {
   isLow?: boolean;
@@ -12,7 +12,11 @@ type Both = {
   isOff?: boolean;
   /** For one that opens something: whether that is open. */
   isOpen?: boolean | undefined;
+  /** For one that stays pressed. */
+  isOn?: boolean | undefined;
   isFirst?: boolean;
+  /** Whoever has to bring the keyboard here gets it. */
+  ref?: { current: HTMLButtonElement | null };
   /** Only for where it stands and how wide it is. */
   className?: string;
 };
@@ -26,26 +30,31 @@ type ButtonProps = Both & {
   /** Stands before the words. One of `theme.signs`. */
   sign?: string;
   /** For screen readers, where the words alone do not say what it is about. */
-  about?: string;
+  about?: string | undefined;
+  /** Shows under the pointer, and says more than the words. */
+  hint?: string;
   onClick?: (event: ClickedButton) => void;
   children: ReactNode;
 };
 
 export function Button({
-  kind = "plain", isSend, isWorking = false, sign, about, onClick, children, className = "", isLow, isOff = false, isOpen, isFirst,
+  kind = "plain", isSend, isWorking = false, sign, about, hint, onClick, children, className = "", isLow, isOff = false, isOpen, isOn, isFirst, ref,
 }: ButtonProps) {
   const isStill = isOff || isWorking;
   return (
     <button
+      ref={ref}
       type={isSend ? "submit" : "button"}
       className={`part-button ${className}`}
       data-kind={kind}
       data-low={isLow || undefined}
+      title={hint}
       autoFocus={isFirst}
       aria-label={about}
       aria-disabled={isStill || undefined}
       aria-busy={isWorking || undefined}
       aria-expanded={isOpen}
+      aria-pressed={isOn}
       onClick={(event) => (isStill ? event.preventDefault() : onClick?.(event))}
     >
       {isWorking ? <i className="part-working" /> : sign && <Shape of={sign} />}
@@ -58,13 +67,12 @@ type SignProps = Both & {
   /** What it does. Shows under the pointer. */
   words: string;
   sign: string;
-  /** For one that stays pressed. */
-  isOn?: boolean;
   onClick: (event: ClickedButton) => void;
 };
 
-export const Sign = ({ words, sign, isOn, onClick, className = "", isLow, isOff = false, isOpen, isFirst }: SignProps) => (
+export const Sign = ({ words, sign, isOn, onClick, className = "", isLow, isOff = false, isOpen, isFirst, ref }: SignProps) => (
   <button
+    ref={ref}
     type="button"
     className={`part-button ${className}`}
     data-kind="sign"
@@ -80,6 +88,15 @@ export const Sign = ({ words, sign, isOn, onClick, className = "", isLow, isOff 
     <Shape of={sign} />
   </button>
 );
+
+/** Something larger that is pressed as a whole, such as a card or a line with a run. What is on
+ * it is up to the screen, so it has no look of its own. */
+export const Press = ({ className = "", ...rest }: Omit<OfButton, "type">) => (
+  <button type="button" className={`part-press ${className}`} {...rest} />
+);
+
+/** Several that belong together, in a row. */
+export const Buttons = ({ children }: { children: ReactNode }) => <div className="part-buttons">{children}</div>;
 
 /** One of `theme.signs`. What it means is always said in words too. */
 export const Shape = ({ of }: { of: string }) => (

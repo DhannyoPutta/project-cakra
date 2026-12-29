@@ -203,12 +203,6 @@
   opacity: 0.9;
 }
 
-.cut {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .card .head {
   position: absolute;
   top: 8px;

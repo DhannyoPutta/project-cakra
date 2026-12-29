@@ -9,6 +9,16 @@
   line-height: var(--fonts-line);
 }
 
+.part-field[data-fits] {
+  width: auto;
+}
+
+.part-field[data-fits] input {
+  flex: none;
+  width: auto;
+  max-width: 100%;
+}
+
 .part-box {
   display: flex;
   gap: var(--gaps-s);

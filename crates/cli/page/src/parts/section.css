@@ -1,0 +1,49 @@
+.part-section {
+  display: grid;
+  gap: var(--gaps-s);
+  align-content: start;
+  min-width: 0;
+  padding: var(--gaps-m) var(--gaps-l);
+  border-radius: var(--shapes-roundPanel);
+  background: var(--colours-card);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+.part-section > h3 {
+  margin: 0;
+  font-size: var(--fonts-calm);
+  font-weight: var(--fonts-strong);
+  overflow-wrap: anywhere;
+}
+
+.part-section > p {
+  margin: 0;
+}
+
+/* What it says does not count now. Its first line is what turns it on again. */
+.part-section[data-off] > :not(:first-child) {
+  opacity: 0.55;
+}
+
+.part-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+}
+
+/* On one line with the fields beside it, also where these need several rows. */
+.part-row > span {
+  color: var(--colours-soft);
+  line-height: var(--heights-row);
+}
+
+.part-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gaps-s) var(--gaps-l);
+  align-items: center;
+  min-width: 0;
+  min-height: var(--heights-row);
+}

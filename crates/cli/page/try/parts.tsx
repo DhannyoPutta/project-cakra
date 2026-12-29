@@ -3,11 +3,19 @@
 
 import "../src/page.css";
 import "./parts.css";
-import { Button, Sign } from "../src/parts/Button.tsx";
+import { Button, Press, Sign } from "../src/parts/Button.tsx";
+import { OneOf, Switch, Tick } from "../src/parts/Choice.tsx";
+import { Days } from "../src/parts/Days.tsx";
+import type { Span } from "../src/parts/days.ts";
 import { LongField, NumberField, TextField } from "../src/parts/Field.tsx";
 import { List } from "../src/parts/List.tsx";
 import { Menu } from "../src/parts/Menu.tsx";
-import { show, useState, type ReactNode } from "../src/react.ts";
+import { Empty, Message } from "../src/parts/Message.tsx";
+import { Question } from "../src/parts/Question.tsx";
+import { Box, Row } from "../src/parts/Section.tsx";
+import { Bar, Name, Tab, Tabs } from "../src/parts/Tabs.tsx";
+import { Chip, Tag } from "../src/parts/Tag.tsx";
+import { show, useRef, useState, type ReactNode } from "../src/react.ts";
 import { dress, theme } from "../src/theme.ts";
 
 const { signs, colours } = theme;
@@ -45,6 +53,8 @@ function Buttons() {
         <Sign words="Filter, off" sign={signs.filter} isOff onClick={press("off")} />
         <Button isLow>Run it</Button>
         <Sign words="Keep" sign={signs.star} isLow isOn onClick={press("low")} />
+        <Button isLow isOn>Snap: on</Button>
+        <Press className="any">Anything</Press>
       </div>
     </Part>
   );
@@ -61,6 +71,7 @@ function Fields() {
         <TextField words="Limit" isNamed value="ten" unit="minutes" wrong="This must be a number." onType={press("limit")} />
         <NumberField words="Days" isNamed value={days} from={1} to={20} onType={setDays} />
         <TextField words="Search" hint="Search" isSearch value="" onType={press("search")} />
+        <TextField words="As wide as it is long" isCode letters={9} value="days = 14" onType={press("fitted")} />
         <LongField words="Why" value="Rain keeps people away, but not on Saturdays." onType={press("why")} />
       </div>
       <output id="typed">{JSON.stringify({ text, days })}</output>
@@ -73,18 +84,36 @@ const HUES = (["Blue", "Orange", "Teal"] as const).map((name) => ({
   value: name.toLowerCase(), words: name, colour: colours[`series${name}`],
 }));
 
+const PERIODS = [["day", "Day"], ["week", "Week"], ["month", "Month"]] as const;
+
 function Choosing() {
+  const [period, setPeriod] = useState<"day" | "week" | "month">("week");
+  const [isTicked, setTicked] = useState(false);
+  const [isOn, setOn] = useState(true);
+  const [span, setSpan] = useState<Span>({ from: "2027-01-12", to: "2027-01-16" });
   const [city, setCity] = useState("Milan");
   const [hue, setHue] = useState("orange");
   return (
     <Part title="Choosing">
+      <div>
+        <OneOf words="Period" all={PERIODS} value={period} onPick={setPeriod} />
+        <OneOf words="Low period" isLow all={PERIODS} value={period} onPick={setPeriod} />
+        <Tick isOn={isTicked} onTurn={setTicked}>Show the range</Tick>
+        <Tick isOn={false} isSome onTurn={press("some")}>All</Tick>
+        <Tick isOn isOff onTurn={press("off")}>Off</Tick>
+        <Switch isOn={isOn} onTurn={setOn}>Ask before heavy steps</Switch>
+      </div>
       <div onKeyDown={({ key }) => key === "Escape" && press("escape")()}>
         <List words="City" value={city} all={CITIES} onPick={setCity} />
         <List words="Colour" value={hue} all={HUES} onPick={setHue} />
         <List words="Off list" value="Milan" all={CITIES} isOff onPick={press("off")} />
         <List words="Many" isCode isLow value="column_7" all={Array.from({ length: 60 }, (_, i) => ({ value: `column_${i + 1}` }))} onPick={press("many")} />
       </div>
-      <output id="chosen">{JSON.stringify({ city, hue })}</output>
+      <div>
+        <List words="Add an input" kind="text" value="" hint="+ add" all={[...CITIES, { value: "", words: "Nothing else", isOff: true }]} onPick={press("added")} />
+        <Days {...span} near="2027-01-01" onPick={setSpan} />
+      </div>
+      <output id="chosen">{JSON.stringify({ city, hue, period, isTicked, isOn, ...span })}</output>
     </Part>
   );
 }
@@ -109,5 +138,61 @@ function Menus() {
   );
 }
 
+function Labels() {
+  const list = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(0);
+  return (
+    <Part title="Names, tabs and labels">
+      <div><Tag>O(n)</Tag><Chip remove="Remove the filter of city" onRemove={press("chip")}>city is Milan</Chip></div>
+      <Bar>
+        <Name>visits</Name>
+        <Tabs ref={list} at={at} count={3} onGo={setAt}>
+          {["Result", "Setup", "Views"].map((name, i) => (
+            <Tab key={name} id={name} shows="names" isOn={i === at} isApart={i === 2} onClick={() => setAt(i)} onPointerDown={() => {}} onContextMenu={() => {}}>{name}</Tab>
+          ))}
+        </Tabs>
+        <Name isQuiet>visits</Name>
+      </Bar>
+    </Part>
+  );
+}
+
+const Messages = () => (
+  <Part title="Messages">
+    <div>
+      <Message is="news" acts={<Button isLow onClick={press("run it")}>Run it</Button>}>The result of <b>visits</b> is out of date.</Message>
+      <Message is="note" role="status" acts={<Button isLow>Compare</Button>}>Another program changed this file.</Message>
+      <Message is="wrong" role="alert">Line 4: there is no column called <b>citty</b>.</Message>
+    </div>
+    <div>
+      <Empty act={<Button>Run it</Button>}><p>This step has not run yet.</p></Empty>
+      <Empty part={0.62}><p>Reading 84 million rows</p></Empty>
+      <Empty isFailed act={<Button>Show why</Button>}><p>The step failed.</p></Empty>
+    </div>
+    <Box title="Setup"><Row words="Days"><Button>14</Button></Row></Box>
+  </Part>
+);
+
+function Questions() {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <Part title="Question">
+      <div className="project">
+        <Button onClick={() => setOpen(true)}>Read all</Button>
+        {isOpen && (
+          <Question
+            about="Before it is read"
+            title="Read the whole table?"
+            onLeave={() => setOpen(false)}
+            acts={<><Button kind="main" onClick={press("yes")}>Read it</Button><Button onClick={() => setOpen(false)}>Cancel</Button></>}
+          >
+            <p>It has 84 million rows. That is heavy work.</p>
+          </Question>
+        )}
+      </div>
+    </Part>
+  );
+}
+
 dress(document.documentElement);
-show(<main><Buttons /><Fields /><Choosing /><Menus /></main>, document.getElementById("parts")!);
+show(<main><Buttons /><Fields /><Choosing /><Menus /><Labels /><Messages /><Questions /></main>, document.getElementById("parts")!);

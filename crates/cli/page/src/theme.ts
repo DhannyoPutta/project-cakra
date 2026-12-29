@@ -35,6 +35,10 @@ export const theme = {
     onOff: "#8a8a8a",
     // The same for a field.
     fieldOff: "#242424",
+    // Around a box to tick, so that it is easy to see while it is empty.
+    boxEdge: "#7a7a7a",
+    // What moves in a switch.
+    knob: "#f0f0f0",
     // In an empty field, what belongs there.
     hint: "#8f8f8f",
     // Under the pointer.
@@ -174,6 +178,9 @@ export const theme = {
     roundTag: "3px",
     // One line of a list or menu, within its panel.
     roundItem: "4px",
+    roundSwitch: "9px",
+    // On the left of a message, in the colour that says what kind it is.
+    lineMessage: "3px",
   },
   // What programs in the terminal call by these names. Those with a meaning look the same as
   // on the cards.
@@ -224,11 +231,14 @@ export const theme = {
     show: "m3.5 10l4.5-4.5l4.5 4.5",
     // What opens with a click.
     forward: "m6 3.5l4.5 4.5l-4.5 4.5",
+    back: "m10 3.5l-4.5 4.5l4.5 4.5",
     // Beside a number.
     less: "m12 2.5v11l-9-5.5z",
     greater: "m4 2.5v11l9-5.5z",
     search: "m2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0zm8 3.5l3.5 3.5",
     tick: "m3 8.5l3.4 3.4l6.6-7.6",
+    // Some of several are ticked.
+    some: "m3.5 8h9",
     // Beside the name of a column.
     filter: "m2 3h12l-4.7 5.6v4.6l-2.6-1.4v-3.2z",
   },

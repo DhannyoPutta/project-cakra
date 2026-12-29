@@ -1,7 +1,7 @@
 // The only file that knows React. Everything else takes it from here, so that it can be
 // replaced in one place (D34).
 
-import { StrictMode, createElement, type MouseEvent as OfMouse, type ReactNode } from "react";
+import { StrictMode, createElement, type ComponentProps, type MouseEvent as OfMouse, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
@@ -24,6 +24,7 @@ export type {
 } from "react";
 
 export type ClickedButton = OfMouse<HTMLButtonElement>;
+export type OfButton = ComponentProps<"button">;
 
 /** Shows something in a place of the page, and keeps it up to date. */
 export function show(what: ReactNode, place: Element): void {

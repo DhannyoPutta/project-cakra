@@ -48,7 +48,7 @@ for (const { name, start } of browsers) {
   test(`${name}: there are two heights, and buttons and fields share them`, async () => {
     await open();
     const heights = await browser.js<number[]>(
-      `[...new Set([...document.querySelectorAll(".part-button, .part-list, .part-box:not([data-long])")].map((one) => one.offsetHeight))].sort()`,
+      `[...new Set([...document.querySelectorAll(".part-button, .part-list, .part-box:not([data-long]), .part-one-of")].map((one) => one.offsetHeight))].sort()`,
     );
     assert.deepEqual(heights, [24, 30]);
   });
@@ -170,6 +170,82 @@ for (const { name, start } of browsers) {
     await isHere();
     await click(browser, field("Name"));
     assert.deepEqual([await isGone(), await here()], [true, "Name"]);
+  });
+
+  test(`${name}: one of a few, a tick and a switch work with the keyboard and the pointer`, async () => {
+    await open();
+    const chosen = async () => JSON.parse(await text(browser, "#chosen"));
+    await browser.js(`(document.querySelector("[aria-label=Period] input:checked").focus(), 1)`);
+    await browser.key("ArrowRight");
+    assert.equal((await chosen()).period, "month");
+    await click(browser, "[aria-label=Period] label:first-child");
+    assert.equal((await chosen()).period, "day");
+    await browser.js(`(document.querySelectorAll(".part-tick input").forEach((one, i) => one.id = "t" + i), 1)`);
+    assert.equal(await browser.js(`document.querySelector("#t1").indeterminate`), true);
+    await click(browser, "#t0");
+    await browser.js(`(document.querySelector("#t3").focus(), 1)`);
+    await browser.key(" ");
+    assert.deepEqual([(await chosen()).isTicked, (await chosen()).isOn], [true, false]);
+    assert.equal(await browser.js(`document.querySelector("#t3").role`), "switch");
+  });
+
+  test(`${name}: a calendar takes a first and a last day`, async () => {
+    await open();
+    const day = (words: string) => `.part-days [aria-label="${words}"]`;
+    const span = async () => (({ from, to }) => [from, to])(JSON.parse(await text(browser, "#chosen")));
+    const here = () => browser.js<string>("document.activeElement.ariaLabel");
+    assert.equal(await text(browser, ".part-month"), "January 2027");
+    assert.equal(await browser.js(`document.querySelectorAll(".part-weeks [data-between]").length`), 3);
+    await click(browser, day("20 January 2027"));
+    await click(browser, day("22 January 2027"));
+    assert.deepEqual(await span(), ["2027-01-20", "2027-01-22"]);
+    // One before the first begins anew.
+    await click(browser, day("19 January 2027"));
+    await click(browser, day("18 January 2027"));
+    assert.deepEqual(await span(), ["2027-01-18", null]);
+    await browser.js(`(document.querySelector('${day("18 January 2027")}').focus(), 1)`);
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"]) await browser.key(key);
+    assert.equal(await here(), "2 February 2027");
+    assert.equal(await text(browser, ".part-month"), "February 2027");
+    await browser.key("Enter");
+    assert.deepEqual(await span(), ["2027-01-18", "2027-02-02"]);
+    // Only one of the days is in the way of whoever goes on with Tab.
+    assert.equal(await browser.js(`document.querySelectorAll(".part-weeks [tabindex='0']").length`), 1);
+  });
+
+  test(`${name}: a list can add something, and a line that only says something is not chosen`, async () => {
+    await open();
+    await click(browser, list("Add an input"));
+    await until(browser, `document.querySelector(".part-lines")`);
+    await browser.key("End");
+    await browser.key("Enter");
+    assert.deepEqual(await pressed(), []);
+    await browser.key("ArrowUp");
+    await browser.key("Enter");
+    assert.deepEqual(await pressed(), ["added"]);
+  });
+
+  test(`${name}: the arrow keys go through the tabs, and round`, async () => {
+    await open();
+    const on = () => text(browser, `[role=tab][aria-selected="true"]`);
+    await click(browser, "#Setup");
+    await browser.key("ArrowRight");
+    assert.equal(await on(), "Views");
+    await browser.key("ArrowRight");
+    assert.deepEqual([await on(), await browser.js("document.activeElement.id")], ["Result", "Result"]);
+    assert.equal(await browser.js(`document.querySelector(".part-bar").offsetHeight`), 38);
+  });
+
+  test(`${name}: a question takes the keyboard, no Enter answers it, and Escape leaves it`, async () => {
+    await open();
+    const button = `[aria-label="Question"] .part-button`;
+    await click(browser, button);
+    await until(browser, `document.activeElement?.matches(".part-question")`);
+    await browser.key("Enter");
+    assert.deepEqual(await pressed(), []);
+    await browser.key("Escape");
+    assert.equal(await browser.js(`document.querySelector(".part-question")`), null);
+    assert.equal(await browser.js(`document.activeElement.textContent`), "Read all");
   });
 
   test(`${name}: a mistake belongs to its field for a screen reader too`, async () => {

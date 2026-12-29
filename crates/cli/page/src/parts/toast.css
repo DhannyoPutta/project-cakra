@@ -1,0 +1,21 @@
+.part-toast {
+  position: fixed;
+  bottom: var(--gaps-xxl);
+  left: 50%;
+  z-index: 3;
+  max-width: calc(100vw - var(--gaps-xxl));
+  margin: 0;
+  padding: var(--gaps-s) var(--gaps-m);
+  border: var(--shapes-line) solid var(--colours-tagEdge);
+  border-radius: var(--shapes-roundButton);
+  background: var(--colours-card);
+  box-shadow: 0 6px 18px var(--colours-shadow);
+  font-size: var(--fonts-calm);
+  line-height: var(--fonts-line);
+  transform: translateX(-50%);
+}
+
+.part-toast[data-empty] {
+  padding: 0;
+  border: 0;
+}
