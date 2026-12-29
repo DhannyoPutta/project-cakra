@@ -36,7 +36,7 @@ use crate::recipe::is_remote;
 use crate::scout::{self, Scout};
 use crate::store::{ROOT, Store, if_exists};
 use crate::stories;
-use crate::views;
+use crate::views::{self, charts};
 
 /// Where the user put the cards of the board, one file for each.
 pub const LAYOUT: &str = "layout";
@@ -257,8 +257,9 @@ pub fn now(project: &Project) -> io::Result<Texts> {
         }
     }
     reader.add_places()?;
-    let views = views::files(&project.folder);
-    for name in views.into_iter().chain(stories::files(&project.folder)) {
+    let views = views::files(&project.folder).into_iter();
+    let pages = views.chain(charts::files(&project.folder));
+    for name in pages.chain(stories::files(&project.folder)) {
         let path = project.folder.join(&name);
         // They only explain a run, so one that nobody can read does not count against it.
         if reader.add_file(name.clone(), &path, true).is_err() {
@@ -412,12 +413,11 @@ impl Reader<'_> {
         if !if_exists(fs::symlink_metadata(&folder))?.is_some_and(is_folder) {
             return Ok(());
         }
-        for node in &self.project.nodes {
+        let nodes = self.project.nodes.iter().map(|node| node.name.clone());
+        let charts = charts::placed(&self.project.folder).into_iter();
+        for card in nodes.chain(charts.map(|name| charts::card_of(&name))) {
             // A name that Windows keeps for devices gets a `-`.
-            for name in [
-                format!("{}.toml", node.name),
-                format!("{}-.toml", node.name),
-            ] {
+            for name in [format!("{card}.toml"), format!("{card}-.toml")] {
                 let path = folder.join(&name);
                 let is_file = |found: fs::Metadata| found.is_file();
                 if if_exists(fs::symlink_metadata(&path))?.is_some_and(is_file) {

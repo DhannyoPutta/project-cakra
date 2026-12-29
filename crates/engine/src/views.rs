@@ -39,6 +39,7 @@ use crate::similar::{did_you_mean, similar};
 use crate::store::{if_exists, refuse_link};
 
 mod change;
+pub mod charts;
 
 pub(crate) use change::rename_card;
 pub use change::{Change, change, rename, write_card};
@@ -234,27 +235,33 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
             return vec![View::broken(FOLDER, None, ELSEWHERE)];
         }
     }
-    let views = names(&folder).map(|name| match read(project, &name) {
+    let views = names(&folder, MOST_VIEWS).map(|name| match read(project, FOLDER, &name) {
         Ok(text) => View::read(&name, &text, results),
         Err(message) => View::broken(&name, None, message),
     });
     views.collect()
 }
 
-/// Everything that is wrong in the views of a project, for whoever does not see them.
+/// Everything that is wrong in the views and charts of a project, for whoever does not see them.
 pub fn problems(project: &Path, results: &Results) -> Vec<Problem> {
-    if if_exists(refuse_link(&project.join(FOLDER))).is_err() {
-        return vec![Problem::new(FOLDER, None, ELSEWHERE)];
+    let mut found = problems_in(project, FOLDER, all(project, Some(results)));
+    let charts = charts::all(project, Some(results));
+    found.extend(problems_in(project, charts::FOLDER, charts));
+    found
+}
+
+fn problems_in(project: &Path, own: &str, views: Vec<View>) -> Vec<Problem> {
+    if if_exists(refuse_link(&project.join(own))).is_err() {
+        return vec![Problem::new(own, None, ELSEWHERE)];
     }
     let of_view = |view: View| {
-        let file = format!("{FOLDER}/{}{ENDING}", view.name);
+        let file = format!("{own}/{}{ENDING}", view.name);
         let cards = view.cards.into_iter().filter_map(|card| card.mistake);
         let mistakes = view.mistake.into_iter().chain(cards);
         let problem = |Mistake { line, message }| Problem::new(&file, line, message);
         mistakes.map(problem).collect::<Vec<_>>()
     };
-    let views = all(project, Some(results)).into_iter();
-    views.flat_map(of_view).collect()
+    views.into_iter().flat_map(of_view).collect()
 }
 
 /// A card that is a text of its own, such as one in a story.
@@ -276,7 +283,7 @@ pub fn card(text: &str, results: Option<&Results>) -> Card {
     }
 }
 
-fn names(folder: &Path) -> impl Iterator<Item = String> + use<> {
+fn names(folder: &Path, most: usize) -> impl Iterator<Item = String> + use<> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let names = entries.filter_map(|entry| entry.file_name().into_string().ok());
     let mut names: Vec<String> = names
@@ -284,33 +291,41 @@ fn names(folder: &Path) -> impl Iterator<Item = String> + use<> {
         .filter(|name| !name.is_empty() && !name.starts_with('.'))
         .collect();
     names.sort();
-    names.truncate(MOST_VIEWS);
+    names.truncate(most);
     names.into_iter()
 }
 
 /// The files of all views, from the folder of the project on. Never anything behind a link.
 pub(crate) fn files(project: &Path) -> Vec<String> {
-    let folder = project.join(FOLDER);
+    files_in(project, FOLDER, MOST_VIEWS)
+}
+
+fn files_in(project: &Path, own: &str, most: usize) -> Vec<String> {
+    let folder = project.join(own);
     if !matches!(if_exists(refuse_link(&folder)), Ok(Some(()))) {
         return Vec::new();
     }
-    let files = names(&folder).map(|name| name + ENDING);
+    let files = names(&folder, most).map(|name| name + ENDING);
     let is_file =
         |file: &String| fs::symlink_metadata(folder.join(file)).is_ok_and(|found| found.is_file());
     let files = files.filter(is_file);
-    files.map(|file| format!("{FOLDER}/{file}")).collect()
+    files.map(|file| format!("{own}/{file}")).collect()
 }
 
 /// The name of a view, by its file from the folder of the project on.
 pub(crate) fn name_of(file: &str) -> Option<&str> {
-    let name = file.strip_prefix(FOLDER)?.strip_prefix('/')?;
+    name_in(FOLDER, file)
+}
+
+fn name_in<'a>(own: &str, file: &'a str) -> Option<&'a str> {
+    let name = file.strip_prefix(own)?.strip_prefix('/')?;
     let name = name.strip_suffix(ENDING)?;
     (!name.contains('/')).then_some(name)
 }
 
-/// The text of a view with this name, which has to be the name of a file that was listed.
-fn read(project: &Path, name: &str) -> Result<String, String> {
-    let path = project.join(FOLDER).join(format!("{name}{ENDING}"));
+/// The text of the file with this name in one of our folders. It has to be one that was listed.
+fn read(project: &Path, own: &str, name: &str) -> Result<String, String> {
+    let path = project.join(own).join(format!("{name}{ENDING}"));
     let trouble = |error: io::Error| format!("this file cannot be read: {error}");
     // Asked before it is opened. Something else than a file could never end.
     if !fs::symlink_metadata(&path).map_err(trouble)?.is_file() {
@@ -322,7 +337,7 @@ fn read(project: &Path, name: &str) -> Result<String, String> {
         .read_to_end(&mut bytes)
         .map_err(trouble)?;
     if bytes.len() as u64 > LONGEST {
-        return Err("this file is too long for a view".to_owned());
+        return Err("this file is too long to be shown".to_owned());
     }
     String::from_utf8(bytes).map_err(|_| "this file is no text".to_owned())
 }

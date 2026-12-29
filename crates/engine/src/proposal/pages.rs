@@ -1,4 +1,4 @@
-//! Views and stories in a branch and in a proposal. They explain the results and belong to no
+//! Views, charts of the canvas and stories in a branch and in a proposal. They explain the results and belong to no
 //! step, so each of them is taken or left out for itself. Its name there is its file, such as
 //! `views/week.toml`, and no step has a name like that.
 
@@ -12,17 +12,24 @@ use crate::manifest::FILE;
 use crate::project::Project;
 use crate::scout::Scout;
 use crate::stories;
-use crate::views::{self, View};
+use crate::views::{self, View, charts};
 
 /// As much as somebody writes by hand, in bytes. The board shows no longer ones either.
 const LONGEST: u64 = 256 * 1024;
 
-/// Whether this is a view or a story, by its file.
+/// Whether this is a view, a chart or a story, by its file.
 pub fn is_file_of_one(file: &str) -> bool {
-    stories::step_of(file).is_some() || views::name_of(file).is_some()
+    let is_view = views::name_of(file).is_some() || charts::name_of_file(file).is_some();
+    is_view || stories::step_of(file).is_some()
 }
 
-/// Whether this is a view or a story, and not a step. For the names in a proposal.
+/// The files of all views and charts.
+fn drawn(folder: &Path) -> impl Iterator<Item = String> + use<> {
+    let views = views::files(folder).into_iter();
+    views.chain(charts::files(folder))
+}
+
+/// Whether this is a view, a chart or a story, and not a step. For the names in a proposal.
 pub fn is_page(name: &str) -> bool {
     name.contains('/')
 }
@@ -34,7 +41,7 @@ pub(crate) fn of(project: &Project) -> Vec<String> {
     let is_fine = |file: &String| why_not(folder, &project.scout, file).is_none();
     let stories = stories::files(folder).into_iter();
     let stories = stories.filter(|file| stories::step_of(file).is_some_and(|it| has(project, it)));
-    let pages = views::files(folder).into_iter().chain(stories);
+    let pages = drawn(folder).chain(stories);
     pages.filter(is_fine).collect()
 }
 
@@ -42,10 +49,9 @@ fn has(project: &Project, step: &str) -> bool {
     project.nodes.iter().any(|node| node.name == step)
 }
 
-/// The views and stories in this folder that nobody could take, with the reason.
+/// Those in this folder that nobody could take, with the reason.
 pub(crate) fn odd(folder: &Path, scout: &Scout) -> Vec<(String, String)> {
-    let all = views::files(folder).into_iter();
-    let all = all.chain(stories::files(folder));
+    let all = drawn(folder).chain(stories::files(folder));
     let odd = all.filter_map(|file| why_not(folder, scout, &file).map(|why| (file, why)));
     odd.collect()
 }
@@ -75,11 +81,15 @@ fn why_not(folder: &Path, scout: &Scout, file: &str) -> Option<String> {
     (!is_open || is_hidden).then(|| "nobody can take it, because it cannot be read".to_owned())
 }
 
-/// One view of a project, by its file. Nothing for a story, or if it is not there.
+/// One view of a project, or one chart as a view with a single card, by its file. Nothing for a
+/// story, or if it is not there.
 pub fn view(project: &Project, file: &str) -> Option<View> {
-    let name = views::name_of(file)?;
-    let mut all = views::all(&project.folder, Some(&project.outputs)).into_iter();
-    all.find(|view| view.name == name)
+    let results = Some(&project.outputs);
+    let (name, all) = match charts::name_of_file(file) {
+        Some(name) => (name, charts::all(&project.folder, results)),
+        None => (views::name_of(file)?, views::all(&project.folder, results)),
+    };
+    all.into_iter().find(|view| view.name == name)
 }
 
 /// What is wrong in a file that somebody wrote, if it is a view or a story: with the line, if
@@ -95,9 +105,14 @@ pub fn mistakes(project: &Project, file: &str) -> Vec<String> {
     if let Some(why) = why_not(&project.folder, &project.scout, file) {
         return vec![why];
     }
-    if views::name_of(file).is_some() && !views::files(&project.folder).iter().any(|it| it == file)
-    {
-        return vec!["nobody sees it, because the project has too many views".to_owned()];
+    if stories::step_of(file).is_none() && !drawn(&project.folder).any(|it| it == file) {
+        let many = match charts::name_of_file(file) {
+            Some(_) => "charts",
+            None => "views",
+        };
+        return vec![format!(
+            "nobody sees it, because the project has too many {many}"
+        )];
     }
     let Some(view) = view(project, file) else {
         return Vec::new();

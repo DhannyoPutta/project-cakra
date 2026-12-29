@@ -534,7 +534,7 @@ fn a_file_that_is_no_view_is_named_and_the_others_are_shown() {
     assert_eq!(line(3), None);
     let message = |at: usize| mistakes[at].1.as_ref().map(|(_, message)| &message[..]);
     assert_eq!(message(4), Some("this file is no text"));
-    assert_eq!(message(5), Some("this file is too long for a view"));
+    assert_eq!(message(5), Some("this file is too long to be shown"));
 }
 
 #[test]

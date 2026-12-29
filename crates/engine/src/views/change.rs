@@ -214,7 +214,7 @@ fn open(
     if is_link || !is_there || !is_plain(view) {
         return Err("This view is not there any more".to_owned());
     }
-    let text = read(project, view)?;
+    let text = read(project, FOLDER, view)?;
     if version.is_some_and(|version| version != super::version_of(&text)) {
         return Err(
             "Somebody changed this view in the meantime. Look at it again first".to_owned(),
@@ -264,7 +264,7 @@ fn save(
     Ok(view.to_owned())
 }
 
-fn sentence(message: &str) -> String {
+pub(super) fn sentence(message: &str) -> String {
     let mut letters = message.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).collect()
@@ -275,7 +275,7 @@ fn write(project: &Path, view: &str, old: &str, file: &DocumentMut) -> Result<()
     let trouble = |error| format!("Could not write `{FOLDER}/{view}{ENDING}`: {error}");
     let draft = draft(&path, &with_ends_of(old, file.to_string())).map_err(trouble)?;
     // The disk can have taken its time.
-    if read(project, view)? != old {
+    if read(project, FOLDER, view)? != old {
         return Err(
             "Somebody changed this view in the meantime. Look at it again first".to_owned(),
         );
@@ -294,35 +294,40 @@ fn add_view(project: &Path, title: &str) -> Result<String, String> {
         fs::create_dir(&folder).map_err(trouble)?;
     }
     // One more would be shown nowhere.
-    if names(&folder).count() >= MOST_VIEWS {
+    if names(&folder, MOST_VIEWS).count() >= MOST_VIEWS {
         return Err(format!(
             "A project can have {MOST_VIEWS} views. Delete one first"
         ));
     }
     let mut file = DocumentMut::new();
     file[TITLE] = title.into();
-    let name = name_of(title);
+    let name = name_of(title, "view");
+    new_file(&folder, &name, &file.to_string()).map_err(trouble)
+}
+
+/// Writes a file that is not there yet, with a number if its name is taken. Gives its name.
+pub(super) fn new_file(folder: &Path, name: &str, text: &str) -> std::io::Result<String> {
     for number in 1.. {
         let name = match number {
-            1 => name.clone(),
+            1 => name.to_owned(),
             number => format!("{name}_{number}"),
         };
-        match File::create_new(path_of(project, &name)) {
+        match File::create_new(folder.join(format!("{name}{ENDING}"))) {
             Ok(mut new) => {
-                new.write_all(file.to_string().as_bytes())
-                    .map_err(trouble)?;
+                new.write_all(text.as_bytes())?;
                 return Ok(name);
             }
             // Of any kind, also a link.
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(trouble(error)),
+            Err(error) => return Err(error),
         }
     }
     unreachable!("the numbers do not end")
 }
 
-/// The name of the file for a title, such as `this_week_at_the_cafe`.
-fn name_of(title: &str) -> String {
+/// The name of the file for a title, such as `this_week_at_the_cafe`. `what` it is stands in for
+/// a title without any letters.
+pub(super) fn name_of(title: &str, what: &str) -> String {
     let mut name = String::new();
     for c in title.chars().flat_map(char::to_lowercase) {
         match c {
@@ -346,8 +351,8 @@ fn name_of(title: &str) -> String {
     }
     let name = name.trim_end_matches('_');
     match name {
-        "" => "view".to_owned(),
-        name if is_device(name) => format!("{name}_view"),
+        "" => what.to_owned(),
+        name if is_device(name) => format!("{name}_{what}"),
         name => name.to_owned(),
     }
 }

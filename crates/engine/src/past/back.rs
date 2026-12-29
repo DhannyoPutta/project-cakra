@@ -65,6 +65,7 @@ impl Back {
             let is_ours = name == FILE
                 || is_in(name, LAYOUT)
                 || is_in(name, views::FOLDER)
+                || is_in(name, views::charts::FOLDER)
                 || is_in(name, stories::FOLDER)
                 || named
                     .iter()
