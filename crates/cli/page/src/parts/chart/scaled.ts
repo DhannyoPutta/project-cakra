@@ -114,6 +114,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   /** What has an area ends where the chart ends. */
   const yIn = (value: number) => Math.max(top, Math.min(bottom, yOf(value)));
   const written = writtenIn(chart, isShare);
+  /** What else belongs to a place, such as a score. It is never a percentage of the axis. */
+  const asNumber = writtenIn({ ...chart, percent: undefined }, false);
   /** Of a share, which is written in percent itself. */
   const amount = isShare ? numberWords : written;
 
@@ -237,8 +239,8 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
       const value = own[0]!.point[1] ?? null;
       if (mark.is === "line" && mark.said) {
         const said = own.flatMap(({ i }) => mark.said![i]!);
-        if (series.length === 1) return said.flatMap((one) => rowsOf(one, written));
-        return [{ name, colour, words: said.map(({ value }) => valueWords(value, written)).join(", ") }];
+        if (series.length === 1) return said.flatMap((one) => rowsOf(one, asNumber));
+        return [{ name, colour, words: said.map(({ value }) => valueWords(value, asNumber)).join(", ") }];
       }
       if (isShare && isStanding(mark) && value !== null) {
         return [{ name, colour, words: valueWords({ count: value, all: together, of: "all", is_amount: true }, amount) }];
@@ -275,7 +277,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     };
     if (answers === "nearest") {
       const all = [
-        ...singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf, written }),
+        ...singles(saying, { headOf, placeOf, xOf, yOf, across, nameOf: (index) => series[index]!.name, colourOf, written, asNumber }),
         ...sizes(),
       ].sort((a, b) => a.at.x - b.at.x);
       const [first, last] = [xOf(from) - 0.5, xOf(to) + 0.5];
@@ -288,7 +290,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
           area: strip(ats.indexOf(one.at)),
           at: { x: box.x + box.wide / 2, y: box.y },
           chosen: { is: "box", box },
-          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, written)) }),
+          tell: () => ({ head: headOf(placeOf(one.at, true)), rows: one.said.flatMap((said) => rowsOf(said, asNumber)) }),
         };
       });
     }
@@ -455,10 +457,11 @@ type Naming = {
   yOf: Scale;
   across: Axis;
   written: Written;
+  asNumber: Written;
 };
 
 /** Every point on its own. */
-function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written }: Naming): Hit[] {
+function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf, across, written, asNumber }: Naming): Hit[] {
   const hits: Hit[] = [];
   for (const mark of layers) {
     const name = nameOf(mark.series);
@@ -468,7 +471,7 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
       const [at, value] = point;
       if (value === null) return;
       const tell = (): Told => {
-        if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, written)) };
+        if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, asNumber)) };
         const own = { name, words: written(value) };
         if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
         return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };

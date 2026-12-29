@@ -190,6 +190,9 @@ test("a scale of tens stays one, also with a point at 0 or an end that it never 
   isTens(plot, plot.hits().map(({ at }) => at.x));
   assert.deepEqual(looked(many, { across: { scale: "log" } }).left_out, ["1 bar not above 0 left out"]);
 });
+  // What else a point has is no percentage.
+  const hits = figure({ percent: "both", across: number, series: TWO.slice(0, 1), marks: [{ is: "line", series: 0, points: [[10, 50], [90, 100]], said: [0.8, 0.4].map((value) => [{ name: "Score from", value }]) }] });
+  assert.deepEqual(told(drawn(hits, { format: "0%" })).map((one) => one.split(", ").at(-1)), ["Score from 80%", "Score from 40%"]);
 
 test("small numbers from left to right read as those that go up", () => {
   const cloud = (size: number) => figure({ across: number, marks: [{ is: "dots", series: 0, points: [[0, 0], [1, 1], [2, 2.3], [3, 3]].map(([at, value]) => [at! * size, value! * size]) }] });
