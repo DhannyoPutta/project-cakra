@@ -126,7 +126,7 @@ export const EXAMPLES: Example[] = [
   {
     title: "Very many points",
     show: `{ part = "hexbin_plot", from = "visits", across = "minutes", of = "guests" }`,
-    about: "guests by minutes, 10 rows, lighter for more",
+    about: "guests by minutes, 10 rows, a stronger colour for more",
     now: "Mostminutes 8guests 3Rows 1",
     points: [[0.853, 0.095, "minutes 8guests3Rows1 of 10Share of all10%"]],
   },

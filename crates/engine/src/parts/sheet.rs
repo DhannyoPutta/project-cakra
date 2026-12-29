@@ -78,7 +78,7 @@ pub enum Shows {
         across: Axis,
         bins: Vec<Bin>,
     },
-    /// Lighter for more.
+    /// A stronger colour for more.
     Amount {
         value: f64,
         /// From 0 to 1.

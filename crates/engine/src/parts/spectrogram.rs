@@ -17,10 +17,10 @@ pub(super) const PART: Part = Part {
     title: "Spectrogram",
     group: Group::Time,
     about: "Which pitches are in a sound or another signal, and when: time from left to right, \
-            pitch from low to high, and lighter is louder. It takes the signal itself, one row for \
-            each measurement, all the same time apart. The highest pitch it can show is half as \
-            many as there are measurements in a second. In a table with days it finds what comes \
-            back every few days.",
+            pitch from low to high, and a stronger colour is louder. It takes the signal itself, \
+            one row for each measurement, all the same time apart. The highest pitch it can show \
+            is half as many as there are measurements in a second. In a table with days it finds \
+            what comes back every few days.",
     settings: &[
         FROM,
         Setting::needed(

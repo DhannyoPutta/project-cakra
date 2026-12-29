@@ -16,9 +16,9 @@ pub(super) const PART: Part = Part {
     title: "Contour plot",
     group: Group::Relation,
     about: "How one number depends on two others, as on a map of hills: each line goes through all \
-            places with the same number, and lighter is more. Take it if both others were tried in \
-            steps, such as heat and time, with one row for each pair. For groups instead of \
-            numbers there is `heatmap`.",
+            places with the same number, and a stronger colour is more. Take it if both others \
+            were tried in steps, such as heat and time, with one row for each pair. For groups \
+            instead of numbers there is `heatmap`.",
     settings: &[
         FROM,
         Setting::needed(

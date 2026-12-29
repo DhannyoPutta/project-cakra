@@ -33,7 +33,7 @@ pub(super) const COLOURED: Part = Part {
     name: "highlight_table",
     title: "Highlight table",
     group: Group::Table,
-    about: "A number for each pair of two groups, on a lighter colour for more. Take it instead \
+    about: "A number for each pair of two groups, on a stronger colour for more. Take it instead \
             of a `heatmap` where people want to read the numbers too.",
     settings: SETTINGS,
     example: r#"show = { part = "highlight_table", from = "sales", by = "shop", across = "hour", of = "cups" }"#,

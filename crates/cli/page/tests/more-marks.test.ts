@@ -183,7 +183,7 @@ test("a low value is small and orange, and a high one large and blue", () => {
 const field = { is: "field", from: 0, wide: 1, columns: 3, low: -5, high: 10, rows: 3, quieter: [20, 0, 20, 20, 3, 7, 20, 9, 5], quietest: 20, unit: "hertz" } as const;
 const sound = made([{ ...field, quieter: [...field.quieter] }], { across: { ...NUMBER, name: "second" } as Axis, up: { ...NUMBER, from: 0, to: 20 } as Axis });
 
-test("a spectrogram has the low pitches at the bottom, and is lighter where it is louder", () => {
+test("a spectrogram has the low pitches at the bottom, and a stronger colour where it is louder", () => {
   const plot = drawn(sound);
   const shape = plot.shapes[0]!;
   assert(shape.is === "field");
@@ -219,7 +219,7 @@ const hill = made([{
   ramp: { from: 2, to: 2, name: "points" },
 }], { across: { ...NUMBER, name: "heat" } as Axis, up: { ...NUMBER, name: "seconds" } as Axis });
 
-test("a map has a lighter colour for higher ground, a dot on top and its number", () => {
+test("a map has a stronger colour for higher ground, a dot on top and its number", () => {
   const plot = drawn(hill);
   const [ground, higher] = plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape] : []));
   assert.notEqual(ground!.colour, higher!.colour);
