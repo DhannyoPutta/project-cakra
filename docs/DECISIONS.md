@@ -1105,3 +1105,10 @@ Asked for by the owner, for workflows where one wants to look at a result at onc
 - **There is one kind of card, "Chart", and not one for each chart.** One picks the chart from pictures while adding the card, so it shows at once, and can change to another chart later.
 - **A chart card is not a step.** It draws the result again when the step has run, and changing it runs nothing.
 - **It is built directly after step 4 and before the lasso**, because it uses the parts of step 4.
+
+### D57. The board comes with a dark and a light theme (29 December 2026)
+Agreed to by the owner, after seeing the theme with which step 4 tested that one file changes every part.
+
+- **The light theme is designed with as much care as the dark one.** That test theme is not it: its dull colours, beige areas and font with serifs were chosen to be different, not to look good.
+- **It keeps the blue and orange of the dark theme.** Bars and areas may be bright, while words and thin lines are darker, because bright colours are hard to read on white.
+- **It comes after the charts on the canvas (step 4.5)** and starts with a drawing. How a person changes from one theme to the other is settled there.

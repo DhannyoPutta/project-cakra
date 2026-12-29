@@ -215,6 +215,9 @@ A card with a chart beside the step whose result it draws, so that one sees at a
 
 The order of steps 5 to 7, and whether the first release comes before them, is not decided yet.
 
+### Step 4.6: a light theme
+The board comes with two themes, a dark and a light one (D57). A drawing comes first. **Gate:** the light theme is a theme file and nothing else, every text on it has a contrast of at least 4.5, and the owner agrees to it beside the dark one.
+
 ### Step 5: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 
