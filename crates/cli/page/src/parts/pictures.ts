@@ -79,6 +79,8 @@ export const PICTURES: Record<string, Small> = {
   model_comparison: { main: box(4, 3, 76, 5) + box(4, 16, 62, 5) + box(4, 29, 70, 5), grey: box(4, 9, 64, 4) + box(4, 22, 66, 4) + box(4, 35, 54, 4) },
   optimization_history: { line: "M4 34H16V22H34V13H58V7H86", grey: dots(1.8, [10, 34], [16, 22], [23, 28], [34, 13], [41, 20], [48, 17], [58, 7], [66, 14], [74, 11], [82, 18]) },
 
+  decision_tree: { greyLine: "M45 9L24 17M45 9L66 17M24 24L13 32M24 24L35 32M66 24L55 32M66 24L77 32", grey: box(30, 2, 30, 7) + box(12, 17, 24, 7) + box(54, 17, 24, 7), main: box(4, 32, 18, 7) + box(26, 32, 18, 7), other: box(47, 32, 17, 7) + box(68, 32, 18, 7) },
+
   error_bar_plot: { line: "M16 14V32M36 10V26M56 6V20M76 11V31", main: dots(3, [16, 23], [36, 18], [56, 13], [76, 21]) },
   forest_plot: { greyLine: "M36 2V38", line: "M30 6H66M24 15H54M40 24H74", main: box(45, 3.5, 5, 5) + box(37, 12.5, 5, 5) + box(55, 21.5, 5, 5), grey: "M38 34l9-4l9 4l-9 4z" },
   kaplan_meier_curve: { line: "M4 4H16V8H30V12H48V17H68V22H86", otherLine: "M4 4H12V12H26V19H40V26H60V31H86" },

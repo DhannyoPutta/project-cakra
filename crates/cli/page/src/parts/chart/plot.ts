@@ -19,6 +19,7 @@ import { sankeyOf } from "./sankey.ts";
 import { scaledOf } from "./scaled.ts";
 import { stagesOf } from "./stages.ts";
 import { threadsOf } from "./threads.ts";
+import { treeOf } from "./tree.ts";
 import { tilesOf } from "./tiles.ts";
 import { timelineOf } from "./timeline.ts";
 
@@ -123,6 +124,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "falls": return fallsOf(chart, mark, width, height);
       case "slices": return ringOf(chart, mark, width, height);
       case "joins": return joinsOf({ ...chart, marks }, mark, width);
+      case "tree": return treeOf(chart, mark, width);
       case "tiles": return tilesOf(chart, mark, width, height);
       case "bands": return bandsOf(chart, mark, width, height);
       case "pairs": return pairsOf(chart, mark, width);

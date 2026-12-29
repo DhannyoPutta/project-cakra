@@ -36,6 +36,7 @@ mod confusion_matrix;
 mod correlation_matrix;
 mod crossed;
 mod curves;
+mod decision_tree;
 mod dendrogram;
 mod density_plot;
 mod dumbbell_chart;
@@ -88,6 +89,7 @@ mod waterfall_chart;
 
 pub use certain::*;
 pub use comparing::*;
+pub use decision_tree::Node;
 pub use dendrogram::{Branch, Join};
 pub use figure::*;
 pub use flowing::*;
@@ -149,6 +151,7 @@ pub const ALL: &[Part] = &[
     predicted::RESIDUALS,
     model_comparison::PART,
     optimization_history::PART,
+    decision_tree::PART,
     error_bar_plot::PART,
     forest_plot::PART,
     kaplan_meier_curve::PART,

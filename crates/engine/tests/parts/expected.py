@@ -15,7 +15,7 @@ from matplotlib import cbook
 from matplotlib import pyplot as plt
 from scipy import stats
 from scipy.cluster import hierarchy
-from sklearn import metrics
+from sklearn import metrics, tree
 from sklearn.calibration import calibration_curve
 
 random = np.random.default_rng(7)
@@ -351,6 +351,33 @@ add(
     at=joins[:, 2],
     order=[names[i] for i in hierarchy.leaves_list(joins)],
     groups=[[names[i] for i in np.flatnonzero(label == one)] for one in sorted(set(label))],
+)
+
+waits, card, visits = random.gamma(4, 1.4, 600), random.random(600) < 0.45, random.poisson(4, 600)
+back = random.random(600) < 1 / (1 + np.exp(-(2.1 - 0.62 * (waits - 3.2) + 1.5 * card + 0.12 * (visits - 4))))
+asked = np.c_[waits, card, visits]
+model = tree.DecisionTreeClassifier(max_depth=3, min_samples_leaf=20, random_state=0).fit(asked, back)
+own = model.tree_
+parent, level = [None] * own.node_count, [0] * own.node_count
+for i in range(own.node_count):
+    for child in (own.children_left[i], own.children_right[i]):
+        if child >= 0:
+            parent[child], level[child] = i, level[i] + 1
+upper = sorted((i for i in range(own.node_count) if level[i] <= 2), key=lambda i: level[i])
+add(
+    "decision_tree",
+    {
+        "node": list(range(own.node_count)),
+        "parent": parent,
+        "asks": [f"{['waits', 'card', 'visits'][own.feature[i]]} <= {own.threshold[i]:.2f}" if own.children_left[i] >= 0 else None for i in range(own.node_count)],
+        "says": [["gone", "back"][int(one.argmax())] for one in own.value[:, 0]],
+        "rows": own.n_node_samples,
+        "sure": own.value[:, 0].max(axis=1),
+    },
+    rows=[int(own.n_node_samples[i]) for i in upper],
+    levels=[level[i] for i in upper],
+    hidden=own.node_count - len(upper),
+    right=float(model.score(asked, back)),
 )
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

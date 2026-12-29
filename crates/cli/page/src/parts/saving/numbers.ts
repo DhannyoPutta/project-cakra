@@ -119,6 +119,9 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "arrows": return mark.arrows.map(({ at: place, said }) => [...at(place), ...sayings(said)]);
     case "threads": return mark.lines.map((values) => [...group(mark.series), ...values.map((value, i) => ({ of: i, name: String(placeOn(across, i)), value }))]);
     case "joins": return mark.joins.map(({ name, at, said }) => [...ours({ name, apart: at }), ...sayings(said.slice(1))]);
+    case "tree": return mark.nodes.map(({ text, series: says, amount, score }) => [
+      ...ours({ text, ...(series.length > 0 && { says: says === null ? null : series[says]!.name }) }), ...(mark.of ? [{ of: "said" as const, name: mark.of, value: amount }] : []), ...ours({ ...(score !== null && { score }) }),
+    ]);
     case "pairs": return mark.rows.map((row) => mark.columns.map(({ name }, i) => ({ of: i, name, value: row[i] ?? null })));
     case "reaches": return mark.reaches.map(({ up: row, from, to }) => ours({ name: placeOn(up, row), from, to }));
     case "days": return mark.days.map(({ at: day, value }) => [...ours({ day: timeOf(day, true) }), ...height(value, mark.ramp.name)]);

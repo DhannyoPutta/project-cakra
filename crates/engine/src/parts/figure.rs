@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::decision_tree::Node;
 use super::dendrogram::Join;
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
@@ -229,6 +230,12 @@ pub enum Mark {
     Joins {
         series: usize,
         joins: Vec<Join>,
+    },
+    /// Questions below each other, the first one on top.
+    Tree {
+        nodes: Vec<Node>,
+        /// What the amount of each node counts, or nothing.
+        of: String,
     },
     /// Rows as lines over upright scales, one for each word of the axis from left to right.
     Threads(Threads),

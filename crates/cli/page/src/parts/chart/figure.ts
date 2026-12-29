@@ -116,6 +116,24 @@ export type Arrow = { at: number; value: number; right: number; up: number; said
 export type Join = { name: string; branches: [Branch, Branch]; at: number; colour: Paint; said: Said[] };
 type Branch = { up: number; from: number; colour: Paint };
 
+/** A question, or a result where no question follows. `parent` is the place of the one above it. */
+export type Node = {
+  text: string;
+  parent: number | null;
+  level: number;
+  /** The answer that leads to it, if there are two. */
+  way: string;
+  is_result: boolean;
+  /** Which series it says. */
+  series: number | null;
+  amount: number | null;
+  /** How sure it is, from 0 to 1. */
+  score: number | null;
+  /** So many under it are not shown. */
+  below: number;
+  said: Said[];
+};
+
 /** A circle, and how much its area stands for. */
 export type Bubble = { at: number; value: number; size: number; name: string };
 /** The middle of one, and how many rows are in it. */
@@ -189,6 +207,8 @@ export type Mark =
   | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
   | { is: "arrows"; series: number; arrows: Arrow[] }
   | { is: "joins"; series: number; joins: Join[] }
+  /** `of` is what the amounts count. */
+  | { is: "tree"; nodes: Node[]; of: string }
   /** Rows of a group as lines over upright scales, one for each word of `across`. Each list has a
    * number for each scale, and `middles` are the medians. */
   | { is: "threads"; series: number; ends: [number, number][]; middles: (number | null)[]; rows: number; lines: (number | null)[][] }

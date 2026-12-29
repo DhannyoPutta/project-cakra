@@ -133,3 +133,42 @@ test("rows that are all the same are no odd numbers", () => {
   const same = drawn(figureOf({ up: { is: "words", name: null, words: ["a", "b"] } }, { is: "joins", series: 0, joins: [{ name: "a and b", at: 0, colour: "blue", branches: [branch(0, 0), branch(1, 0)], said: [] }] }));
   assert(!pathsOf(same).join("").includes("NaN"));
 });
+
+const node = (text: string, parent: number | null, level: number, more: object = {}) => ({
+  text, parent, level, way: "", is_result: false, series: null, amount: null, score: null, below: 0, said: [said("guests", 1)], ...more,
+});
+const asked = figureOf(
+  { across: { is: "words", name: null, words: [] }, up: { is: "words", name: null, words: [] }, series: [{ name: "Back", colour: "blue" }, { name: "Gone", colour: "orange" }] },
+  { is: "tree", of: "guests", nodes: [
+    node("waits long", null, 0, { amount: 600, score: 0.73, series: 0 }),
+    node("has a card", 0, 1, { way: "yes", amount: 400, score: 0.8, series: 0, below: 1200 }),
+    node("", 0, 1, { way: "no", amount: 200, score: 0.5, series: 1, is_result: true }),
+  ] },
+);
+
+test("questions stand over their answers, and results have the colour of what they say", () => {
+  const plot = drawn(asked);
+  assert.deepEqual(plot.labels.map(({ words }) => words), ["waits long", "600 guests, 73% Back", "has a card", "400 guests, 80% Back", "yes", "1,200 more", "Gone", "50% of 200", "no"]);
+  assert.deepEqual(plot.hits().map(({ tell }) => tell().head), ["waits long", "has a card", "Gone"]);
+  const [first, second] = plot.shapes;
+  assert(first?.is === "line" && second?.is === "line" && first.thick! > second.thick!);
+  const [top, left, right] = plot.hits().map(({ area }) => area!);
+  assert.equal(top!.x + top!.wide / 2, 165);
+  assert(left!.x + left!.wide < right!.x && left!.x >= 0 && right!.x + right!.wide <= 330);
+  const { find } = wake(plot);
+  assert.equal(find(165, 20), 0);
+  assert.equal(find(165, 60), null);
+  const more = drawn(asked, 230).labels[1];
+  assert.equal(more!.words, "600 guests, 73%");
+  assert.equal(numbersOf(asked), "text,says,guests,score\nwaits long,Back,600,0.73\nhas a card,Back,400,0.8\n,Gone,200,0.5\n");
+  const green = drawn(looked(asked, { colours: { Gone: "green" }, names: { Gone: "Away" } }));
+  assert.equal(green.labels[6]!.words, "Away");
+  assert.notEqual(JSON.stringify(green.shapes), JSON.stringify(plot.shapes));
+});
+
+test("a tree without amounts, or with very long words, still has room", () => {
+  const plain = drawn(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("w".repeat(3000), null, 0), ...[1, 2, 3, 4, 5, 6].map((i) => node(`${i}`.repeat(99), 0, 1, { is_result: true }))] }));
+  assert(plain.labels.every(({ words }) => words.length < 60));
+  assert(!pathsOf(plain).join("").includes("NaN"));
+  assert.equal(numbersOf(figureOf({ series: [] }, { is: "tree", of: "", nodes: [node("a", null, 0)] })), "text\na\n");
+});
