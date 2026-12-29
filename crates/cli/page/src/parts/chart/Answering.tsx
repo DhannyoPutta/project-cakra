@@ -1,11 +1,13 @@
 // A picture that says what is under the pointer, or what the arrow keys choose. Until one of them
 // comes, it is only a picture.
 
-import { memo, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
-import type { Box, Hit, Plot, Shape, Told } from "./plot.ts";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Pointed, type Pressed, type ReactNode } from "../../react.ts";
+import type { Said } from "./figure.ts";
+import type { AskRow, Box, Hit, Plot, Shape, Told } from "./plot.ts";
 import { wake, type Awake } from "./pointer.ts";
+import { rowsOf } from "./words.ts";
 
-export function Answering({ plot, title }: { plot: Plot; title: string }) {
+export function Answering({ plot, title, ask }: { plot: Plot; title: string; ask?: AskRow }) {
   const awake = useRef<{ plot: Plot; own: Awake } | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const frame = useRef(0);
@@ -35,7 +37,11 @@ export function Answering({ plot, title }: { plot: Plot; title: string }) {
     setAt(Math.max(0, Math.min(last, next)));
   };
   const hit = at === null ? undefined : own().hits[at];
-  const told = useMemo(() => hit?.tell(), [hit]);
+  const others = useOthers(hit, ask);
+  const told = useMemo(() => {
+    const own = hit?.tell();
+    return own && { ...own, rows: [...own.rows, ...others.flatMap((one) => rowsOf(one))] };
+  }, [hit, others]);
   return (
     <div
       className="part-answers"
@@ -56,6 +62,28 @@ export function Answering({ plot, title }: { plot: Plot; title: string }) {
       {hit && told && <><Chosen hit={hit} plot={plot} /><Tip told={told} at={hit.at} width={plot.width} /></>}
     </div>
   );
+}
+
+/** So long the pointer has to stay on a point before its row is asked for, in milliseconds. */
+const REST = 250;
+const NONE: Said[] = [];
+
+/** What else the row of a point has. The page has only what it draws, so this comes from the
+ * server, and never while the pointer only passes. */
+function useOthers(hit: Hit | undefined, ask: AskRow | undefined): Said[] {
+  const [found, setFound] = useState<{ hit: Hit; said: Said[] } | null>(null);
+  useEffect(() => {
+    if (!hit?.row || !ask) return;
+    const { row } = hit;
+    const stop = new AbortController();
+    // Without an answer, the box says what it said before.
+    const rest = setTimeout(() => ask(row, stop.signal).then((said) => stop.signal.aborted || setFound({ hit, said }), () => {}), REST);
+    return () => {
+      clearTimeout(rest);
+      stop.abort();
+    };
+  }, [hit, ask]);
+  return found !== null && found.hit === hit ? found.said : NONE;
 }
 
 /** All that does not move. */

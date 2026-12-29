@@ -5,10 +5,11 @@ use super::figure::{
     Answers, Axis, Body, Chart, Colour, Figure, Kind, Line, Mark, Said, Series, Val,
 };
 use super::reading::{Reading, counted};
-use super::rows::{DAY, Rows, Scale, Wanted, parts};
+use super::rows::{DAY, Parts, Rows, Scale, Wanted, parts};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
 use crate::duck::draw::Across;
+use crate::duck::table::Column;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -51,6 +52,16 @@ pub(super) const PART: Part = Part {
     count,
 };
 
+const WANTED: Wanted<'static> = Wanted {
+    across: Some("across"),
+    of: Some("of"),
+    scale: Scale::TimeAndNumbers,
+    ..Wanted::NONE
+};
+
+/// So many other columns of a row have room in the box beside the pointer.
+const MOST_OTHERS: usize = 6;
+
 /// Of more, some are picked, and the card says so.
 const MOST: u64 = 20_000;
 
@@ -64,11 +75,8 @@ struct Trend {
 
 fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let wanted = Wanted {
-        across: Some("across"),
         by: reading.has("by").then_some("by"),
-        of: Some("of"),
-        scale: Scale::TimeAndNumbers,
-        ..Wanted::NONE
+        ..WANTED
     };
     let mut parts = parts(reading, wanted)?;
     if reading.has("name") {
@@ -198,6 +206,88 @@ fn dots(reading: &Reading<'_>, rows: &Rows, groups: usize) -> Result<Vec<Mark>, 
         .collect())
 }
 
+/// What the row of a point has besides what the point itself says.
+pub(super) fn row(reading: &Reading<'_>, (at, value): (f64, f64)) -> Result<Vec<Said>, Failure> {
+    let Parts { place, number, .. } = parts(reading, WANTED)?;
+    // JSON can change the last digit of a number.
+    let is_it = |own: &str, number: f64| {
+        let near = number.abs() * 1e-14;
+        format!("abs(({own}) - {number:?}::DOUBLE) <= {near:?}::DOUBLE")
+    };
+    let is_it = format!("{} AND {}", is_it(&place.0, at), is_it(&number, value));
+    let known = ["across", "of", "name"].into_iter();
+    let known = known.filter(|setting| reading.has(setting));
+    let known = known.map(|setting| Ok(&reading.column(setting)?.name));
+    let known = known.collect::<Result<Vec<_>, Failure>>()?;
+    let others = reading.table().columns.iter();
+    let others: Vec<&Column> = others.filter(|one| !known.contains(&&one.name)).collect();
+    let from = reading.from();
+    let rows: u64 = reading.one(
+        &format!("SELECT count(*) FROM {from} WHERE {is_it}"),
+        |row| row.get(0),
+    )?;
+    match rows {
+        0 => return Ok(Vec::new()),
+        1 => {}
+        // Nobody could know which of them is meant.
+        _ => return Ok(vec![Said::rows("Rows here", rows)]),
+    }
+    let shown = &others[..others.len().min(MOST_OTHERS)];
+    if shown.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values = shown.iter().map(|column| {
+        // One of the two is empty: a number or a time, or else words.
+        let (place, is_there) = column.place();
+        match is_amount(column) {
+            true => format!("CASE WHEN {is_there} THEN {place} END, {}", column.words()),
+            false => format!("NULL::DOUBLE, {}", column.words()),
+        }
+    });
+    let values: Vec<String> = values.collect();
+    let sql = format!("SELECT {} FROM {from} WHERE {is_it}", values.join(", "));
+    let mut said = reading.one(&sql, |row| {
+        let each = shown.iter().enumerate().map(|(i, column)| {
+            let number: Option<f64> = row.get(2 * i)?;
+            let words: Option<String> = row.get(2 * i + 1)?;
+            let is_day = column.across() == Across::Day;
+            let value = match (number, words) {
+                (Some(time), _) if is_day || column.across() == Across::Time => {
+                    Val::When { time, is_day }
+                }
+                (Some(number), _) => Val::Number(number),
+                (None, words) => Val::Words(words.unwrap_or_else(|| "empty".to_owned())),
+            };
+            Ok(Said {
+                name: column.name.clone(),
+                value,
+            })
+        });
+        each.collect::<duckdb::Result<Vec<_>>>()
+    })?;
+    if others.len() > shown.len() {
+        let more = counted(
+            (others.len() - shown.len()) as u64,
+            "more column",
+            "more columns",
+        );
+        said.push(Said::words(&more, ""));
+    }
+    Ok(said)
+}
+
+/// Whether it is written like a number or a time. A whole number can be the number of a customer
+/// or a year, so it stays as it is in the table.
+fn is_amount(column: &Column) -> bool {
+    match column.across() {
+        Across::Day | Across::Time => true,
+        Across::Number => {
+            matches!(&column.kind[..], "FLOAT" | "DOUBLE") || column.kind.starts_with("DECIMAL(")
+        }
+        Across::Word => false,
+    }
+}
+
 /// Of all rows, also of those that are not drawn.
 fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
     let sql = format!(
@@ -237,8 +327,8 @@ fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use crate::parts::testing::{chart, close, expected, figure, why_nothing};
-    use crate::parts::{Figure, Line, Mark, Val};
+    use crate::parts::testing::{chart, close, expected, figure, row, why_nothing};
+    use crate::parts::{Figure, Line, Mark, Said, Val};
 
     fn dots(figure: &Figure, i: usize) -> (&[(f64, f64)], &[String]) {
         match &chart(figure).marks[i] {
@@ -351,5 +441,51 @@ mod tests {
         let sql = "SELECT (i * 7919) % 101 AS x, i AS y FROM range(100) AS r(i)";
         let got = figure(sql, "points, across = \"x\", of = \"y\"").expect("points");
         assert!(dots(&got, 0).0.is_sorted());
+    }
+
+    #[test]
+    fn a_point_says_what_else_its_row_has() {
+        let sql = "FROM (VALUES
+            (DATE '2026-01-05', 0.1 + 0.2, 'Ana', 10234, 2.5, NULL, TIMESTAMP '2026-01-05 10:30:00'),
+            (DATE '2026-01-06', 7, 'Ben', 9, 1, 'late', NULL)) AS t(day, y, who, id, price, note, sold)";
+        let show = "points, across = \"day\", of = \"y\", name = \"who\"";
+        // JSON can lose the last digit on the way.
+        let got = row(sql, show, (1_767_571_200_000.0, 0.3)).expect("a row");
+        let time = Val::When {
+            time: 1_767_609_000_000.0,
+            is_day: false,
+        };
+        assert_eq!(
+            got,
+            [
+                // No `10,234`, which it would be as an amount.
+                Said::words("id", "10234"),
+                Said::number("price", 2.5),
+                Said::words("note", "empty"),
+                Said {
+                    name: "sold".to_owned(),
+                    value: time
+                },
+            ]
+        );
+        assert_eq!(row(sql, show, (1.0, 2.0)).expect("nothing"), []);
+    }
+
+    #[test]
+    fn several_rows_at_one_point_are_counted_and_many_columns_are_cut() {
+        let sql = "SELECT 1 AS x, 2 AS y, i AS id FROM range(3) AS r(i)";
+        let show = "points, across = \"x\", of = \"y\"";
+        let got = row(sql, show, (1.0, 2.0)).expect("rows");
+        assert_eq!(got, [Said::rows("Rows here", 3)]);
+        let wide = "SELECT 1 AS x, 2 AS y, 3 AS a, 4 AS b, 5 AS c, 6 AS d, 7 AS e, 8 AS f, 9 AS g, 10 AS h";
+        let got = row(wide, show, (1.0, 2.0)).expect("a row");
+        assert_eq!(got.len(), 7);
+        assert_eq!(got[6], Said::words("2 more columns", ""));
+        // Words from left to right have places too.
+        let words = "FROM (VALUES ('a', 1, 'x'), ('b', 1, 'y')) AS t(x, y, z)";
+        let got = row(words, show, (1.0, 1.0)).expect("a row");
+        assert_eq!(got, [Said::words("z", "y")]);
+        let bars = row(sql, "histogram, of = \"y\"", (1.0, 2.0)).expect("nothing");
+        assert_eq!(bars, []);
     }
 }

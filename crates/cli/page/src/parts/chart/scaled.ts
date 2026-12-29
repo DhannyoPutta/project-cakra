@@ -322,7 +322,8 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
     const chosen = { is: "dot", colour } as const;
     const said = mark.is === "line" ? mark.said : undefined;
     const names = mark.is === "dots" ? mark.names : undefined;
-    (mark.points as Point[]).forEach(([at, value], i) => {
+    (mark.points as Point[]).forEach((point, i) => {
+      const [at, value] = point;
       if (value === null) return;
       const tell = (): Told => {
         if (said?.[i]) return { head: name, rows: said[i].flatMap((one) => rowsOf(one, written)) };
@@ -330,7 +331,7 @@ function singles(layers: Layer[], { headOf, placeOf, nameOf, colourOf, xOf, yOf,
         if (!names?.[i]) return { head: headOf(placeOf(at, true)), rows: [own] };
         return { head: names[i], rows: [{ name: across.name ?? "", words: placeOf(at, true) }, own] };
       };
-      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen, tell });
+      hits.push({ area: null, at: { x: xOf(at), y: yOf(value) }, chosen, tell, ...(mark.is === "dots" && { row: point }) });
     });
   }
   return hits.sort((a, b) => a.at.x - b.at.x);

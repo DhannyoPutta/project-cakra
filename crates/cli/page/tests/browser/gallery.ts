@@ -97,6 +97,13 @@ export const EXAMPLES: Example[] = [
     points: [[0.86, 0.32, "minutes 8guests3"]],
   },
   {
+    // The drink is not in the chart. It comes when the pointer rests, and stays a text.
+    title: "What else a point has",
+    show: `{ part = "points", from = "sales", across = "day", of = "cups" }`,
+    about: "cups by day, 6 points",
+    points: [[0.869, 0.704, `3 January 2026cups3drink${HOSTILE}`], [0.439, 0.222, "2 January 2026cups12drinkCoffee"]],
+  },
+  {
     title: "Heatmap",
     show: `{ part = "heatmap", from = "sales", across = "day", by = "drink", of = "cups" }`,
     about: "cups by drink and day",

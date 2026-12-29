@@ -8,6 +8,7 @@ import { Note, sentence } from "../panel/Panel.tsx";
 import { Grid, type Rows } from "../panel/Table.tsx";
 import { Figure } from "../parts/chart/Figure.tsx";
 import type { Look } from "../parts/chart/look.ts";
+import type { AskRow } from "../parts/chart/plot.ts";
 import { useMemo, type ReactNode } from "../react.ts";
 import type { State, Step } from "../state.ts";
 import { figureOf, type Drawn, type Layered } from "./layers.ts";
@@ -220,11 +221,12 @@ function Part({ show, title, hasNote, look, isShared, state, coming }: ChartProp
   const what = JSON.stringify([missing.length, show.part, show.settings, versions]);
   const { value: figure, problem } = useLoad(what, (signal) =>
     missing.length > 0 ? Promise.resolve(null) : server.figure({ part: show.part, settings: show.settings }, signal));
+  const ask = useMemo((): AskRow => (row, signal) => server.rowOf({ part: show.part, settings: show.settings }, row, signal), [what]);
   if (missing.length > 0) return <None names={missing} steps={steps} coming={coming} />;
   const next = names.find((name) => isComing(name, coming));
   if (problem && next !== undefined) return <Soon name={next} why={problem} />;
   if (problem) return <Wrong line={show.line} message={problem} />;
-  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} /> : <div className="no-chart" />;
+  return figure ? <Figure figure={figure} title={title} hasNote={hasNote} look={look} isShared={isShared} ask={ask} /> : <div className="no-chart" />;
 }
 
 /** The name in the file, or what tells it from the others. */

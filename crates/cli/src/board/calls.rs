@@ -157,6 +157,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/proposals/{name}/take", post(take_proposal))
         .route("/proposals/{name}/refuse", post(refuse_proposal))
         .route("/figure", post(figure))
+        .route("/figure/row", post(row))
         .route("/steps/{step}/rows", get(rows).post(sifted))
         .route("/steps/{step}/values", post(values))
         .route("/steps/{step}/drawn", get(drawn))
@@ -899,6 +900,16 @@ async fn figure(here: Here, given: Result<Json<parts::Part>, JsonRejection>) -> 
     let past = wanted.past;
     let read = move |session: &Session, stop: &AtomicBool| {
         past::scene(session, past, |scene| parts::figure(scene, wanted, stop))
+    };
+    here.read_or_stop(read).await.map(Json)
+}
+
+/// What else the row of one of its points has.
+async fn row(here: Here, given: Result<Json<parts::Point>, JsonRejection>) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| parts::row(scene, wanted, stop))
     };
     here.read_or_stop(read).await.map(Json)
 }

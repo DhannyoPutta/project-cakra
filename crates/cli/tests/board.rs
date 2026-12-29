@@ -2293,6 +2293,34 @@ fn a_ready_made_part_is_counted_for_the_page() {
     assert_eq!(ask(&nowhere).json()["error"], "no_step");
 }
 
+/// The page has only what it draws, and asks for the rest of a row when the pointer rests on it.
+#[test]
+fn the_row_of_a_point_is_read_for_the_page() {
+    let demo = cafe();
+    let board = Board::start(&demo, true);
+    let ask = |settings: Value, at: Value| {
+        let show = json!({ "part": "points", "settings": settings });
+        board.post("/api/at/1/figure/row", &json!({ "show": show, "at": at }))
+    };
+    let show = json!({ "from": "sales", "across": "cups", "of": "cups" });
+    let row = ask(show.clone(), json!([5, 5])).json();
+    let names: Vec<&str> = row
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|one| one["name"].as_str())
+        .collect();
+    assert_eq!(names, ["date"], "{row}");
+    assert_eq!(ask(show.clone(), json!([-1, 5])).json(), json!([]));
+    assert_eq!(
+        ask(json!({}), json!([5, 5])).json()["error"],
+        "bad_question"
+    );
+    for odd in [json!(["1", 5]), json!([5]), json!(null)] {
+        assert_eq!(ask(show.clone(), odd.clone()).status, 422, "{odd}");
+    }
+}
+
 /// Views name results. Whoever changes one, the page has it soon, and nothing runs for it.
 #[test]
 fn views_are_read_and_changed_and_their_charts_are_drawn() {

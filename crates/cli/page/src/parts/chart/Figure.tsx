@@ -9,7 +9,7 @@ import type { Amounts as OfAmounts, Chart as OfChart, Figure as Shown, Mark, Mar
 import { numberFormat } from "./format.ts";
 import { Large } from "./Large.tsx";
 import { styled, type Look } from "./look.ts";
-import { plotOf } from "./plot.ts";
+import { plotOf, type AskRow } from "./plot.ts";
 import { useWidth } from "./useWidth.ts";
 import { numberWords, valueWords } from "./words.ts";
 
@@ -24,9 +24,11 @@ type Props = {
   look?: Look | null;
   /** Whether other charts have the same look, which can have names that are not in this one. */
   isShared?: boolean;
+  /** Gives what else the row of a point has. */
+  ask?: AskRow;
 };
 
-export function Figure({ figure: plain, title, hasNote, look = null, isShared = false }: Props) {
+export function Figure({ figure: plain, title, hasNote, look = null, isShared = false, ask }: Props) {
   const figure = useMemo(() => (look === null ? plain : styled(plain, look, isShared)), [plain, look, isShared]);
   // A large number says itself what it is.
   const isSaid = hasNote || figure.is === "number";
@@ -36,12 +38,12 @@ export function Figure({ figure: plain, title, hasNote, look = null, isShared = 
       {about !== "" && <p className="soft part-about">{about}</p>}
       {figure.is === "nothing" && <p className="soft">{figure.why}</p>}
       {figure.is === "number" && <Large large={figure} about={hasNote ? "" : figure.about} now={figure.now} title={title} />}
-      {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} />}
+      {figure.is === "chart" && <Chart chart={figure} now={figure.now} title={title} {...(ask && { ask })} />}
     </div>
   );
 }
 
-function Chart({ chart, now, title }: { chart: OfChart; now: Said[]; title: string }) {
+function Chart({ chart, now, title, ask }: { chart: OfChart; now: Said[]; title: string; ask?: AskRow }) {
   const [place, width] = useWidth();
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const plot = useMemo(() => (width > 0 ? plotOf(chart, width, HEIGHT, hidden) : null), [chart, width, hidden]);
@@ -60,7 +62,7 @@ function Chart({ chart, now, title }: { chart: OfChart; now: Said[]; title: stri
         {legend !== "none" && chart.series.length > 1 && <Legend chart={chart} hidden={hidden} onTurn={turn} />}
         {legend !== "none" && chart.marks.map((mark, i) => mark.is === "cells" && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
         <div ref={place} className="part-chart">
-          {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && <Answering plot={plot} title={title} />}
+          {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && <Answering plot={plot} title={title} {...(ask && { ask })} />}
         </div>
       </div>
       {typeof plot !== "string" && (

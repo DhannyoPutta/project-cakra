@@ -72,6 +72,8 @@ enum Request {
     Peek(Wanted),
     Draw(Drawing),
     Show(Showing),
+    /// The row of one point of it.
+    Row(Showing, (f64, f64)),
     List(Listing),
 }
 
@@ -79,7 +81,7 @@ impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Peek(_) | Self::Draw(_) | Self::Show(_) | Self::List(_) => false,
+            Self::Peek(_) | Self::Draw(_) | Self::Show(_) | Self::Row(..) | Self::List(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
@@ -103,7 +105,8 @@ fn is_on_web(input: &JobInput) -> bool {
 }
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
-/// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, `Figure` for `Show`, or
+/// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, `Figure` for `Show`, a list of
+/// `Said` for `Row`, or
 /// `Listed` for `List`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 

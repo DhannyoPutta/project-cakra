@@ -311,6 +311,12 @@ fn nothing_of_the_history_is_shown_before_the_yes() {
                 "part": "histogram", "settings": { "from": "total", "of": "cups" },
             } }),
         ),
+        (
+            "/figure/row",
+            json!({ "past": 1, "at": [1, 1], "show": {
+                "part": "points", "settings": { "from": "total", "across": "cups", "of": "cups" },
+            } }),
+        ),
     ] {
         let reply = board.post(&format!("/api/at/1{path}"), &body);
         assert_eq!(reply.status, 409, "{path}: {}", reply.text());

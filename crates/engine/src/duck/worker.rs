@@ -55,6 +55,7 @@ pub fn main() -> ExitCode {
             0,
             figure::count(&wanted).and_then(|figure| as_json(&figure)),
         ),
+        Request::Row(wanted, at) => tell(0, figure::row(&wanted, at).and_then(|row| as_json(&row))),
         Request::List(wanted) => tell(0, sift::list(&wanted).and_then(|listed| as_json(&listed))),
         Request::Weigh { steps, one_by_one } => {
             limit_memory();

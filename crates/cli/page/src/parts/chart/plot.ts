@@ -1,7 +1,7 @@
 // Where everything of a chart is, in pixels, and what the pointer can find there. Knows nothing of
 // the page.
 
-import type { Chart, Said } from "./figure.ts";
+import type { Chart, Point, Said } from "./figure.ts";
 import { gridOf } from "./grid.ts";
 import { lengthsOf } from "./lengths.ts";
 import { scaledOf } from "./scaled.ts";
@@ -42,7 +42,12 @@ export type Hit = {
   /** What is drawn again to show which one it is. */
   chosen: { is: "place"; spots: (Spot & { colour: string })[] } | { is: "box"; box: Box } | { is: "dot"; colour: string };
   tell: () => Told;
+  /** The two numbers of its row, if it stands for a single one. */
+  row?: Point;
 };
+
+/** Gives what else a row has. */
+export type AskRow = (row: Point, signal: AbortSignal) => Promise<Said[]>;
 
 export type Plot = {
   width: number;

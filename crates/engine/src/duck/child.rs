@@ -23,7 +23,7 @@ use crate::disk::Scale;
 use crate::few::{self, Few};
 use crate::limits::{Limit, Over};
 use crate::minder;
-use crate::parts::Figure;
+use crate::parts::{Figure, Said};
 use crate::run::{Counting, Engine, Failure, Job, Step, Why, Worked};
 use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, closing, worked_by, worked_in_all};
 
@@ -273,6 +273,16 @@ impl Duck {
     /// Counts what a ready-made part shows.
     pub fn show(&self, wanted: Showing, stop: &AtomicBool) -> Result<Figure, Failure> {
         self.look(&Request::Show(wanted), stop)
+    }
+
+    /// Reads what else the row of one point of a part has.
+    pub fn row_of(
+        &self,
+        wanted: Showing,
+        at: (f64, f64),
+        stop: &AtomicBool,
+    ) -> Result<Vec<Said>, Failure> {
+        self.look(&Request::Row(wanted, at), stop)
     }
 
     /// Reads which values a column has.

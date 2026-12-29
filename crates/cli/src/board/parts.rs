@@ -19,7 +19,7 @@ use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::parts::{Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
-use cakrawala_engine::run::{JobInput, Source, Step};
+use cakrawala_engine::run::{Failure, JobInput, Source, Step};
 use cakrawala_engine::shown;
 use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::views::Way;
@@ -368,8 +368,31 @@ pub struct Part {
     pub past: Option<i64>,
 }
 
+/// One point of it, by its two numbers.
+#[derive(Deserialize)]
+pub struct Point {
+    show: Show,
+    at: (f64, f64),
+    /// The number of an earlier run.
+    pub past: Option<i64>,
+}
+
 pub fn figure(scene: Scene<'_>, wanted: Part, stop: &AtomicBool) -> Result<Value, No> {
-    let show = wanted.show;
+    let ask = |duck: &Duck, showing| duck.show(showing, stop);
+    of_part(scene, wanted.show, ask).map(|figure| json!(figure))
+}
+
+pub fn row(scene: Scene<'_>, wanted: Point, stop: &AtomicBool) -> Result<Value, No> {
+    let ask = |duck: &Duck, showing| duck.row_of(showing, wanted.at, stop);
+    of_part(scene, wanted.show, ask).map(|row| json!(row))
+}
+
+/// Finds the tables of a part, and asks something about it while nothing may delete them.
+fn of_part<T>(
+    scene: Scene<'_>,
+    show: Show,
+    ask: impl FnOnce(&Duck, Showing) -> Result<T, Failure>,
+) -> Result<T, No> {
     if let Err(message) = show.check() {
         return Err(No(StatusCode::BAD_REQUEST, "bad_question", plain(&message)));
     }
@@ -383,10 +406,7 @@ pub fn figure(scene: Scene<'_>, wanted: Part, stop: &AtomicBool) -> Result<Value
         let (step, result) = step_of(name);
         tables.push((name.to_owned(), table_of(scene, step, result)?));
     }
-    let figure = scene.session.engine.show(Showing { show, tables }, stop);
-    figure
-        .map(|figure| json!(figure))
-        .map_err(|failure| trouble(failure.message))
+    ask(&scene.session.engine, Showing { show, tables }).map_err(|failure| trouble(failure.message))
 }
 
 /// A step, or one of its results, such as `forecast.cups`.

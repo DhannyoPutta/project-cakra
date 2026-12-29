@@ -7,7 +7,7 @@ import { cleanPage } from "./clean.ts";
 import type { Arrangement } from "./panel/areas.ts";
 import type { questionOf } from "./panel/sift.ts";
 import type { Rows } from "./panel/Table.tsx";
-import type { Figure } from "./parts/chart/figure.ts";
+import type { Figure, Point, Said as Told } from "./parts/chart/figure.ts";
 import type { Grade, RunNow, State } from "./state.ts";
 import type { Row } from "./tabs/row.ts";
 import { Ears } from "./terminal/ears.ts";
@@ -109,6 +109,8 @@ export type Server = {
   ): Promise<Rows | { asks: Asks }>;
   /** What a ready-made part of a card shows. */
   figure(show: Show, signal: AbortSignal): Promise<Figure>;
+  /** What else the row of one of its points has. */
+  rowOf(show: Show, at: Point, signal: AbortSignal): Promise<Told[]>;
   /** Which values a column has. */
   values(step: string, about: OfTable & { column: string }, signal: AbortSignal): Promise<{ values: Values } | { asks: Asks }>;
   saveCode(step: string, code: NewCode): Promise<Written>;
@@ -158,6 +160,7 @@ export function serverAt(at: number, past?: number): Server {
     sifted: (step, about, signal) => post(`${start}/steps/${encodeURIComponent(step)}/rows`, { ...about, past }, signal),
     values: (step, about, signal) => post(`${start}/steps/${encodeURIComponent(step)}/values`, { ...about, past }, signal),
     figure: (show, signal) => post(`${start}/figure`, { show, past }, signal),
+    rowOf: (show, at, signal) => post(`${start}/figure/row`, { show, at, past }, signal),
     saveCode: (step, code) => post(`${start}/steps/${encodeURIComponent(step)}/code`, code),
     saveStory: (step, story) => post(`${start}/steps/${encodeURIComponent(step)}/story`, story),
     readCards: async (texts, signal) => {

@@ -59,4 +59,20 @@ for (const { name, start } of browsers) {
       assert.equal(await browser.js("window.isHtml"), undefined);
     });
   });
+
+  test(`${name}: only a pointer that rests asks for the row of a point`, async () => {
+    const chart = `.views .view-card:nth-child(${EXAMPLES.findIndex(({ title }) => title === "What else a point has") + 1}) .part-answers`;
+    await until(browser, `document.querySelector("${chart}")`);
+    await browser.js(`(document.querySelector("${chart}").scrollIntoView({ block: "center" }), 1)`);
+    await nap(150);
+    const box = await browser.js<{ x: number; y: number; width: number; height: number }>(
+      `(({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector("${chart}").getBoundingClientRect())`,
+    );
+    const asked = () => browser.js<number>(`performance.getEntriesByType("resource").filter(({ name }) => name.endsWith("/figure/row")).length`);
+    await browser.js("(performance.clearResourceTimings(), 1)");
+    for (let i = 0; i <= 40; i += 1) await browser.mouse("move", box.x + (box.width * i) / 40, box.y + box.height * (0.7 - i / 80));
+    await browser.mouse("move", 5, 5);
+    await nap(500);
+    assert.equal(await asked(), 0);
+  });
 }

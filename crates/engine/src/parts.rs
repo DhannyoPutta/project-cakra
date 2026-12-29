@@ -327,13 +327,31 @@ pub(crate) fn count(
     show: &Show,
 ) -> Result<Figure, Failure> {
     let part = show.check().map_err(Failure::new)?;
+    (part.count)(&reading(duckdb, tables, show))
+}
+
+/// What else the row of a point has, by the two numbers of the point. Only [`points`] has a mark
+/// for each row. For all other parts there is nothing to say.
+pub(crate) fn row(
+    duckdb: &duckdb::Connection,
+    tables: Vec<Table>,
+    show: &Show,
+    at: (f64, f64),
+) -> Result<Vec<Said>, Failure> {
+    let part = show.check().map_err(Failure::new)?;
+    match part.name == points::PART.name {
+        true => points::row(&reading(duckdb, tables, show), at),
+        false => Ok(Vec::new()),
+    }
+}
+
+fn reading<'a>(duckdb: &'a duckdb::Connection, tables: Vec<Table>, show: &'a Show) -> Reading<'a> {
     let names = show.results().map(|(setting, _)| setting);
-    let tables = names.zip(tables).collect();
-    (part.count)(&Reading {
+    Reading {
         duckdb,
-        tables,
+        tables: names.zip(tables).collect(),
         show,
-    })
+    }
 }
 
 #[cfg(test)]

@@ -5,8 +5,9 @@ use std::sync::LazyLock;
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
-use super::{Bin, Body, Cell, Chart, Figure, Given, Mark, Show, count};
+use super::{Bin, Body, Cell, Chart, Figure, Given, Mark, Said, Show, count};
 use crate::duck::table::{Column, Table};
+use crate::run::Failure;
 
 /// What `tests/parts/expected.py` wrote.
 static EXPECTED: LazyLock<Value> = LazyLock::new(|| {
@@ -49,15 +50,26 @@ pub fn numbers(value: &Value) -> Vec<f64> {
 
 /// The settings are written as in a file, without the result.
 pub fn figure(sql: &str, show: &str) -> Result<Figure, String> {
-    on(&[("t", sql)], show)
+    on(&[("t", sql)], show, count)
+}
+
+/// What else the row of a point has.
+pub fn row(sql: &str, show: &str, at: (f64, f64)) -> Result<Vec<Said>, String> {
+    on(&[("t", sql)], show, |duckdb, tables, show| {
+        super::row(duckdb, tables, show, at)
+    })
 }
 
 /// The same with a second result, called `e`.
 pub fn figure_with(sql: &str, other: &str, show: &str) -> Result<Figure, String> {
-    on(&[("t", sql), ("e", other)], show)
+    on(&[("t", sql), ("e", other)], show, count)
 }
 
-fn on(all: &[(&str, &str)], show: &str) -> Result<Figure, String> {
+fn on<T>(
+    all: &[(&str, &str)],
+    show: &str,
+    ask: impl Fn(&duckdb::Connection, Vec<Table>, &Show) -> Result<T, Failure>,
+) -> Result<T, String> {
     let (part, settings) = show.split_once(',').unwrap_or((show, ""));
     let text = format!("x = {{ {settings} }}");
     let text: DocumentMut = text.parse().expect("settings");
@@ -104,7 +116,7 @@ fn on(all: &[(&str, &str)], show: &str) -> Result<Figure, String> {
         }
     });
     let tables = tables.collect();
-    count(&duckdb, tables, &show).map_err(|failure| failure.message)
+    ask(&duckdb, tables, &show).map_err(|failure| failure.message)
 }
 
 pub fn chart(figure: &Figure) -> &Chart {
