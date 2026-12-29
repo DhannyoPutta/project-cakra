@@ -8,7 +8,7 @@ import { cssOf, inkOn } from "./colours.ts";
 import type { Axis, Chart, Mark, MarkOf, Point, Sign } from "./figure.ts";
 import { numberFormat, type Written } from "./format.ts";
 import { heightOf, hexagonHit, hexagonShapes, middleOf as roundOf, ofAll, widthOf } from "./hexagons.ts";
-import { areaPath, between, block, dotsPath, least, linePath, most, short, stepsPath, type Scale } from "./paths.ts";
+import { areaPath, between, block, dotsPath, least, linePath, most, short, stairs, stepsPath, type Scale } from "./paths.ts";
 import { LETTER, NOTHING, REACH, type Box, type Hit, type Label, type Plot, type Shape, type Spot, type Told } from "./plot.ts";
 import { isHollow, signPath } from "./signs.ts";
 import { countWords, numberWords, placeWords, rowsOf, valueWords } from "./words.ts";
@@ -168,7 +168,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
     const colour = colourOf(mark.series);
     switch (mark.is) {
       case "bins": return [{ is: "bars", colour, path: mark.bins.map((bin) => block(binBox(bin, xOf, yIn))).join("") }];
-      case "area": return [{ is: "area", colour, path: areaPath(mark.points, xOf, yOf) }];
+      case "area": return [{ is: "area", colour, path: areaPath(mark.is_steps ? stairs(mark.points) : mark.points, xOf, yOf) }];
       case "line": {
         const { sign, is_dashed } = series[mark.series]!;
         const is = mark.is_dashed || is_dashed ? "dashes" : "line";
@@ -183,7 +183,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
             { ...SEAM, path: linePath(mark.points.map(([at]) => [at, top(at)]), xOf, yOf) },
           ];
         }
-        const line = { is, colour, path: (mark.is_steps ? stepsPath : linePath)(mark.points, xOf, yOf), ...(thick !== undefined && { thick }) } as const;
+        const line = { is, colour, path: mark.is_steps ? stepsPath(mark.points, xOf, yOf, mark.is_falling ? 100 : 0) : linePath(mark.points, xOf, yOf), ...(thick !== undefined && { thick }) } as const;
         const area = mark.is_filled ? [{ is: "area", colour, path: areaPath(mark.points.map(([at, value]) => [at, value === null ? null : 0, value]), xOf, yIn) } as const] : [];
         return [...area, line, ...(sign === undefined || mark.is_guide ? [] : [signs(sign, mark.points, colour)])];
       }
@@ -213,7 +213,7 @@ export function scaledOf(chart: Chart, width: number, height: number): Plot | st
   const placeOf = (at: number, isFull: boolean) => (chart.percent === "both" && !across.format ? `${placeAt(at, isFull)}%` : placeAt(at, isFull));
   const headOf = (words: string) => (across.is === "number" && across.name ? `${across.name} ${words}` : words);
   // What only helps to read the others has nothing to say itself.
-  const saying = layers.filter((mark) => !(mark.is === "line" && mark.is_guide));
+  const saying = layers.filter((mark) => !((mark.is === "line" || mark.is === "area") && mark.is_guide));
   /** What each series has at each place, with the number of the point. */
   const known = () => saying.map(({ points }) =>
     Map.groupBy((points as [number, ...(number | null)[]][]).map((point, i) => ({ point, i })), ({ point: [at] }) => at));

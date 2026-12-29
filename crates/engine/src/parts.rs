@@ -49,6 +49,7 @@ mod heatmap;
 mod hexbin_plot;
 mod histogram;
 mod image_grid;
+mod kaplan_meier_curve;
 mod key_facts;
 mod learning_curve;
 mod line_chart;
@@ -138,6 +139,7 @@ pub const ALL: &[Part] = &[
     optimization_history::PART,
     error_bar_plot::PART,
     forest_plot::PART,
+    kaplan_meier_curve::PART,
     annotated_text::PART,
     annotated_image::PART,
     image_grid::PART,

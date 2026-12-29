@@ -25,10 +25,10 @@ export function linePath(points: [number, number | null][], xOf: Scale, yOf: Sca
     .join("");
 }
 
-/** The same if each value holds until the next place. The first one comes up from nothing. */
-export function stepsPath(points: [number, number | null][], xOf: Scale, yOf: Scale): string {
+/** The same if each value holds until the next place. The first one comes from `start`. */
+export function stepsPath(points: [number, number | null][], xOf: Scale, yOf: Scale, start = 0): string {
   const [first, ...rest] = points.map(([at, value]) => [short(xOf(at)), short(yOf(value ?? 0))]);
-  return first === undefined ? "" : `M${first[0]},${short(yOf(0))}V${first[1]}${rest.map(([x, y]) => `H${x}V${y}`).join("")}`;
+  return first === undefined ? "" : `M${first[0]},${short(yOf(start))}V${first[1]}${rest.map(([x, y]) => `H${x}V${y}`).join("")}`;
 }
 
 export const areaPath = (points: [number, number | null, number | null][], xOf: Scale, yOf: Scale) =>
@@ -39,6 +39,13 @@ export const areaPath = (points: [number, number | null, number | null][], xOf: 
       return `M${[...lower, ...upper].join("L")}Z`;
     })
     .join("");
+
+/** Where an area in steps has its corners: both edges hold until the next place. */
+export const stairs = (points: [number, number | null, number | null][]) =>
+  points.flatMap((point, i): typeof points => {
+    const next = points[i + 1];
+    return next && point[1] !== null ? [point, [next[0], point[1], point[2]]] : [point];
+  });
 
 /** Each is a line without length, and its round ends make it a dot. */
 export const dotsPath = (spots: Spot[]) => spots.map(({ x, y }) => `M${spot(x, y)}h0`).join("");

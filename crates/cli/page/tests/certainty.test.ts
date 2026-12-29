@@ -87,3 +87,29 @@ test("twice as much is as far from no difference as half of it", () => {
   assert(labelsOf(drawn(figureOf({ up: words("a") }, estimates(true, [1e-9, 1, 1e9])))).length <= 8);
   assert(!pathsOf(drawn(figureOf({ up: words("a") }, estimates(false, [0, 0, 0]))), "bars").join("").includes("NaN"));
 });
+
+const stays = figureOf(
+  { across: { ...NUMBER, name: "months" }, up: { ...NUMBER, from: 0, to: 100 }, percent: "up", series: [{ name: "Share", colour: "blue" }] },
+  {
+    is: "line", series: 0, is_steps: true, is_falling: true, rows: [4, 4, 2, 1], points: [[0, 100], [1, 75], [3, 37.5], [4, 0]],
+    said: [100, 75, 37.5, 0].map((percent) => [said("Share", { percent })]),
+  },
+  { is: "area", series: 0, is_steps: true, is_guide: true, points: [[0, 100, 100], [1, 30, 100], [3, 0, 90], [4, null, null]] },
+);
+
+test("who still is there goes down in steps from 100%, with its band", () => {
+  const plot = drawn(stays);
+  assert.deepEqual(told(plot), ["months 0, Share 100%", "months 1, Share 75%", "months 3, Share 37.5%", "months 4, Share 0%"]);
+  const [line, band] = [pathsOf(plot, "line")[0]!, pathsOf(plot, "area")[0]!];
+  // It begins on top, and each value holds until the next one.
+  assert(line.startsWith(`M3,${plot.top}V${plot.top}H`), line);
+  assert.equal(line.match(/H/g)!.length, 3);
+  // Four corners below and four above for the two steps, and three times two in all, because the end has none.
+  assert.equal(band.split("L").length, 12, band);
+  assert(!band.includes("NaN"));
+  // The last step of the band goes on until the next place.
+  assert(band.includes(`${plot.hits()[3]!.at.x},`));
+  const near = drawn(closerTo(stays, plot.partOf!(plot.right * 0.2, plot.right * 0.8)!));
+  assert.deepEqual(told(near), ["months 1, Share 75%", "months 3, Share 37.5%"]);
+  assert.equal(numbersOf(stays)!.split("\n")[1], "0,100,4,,");
+});

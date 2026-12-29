@@ -6,6 +6,7 @@
 compare our numbers with these. Run it with `uv run expected.py` after adding something."""
 
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -289,5 +290,24 @@ add(
     {"s": shops, "n": value, "a": low, "b": high},
     overall=np.exp(together(*map(np.log, (value, low, high)))),
 )
+
+# With whole months, several leave at the same time, and some are only watched until then.
+stays, groups = [], {}
+for card, usual in {"With a card": 30, "Without": 14}.items():
+    leaves, watched = np.ceil(random.exponential(usual, 60)), random.integers(3, 25, 60).astype(float)
+    left = leaves <= watched
+    months = np.minimum(leaves, watched)
+    # The last one leaves too, so nobody is left in this group.
+    if card == "Without":
+        left[months == months.max()] = True
+    stays.append(pd.DataFrame({"card": card, "months": months, "left": np.where(left, "yes", "no")}))
+    share = stats.ecdf(stats.CensoredData.right_censored(months, ~left)).sf
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        band = share.confidence_interval(0.95, method="linear")
+    each = zip(share.quantiles, share.probabilities, band.low.probabilities, band.high.probabilities)
+    groups[card] = [[None if np.isnan(one) else float(one) for one in row] for row in each]
+stays = pd.concat(stays)
+add("kaplan_meier_curve", {name: stays[name].tolist() for name in stays}, groups=groups)
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

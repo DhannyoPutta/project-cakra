@@ -219,6 +219,12 @@ pub enum Mark {
     Area {
         series: usize,
         points: Vec<(f64, Option<f64>, Option<f64>)>,
+        /// Both edges hold until the next place.
+        #[serde(default, skip_serializing_if = "is_no")]
+        is_steps: bool,
+        /// It belongs to a line that says it too, so it does not answer the pointer.
+        #[serde(default, skip_serializing_if = "is_no")]
+        is_guide: bool,
     },
     /// The middle half of many numbers, and how far the others go.
     Boxes {
@@ -390,6 +396,9 @@ pub struct Line {
     /// Each value holds until the next place.
     #[serde(default, skip_serializing_if = "is_no")]
     pub is_steps: bool,
+    /// Its steps come down from 100%, and not up from nothing.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_falling: bool,
     /// Only helps to read the others, so it does not answer the pointer.
     pub is_guide: bool,
 }

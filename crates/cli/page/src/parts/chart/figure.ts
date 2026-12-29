@@ -124,6 +124,8 @@ export type Mark =
       is_filled?: boolean;
       /** Each value holds until the next place. */
       is_steps?: boolean;
+      /** Its steps come down from 100%, and not up from nothing. */
+      is_falling?: boolean;
       /** Only helps to read the others, and does not answer the pointer. */
       is_guide?: boolean;
     }
@@ -131,7 +133,15 @@ export type Mark =
   /** With what each one is, or nothing. */
   | { is: "dots"; series: number; points: Point[]; names?: string[]; /** Where the engine has them, if somebody moved them. */ homes?: Point[] }
   /** The lower and the upper edge. */
-  | { is: "area"; series: number; points: [number, number | null, number | null][] }
+  | {
+      is: "area";
+      series: number;
+      points: [number, number | null, number | null][];
+      /** Both edges hold until the next place. */
+      is_steps?: boolean;
+      /** It belongs to a line that says it too, so it does not answer the pointer. */
+      is_guide?: boolean;
+    }
   /** Bars without room between them, each for a range. */
   | { is: "bins"; series: number; bins: Bin[] }
   /** A `middle` is only the median, for points that are drawn themselves. A `range` is a dot at the

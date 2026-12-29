@@ -208,7 +208,12 @@ fn range(reading: &Reading<'_>, series: usize, ends: (f64, f64)) -> Result<Mark,
         false => format!("FROM ({both}) ORDER BY x"),
     };
     let points = reading.all(&sql, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    Ok(Mark::Area { series, points })
+    Ok(Mark::Area {
+        series,
+        points,
+        is_steps: false,
+        is_guide: false,
+    })
 }
 
 /// What happened between the two ends, and what to say about the others.
@@ -347,7 +352,7 @@ mod tests {
         let line = lines(&got)[0];
         assert!(line.points.len() <= 1000, "{}", line.points.len());
         assert!(line.points.contains(&(4321.0, Some(900.0))));
-        let Mark::Area { points, series } = &chart(&got).marks[0] else {
+        let Mark::Area { points, series, .. } = &chart(&got).marks[0] else {
             panic!("no range")
         };
         assert!(points.len() <= 250);

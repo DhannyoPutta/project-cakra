@@ -509,6 +509,17 @@ export const EXAMPLES: Example[] = [
     now: "Bothratio 2From 1.41 to 2.83",
     points: [[0.5, 0.3, "Firstratio4From2 to 8"]],
   },
+  {
+    title: "Kaplan-Meier curve",
+    show: `{ part = "kaplan_meier_curve", from = "guests", of = "months", happened = "left", by = "card" }`,
+    about: "share where left has not happened yet by card, the band holds the true share 95 times of 100",
+    legend: `yes${HOSTILE}`,
+    now: `months 8yes 37.5%${HOSTILE} 0%`,
+    points: [
+      [0.02, 0.5, `months 0yes100%, 100% to 100%, 4 of 4 still watched${HOSTILE}100%, 100% to 100%, 2 of 2 still watched`],
+      [0.4, 0.5, `months 4yes75%, 32.6% to 100%, 3 of 4 still watched${HOSTILE}50%, 0% to 100%, 2 of 2 still watched`],
+    ],
+  },
 ];
 
 /** An image with rectangles on it, as the bytes of a PNG file. */
@@ -629,6 +640,9 @@ data = "menus.csv"
 
 [nodes.ratios]
 data = "ratios.csv"
+
+[nodes.guests]
+data = "guests.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -661,6 +675,9 @@ data = "ratios.csv"
   // The ranges are as wide as each other, so both count the same: 2 ± 5 / √2.
   "menus.csv": table("shop,more_cups,low,high", [["Harbour", 8, 3, 13], [HOSTILE, -4, -9, 1]]),
   "ratios.csv": table("study,ratio,low,high", [["First", 4, 2, 8], ["Second", 1, 0.5, 2], ["Both", 2, 1.41, 2.83]]),
+  "guests.csv": table("months,left,card", [
+    [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
+  ]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
