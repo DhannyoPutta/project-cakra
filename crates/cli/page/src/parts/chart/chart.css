@@ -216,7 +216,7 @@
   stroke-width: var(--shapes-lineChosen);
 }
 
-/* Lighter than its box, whatever colour that has. */
+/* Stands out from its box, whatever colour that has. */
 .part-answers .part-middles {
   stroke: var(--colours-amountHigh);
 }

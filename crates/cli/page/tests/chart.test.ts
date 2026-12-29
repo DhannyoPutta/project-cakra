@@ -73,6 +73,10 @@ test("a line goes from left to right, and a gap stays a gap", () => {
 test("a year is only below if there are several", () => {
   assert.deepEqual(below(plot(layer("line", [[0, [1]], [400 * DAY, [2]]]))), ["1 January 1970", "5 February 1971"]);
   assert.equal(timeWords(DAY / 2 + 61_000, false), "1 January 1970, 12:01:01");
+  assert.equal(timeWords(DAY / 2 + 240, false), "1 January 1970, 12:00");
+  assert.equal(timeWords(DAY / 2 + 240, false, true, true), "1 January 1970, 12:00:00.24");
+  assert.equal(timeWords(DAY / 2 + 1_000.125, false, false, true), "1 January, 12:00:01.000125");
+  assert.equal(timeWords(DAY / 2, false, true, true), "1 January 1970, 12:00");
   assert.equal(timeWords(1e16, true), "1.00e+16");
 });
 

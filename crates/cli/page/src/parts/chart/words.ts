@@ -46,14 +46,17 @@ export const MONTHS = [
 ];
 
 /** `28 November 2026`, and with the time if it is not only about days. The year can be left out
- * where all have the same. */
-export function timeWords(time: number, isDay: boolean, hasYear = true): string {
+ * where all have the same. With `isFine`, it says parts of a second too. */
+export function timeWords(time: number, isDay: boolean, hasYear = true, isFine = false): string {
   // Farther away than a browser can say.
   if (Math.abs(time) > 8.64e15) return placeWords(time);
   const at = new Date(time);
   const day = `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}${hasYear ? ` ${at.getUTCFullYear()}` : ""}`;
   if (isDay) return day;
   const clock = at.toISOString().split("T")[1]!;
+  // What a browser knows of a time has whole milliseconds, and a sound needs more.
+  const part = isFine ? Math.min(999.999, ((time % 1000) + 1000) % 1000).toFixed(3).padStart(7, "0").replace(".", "").replace(/0+$/, "") : "";
+  if (part !== "") return `${day}, ${clock.slice(0, 8)}.${part}`;
   return `${day}, ${clock.slice(0, clock.startsWith(":00", 5) ? 5 : 8)}`;
 }
 
@@ -72,7 +75,7 @@ export function valueWords(value: Val, own: (value: number) => string = numberWo
   if ("rows" in value) return numberWords(value.rows);
   if ("percent" in value) return percentWords(value.percent);
   if ("from" in value) return `${own(value.from)} to ${own(value.to)}`;
-  if ("time" in value) return timeWords(value.time, value.is_day);
+  if ("time" in value) return timeWords(value.time, value.is_day, true, true);
   return `${countOf(value, own)} (${sharesOf(value)})`;
 }
 

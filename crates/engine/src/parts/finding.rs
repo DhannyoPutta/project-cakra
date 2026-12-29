@@ -49,7 +49,7 @@ pub struct Field {
     /// How many decibels quieter than the loudest each cell is, column by column from the lowest
     /// row on.
     pub quieter: Vec<u8>,
-    /// What is as quiet as this or even quieter has the darkest colour.
+    /// What is as quiet as this or even quieter has the weakest colour.
     pub quietest: u8,
     /// What the rows are, such as `hertz`.
     pub unit: String,

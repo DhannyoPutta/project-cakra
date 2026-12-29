@@ -202,6 +202,12 @@ test("a spectrogram has the low pitches at the bottom, and a stronger colour whe
   assert.equal(numbersOf(figureOf(sound))!.split("\n").slice(0, 3).join("|"), "second,hertz,decibels|0.5,0,-20|0.5,10,0");
 });
 
+test("each time of a short sound has a name of its own", () => {
+  const short = made([{ ...field, wide: 160, quieter: [...field.quieter] }], { across: { is: "time", is_day: false } as Axis, up: { ...NUMBER, from: 0, to: 20 } as Axis });
+  const heads = told(drawn(short)).slice(0, 3).map((one) => one.split(", Pitch")[0]);
+  assert.deepEqual(heads, ["1 January 1970, 00:00:00.08", "1 January 1970, 00:00:00.24", "1 January 1970, 00:00:00.4"]);
+});
+
 test("a part of a spectrogram can be looked at more closely", () => {
   const plot = drawn(sound);
   const part = plot.partOf!(plot.right / 2, plot.right)!;

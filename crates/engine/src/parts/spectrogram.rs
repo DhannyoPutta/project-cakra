@@ -305,7 +305,7 @@ impl Pitches {
     }
 
     /// How many decibels each cell is under the loudest one, how many pitches each row has, and
-    /// from where on all have the darkest colour. Of several pitches in a row the loudest one
+    /// from where on all have the weakest colour. Of several pitches in a row the loudest one
     /// counts, so that a thin line stays.
     fn quieter(&self) -> (Vec<u8>, usize, u8) {
         let each = self.columns[0].len().div_ceil(MOST_ROWS);

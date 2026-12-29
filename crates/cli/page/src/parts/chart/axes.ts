@@ -95,9 +95,11 @@ export function wordsAt(axis: Axis, ats: number[], isPercent = false): (at: numb
   if (axis.is === "words") return (at) => axis.words[Math.round(at)] ?? "";
   if (axis.is === "number") return axis.format ? (isPercent ? percentFormat : numberFormat)(axis.format) : placeWords;
   const hasYears = ats.length > 0 && yearOf(ats[0]!) !== yearOf(ats.at(-1)!);
+  // All of them would look the same.
+  const isFine = ats.length > 0 && most(ats) - least(ats) < 60_000;
   const own = axis.format === undefined ? null : timeFormat(axis.format);
   // The box beside the pointer always says the whole day.
-  return (at, isFull) => (own && !isFull ? own(at) : timeWords(at, axis.is_day, isFull || hasYears));
+  return (at, isFull) => (own && !isFull ? own(at) : timeWords(at, axis.is_day, isFull || hasYears, isFine));
 }
 
 type Room = { from: number; to: number; slot: number; right: number; y: number };
