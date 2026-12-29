@@ -61,6 +61,7 @@ export const PICTURES: Record<string, Small> = {
   scatter_plot: { main: dots(2, [10, 32], [18, 27], [24, 31], [30, 22], [37, 25], [44, 17], [50, 21], [57, 13], [64, 16], [71, 8], [79, 11]), otherLine: "M6 34L84 7" },
   bubble_chart: { soft: dots(9, [24, 24]) + dots(6, [47, 13]) + dots(7, [66, 27]) + dots(3, [80, 9]) },
   hexbin_plot: { ...hexagons("0011200", "0123210", "1233210", "0121000") },
+  quiver_plot: { line: [10, 26, 42, 58, 74].map((x, i) => [8, 20, 32].map((y, j) => arrow(x, y, 9 - i * 2 + j * 2, (i - 2) * 3)).join("")).join("") },
   heatmap: cells(5, 3, 11.5, 8.8, "1123211", "1233321", "1123321", "1112111"),
   correlation_matrix: cells(10, 2, 18, 9.2, "3   ", "23  ", "413 ", "1413"),
   pair_plot: { main: bars(6, 5, 4, 0) + [3, 8, 5].map((high, i) => box(5 + i * 6, 18 - high, 5, high)).join("") + [5, 10, 4].map((high, i) => box(62 + i * 6, 38 - high, 5, high)).join("") + dots(1.5, [60, 14], [65, 10], [71, 11], [77, 6], [36, 12], [42, 8], [48, 10], [8, 34], [13, 30], [19, 27], [37, 35], [43, 30], [49, 31]), greyLine: "M29 2V38M57 2V38M2 20H86" },
@@ -84,6 +85,14 @@ export const PICTURES: Record<string, Small> = {
   annotated_image: { grey: box(4, 2, 82, 36), line: "M14 12h26v20h-26z", otherLine: "M50 8h26v24h-26z" },
   image_grid: { grey: [4, 26, 48, 70].map((x) => box(x, 3, 18, 15) + box(x, 22, 18, 15)).join("") },
 };
+
+/** From left to right by `right`, and down by `down`. */
+function arrow(x: number, y: number, right: number, down: number): string {
+  const long = Math.hypot(right, down) || 1;
+  const [a, b] = [(right / long) * 3.5, (down / long) * 3.5];
+  const two = (one: number) => one.toFixed(1);
+  return `M${two(x - right / 2)} ${two(y - down / 2)}l${two(right)} ${two(down)}m${two(-a - b * 0.7)} ${two(-b + a * 0.7)}l${two(a + b * 0.7)} ${two(b - a * 0.7)}l${two(-a + b * 0.7)} ${two(-b - a * 0.7)}`;
+}
 
 function hexagons(...rows: string[]): Small {
   const one = (x: number, y: number) => `M${x} ${y - 5}l4.5 2.6v5.2l-4.5 2.6l-4.5-2.6v-5.2z`;

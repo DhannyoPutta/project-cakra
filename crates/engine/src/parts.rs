@@ -64,6 +64,7 @@ mod ordered;
 mod pair_plot;
 mod precision_recall_curve;
 mod predicted;
+mod quiver_plot;
 mod ranking;
 mod reading;
 mod ridgeline_plot;
@@ -88,6 +89,7 @@ pub use comparing::*;
 pub use figure::*;
 pub use flowing::*;
 pub use marked::*;
+pub use quiver_plot::Arrow;
 pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
 
@@ -127,6 +129,7 @@ pub const ALL: &[Part] = &[
     scatter_plot::PART,
     bubble_chart::PART,
     hexbin_plot::PART,
+    quiver_plot::PART,
     heatmap::PART,
     correlation_matrix::PART,
     pair_plot::PART,

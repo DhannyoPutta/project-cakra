@@ -310,4 +310,19 @@ for card, usual in {"With a card": 30, "Without": 14}.items():
 stays = pd.concat(stays)
 add("kaplan_meier_curve", {name: stays[name].tolist() for name in stays}, groups=groups)
 
+# More rows than arrows have room: averages in 20 × 12 boxes of the same size, those with rows only.
+x, y = random.uniform(-3, 5, 450), random.uniform(0, 100, 450)
+a, b = random.normal(1, 2, 450), random.normal(-1, 2, 450)
+boxes = stats.binned_statistic_2d(x, y, [a, b], bins=[20, 12])
+own = [(i, j) for i in range(20) for j in range(12) if not np.isnan(boxes.statistic[0][i][j])]
+middles = [(edge[1:] + edge[:-1]) / 2 for edge in (boxes.x_edge, boxes.y_edge)]
+add(
+    "quiver_plot",
+    {"x": x, "y": y, "a": a, "b": b},
+    across=[float(middles[0][i]) for i, _ in own],
+    up_at=[float(middles[1][j]) for _, j in own],
+    right=[float(boxes.statistic[0][one]) for one in own],
+    up=[float(boxes.statistic[1][one]) for one in own],
+)
+
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

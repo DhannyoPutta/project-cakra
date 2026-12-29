@@ -395,6 +395,18 @@
   border-radius: var(--shapes-roundMark);
 }
 
+.part-figure .part-key {
+  display: flex;
+  gap: var(--gaps-s);
+  align-items: center;
+  min-height: var(--heights-low);
+}
+
+.part-key svg {
+  flex: none;
+  overflow: visible;
+}
+
 .part-amounts {
   display: flex;
   gap: var(--gaps-s);

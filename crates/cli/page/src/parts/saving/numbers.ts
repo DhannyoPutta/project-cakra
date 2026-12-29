@@ -116,6 +116,7 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
       ...ours({ name }), ...at(place), ...group(mark.series), ...value(own), { of: "said", name: mark.size, value: size },
     ]);
     case "hexagons": return mark.hexagons.map(({ at: place, value: own, rows }) => [...at(place), ...value(own), ...ours({ rows })]);
+    case "arrows": return mark.arrows.map(({ at: place, said }) => [...at(place), ...sayings(said)]);
     case "pairs": return mark.rows.map((row) => mark.columns.map(({ name }, i) => ({ of: i, name, value: row[i] ?? null })));
     case "reaches": return mark.reaches.map(({ up: row, from, to }) => ours({ name: placeOn(up, row), from, to }));
     case "days": return mark.days.map(({ at: day, value }) => [...ours({ day: timeOf(day, true) }), ...height(value, mark.ramp.name)]);

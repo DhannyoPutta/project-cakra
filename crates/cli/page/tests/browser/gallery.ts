@@ -534,6 +534,13 @@ export const EXAMPLES: Example[] = [
       [0.8, 0.8, `Only looked to ${HOSTILE}visitors70 of 70Share of Only looked100%`],
     ],
   },
+  {
+    title: "Where the water goes",
+    show: `{ part = "quiver_plot", from = "water", across = "east", of = "north", to_right = "flow_east", to_up = "flow_north" }`,
+    about: "flow_east and flow_north, 1 row without a value left out",
+    now: "Longest arrow 5east 2north 1",
+    points: [[0.44, 0.59, "east 2north1flow_east3flow_north4Length5"]],
+  },
   // Wide letters and little room. None of the words may cover another one.
   {
     title: "Wide names in a heatmap",
@@ -681,6 +688,9 @@ data = "ratios.csv"
 [nodes.guests]
 data = "guests.csv"
 
+[nodes.water]
+data = "water.csv"
+
 [nodes.ways]
 data = "ways.csv"
 `,
@@ -718,6 +728,7 @@ data = "ways.csv"
   "guests.csv": table("months,left,card", [
     [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
   ]),
+  "water.csv": table("east,north,flow_east,flow_north", [[0, 0, 1, 0], [2, 1, 3, 4], [4, 3, -2, 0], [4, 0, 0, 0], [1, 3, "", 1]]).replace('""', ""),
   "ways.csv": table("came_by,did,visitors", [
     ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
     ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],

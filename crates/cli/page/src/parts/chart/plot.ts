@@ -86,6 +86,8 @@ export type Plot = {
   /** What is between two places from left to right, to look at only that. Nothing if that is
    * everything or almost nothing. */
   partOf?: (one: number, other: number) => Part | null;
+  /** What a drawn line stands for, above the chart. It is so wide and 10 high. */
+  key?: { wide: number; path: string; colour: string; words: string; isDashed?: boolean } | undefined;
   /** What nobody could see otherwise, such as where the axes end. Stands below the title. */
   says?: string;
   /** Worked out only when somebody comes near. */

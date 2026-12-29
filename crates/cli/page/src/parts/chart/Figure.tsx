@@ -14,7 +14,7 @@ import { hasLegend, hiddenIn, turned } from "./legend.ts";
 import { Large } from "./Large.tsx";
 import { Images, Text, type AskImage } from "./Marked.tsx";
 import { styled, type Look } from "./look.ts";
-import { plotOf, type AskRow } from "./plot.ts";
+import { plotOf, type AskRow, type Plot } from "./plot.ts";
 import { Sheet } from "./Sheet.tsx";
 import { showing } from "../saving/save.ts";
 import { useWidth } from "./useWidth.ts";
@@ -80,6 +80,7 @@ function Chart({ chart, now, title, ask, isSmall }: { chart: OfChart; now: Said[
       <div className="part-with-legend" data-legend={legend}>
         {hasLegend(chart) && <Legend chart={chart} hidden={hidden} onTurn={(index) => setLeft(turned(chart, left, index))} />}
         {legend !== "none" && chart.marks.map((mark, i) => "ramp" in mark && mark.ramp && <Amounts key={i} ramp={mark.ramp} own={amounts} written={written} />)}
+        {legend !== "none" && plot !== null && typeof plot !== "string" && plot.key && <Key {...plot.key} />}
         <div ref={place} className="part-chart">
           {typeof plot === "string" ? <p className="soft">{plot}</p> : plot && (
             <Answering
@@ -135,6 +136,14 @@ function Legend({ chart: { series, marks, bars = "beside" }, hidden, onTurn }: {
     </ul>
   );
 }
+
+/** What an arrow or a line of this kind stands for. */
+const Key = ({ wide, path, colour, words, isDashed = false }: NonNullable<Plot["key"]>) => (
+  <p className="part-key soft">
+    <svg width={wide} height={10} aria-hidden="true"><path className={isDashed ? "part-dashes" : "part-line"} d={path} style={{ stroke: colour }} /></svg>
+    {words}
+  </p>
+);
 
 type AmountsProps = { ramp: NonNullable<MarkOf<"cells">["ramp"]>; own?: OfAmounts; written: (value: number) => string };
 

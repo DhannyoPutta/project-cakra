@@ -108,6 +108,9 @@ export type Ramp = {
 /** One column of the small charts, and how often which numbers come in it. */
 export type Column = { name: string; bins: Bin[] };
 
+/** Where something goes from a place, and how much, to the right and up. */
+export type Arrow = { at: number; value: number; right: number; up: number; said: Said[] };
+
 /** A circle, and how much its area stands for. */
 export type Bubble = { at: number; value: number; size: number; name: string };
 /** The middle of one, and how many rows are in it. */
@@ -179,6 +182,7 @@ export type Mark =
   | { is: "pairs"; series: number; columns: Column[]; rows: (number | null)[][] }
   /** `size` is the name of what is larger for more. */
   | { is: "bubbles"; series: number; bubbles: Bubble[]; size: string }
+  | { is: "arrows"; series: number; arrows: Arrow[] }
   /** `wide` is from one to the next, and `high` from one to the next but one above it. */
   | { is: "hexagons"; name: string; hexagons: Hexagon[]; wide: number; high: number; all: number; ramp: Ramp }
   /** One cell for each day, in weeks from left to right. */

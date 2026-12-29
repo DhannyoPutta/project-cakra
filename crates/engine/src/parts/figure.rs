@@ -7,6 +7,7 @@ use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
 use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
+use super::quiver_plot::Arrow;
 use super::sheet::Sheet;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,6 +216,11 @@ pub enum Mark {
         /// How many rows there are together.
         all: u64,
         ramp: Ramp,
+    },
+    /// Where something goes from many places. All of them have the same scale.
+    Arrows {
+        series: usize,
+        arrows: Vec<Arrow>,
     },
     /// Between a lower and an upper edge.
     Area {
