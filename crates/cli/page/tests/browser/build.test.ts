@@ -413,7 +413,7 @@ for (const { name, start } of browsers) {
     assert.deepEqual(await browser.js(files), ["numbers.csv", "more/Sales 2026.csv"]);
     await until(browser, `document.activeElement?.matches(".on-board input")`);
     await type(browser, "more/Sales 2026.csv");
-    assert.equal(await browser.js(`document.querySelectorAll(".on-board input")[1].value`), "sales_2026");
+    await until(browser, `document.querySelectorAll(".on-board input")[1].value === "sales_2026"`);
     await browser.key("Escape");
     // The first Escape can belong to the list of the browser.
     if (await browser.js(is(".on-board"))) await click(browser, ".on-board [data-kind=main]");
