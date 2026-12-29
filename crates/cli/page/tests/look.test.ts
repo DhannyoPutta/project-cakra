@@ -99,6 +99,15 @@ test("other names are in the last line too, and for a column with what is taken 
   assert.deepEqual(figure.left_out, []);
 });
 
+test("other names leave groups alone that only sound like a column", () => {
+  const places = figure({ across: { name: "place", is: "words", words: ["largest city", "low to high", "city"] }, series: [{ name: "average city", colour: "blue" }], marks: bars.is === "chart" ? bars.marks : [] });
+  const plot = drawn(places, { names: { city: "Town", low: "lowest", high: "highest" } });
+  assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["largest city", "low to high", "Town"]);
+  assert(told(plot)[0]!.includes("average Town 3"), told(plot)[0]);
+  const groups = drawn({ ...two, series: [{ name: "largest city", colour: "blue" }, { name: "city", colour: "orange" }], now: [{ name: "largest city", value: 3 }] } as Figure, { names: { city: "Town" } });
+  assert.equal(told(groups)[0], "Mon, largest city 1, Town 4");
+});
+
 test("of many numbers below a chart, every second one or fewer stand there", () => {
   const hours = Array.from({ length: 24 }, (_, hour) => String(hour));
   const day = figure({ across: { name: "hour", is: "words", words: hours }, marks: [{ is: "bars", series: 0, points: hours.map((_, at) => [at, at]) }] });

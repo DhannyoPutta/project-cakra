@@ -198,11 +198,20 @@ function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string
   if (Object.keys(names).length === 0) return chart;
   const used = new Set<string>();
   const has = (name: string) => Object.hasOwn(names, name);
+  /** A word of the data only has another name if somebody gave one to all of it. */
+  const wordOf = (name: string): string => {
+    if (!has(name)) return name;
+    used.add(name);
+    return names[name]!;
+  };
+  // Several groups are named by the data. A range beside them is not one of them.
+  const groups = new Set(chart.marks.flatMap((mark) => ("series" in mark && mark.is !== "area" ? [mark.series] : [])));
+  const said = new Set([
+    ...wordsOf(chart.across), ...wordsOf(chart.up),
+    ...(groups.size > 1 ? chart.series.filter((_, i) => groups.has(i)).map(({ name }) => name) : []),
+  ]);
   const nameOf = (name: string): string => {
-    if (has(name)) {
-      used.add(name);
-      return names[name]!;
-    }
+    if (has(name) || said.has(name)) return wordOf(name);
     // What is taken of a column, and a range from one column to another.
     const [, taken, column] = /^(average|median|smallest|largest) (.+)$/s.exec(name) ?? [];
     if (column !== undefined && has(column)) return `${taken} ${nameOf(column)}`;
@@ -210,13 +219,13 @@ function named<C extends Chart & { now: Said[] }>(chart: C, names: Record<string
     return ends.length === 2 && ends.every(has) ? ends.map(nameOf).join(" to ") : name;
   };
   const axis = (one: Axis): Axis => ({
-    ...one, name: one.name === null ? null : nameOf(one.name), ...(one.is === "words" && { words: one.words.map(nameOf) }),
+    ...one, name: one.name === null ? null : nameOf(one.name), ...(one.is === "words" && { words: one.words.map(wordOf) }),
   });
   const [across, up] = [axis(chart.across), axis(chart.up)];
   const cell = (one: Cell): Cell => ({ ...one, name: cellName(one, [wordsOf(chart.up)[one.up]!, wordsOf(chart.across)[one.across]!], nameOf) });
   const next = {
     ...chart, across, up,
-    now: chart.now.map(({ name, value }) => ({ name: nameOf(name), value: typeof value === "string" ? nameOf(value) : value })),
+    now: chart.now.map(({ name, value }) => ({ name: nameOf(name), value: typeof value === "string" ? wordOf(value) : value })),
     series: chart.series.map((one) => ({ ...one, name: nameOf(one.name) })),
     marks: chart.marks.map((mark): Mark => {
       const ramp = "ramp" in mark && mark.ramp && { ramp: { ...mark.ramp, name: nameOf(mark.ramp.name) } };
