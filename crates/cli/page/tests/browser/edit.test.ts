@@ -9,6 +9,8 @@ import { codeOf, putBack, serveProject, writeCode, type Served } from "./project
 const CODE = ".editor .cm-content";
 const lines = (browser: Browser, where = CODE) =>
   browser.js<string[]>(`[...document.querySelectorAll(${JSON.stringify(`${where} .cm-line`)})].map((line) => line.textContent)`);
+/** Which version was kept, and the way back. */
+const KEPT = ".step .part-message[data-is=news]";
 const isSaved = `document.querySelector(".step [role=status]")?.textContent === "Saved"`;
 const type = async (browser: Browser, words: string) => {
   for (const letter of words) await browser.key(letter);
@@ -119,10 +121,10 @@ for (const { name, start } of browsers) {
     await clickIn();
     await type(browser, ", 7 AS typed");
     await click(browser, tab("Result"));
-    await click(browser, ".body .go");
+    await click(browser, ".body :is(.part-message, .part-empty) .part-button");
     if (await browser.js(`Boolean(document.querySelector(".ask"))`)) {
       await nap(700);
-      await click(browser, ".ask .go");
+      await click(browser, ".ask [data-kind=main]");
     }
     await until(browser, `document.querySelector(".body th:nth-child(2)")?.textContent.includes("typed")`);
   });
@@ -155,14 +157,14 @@ for (const { name, start } of browsers) {
       // The other one is one click away, and so is this one again.
       const other = kept === "mine" ? "theirs" : "mine";
       for (const one of [other, kept]) {
-        await click(browser, ".kept .plain");
+        await click(browser, `${KEPT} button`);
         await inFile("first", (text) => text.includes(one));
         await until(browser, `document.querySelector("${CODE} .cm-line").textContent.includes("${one}")`);
         await until(browser, isSaved);
       }
       await clickIn();
       await type(browser, " ");
-      assert.equal(await browser.js(`document.querySelector(".kept")`), null);
+      assert.equal(await browser.js(`document.querySelector("${KEPT}")`), null);
       await until(browser, isSaved);
     }
   });
@@ -171,8 +173,8 @@ for (const { name, start } of browsers) {
     if (!served.change) return;
     const run = async () => {
       await click(browser, tab("Result"));
-      await until(browser, `document.querySelector(".body .go")`);
-      await click(browser, ".body .go");
+      await until(browser, `document.querySelector(".body :is(.part-message, .part-empty) .part-button")`);
+      await click(browser, ".body :is(.part-message, .part-empty) .part-button");
       await nap(700);
     };
     await writeCode(served.address, "first", "SELECT 1 AS n\n");

@@ -39,15 +39,14 @@ test("colours, fonts, shapes and icons are only in the theme", () => {
 /** Screens that still make their own controls. Each one that moves to `parts/` leaves this list, and
  * none may be added. */
 const OWN_CONTROLS = [
-  "Question.tsx", "Sign.tsx", "code/Code.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx",
-  "history/Top.tsx", "proposals/ProposalsTab.tsx", "story/Tools.tsx",
+  "Question.tsx", "Sign.tsx", "history/Compare.tsx", "history/HistoryTab.tsx", "history/Then.tsx", "history/Top.tsx",
+  "proposals/ProposalsTab.tsx", "story/Tools.tsx",
 ];
 
 /** The same for gaps and heights. */
 const OWN_SIZES = [
-  "board.css", "code/code.css", "compare/parts.css", "history/history.css", "hold.css", "page.css", "panel/areas.css",
-  "panel/sift.css", "popup.css", "proposals/proposals.css", "sign.css", "story/story.css", "terminal/terminal.css",
-  "toast.css",
+  "board.css", "compare/parts.css", "history/history.css", "hold.css", "page.css", "panel/areas.css", "panel/sift.css",
+  "popup.css", "proposals/proposals.css", "sign.css", "story/story.css", "terminal/terminal.css", "toast.css",
 ];
 
 const isPart = (file: string) => file.startsWith("parts/");

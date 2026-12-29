@@ -17,7 +17,7 @@ import { tags } from "@lezer/highlight";
 import { mirror } from "../mirror.ts";
 import { theme } from "../theme.ts";
 
-const { colours, fonts } = theme;
+const { colours, fonts, gaps } = theme;
 
 const LANGUAGES: Record<string, () => Extension> = {
   sql: () => sql({ dialect: PostgreSQL }),
@@ -44,10 +44,10 @@ const look = EditorView.theme(
     "&": { height: "100%", color: colours.text, fontSize: fonts.point },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: fonts.code, lineHeight: "1.6" },
-    ".cm-content": { padding: "0 0 12px", caretColor: colours.text },
-    ".cm-line": { padding: "0 14px 0 8px" },
+    ".cm-content": { padding: `0 0 ${gaps.m}`, caretColor: colours.text },
+    ".cm-line": { padding: `0 ${gaps.l} 0 ${gaps.s}` },
     ".cm-gutters": { background: colours.panel, border: "0", color: colours.lineNumber },
-    ".cm-lineNumbers .cm-gutterElement": { minWidth: "34px", padding: "0 6px 0 14px" },
+    ".cm-lineNumbers .cm-gutterElement": { minWidth: "36px", padding: `0 ${gaps.xs} 0 ${gaps.l}` },
     ".cm-activeLine": { background: "none" },
     "&.cm-focused .cm-activeLine": { background: colours.card },
     "&.cm-focused .cm-matchingBracket": { background: colours.edge },
@@ -431,8 +431,8 @@ const lookOfText = EditorView.theme(
     "&": { height: "100%", color: colours.text, fontSize: fonts.size },
     "&.cm-focused": { outline: "none" },
     ".cm-scroller": { fontFamily: fonts.text, lineHeight: "1.6" },
-    ".cm-content": { padding: "10px 0 40px", caretColor: colours.text },
-    ".cm-line": { padding: "0 14px" },
+    ".cm-content": { padding: `${gaps.m} 0 ${gaps.xxl}`, caretColor: colours.text },
+    ".cm-line": { padding: `0 ${gaps.l}` },
     ".cm-placeholder": { color: colours.soft },
     ".cm-specialChar": { color: colours.extreme },
   },

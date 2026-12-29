@@ -9,16 +9,18 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--gaps-s);
   min-width: 0;
   min-height: 0;
-  padding-top: 10px;
+  padding-top: var(--gaps-m);
   overflow: auto;
 }
 
-.code-of-step > :is(p, pre) {
+/* The story has room of its own, because the line below its tools goes from edge to edge. */
+.code-of-step > :not(.editor, .writing, .story-form) {
   flex: none;
-  margin: 0;
-  padding: 0 14px 6px;
+  width: auto;
+  margin: 0 var(--gaps-l);
 }
 
 .editor {
@@ -28,19 +30,19 @@
 
 .choice {
   display: grid;
-  gap: 10px;
-  padding: 0 14px 12px;
+  gap: var(--gaps-m);
+  padding-bottom: var(--gaps-m);
   font-size: var(--fonts-calm);
 }
 
-.choice :is(p, .go) {
+.choice p {
   margin: 0;
 }
 
 .both {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 14px;
+  gap: var(--gaps-l);
 }
 
 .both section {
@@ -49,15 +51,8 @@
 
 .version {
   max-height: 240px;
-  margin: 4px 0 10px;
+  margin: var(--gaps-xs) 0 var(--gaps-m);
   overflow: auto;
   border: var(--shapes-line) solid var(--colours-edge);
   border-radius: var(--shapes-roundWell);
-}
-
-.kept {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
 }

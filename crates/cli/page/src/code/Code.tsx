@@ -6,6 +6,8 @@ import { useLoad } from "../load.ts";
 import { useEffect, useMemo, useReducer, useRef, type ReactNode } from "../react.ts";
 import { Refusal, type Read, type Server } from "../server.ts";
 import { Note, sentence } from "../panel/Panel.tsx";
+import { Button } from "../parts/Button.tsx";
+import { Message } from "../parts/Message.tsx";
 import { edit as editor, showCode, type Editor } from "./codemirror.ts";
 import { differing, Edit, type Standing } from "./edits.ts";
 
@@ -122,9 +124,7 @@ export function Trouble({ standing }: { standing: Standing }) {
   const why = standing.is === "trouble" || standing.is === "changed" ? standing.why : null;
   if (!why) return null;
   return (
-    <p className="tone-note" role="alert">
-      Not saved. {sentence(why)}
-    </p>
+    <Message is="note" role="alert">Not saved. {sentence(why)}</Message>
   );
 }
 
@@ -132,12 +132,9 @@ export function Trouble({ standing }: { standing: Standing }) {
 export function Kept({ edit }: { edit: Edit }) {
   if (!edit.kept) return null;
   return (
-    <p className="kept">
-      Kept the version from the {edit.kept.which === "mine" ? "board" : "file"}.{" "}
-      <button type="button" className="plain" onClick={() => void edit.takeOther()}>
-        Take the other one instead
-      </button>
-    </p>
+    <Message is="news" acts={<Button isLow onClick={() => void edit.takeOther()}>Take the other one instead</Button>}>
+      Kept the version from the {edit.kept.which === "mine" ? "board" : "file"}.
+    </Message>
   );
 }
 
@@ -175,18 +172,16 @@ export function Choice({ edit, file, theirs }: { edit: Edit; file: string; their
       {button}
     </section>
   );
-  const keep = (which: "mine" | "theirs", className: string) => (
-    <button type="button" className={className} onClick={() => void edit.keep(which)}>
-      Keep this one
-    </button>
+  const keep = (which: "mine" | "theirs", kind: "main" | "plain") => (
+    <Button kind={kind} onClick={() => void edit.keep(which)}>Keep this one</Button>
   );
   return (
     <div className="choice">
-      <p className="tone-note" role="alert">
+      <Message is="note" role="alert">
         <span className="code">{file}</span> was also changed outside of the board. Which one should stay?
-      </p>
+      </Message>
       <div className="both">
-        {version("Here on the board", mine, onlyMine, keep("mine", "go"))}
+        {version("Here on the board", mine, onlyMine, keep("mine", "main"))}
         {version("In the file", theirs, onlyTheirs, keep("theirs", "plain"))}
       </div>
       <p className="soft">You can still take the other one afterwards.</p>
