@@ -119,6 +119,7 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     }
     case "boxes": return [{ ...mark, boxes: mark.boxes.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
     case "lengths": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "reaches": return [{ ...mark, reaches: mark.reaches.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "cells": return [{ ...mark, cells: mark.cells.map((one) => ({ ...one, across: to(across, one.across), up: to(up, one.up) })).filter(({ across, up }) => across >= 0 && up >= 0) }];
     case "rule": {
       const at = mark.is_upright ? to(across, mark.at) : mark.at;

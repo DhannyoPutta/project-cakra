@@ -180,6 +180,13 @@
   stroke: var(--colours-amountHigh);
 }
 
+/* Easy to see on its bar and behind it. */
+.part-reaches {
+  fill: none;
+  stroke: var(--colours-text);
+  stroke-width: var(--shapes-lineWhisker);
+}
+
 .part-far {
   fill: none;
   stroke-linecap: round;

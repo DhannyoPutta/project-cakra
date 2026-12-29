@@ -22,10 +22,12 @@ use crate::similar::{did_you_mean, similar};
 mod bars;
 mod box_plot;
 mod calibration;
+mod compare_models;
 mod confusion_matrix;
 mod figure;
 mod heatmap;
 mod histogram;
+mod importance;
 mod learning_curve;
 mod line;
 pub mod look;
@@ -62,8 +64,10 @@ pub const ALL: &[Part] = &[
     precision_recall::PART,
     calibration::PART,
     learning_curve::PART,
+    importance::PART,
     predicted::REAL,
     predicted::RESIDUALS,
+    compare_models::PART,
     tuning::PART,
 ];
 

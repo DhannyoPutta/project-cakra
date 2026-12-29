@@ -181,10 +181,15 @@ pub enum Mark {
         series: usize,
         boxes: Vec<Spread>,
     },
-    /// Lying bars, one in each row of an `up` with words, which goes down.
+    /// Lying bars, one in each row of an `up` with words, which goes down. Those of several series
+    /// stand below each other in it.
     Lengths {
         series: usize,
         lengths: Vec<Length>,
+    },
+    /// From where to where the ends of lying bars could be.
+    Reaches {
+        reaches: Vec<Reach>,
     },
     /// Bars beside each other without room between them.
     Bins {
@@ -237,6 +242,14 @@ pub struct Length {
     pub up: usize,
     pub value: f64,
     pub said: Vec<Said>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reach {
+    /// The row of its bar.
+    pub up: usize,
+    pub from: f64,
+    pub to: f64,
 }
 
 /// From the weakest colour to the strongest.

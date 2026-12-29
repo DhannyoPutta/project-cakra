@@ -147,6 +147,13 @@ export const EXAMPLES: Example[] = [
     points: [[0.45, 0.5, "round 3New data0.4Data it learned from0.3"]],
   },
   {
+    title: "Feature importance",
+    show: `{ part = "importance", from = "weights", by = "feature", of = "weight", low = "low", high = "high" }`,
+    about: "weight by feature",
+    now: "temperatureweight 0.4From 0.3 to 0.5",
+    points: [[0.5, 0.75, `${HOSTILE}weight-0.2From-0.3 to -0.1`]],
+  },
+  {
     title: "Real against predicted",
     show: `{ part = "real_predicted", from = "cups", truth = "cups", predicted = "guess" }`,
     about: "guess against cups, 4 rows",
@@ -160,6 +167,18 @@ export const EXAMPLES: Example[] = [
     about: "guess minus cups, too high above the line, 4 rows",
     now: "Too high on average 09 of 10 are within 3.4",
     points: [[0.411, 0.864, "guess 26guess minus cups-4cups30shopHarbour"]],
+  },
+  {
+    title: "Two models compared",
+    show: `{ part = "compare_models", from = "judged", truth = "came", predicted = "new", other = "old" }`,
+    about: "came, `true` is to be found, on the same 5 rows",
+    legend: "newold",
+    now: "Rightnew 0.8old 0.4Difference 0.4",
+    points: [
+      [0.5, 0.3, "Precisionnew0.75Right3 of 4Share of its hits75%"],
+      [0.5, 0.68, "Recallold0.333Found1 of 3Share of all to be found33.3%"],
+      [0.5, 0.8, "F1new0.857"],
+    ],
   },
   {
     title: "Tuning runs",
@@ -224,6 +243,12 @@ data = "scores.csv"
 [nodes.cups]
 data = "cups.csv"
 
+[nodes.weights]
+data = "weights.csv"
+
+[nodes.judged]
+data = "judged.csv"
+
 [nodes.rounds]
 data = "rounds.csv"
 
@@ -240,6 +265,8 @@ data = "runs.csv"
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
+  "weights.csv": table("feature,weight,low,high", [[HOSTILE, -0.2, -0.3, -0.1], ["temperature", 0.4, 0.3, 0.5]]),
+  "judged.csv": table("came,new,old", [["yes", "yes", "yes"], ["yes", "yes", "no"], ["yes", "yes", "no"], ["no", "yes", "no"], ["no", "no", "yes"]]),
   "rounds.csv": table("round,old_loss,new_loss", [[1, 0.8, 0.9], [2, 0.5, 0.6], [3, 0.3, 0.4], [4, 0.2, 0.5], [5, 0.1, 0.7]]),
   "runs.csv": table("right,depth,note", [[0.6, 2, "plain"], [0.5, 4, "plain"], [0.8, 6, HOSTILE], [0.7, 8, "plain"]]),
   "visits.csv": table("minutes,guests", [

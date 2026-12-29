@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use serde_json::Value;
 use toml_edit::DocumentMut;
 
-use super::{Bin, Body, Cell, Chart, Figure, Given, Line, Mark, Said, Show, count};
+use super::{Bin, Body, Cell, Chart, Figure, Given, Length, Line, Mark, Said, Show, count};
 use crate::duck::table::{Column, Table};
 use crate::run::Failure;
 
@@ -140,6 +140,13 @@ pub fn bins(figure: &Figure) -> &[Bin] {
         _ => None,
     });
     bins.expect("bins")
+}
+
+pub fn lengths(figure: &Figure, i: usize) -> &[Length] {
+    match &chart(figure).marks[i] {
+        Mark::Lengths { lengths, .. } => lengths,
+        other => panic!("{other:?}"),
+    }
 }
 
 pub fn line(figure: &Figure, i: usize) -> &Line {

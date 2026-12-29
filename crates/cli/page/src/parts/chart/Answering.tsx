@@ -218,7 +218,7 @@ function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }
     default: {
       const { is, path, colour, thick } = shape;
       const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs";
-      const paint = isFilled ? { fill: colour } : is === "middles" ? {} : { stroke: colour };
+      const paint = isFilled ? { fill: colour } : is === "middles" || is === "reaches" ? {} : { stroke: colour };
       return (
         <>
           {/* Nothing behind a box may shine through it. */}

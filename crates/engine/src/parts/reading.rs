@@ -129,6 +129,14 @@ fn with_commas(count: u64) -> String {
     all
 }
 
+/// `a, b and c`
+pub(super) fn listed(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
 /// A number in a sentence of ours, with as few digits as it needs.
 pub(super) fn plain(number: f64) -> String {
     let rounded: f64 = format!("{number:.6e}").parse().unwrap_or(number);

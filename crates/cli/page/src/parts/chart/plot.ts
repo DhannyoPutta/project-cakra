@@ -11,7 +11,7 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far"; path: string; colour: string; thick?: number }
+  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches"; path: string; colour: string; thick?: number }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -87,7 +87,6 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
   const marks = chart.marks.filter((mark) => !("series" in mark) || !hidden.has(mark.series));
   const cells = marks.find((mark) => mark.is === "cells");
   if (cells) return gridOf(chart, cells, width);
-  const lengths = marks.find((mark) => mark.is === "lengths");
-  if (lengths) return lengthsOf(chart, lengths, width);
+  if (marks.some((mark) => mark.is === "lengths")) return lengthsOf({ ...chart, marks }, width);
   return scaledOf({ ...chart, marks }, width, height);
 }

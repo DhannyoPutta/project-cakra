@@ -67,6 +67,8 @@ export type Spread = {
 };
 
 export type Length = { up: number; value: number; said: Said[] };
+/** From where to where the end of the bar in this row could be. */
+export type Reach = { up: number; from: number; to: number };
 
 /** What the weakest and the strongest colour stand for. */
 export type Ramp = { from: number; to: number; name: string };
@@ -95,8 +97,10 @@ export type Mark =
   /** Bars without room between them, each for a range. */
   | { is: "bins"; series: number; bins: Bin[] }
   | { is: "boxes"; series: number; boxes: Spread[] }
-  /** Lying bars, one in each row of an `up` with words, which goes down. */
+  /** Lying bars, one in each row of an `up` with words, which goes down. Those of several series
+   * stand below each other in it. */
   | { is: "lengths"; series: number; lengths: Length[] }
+  | { is: "reaches"; reaches: Reach[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** `is_own` is one that somebody drew, and its name says all. */

@@ -4,9 +4,10 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::figure::{Axis, Body, Cell, Chart, Colour, Figure, Mark, Said, Series, Tone, Val};
-use super::reading::{Reading, counted};
+use super::reading::{Reading, counted, listed};
 use super::{Group, NO_CLASH, Part, Setting, Takes, look};
 use crate::approval::visible;
+use crate::duck::table::Column;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -77,22 +78,9 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         ));
     }
     if classes > MOST_CLASSES {
-        return Err(Failure::new(format!(
-            "`{}` and `{}` have {classes} different classes, and there is room for \
-             {MOST_CLASSES}. Add a step that puts rare ones together",
-            visible(&truth.name),
-            visible(&predicted.name),
-        )));
+        return Err(too_many_classes(&[truth, predicted], classes, MOST_CLASSES));
     }
-    let counts: BTreeMap<(String, String), u64> = reading
-        .all(
-            &format!(
-                "SELECT t, p, count(*) FROM ({both}) WHERE t IS NOT NULL AND p IS NOT NULL GROUP BY t, p"
-            ),
-            |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)),
-        )?
-        .into_iter()
-        .collect();
+    let counts = counts(reading, &both)?;
     let names: BTreeSet<&String> = counts.keys().flat_map(|(t, p)| [t, p]).collect();
     let mut names: Vec<&String> = names.into_iter().collect();
     names.sort_by(|a, b| in_order(a, b));
@@ -163,6 +151,30 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         }),
         now: vec![Said::share("Right", right, all, "all")],
     })
+}
+
+/// How many rows have which true and which predicted class.
+pub(super) type Counts = BTreeMap<(String, String), u64>;
+
+/// `both` has the true class `t` and the predicted one `p`.
+pub(super) fn counts(reading: &Reading<'_>, both: &str) -> Result<Counts, Failure> {
+    let sql = format!(
+        "SELECT t, p, count(*) FROM ({both}) WHERE t IS NOT NULL AND p IS NOT NULL GROUP BY t, p"
+    );
+    let all = reading.all(&sql, |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
+    Ok(all.into_iter().collect())
+}
+
+pub(super) fn too_many_classes(columns: &[&Column], classes: u64, most: u64) -> Failure {
+    let names = columns
+        .iter()
+        .map(|column| format!("`{}`", visible(&column.name)));
+    let names: Vec<String> = names.collect();
+    Failure::new(format!(
+        "{} have {classes} different classes, and there is room for {most}. Add a step that puts \
+         rare ones together",
+        listed(&names)
+    ))
 }
 
 /// First the numbers by their size, and then everything else like in a dictionary.
