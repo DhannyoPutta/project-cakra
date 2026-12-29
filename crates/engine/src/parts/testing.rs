@@ -149,6 +149,13 @@ pub fn line(figure: &Figure, i: usize) -> &Line {
     }
 }
 
+pub fn dots(figure: &Figure, i: usize) -> (&[(f64, f64)], &[String]) {
+    match &chart(figure).marks[i] {
+        Mark::Dots { points, names, .. } => (points, names),
+        other => panic!("{other:?}"),
+    }
+}
+
 pub fn cells(figure: &Figure) -> &[Cell] {
     let mut marks = chart(figure).marks.iter();
     let cells = marks.find_map(|mark| match mark {

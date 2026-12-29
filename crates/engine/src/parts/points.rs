@@ -96,14 +96,8 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     let mut series = Series::all(&names);
     let mut marks = dots(reading, &rows, names.len())?;
     let mut left_out = rows.left_out();
+    left_out.extend(sampled(&rows));
     let all = rows.all - rows.empty;
-    if all > MOST {
-        let shown = counted(MOST, "", "").trim_end().to_owned();
-        left_out.push(format!(
-            "{shown} of {} shown",
-            counted(all, "point", "points")
-        ));
-    }
     let mut now = Vec::new();
     let is_words = matches!(rows.across.kind, Kind::Words { .. });
     if reading.is_on("trend") && is_words {
@@ -169,7 +163,20 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
-fn dots(reading: &Reading<'_>, rows: &Rows, groups: usize) -> Result<Vec<Mark>, Failure> {
+/// What to say if there are more points than are drawn.
+pub(super) fn sampled(rows: &Rows) -> Option<String> {
+    let all = rows.all - rows.empty;
+    let shown = counted(MOST, "", "");
+    let all = (all > MOST).then(|| counted(all, "point", "points"))?;
+    Some(format!("{} of {all} shown", shown.trim_end()))
+}
+
+/// The points of each group.
+pub(super) fn dots(
+    reading: &Reading<'_>,
+    rows: &Rows,
+    groups: usize,
+) -> Result<Vec<Mark>, Failure> {
     let has_names = reading.has("name");
     let sql = format!("SELECT * FROM ({}) WHERE n IS NOT NULL", rows.placed());
     let sql = match rows.all - rows.empty > MOST {
@@ -203,22 +210,48 @@ fn dots(reading: &Reading<'_>, rows: &Rows, groups: usize) -> Result<Vec<Mark>, 
         .collect())
 }
 
-/// What the row of a point has besides what the point itself says.
-pub(super) fn row(reading: &Reading<'_>, (at, value): (f64, f64)) -> Result<Vec<Said>, Failure> {
+/// How to find the row of a point again.
+pub(super) struct Place {
+    pub from: String,
+    /// Expressions of SQL for where it stands from left to right, and how high.
+    pub across: String,
+    pub number: String,
+    /// The settings whose columns the point says itself.
+    pub known: &'static [&'static str],
+}
+
+pub(super) fn place(reading: &Reading<'_>) -> Result<Place, Failure> {
     let Parts { place, number, .. } = parts(reading, WANTED)?;
+    Ok(Place {
+        from: reading.from().to_owned(),
+        across: place.0,
+        number,
+        known: &["across", "of", "by", "name"],
+    })
+}
+
+/// What the row of a point has besides what the point itself says.
+pub(super) fn row(
+    reading: &Reading<'_>,
+    place: &Place,
+    (at, value): (f64, f64),
+) -> Result<Vec<Said>, Failure> {
     // JSON can change the last digit of a number.
     let is_it = |own: &str, number: f64| {
         let near = number.abs() * 1e-14;
         format!("abs(({own}) - {number:?}::DOUBLE) <= {near:?}::DOUBLE")
     };
-    let is_it = format!("{} AND {}", is_it(&place.0, at), is_it(&number, value));
-    let known = ["across", "of", "by", "name"].into_iter();
-    let known = known.filter(|setting| reading.has(setting));
+    let is_it = format!(
+        "{} AND {}",
+        is_it(&place.across, at),
+        is_it(&place.number, value)
+    );
+    let known = place.known.iter().filter(|setting| reading.has(setting));
     let known = known.map(|setting| Ok(&reading.column(setting)?.name));
     let known = known.collect::<Result<Vec<_>, Failure>>()?;
     let others = reading.table().columns.iter();
     let others: Vec<&Column> = others.filter(|one| !known.contains(&&one.name)).collect();
-    let from = reading.from();
+    let from = &place.from;
     let rows: u64 = reading.one(
         &format!("SELECT count(*) FROM {from} WHERE {is_it}"),
         |row| row.get(0),
@@ -324,15 +357,8 @@ fn trends(reading: &Reading<'_>, rows: &Rows) -> Result<Vec<Trend>, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use crate::parts::testing::{chart, close, expected, figure, row, why_nothing};
+    use crate::parts::testing::{chart, close, dots, expected, figure, row, why_nothing};
     use crate::parts::{Figure, Line, Mark, Said, Val};
-
-    fn dots(figure: &Figure, i: usize) -> (&[(f64, f64)], &[String]) {
-        match &chart(figure).marks[i] {
-            Mark::Dots { points, names, .. } => (points, names),
-            other => panic!("{other:?}"),
-        }
-    }
 
     fn trend(figure: &Figure) -> &Line {
         match chart(figure).marks.last() {

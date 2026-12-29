@@ -139,6 +139,21 @@ export const EXAMPLES: Example[] = [
     points: [[0.7, 0.4, "scoreSaid50 to 100%On average80%Came true2 of 3Share of these66.7%"]],
   },
   {
+    title: "Real against predicted",
+    show: `{ part = "real_predicted", from = "cups", truth = "cups", predicted = "guess" }`,
+    about: "guess against cups, 4 rows",
+    legend: "guessExactly right",
+    now: "Off on average 2R² 0.952",
+    points: [[0.278, 0.597, `cups 20guess20shop${HOSTILE}`]],
+  },
+  {
+    title: "Residuals",
+    show: `{ part = "residuals", from = "cups", truth = "cups", predicted = "guess" }`,
+    about: "guess minus cups, too high above the line, 4 rows",
+    now: "Too high on average 09 of 10 are within 3.4",
+    points: [[0.411, 0.864, "guess 26guess minus cups-4cups30shopHarbour"]],
+  },
+  {
     title: "Histogram",
     show: `{ part = "histogram", from = "visits", of = "minutes", bins = 4 }`,
     about: "minutes, 10 rows",
@@ -189,6 +204,9 @@ data = "events.csv"
 
 [nodes.scores]
 data = "scores.csv"
+
+[nodes.cups]
+data = "cups.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -198,6 +216,8 @@ data = "scores.csv"
   ]),
   "events.csv": table("day,what", [["2026-01-02", HOSTILE]]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
+  // Two too many, right, four too few, two too many.
+  "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
   "visits.csv": table("minutes,guests", [
     [0, 1], [0.5, 1], [1, 1], [1.5, 1], [2.5, 2], [3.5, 2], [4, 2], [5, 3], [5.5, 3], [8, 3],
   ]),

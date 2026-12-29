@@ -31,6 +31,7 @@ pub mod look;
 mod numbers;
 mod points;
 mod precision_recall;
+mod predicted;
 mod ranking;
 mod reading;
 mod roc_curve;
@@ -58,6 +59,8 @@ pub const ALL: &[Part] = &[
     roc_curve::PART,
     precision_recall::PART,
     calibration::PART,
+    predicted::REAL,
+    predicted::RESIDUALS,
 ];
 
 /// The one that messages take as an example.
@@ -335,8 +338,8 @@ pub(crate) fn count(
     (part.count)(&reading(duckdb, tables, show))
 }
 
-/// What else the row of a point has, by the two numbers of the point. Only [`points`] has a mark
-/// for each row. For all other parts there is nothing to say.
+/// What else the row of a point has, by the two numbers of the point. For a part without a mark
+/// for each row there is nothing to say.
 pub(crate) fn row(
     duckdb: &duckdb::Connection,
     tables: Vec<Table>,
@@ -344,10 +347,14 @@ pub(crate) fn row(
     at: (f64, f64),
 ) -> Result<Vec<Said>, Failure> {
     let part = show.check().map_err(Failure::new)?;
-    match part.name == points::PART.name {
-        true => points::row(&reading(duckdb, tables, show), at),
-        false => Ok(Vec::new()),
-    }
+    let reading = reading(duckdb, tables, show);
+    let place = match part.name {
+        "points" => points::place(&reading)?,
+        "real_predicted" => predicted::real_place(&reading)?,
+        "residuals" => predicted::residual_place(&reading)?,
+        _ => return Ok(Vec::new()),
+    };
+    points::row(&reading, &place, at)
 }
 
 fn reading<'a>(duckdb: &'a duckdb::Connection, tables: Vec<Table>, show: &'a Show) -> Reading<'a> {
