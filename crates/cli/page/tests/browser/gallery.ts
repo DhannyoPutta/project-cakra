@@ -507,7 +507,7 @@ export const EXAMPLES: Example[] = [
     show: `{ part = "forest_plot", from = "ratios", by = "study", of = "ratio", low = "low", high = "high", compares = "ratio", overall = "Both" }`,
     about: "ratio by study",
     now: "Bothratio 2From 1.41 to 2.83",
-    points: [[0.5, 0.3, "Firstratio4From2 to 8"]],
+    points: [[0.5, 0.05, "Firstratio4From2 to 8"]],
   },
   {
     title: "Kaplan-Meier curve",
@@ -518,6 +518,18 @@ export const EXAMPLES: Example[] = [
     points: [
       [0.02, 0.5, `months 0yes100%, 100% to 100%, 4 of 4 still watched${HOSTILE}100%, 100% to 100%, 2 of 2 still watched`],
       [0.4, 0.5, `months 4yes75%, 32.6% to 100%, 3 of 4 still watched${HOSTILE}50%, 0% to 100%, 2 of 2 still watched`],
+    ],
+  },
+  {
+    title: "Sankey diagram",
+    show: `{ part = "sankey_diagram", from = "ways", source = "came_by", target = "did", of = "visitors" }`,
+    about: "visitors from came_by to did",
+    now: "Walked by to Ordered 60 of 100 (60%)",
+    points: [
+      [0.01, 0.2, "Walked byvisitors100 of 160Share of all62.5%"],
+      [0.25, 0.1, "Walked by to Orderedvisitors60 of 100Share of Walked by60%"],
+      [0.5, 0.2, "Orderedvisitors90 of 160Share of all56.3%"],
+      [0.8, 0.8, `Only looked to ${HOSTILE}visitors70 of 70Share of Only looked100%`],
     ],
   },
 ];
@@ -643,6 +655,9 @@ data = "ratios.csv"
 
 [nodes.guests]
 data = "guests.csv"
+
+[nodes.ways]
+data = "ways.csv"
 `,
   "weeks.csv": table("week,cups", [["2026-01-05", 100], ["2026-01-12", 108]]),
   // Each day has a coffee and something else: 10, 20 and 12 cups.
@@ -677,6 +692,10 @@ data = "guests.csv"
   "ratios.csv": table("study,ratio,low,high", [["First", 4, 2, 8], ["Second", 1, 0.5, 2], ["Both", 2, 1.41, 2.83]]),
   "guests.csv": table("months,left,card", [
     [2, "yes", "yes"], [4, "no", "yes"], [6, "yes", "yes"], [8, "no", "yes"], [4, "yes", HOSTILE], [8, "yes", HOSTILE],
+  ]),
+  "ways.csv": table("came_by,did,visitors", [
+    ["Walked by", "Ordered", 60], ["Walked by", "Only looked", 40], ["Website", "Ordered", 30], ["Website", "Only looked", 30],
+    ["Ordered", "Came back", 60], ["Ordered", HOSTILE, 30], ["Only looked", HOSTILE, 70],
   ]),
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.

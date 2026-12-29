@@ -42,6 +42,7 @@ mod ecdf_plot;
 mod error_bar_plot;
 mod feature_importance;
 mod figure;
+mod flowing;
 mod forest_plot;
 mod funnel_chart;
 mod gantt_chart;
@@ -68,6 +69,7 @@ mod reading;
 mod ridgeline_plot;
 mod roc_curve;
 mod rows;
+mod sankey_diagram;
 mod scatter_plot;
 mod scores;
 mod shares;
@@ -84,6 +86,7 @@ mod waterfall_chart;
 pub use certain::*;
 pub use comparing::*;
 pub use figure::*;
+pub use flowing::*;
 pub use marked::*;
 pub(crate) use reading::{Listing, Reading};
 pub use sheet::*;
@@ -140,6 +143,7 @@ pub const ALL: &[Part] = &[
     error_bar_plot::PART,
     forest_plot::PART,
     kaplan_meier_curve::PART,
+    sankey_diagram::PART,
     annotated_text::PART,
     annotated_image::PART,
     image_grid::PART,

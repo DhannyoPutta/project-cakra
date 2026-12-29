@@ -90,6 +90,12 @@ export type Band = { first: number; rows: number; empty: number[] };
 /** A number, and from where to where the true one could be. `is_overall` is made of all the others. */
 export type Estimate = { up: number; value: number; from: number; to: number; is_overall: boolean; said: Said[] };
 
+/** Somewhere that things come from or go to: its name, how many steps from the beginning, and how
+ * much comes to it or goes on. */
+export type Place = { up: number; stage: number; value: number; colour: Paint; said: Said[] };
+/** What goes from one place to another one. */
+export type Stream = { from: number; to: number; value: number; said: Said[] };
+
 /** What the weakest and the strongest colour stand for. */
 export type Ramp = {
   from: number;
@@ -164,6 +170,8 @@ export type Mark =
   | { is: "bands"; bands: Band[] }
   /** One in each row of an `up` with words. In a ratio, nothing differs at 1 and not at 0. */
   | { is: "estimates"; series: number; estimates: Estimate[]; is_ratio: boolean }
+  /** The words of `up` are the names of the places. */
+  | { is: "streams"; series: number; places: Place[]; streams: Stream[] }
   /** Each has a column of `across` and a row of `up`, which goes down here. */
   | { is: "cells"; cells: Cell[]; ramp?: Ramp }
   /** Small charts of each column against each other one, with bars where one meets itself. Each

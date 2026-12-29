@@ -14,6 +14,7 @@ import { pairsOf } from "./pairs.ts";
 import { panelsOf } from "./panels.ts";
 import { ridgesOf } from "./ridges.ts";
 import { ringOf } from "./ring.ts";
+import { sankeyOf } from "./sankey.ts";
 import { scaledOf } from "./scaled.ts";
 import { stagesOf } from "./stages.ts";
 import { tilesOf } from "./tiles.ts";
@@ -23,7 +24,7 @@ export type Spot = { x: number; y: number };
 export type Box = Spot & { wide: number; high: number };
 
 export type Shape =
-  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
+  | { is: "line" | "dashes" | "signs" | "hollow" | "area" | "bars" | "boxes" | "whiskers" | "middles" | "far" | "reaches" | "specks" | "wells" | "bubbles" | "hexagons" | "streams"; path: string; colour: string; thick?: number; /** Nothing of it is drawn outside. */ window?: Box }
   | { is: "rule" | "event"; path: string; colour?: string }
   | { is: "zone"; path: string; colour: string }
   | { is: "cell"; box: Box; fill: string; ink: string; words: string[] }
@@ -114,6 +115,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "stages": return stagesOf(chart, mark, width);
       case "moves": return movesOf(chart, mark, width);
       case "estimates": return forestOf(chart, mark, width);
+      case "streams": return sankeyOf(chart, mark, width, height);
       case "falls": return fallsOf(chart, mark, width, height);
       case "slices": return ringOf(chart, mark, width, height);
       case "tiles": return tilesOf(chart, mark, width, height);

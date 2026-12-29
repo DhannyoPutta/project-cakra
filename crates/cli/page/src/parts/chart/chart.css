@@ -140,6 +140,11 @@
   fill-opacity: 0.28;
 }
 
+/* Where two cross, one still sees both. */
+.part-streams {
+  fill-opacity: 0.38;
+}
+
 .part-answers .part-behind,
 .part-answers .part-front {
   position: absolute;

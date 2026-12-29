@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::certain::Estimate;
 use super::comparing::{Band, Fall, Move, Slice, Tile};
+use super::flowing::{Place, Stream};
 use super::marked::{Images, MarkedText};
 use super::sheet::Sheet;
 
@@ -281,6 +282,12 @@ pub enum Mark {
         estimates: Vec<Estimate>,
         /// Nothing differs at 1 and not at 0, and twice as much is as far from it as half of it.
         is_ratio: bool,
+    },
+    /// What goes from place to place. The words of `up` are their names.
+    Streams {
+        series: usize,
+        places: Vec<Place>,
+        streams: Vec<Stream>,
     },
     /// Bars beside each other without room between them.
     Bins {

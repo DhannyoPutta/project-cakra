@@ -146,6 +146,10 @@ export function movedMark(mark: Mark, across: number[] | null, up: number[] | nu
     case "stages": return [{ ...mark, lengths: mark.lengths.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
     case "moves": return [{ ...mark, moves: mark.moves.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "estimates": return [{ ...mark, estimates: mark.estimates.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0).sort((a, b) => a.up - b.up) }];
+    case "streams": return [{
+      ...mark, places: mark.places.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0),
+      streams: mark.streams.map((one) => ({ ...one, from: to(up, one.from), to: to(up, one.to) })).filter(({ from, to }) => from >= 0 && to >= 0),
+    }];
     case "tiles": return [{ ...mark, tiles: mark.tiles.map((one) => ({ ...one, up: to(up, one.up) })).filter(({ up }) => up >= 0) }];
     case "falls": return [{ ...mark, falls: mark.falls.map((one) => ({ ...one, at: to(across, one.at) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at) }];
     case "bands": return [{ ...mark, bands: across === null ? mark.bands : mark.bands.map((one) => ({ ...one, empty: across.map((at) => one.empty[at]!) })) }];

@@ -217,7 +217,7 @@ function Drawn({ shape, opacity }: { shape: Shape; opacity: number | undefined }
     }
     default: {
       const { is, path, colour, thick } = shape;
-      const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs" || is === "hexagons";
+      const isFilled = is === "bars" || is === "area" || is === "boxes" || is === "signs" || is === "hexagons" || is === "streams";
       const paint = isFilled ? { fill: colour } : is === "bubbles" ? { fill: colour, stroke: colour } : is === "middles" || is === "reaches" || is === "wells" ? {} : { stroke: colour };
       return (
         <>

@@ -6,6 +6,7 @@ import { closerTo } from "../src/parts/chart/closer.ts";
 import type { Axis, Chart, Figure, Mark, Said, Spread } from "../src/parts/chart/figure.ts";
 import { styled, type Look } from "../src/parts/chart/look.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
+import { wake } from "../src/parts/chart/pointer.ts";
 import { numbersOf } from "../src/parts/saving/numbers.ts";
 
 const words = (...all: string[]): Axis => ({ is: "words", name: null, words: all });
@@ -112,4 +113,65 @@ test("who still is there goes down in steps from 100%, with its band", () => {
   const near = drawn(closerTo(stays, plot.partOf!(plot.right * 0.2, plot.right * 0.8)!));
   assert.deepEqual(told(near), ["months 1, Share 75%", "months 3, Share 37.5%"]);
   assert.equal(numbersOf(stays)!.split("\n")[1], "0,100,4,,");
+});
+
+const place = (up: number, stage: number, value: number, colour = "blue") => ({ up, stage, value, colour, said: [said("visitors", value)] });
+const stream = (from: number, to: number, value: number) => ({ from, to, value, said: [said("visitors", { count: value, all: 100, of: "Walked by", is_amount: true })] });
+const visits = figureOf({ up: words("Walked by", "Website", "Ordered", "Looked") }, {
+  is: "streams", series: 0,
+  places: [place(0, 0, 100), place(1, 0, 60, "orange"), place(2, 1, 90), place(3, 1, 70, "grey")],
+  streams: [stream(0, 2, 60), stream(0, 3, 40), stream(1, 2, 30), stream(1, 3, 30)],
+});
+
+test("bands are as wide as their amounts and stand on each other at both ends", () => {
+  const plot = drawn(visits);
+  assert.deepEqual(told(plot), [
+    "Walked by, visitors 100", "Walked by to Ordered, visitors 60 of 100, Share of Walked by 60%", "Walked by to Looked, visitors 40 of 100, Share of Walked by 40%",
+    "Website, visitors 60", "Website to Ordered, visitors 30 of 100, Share of Walked by 30%", "Website to Looked, visitors 30 of 100, Share of Walked by 30%",
+    "Ordered, visitors 90", "Looked, visitors 70",
+  ]);
+  const boxes = plot.hits().flatMap(({ chosen }) => (chosen.is === "box" ? [chosen.box] : []));
+  const [walked, website, ordered, looked] = boxes as [typeof boxes[0], typeof boxes[0], typeof boxes[0], typeof boxes[0]];
+  assert(Math.abs(walked!.high / website!.high - 100 / 60) < 1e-9);
+  assert(boxes.every((box) => box!.y >= 0 && box!.y + box!.high <= plot.height));
+  // At its beginning, the second band of `Walked by` is below the first one, and at its end on top of the other one.
+  const { find } = wake(plot);
+  const at = (x: number, y: number) => { const hit = find(x, y); return hit === null ? null : told(plot)[hit]!.split(",")[0]; };
+  assert.equal(at(12, walked!.y + walked!.high * 0.9), "Walked by to Looked");
+  assert.equal(at(288, looked!.y + 5), "Walked by to Looked");
+  assert.equal(at(288, ordered!.y + ordered!.high - 3), "Website to Ordered");
+  // Between the bands there is nothing.
+  assert.equal(at(150, 1), null);
+  assert.deepEqual(plot.shapes.map((shape) => ("colour" in shape ? shape.colour : "")).slice(0, 4).map((colour) => colour!.slice(-5, -1)), ["Blue", "Blue", "ange", "ange"]);
+  assert.equal(plot.partOf, undefined);
+  assert.equal(numbersOf(visits), "from,to,value\nWalked by,Ordered,60\nWalked by,Looked,40\nWebsite,Ordered,30\nWebsite,Looked,30\n");
+});
+
+test("names of places from both sides do not meet, and very small ones have room", () => {
+  const long = figureOf({ up: words("A very long name of a place", "Another very long name here") }, { is: "streams", series: 0, places: [place(0, 0, 5), place(1, 1, 5)], streams: [stream(0, 1, 5)] });
+  const [one, , other] = drawn(long).labels as [Plot["labels"][0], unknown, Plot["labels"][0]];
+  assert(one!.x + one!.words.length * 6.6 < other!.x - other!.words.length * 6.6, `${one!.words} ${other!.words}`);
+  // One large place and seven that are almost nothing.
+  const names = Array.from({ length: 9 }, (_, i) => `p${i}`);
+  const values = names.map((_, i) => (i < 2 ? 1000 : 0.001));
+  const small = figureOf({ up: words(...names) }, {
+    is: "streams", series: 0, places: [place(0, 0, 1000), ...names.slice(1).map((_, i) => place(i + 1, 1, values[i + 1]!))],
+    streams: names.slice(1).map((_, i) => stream(0, i + 1, values[i + 1]!)),
+  });
+  const plot = drawn(small);
+  const ys = plot.labels.filter(({ words }) => /^p[1-8]/.test(words)).map(({ y }) => y).sort((a, b) => a - b);
+  assert.equal(ys.length, 8);
+  ys.slice(1).forEach((y, i) => assert(y - ys[i]! >= 13, String(ys)));
+  assert(ys.at(-1)! <= plot.height + 1);
+  const boxes = plot.hits().flatMap(({ chosen }) => (chosen.is === "box" ? [chosen.box!] : []));
+  assert(boxes.every((box) => box.high >= 1 && box.y + box.high <= plot.height));
+  // Also a thin one can be found.
+  assert.equal(plot.hits().length, 17);
+});
+
+test("only some places in another order keep what goes between them", () => {
+  const plot = drawn(looked(visits, { order: ["Website", "Walked by", "Ordered"], names: { Ordered: "Bought" }, colours: { Website: "teal" } }));
+  assert.deepEqual(told(plot).map((one) => one.split(",")[0]), ["Website", "Website to Bought", "Walked by", "Walked by to Bought", "Bought"]);
+  assert(plot.shapes.some((shape) => shape.is === "streams" && shape.colour === "var(--colours-seriesTeal)"));
+  assert.equal(typeof plotOf(looked(visits, { order: ["Ordered"] }), 300, 160), "string");
 });

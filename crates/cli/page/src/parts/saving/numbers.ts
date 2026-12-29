@@ -92,6 +92,7 @@ function ofMark(mark: Mark, { across, up, series }: Chart): Row[] {
     case "corner": return [{ line: mark.name, at: placeOn(across, mark.at) }];
     case "moves": return mark.moves.map(({ up: row, before, after }) => ({ name: placeOn(up, row), [series[0]?.name ?? "before"]: before, [series[1]?.name ?? "after"]: after }));
     case "estimates": return mark.estimates.map(({ up: row, value: own, from, to }) => ({ name: placeOn(up, row), [first]: own, low: from, high: to }));
+    case "streams": return mark.streams.map(({ from, to, value: own }) => ({ from: placeOn(up, from), to: placeOn(up, to), value: own }));
     case "falls": return mark.falls.map(({ at: place, from, to, series: index }) => ({ ...at(place), ...group(index), from, to }));
     case "slices": return mark.slices.map(({ series: index, value }) => ({ name: series[index]!.name, [mark.name]: value }));
     case "tiles": return mark.tiles.map(({ up: row, value }) => ({ name: placeOn(up, row), value }));
