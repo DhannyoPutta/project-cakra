@@ -4,6 +4,7 @@
 import type { Part } from "./closer.ts";
 import type { Chart, Point, Said } from "./figure.ts";
 import { bandsOf } from "./bands.ts";
+import { belowOfEach } from "./below.ts";
 import { calendarOf } from "./calendar.ts";
 import { fallsOf } from "./falls.ts";
 import { forestOf } from "./forest.ts";
@@ -126,6 +127,7 @@ export function plotOf(chart: Chart, width: number, height: number, hidden: Read
       case "spans": return timelineOf({ ...chart, marks }, width);
     }
   }
+  if (chart.is_below) return belowOfEach({ ...chart, marks }, width, height);
   if (chart.is_split) return panelsOf(chart, width);
   return scaledOf({ ...chart, marks }, width, height);
 }

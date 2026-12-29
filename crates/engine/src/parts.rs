@@ -75,6 +75,7 @@ mod rows;
 mod sankey_diagram;
 mod scatter_plot;
 mod scores;
+mod seasonal_decomposition;
 mod shares;
 mod sheet;
 mod small_multiples;
@@ -118,6 +119,7 @@ pub const ALL: &[Part] = &[
     area_chart::PART,
     small_multiples::PART,
     bump_chart::PART,
+    seasonal_decomposition::PART,
     calendar_heatmap::PART,
     gantt_chart::PART,
     candlestick_chart::PART,

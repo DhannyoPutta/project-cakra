@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Axis, Chart, Figure, Mark } from "../src/parts/chart/figure.ts";
+import { hasLegend } from "../src/parts/chart/legend.ts";
 import { styled, type Look } from "../src/parts/chart/look.ts";
 import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
 import { numbersOf } from "../src/parts/saving/numbers.ts";
@@ -72,4 +73,42 @@ test("a group of a bump chart can have its own name and colour, and others can b
   const day = 86_400_000;
   const one = made([{ is: "ranks", series: 0, ranks: [{ up: 0, points: [[0, 1], [day, 1]], said: [[], []] }] }], { across: { is: "time", name: null, is_day: true }, up: words("Iced") });
   assert.deepEqual(told(drawn(one)), ["Iced, 1 January 1970", "Iced, 2 January 1970"]);
+});
+
+/** Four rows: what was measured, two parts of it, and bars for what is left. */
+const below = made(
+  [
+    { is: "line", series: 0, points: [[0, 100], [1, 120], [2, 110], [3, 160]] },
+    { is: "line", series: 1, points: [[0, null], [1, 115], [2, 125], [3, null]] },
+    { is: "line", series: 2, points: [[0, -5], [1, 5], [2, -5], [3, 5]] },
+    { is: "bars", series: 3, points: [[1, 0.5]] },
+    { is: "bars", series: 4, points: [[2, -10.4]] },
+  ],
+  { is_below: true, series: ["cups", "Trend", "Each week again", "What is left", "Unusual"].map((name) => ({ name, colour: "blue" })) },
+);
+
+test("the parts of a line stand below each other, all at the same scale", () => {
+  const plot = drawn(below);
+  const lines = plot.shapes.flatMap((shape) => (shape.is === "line" && !shape.colour.includes("grid") ? [shape.path] : []));
+  const highOf = (path: string) => {
+    const all = [...path.matchAll(/[-\d.]+,([-\d.]+)/g)].map(([, y]) => Number(y));
+    return Math.max(...all) - Math.min(...all);
+  };
+  // The first one goes 60 up and down, the trend 10 and the week 10.
+  assert.equal(lines.length, 5);
+  assert(Math.abs(highOf(lines[0]!) / highOf(lines[1]!) - 6) < 0.1 && Math.abs(highOf(lines[1]!) - highOf(lines[2]!)) < 0.2);
+  const names = ["cups", "Trend", "Each week again", "What is left"].map((name) => plot.labels.find(({ words }) => words === name)!.y);
+  assert.deepEqual(names, names.toSorted((a, b) => a - b));
+  assert(plot.labels.some(({ words }) => words === "2, -10"));
+  assert.equal(hasLegend(below), false);
+  assert.deepEqual(told(plot)[2], "2, cups 110, Trend 125, Each week again -5, Unusual -10.4");
+  // Where the trend has not begun, nothing is said about it.
+  assert.deepEqual(told(plot)[0], "0, cups 100, Each week again -5");
+});
+
+test("a part of the rows can be looked at, and very large, equal or missing numbers break nothing", () => {
+  assert.deepEqual(told(looked(below, { across: { from: 1, to: 2 }, format: "0.0" })).map((one) => one.split(",")[1]), [" cups 120.0", " cups 110.0"]);
+  assert.equal(typeof plotOf({ ...below, marks: [] }, 330, 162), "string");
+  const rows = (...values: number[]) => ({ ...below, marks: [0, 1].map((series): Mark => ({ is: "line", series, points: values.map((value, i) => [i, value]) })) });
+  for (const chart of [rows(5), rows(5, 5, 5), rows(-1.7e308, 1.7e308), rows(1e-320, 0)]) drawn(chart, 90);
 });

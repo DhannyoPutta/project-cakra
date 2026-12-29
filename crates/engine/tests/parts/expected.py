@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2"]
+# dependencies = ["numpy==2.6.0", "scikit-learn==1.10.0", "scipy==1.18.1", "pandas==3.1.2", "matplotlib==3.11.2", "statsmodels==0.15.0"]
 # ///
 """Makes `expected.json`: data, and what well-known packages say about it. The tests of the parts
 compare our numbers with these. Run it with `uv run expected.py` after adding something."""
@@ -16,6 +16,7 @@ from matplotlib import pyplot as plt
 from scipy import stats
 from sklearn import metrics
 from sklearn.calibration import calibration_curve
+from statsmodels.tsa.seasonal import seasonal_decompose
 
 random = np.random.default_rng(7)
 expected = {}
@@ -337,5 +338,15 @@ add(
     places=places,
     low=[float(stats.norm.ppf(stats.beta.ppf(0.025, i, n + 1 - i))) for i, n in places],
 )
+
+# An average in the middle of a whole period, with half of both ends if that is even, and then the
+# average of what is left at each place of a period, less the average of all of these.
+for period in (7, 12):
+    place = np.arange(60)
+    sold = np.round(100 + 0.8 * place + 20 * np.sin(2 * np.pi * place / period) + own.normal(0, 4, 60), 1)
+    parts = seasonal_decompose(sold, model="additive", period=period, two_sided=True)
+    plain = lambda all: [None if np.isnan(one) else float(one) for one in all]
+    says = {"trend": plain(parts.trend), "season": plain(parts.seasonal), "left": plain(parts.resid)}
+    add(f"seasonal_decomposition_{period}", {"x": place, "n": sold}, **says)
 
 Path(__file__).with_name("expected.json").write_text(json.dumps(expected, indent=1) + "\n")

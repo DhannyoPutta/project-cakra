@@ -76,6 +76,10 @@ pub struct Chart {
     /// Each series has a small chart of its own, all with the same axes.
     #[serde(default, skip_serializing_if = "is_no")]
     pub is_split: bool,
+    /// Each line has a row of its own below the one before, and all bars together have the last
+    /// one. All rows have the same scale, so that their sizes compare.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub is_below: bool,
     /// Which numbers are percentages, and are written so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub percent: Option<Percent>,
@@ -660,6 +664,7 @@ impl Chart {
             bars: Stand::default(),
             answers: Answers::default(),
             is_split: false,
+            is_below: false,
             percent: None,
             what: None,
             series,

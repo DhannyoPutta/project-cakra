@@ -394,6 +394,13 @@ export const EXAMPLES: Example[] = [
     ],
   },
   {
+    title: "Parts of a line",
+    show: `{ part = "seasonal_decomposition", from = "each_day", across = "day", of = "cups", period = 7 }`,
+    about: "cups, split in three, all at one scale, no trend for the first and the last 3",
+    now: "Trend 23 to 37Highest on Sunday 3",
+    points: [[0.47, 0.5, "15 January 2026cups30Trend30Each week again0What is left0"], [0.01, 0.9, "5 January 2026cups17Each week again-3"]],
+  },
+  {
     title: "Calendar",
     show: `{ part = "calendar_heatmap", from = "weeks", across = "week", of = "cups" }`,
     about: "cups by week",
@@ -659,6 +666,9 @@ data = "shops.csv"
 [nodes.money]
 data = "money.csv"
 
+[nodes.each_day]
+data = "each_day.csv"
+
 [nodes.months]
 data = "months.csv"
 
@@ -748,6 +758,8 @@ data = "ways.csv"
   "scores.csv": table("came,score", [["yes", 0.9], ["no", 0.8], ["yes", 0.7], ["no", 0.1]]),
   // Two too many, right, four too few, two too many.
   "cups.csv": table("cups,guess,shop", [[10, 12, "Harbour"], [20, 20, HOSTILE], [30, 26, "Harbour"], [40, 42, "Market"]]),
+  // One more each day, and 3 less on a Monday to 3 more on a Sunday.
+  "each_day.csv": table("day,cups", times(21, 0).map((_, i) => [`2026-01-${String(5 + i).padStart(2, "0")}`, 20 + i + (i % 7) - 3])),
   "months.csv": table("month,drink,cups", [
     ["Jan", "Coffee", 9], ["Jan", "Tea", 7], ["Jan", HOSTILE, 1], ["Feb", "Coffee", 8], ["Feb", "Tea", 7], ["Feb", HOSTILE, 7],
     ["Mar", "Coffee", 2], ["Mar", "Tea", 7], ["Mar", HOSTILE, 9],

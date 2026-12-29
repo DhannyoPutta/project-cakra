@@ -47,6 +47,7 @@ export const PICTURES: Record<string, Small> = {
   area_chart: { soft: under(28, 20, 24, 12, 16, 7, 10), line: line(28, 20, 24, 12, 16, 7, 10) },
   small_multiples: { line: "M4 14l7-5l6 4l7-7M34 8l7 4l6-3l7 5M64 15l7-3l6-6l7 2M4 36l7-2l6-5l7 1M34 30l7 3l6-5l7 6M64 28l7 1l6 5l7 1", greyLine: "M4 18H24M34 18H54M64 18H84M4 39H24M34 39H54M64 39H84" },
   bump_chart: { greyLine: "M4 14C24 14 24 5 45 5S66 14 86 14M4 23C24 23 24 32 45 32S66 23 86 23", otherLine: "M4 5C24 5 24 23 45 23S66 34 86 34", line: "M4 34C24 34 24 14 45 14S66 5 86 5" },
+  seasonal_decomposition: { greyLine: "M4 11l7-3l7 5l7-6l7 3l7-5l7 6l7-6l7 3l7-5l7 5l7-6l5 2M12 37v-4M22 37v3M32 37v-3M42 37v2M52 37v-2M72 37v3M80 37v-3", line: "M4 20C30 19 60 16 86 14M4 28q5-6 10 0t10 0t10 0t10 0t10 0t10 0t10 0t10 0", otherLine: "M62 37V31" },
   calendar_heatmap: cells(5, 2, 8, 7.4, "1121312113", "1213111321", "2111321112", "1312113121", "3231232323"),
   gantt_chart: { main: box(4, 4, 32, 6) + box(38, 22, 28, 6), grey: box(24, 13, 26, 6), other: box(66, 31, 20, 6) },
   candlestick_chart: { line: "M12 12V34M38 4V26M64 6V22", main: box(8, 17, 8, 12) + box(34, 9, 8, 12) + box(60, 9, 8, 8), otherLine: "M25 10V30M51 6V28M77 12V32", other: box(21, 14, 8, 10) + box(47, 11, 8, 11) + box(73, 17, 8, 9) },

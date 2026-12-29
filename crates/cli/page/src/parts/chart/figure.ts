@@ -251,6 +251,9 @@ export type Chart = {
   answers?: "place" | "nearest";
   /** Each series has a small chart of its own, all with the same axes. */
   is_split?: boolean;
+  /** Each line has a row of its own below the one before, and all bars together have the last one.
+   * All rows have the same scale. */
+  is_below?: boolean;
   /** The numbers that go up are percentages, and are written so, or those on both axes. */
   percent?: "up" | "both";
   /** What the bars measure, if each series is a group. */
