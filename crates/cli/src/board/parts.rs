@@ -20,7 +20,7 @@ use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::images::{self, Place};
 use cakrawala_engine::parts::{self as library, Figure, Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
-use cakrawala_engine::run::{Failure, JobInput, Source, Step};
+use cakrawala_engine::run::{Failure, JobInput, Source, Step, Why};
 use cakrawala_engine::shown;
 use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::views::Way;
@@ -125,6 +125,18 @@ fn trouble(message: impl Into<String>) -> No {
     conflict("trouble", plain(&message.into()))
 }
 
+/// The word for a failure that says nothing about what was asked.
+pub const NO_ENGINE: &str = "no_engine";
+
+/// Why the engine gave no answer.
+fn failed(failure: Failure) -> No {
+    let word = match failure.why {
+        Why::Engine => NO_ENGINE,
+        _ => "trouble",
+    };
+    conflict(word, plain(&failure.message))
+}
+
 /// What of the project somebody looks at, and what reads it.
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
@@ -141,6 +153,8 @@ pub enum Of<'a> {
     Now(&'a Session),
     /// How it was in an earlier run.
     Past(&'a Arc<Seen>),
+    /// One look, for whoever has no board.
+    Look(&'a Arc<Seen>),
 }
 
 impl<'a> Scene<'a> {
@@ -156,14 +170,14 @@ impl<'a> Scene<'a> {
     pub fn seen(&self) -> Option<Arc<Seen>> {
         match self.of {
             Of::Now(session) => session.seen(),
-            Of::Past(seen) => Some(Arc::clone(seen)),
+            Of::Past(seen) | Of::Look(seen) => Some(Arc::clone(seen)),
         }
     }
 
     pub fn results(&self, step: &str) -> BTreeMap<String, SavedResult> {
         let seen = match self.of {
             Of::Now(session) => return session.results(step),
-            Of::Past(seen) => seen,
+            Of::Past(seen) | Of::Look(seen) => seen,
         };
         let results = seen.results.get(step).or_else(|| seen.older.get(step));
         results.cloned().unwrap_or_default()
@@ -297,7 +311,7 @@ pub fn values(
         characters: LONGEST_VALUE,
     };
     let listed = scene.engine.list(listing, stop);
-    let listed = listed.map_err(|failure| trouble(failure.message))?;
+    let listed = listed.map_err(failed)?;
     Ok(json!({ "values": listed }))
 }
 
@@ -398,7 +412,7 @@ pub fn drawn(scene: Scene<'_>, step: &str, layer: Layer) -> Result<Drawn, No> {
         columns: [Some(column), upper].into_iter().flatten().collect(),
     };
     let drawn = scene.engine.draw(drawing, scene.stop);
-    drawn.map_err(|failure| trouble(failure.message))
+    drawn.map_err(failed)
 }
 
 /// A ready-made part (`crates/engine/src/parts.rs`) with its settings.
@@ -469,7 +483,7 @@ fn of_part<T>(
         tables,
         images,
     };
-    ask(scene.engine, wanted).map_err(|failure| trouble(failure.message))
+    ask(scene.engine, wanted).map_err(failed)
 }
 
 /// A step, or one of its results, such as `forecast.cups`.
@@ -498,7 +512,7 @@ pub fn rows_of(
         sift,
     };
     let start = engine.peek(wanted, stop);
-    let start = start.map_err(|failure| trouble(failure.message))?;
+    let start = start.map_err(failed)?;
     let columns = start.columns.iter();
     let columns = columns.map(|(name, kind)| json!({ "name": name, "type": kind }));
     let rows = start.rows.into_iter().map(|row| {

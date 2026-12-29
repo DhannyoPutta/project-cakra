@@ -154,6 +154,31 @@ impl Seen {
         seen
     }
 
+    /// Only what the cards of views show, without how heavy anything is. `needs_steps` says
+    /// whether one of them shows what a step gave, because finding that reads all data.
+    pub fn for_views(
+        project: Project,
+        needs_steps: bool,
+        engine: &Duck,
+        stop: &AtomicBool,
+    ) -> Result<Self, String> {
+        let mut seen = Self::empty();
+        if let Some(trouble) = seen.ask(&project) {
+            return Err(trouble);
+        }
+        let store = Store::new(&project.folder);
+        // Before the yes, what is in the folder of results can be from anybody.
+        if needs_steps && seen.is_trusted && store.has_results() {
+            let _in_use = store.in_use();
+            let approved = ask::approval(&project, false)?;
+            let known = preflight::known(&project, &approved, &store, engine, stop)?;
+            seen.find_results(&project, &store, &known.recipes, &known.standings);
+            seen.standings = Some(known.standings);
+        }
+        seen.project = Some(project);
+        Ok(seen)
+    }
+
     /// Finds out what there is to ask the user, or why nobody knows.
     fn ask(&mut self, project: &Project) -> Option<String> {
         match ask::asks(project) {

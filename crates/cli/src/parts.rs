@@ -86,7 +86,7 @@ fn card() -> String {
             the line `[[card]]`.\n\
             \nA result is called like its step, or like `step.name` if it gives several. No part joins two\n\
             tables, keeps some of the rows or counts something new. A step with SQL does that first.\n\
-            `cakrawala check` says whether the file can be read."
+            `cakrawala check` says whether the file can be read and each card can be drawn."
 }
 
 fn style() -> String {

@@ -188,7 +188,10 @@ fn what_is_wrong_is_said_with_its_file_and_line() {
     assert!(mistake(&project, "Two words").contains("small letters"));
     assert!(mistake(&project, "view").contains("one card already"));
     assert!(!charts::placed(project.path()).contains(&"Two words".to_owned()));
-    let found = views::problems(project.path(), &results());
+    let found = views::problems(
+        project.path(),
+        &charts::all(project.path(), Some(&results())),
+    );
     let found: Vec<String> = found.iter().map(ToString::to_string).collect();
     assert_eq!(found.len(), 4, "{found:?}");
     assert!(

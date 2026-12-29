@@ -55,30 +55,37 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
     match if_exists(refuse_link(&folder)) {
         Ok(Some(())) => {}
         Ok(None) => return Vec::new(),
-        Err(_) => return vec![View::broken(FOLDER, None, ELSEWHERE)],
+        Err(_) => return vec![broken(FOLDER, None, ELSEWHERE)],
     }
     let charts = names(&folder, MOST).map(|name| match read(project, FOLDER, &name) {
         // It also names the file with its place.
         _ if !is_valid_name(&name) => {
             let message = "a chart has a name with small letters, digits and `_`";
-            View::broken(&name, None, message)
+            broken(&name, None, message)
         }
         Ok(text) => one(&name, &text, results),
-        Err(message) => View::broken(&name, None, message),
+        Err(message) => broken(&name, None, message),
     });
     charts.collect()
+}
+
+fn broken(name: &str, line: Option<usize>, message: impl Into<String>) -> View {
+    View {
+        folder: FOLDER,
+        ..View::broken(name, line, message)
+    }
 }
 
 fn one(name: &str, text: &str, results: Option<&Results>) -> View {
     if let Some(at) = text.lines().position(|line| line.starts_with("<<<<<<<")) {
         let message = "two versions of this file were not merged yet";
-        return View::broken(name, Some(at + 1), message);
+        return broken(name, Some(at + 1), message);
     }
     View {
         version: super::version_of(text),
         mistake: None,
         cards: vec![card(text, results)],
-        ..View::broken(name, None, "")
+        ..broken(name, None, "")
     }
 }
 

@@ -830,7 +830,7 @@ fn nothing_behind_a_link_is_read_or_written() {
         view.mistake.expect("a mistake").message,
         "this folder is a link to elsewhere"
     );
-    let found = views::problems(folder.path(), &views::Results::new());
+    let found = views::problems(folder.path(), &views::all(folder.path(), None));
     let [problem] = &found[..] else {
         panic!("{found:?}");
     };

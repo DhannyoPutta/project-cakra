@@ -384,19 +384,27 @@ fn check(folder: &Path) -> bool {
             node.name
         );
     }
+    // A run does not look at them.
+    let mut views = views::all(folder, Some(&project.outputs));
+    views.extend(views::charts::all(folder, Some(&project.outputs)));
+    let drawn = board::cards::draw(&project, &views, engine);
     let mistakes = preflight::mistakes(&project);
     if !mistakes.is_empty() {
         eprint!("\n{mistakes}");
     }
-    if !project.warnings.is_empty() {
+    let warnings = [&project.warnings[..], &drawn.warnings].concat();
+    if !warnings.is_empty() {
         eprintln!();
-        for warning in &project.warnings {
+        for warning in &warnings {
             eprintln!("{}", plain(warning));
         }
-        eprintln!("\n{}", count(project.warnings.len(), "warning"));
+        eprintln!("\n{}", count(warnings.len(), "warning"));
     }
-    // A run does not look at them.
-    let in_views = views::problems(folder, &project.outputs);
+    let mut in_views = views::problems(folder, &views);
+    in_views.extend(drawn.problems);
+    in_views.sort();
+    // Two things on a card can have the same reason.
+    in_views.dedup();
     if !in_views.is_empty() {
         eprintln!();
         show::problems(&in_views);

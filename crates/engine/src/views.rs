@@ -132,6 +132,9 @@ pub type Results = BTreeMap<String, BTreeMap<String, Type>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct View {
+    /// The folder of its file. Each chart of the canvas is one with a single card.
+    #[serde(skip)]
+    pub folder: &'static str,
     /// The name of its file without the ending.
     pub name: String,
     pub title: Option<String>,
@@ -243,25 +246,20 @@ pub fn all(project: &Path, results: Option<&Results>) -> Vec<View> {
 }
 
 /// Everything that is wrong in the views and charts of a project, for whoever does not see them.
-pub fn problems(project: &Path, results: &Results) -> Vec<Problem> {
-    let mut found = problems_in(project, FOLDER, all(project, Some(results)));
-    let charts = charts::all(project, Some(results));
-    found.extend(problems_in(project, charts::FOLDER, charts));
-    found
-}
-
-fn problems_in(project: &Path, own: &str, views: Vec<View>) -> Vec<Problem> {
-    if if_exists(refuse_link(&project.join(own))).is_err() {
-        return vec![Problem::new(own, None, ELSEWHERE)];
-    }
-    let of_view = |view: View| {
-        let file = format!("{own}/{}{ENDING}", view.name);
-        let cards = view.cards.into_iter().filter_map(|card| card.mistake);
-        let mistakes = view.mistake.into_iter().chain(cards);
-        let problem = |Mistake { line, message }| Problem::new(&file, line, message);
+/// `views` are [`all`] of both.
+pub fn problems(project: &Path, views: &[View]) -> Vec<Problem> {
+    let of_view = |view: &View| {
+        let is_elsewhere = if_exists(refuse_link(&project.join(view.folder))).is_err();
+        let file = match is_elsewhere {
+            true => view.folder.to_owned(),
+            false => view.file(),
+        };
+        let cards = view.cards.iter().filter_map(|card| card.mistake.as_ref());
+        let mistakes = view.mistake.iter().chain(cards);
+        let problem = |one: &Mistake| Problem::new(&file, one.line, &one.message[..]);
         mistakes.map(problem).collect::<Vec<_>>()
     };
-    views.into_iter().flat_map(of_view).collect()
+    views.iter().flat_map(of_view).collect()
 }
 
 /// A card that is a text of its own, such as one in a story.
@@ -347,9 +345,15 @@ fn version_of(text: &str) -> String {
 }
 
 impl View {
+    /// From the folder of the project on.
+    pub fn file(&self) -> String {
+        format!("{}/{}{ENDING}", self.folder, self.name)
+    }
+
     fn broken(name: &str, line: Option<usize>, message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
+            folder: FOLDER,
             name: visible(name),
             title: None,
             version: String::new(),
@@ -393,6 +397,7 @@ impl View {
         };
         match read() {
             Ok((title, cards)) => Self {
+                folder: FOLDER,
                 name: visible(name),
                 title,
                 version,
