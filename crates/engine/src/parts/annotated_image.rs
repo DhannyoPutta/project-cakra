@@ -1,6 +1,6 @@
 //! An image with some places in it marked.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::figure::{Body, Figure, Series};
 use super::image_grid::{in_folder, last};
@@ -9,6 +9,7 @@ use super::reading::{Reading, counted};
 use super::rows::{Wanted, parts};
 use super::{Group, Part, Setting, Takes};
 use crate::approval::visible;
+use crate::duck::worker::quote;
 use crate::run::Failure;
 
 pub(super) const PART: Part = Part {
@@ -127,6 +128,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
                 {bottom} AS d, {group} AS s, {score} AS score FROM {}",
         reading.from()
     );
+    reading.refuse_large(reading.count(&rows)?)?;
     let nth = reading.whole("nth").unwrap_or(1);
     let (files, lost) = files(reading, &rows, listing.names.as_deref())?;
     let mut left_out = Vec::new();
@@ -148,18 +150,19 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             counted(all, "image", "images")
         )));
     };
-    let mut statement = reading.duckdb.prepare(&format!(
-        "SELECT a, b, c, d, s, score FROM ({rows}) WHERE f = ? ORDER BY i LIMIT {}",
+    let written: Vec<String> = written.iter().map(|name| quote(name)).collect();
+    let sql = format!(
+        "SELECT a, b, c, d, s, score FROM ({rows}) WHERE f IN ({}) ORDER BY i LIMIT {}",
+        written.join(", "),
         MOST_PLACES + 1
-    ))?;
-    let found = statement.query_map([&written], |row| {
+    );
+    let found = reading.all(&sql, |row| {
         Ok(Found {
             edges: [row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?],
             group: row.get::<_, Option<u32>>(4)?.map(|group| group as usize),
             score: row.get(5)?,
         })
     })?;
-    let found: Vec<Found> = found.collect::<Result<_, _>>()?;
     let unit = match reading.word("unit") {
         "shares" => Unit::Shares,
         _ => Unit::Pixels,
@@ -200,10 +203,11 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
-type Files = Vec<(String, Option<String>)>;
+/// The images that have rows, each with all the ways in which the table writes its name, and with
+/// its name in the folder.
+type Files = Vec<(Vec<String>, Option<String>)>;
 
-/// The images that have rows, as the table and as the folder call them, and how many rows name
-/// none.
+/// They come in the order of the table, and with how many rows name none.
 fn files(
     reading: &Reading<'_>,
     rows: &str,
@@ -211,7 +215,7 @@ fn files(
 ) -> Result<(Files, u64), Failure> {
     let known: Option<HashSet<&str>> =
         names.map(|names| names.iter().map(String::as_str).collect());
-    let (mut files, mut lost) = (Vec::new(), 0);
+    let (mut files, mut places, mut lost) = (Files::new(), HashMap::new(), 0);
     let sql = format!("SELECT f, count(*) FROM ({rows}) GROUP BY f ORDER BY min(i)");
     reading.each(&sql, |row| {
         let (file, rows): (Option<String>, u64) = (row.get(0)?, row.get(1)?);
@@ -221,7 +225,13 @@ fn files(
             (Some(_), None) => None,
         };
         match (file, own) {
-            (Some(file), Some(own)) => files.push((file, own)),
+            (Some(file), Some(own)) => {
+                let at = *places.entry(own.clone()).or_insert(files.len());
+                match files.get_mut(at) {
+                    Some((written, _)) => written.push(file),
+                    None => files.push((vec![file], own)),
+                }
+            }
             _ => lost += rows,
         }
         Ok(())
@@ -396,5 +406,17 @@ mod tests {
             why,
             "`i` is one image, and `file` is for a folder with images"
         );
+    }
+
+    #[test]
+    fn two_ways_to_write_a_name_are_one_image() {
+        let sql = table(
+            "('a.png', 1, 1, 5, 5, 'cup', 1), ('photos/a.png', 6, 6, 9, 9, 'cup', 1),
+             ('d.png', 1, 1, 5, 5, 'cup', 1)",
+        );
+        let got = figure_of_images(FOLDER, Some(&sql), SHOW).expect("an image");
+        assert_eq!(got.about, "a.png, image 1 of 2, 2 marks");
+        let next = figure_of_images(FOLDER, Some(&sql), &format!("{SHOW}, nth = 2"));
+        assert_eq!(next.expect("an image").about, "d.png, image 2 of 2, 1 mark");
     }
 }

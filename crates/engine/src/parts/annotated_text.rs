@@ -53,8 +53,8 @@ const MOST_LETTERS: usize = 10_000;
 const MOST_MARKS: usize = 500;
 
 struct Found {
-    start: f64,
-    end: f64,
+    start: Option<f64>,
+    end: Option<f64>,
     group: Option<usize>,
     score: Option<f64>,
 }
@@ -75,6 +75,7 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         reading.from()
     );
     // Each text once, where it comes first.
+    reading.refuse_large(reading.count(&rows)?)?;
     let texts = format!("SELECT t, min(i) AS i FROM ({rows}) WHERE t IS NOT NULL GROUP BY t");
     let all: u64 = reading.one(&format!("SELECT count(*) FROM ({texts})"), |row| row.get(0))?;
     if all == 0 {
@@ -94,13 +95,14 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         "SELECT t FROM ({texts}) ORDER BY i LIMIT 1 OFFSET {}",
         nth - 1
     );
-    let whole: String = reading.one(
-        &format!("SELECT left(t, {}) FROM ({own})", MOST_LETTERS + 1),
-        |row| row.get(0),
+    let (letters, length): (String, u64) = reading.one(
+        &format!("SELECT left(t, {MOST_LETTERS}), length(t) FROM ({own})"),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let marks = reading.all(
         &format!(
-            "SELECT a, b, s, score FROM ({rows}) WHERE t = ({own}) AND a IS NOT NULL AND b IS NOT NULL
+            "SELECT a, b, s, score FROM ({rows}) 
+             WHERE t = ({own}) AND (a IS NOT NULL OR b IS NOT NULL)
              ORDER BY a, b DESC, i LIMIT {}",
             MOST_MARKS + 1
         ),
@@ -113,15 +115,15 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
             })
         },
     )?;
-    let letters: Vec<char> = whole.chars().take(MOST_LETTERS).collect();
+    let letters: Vec<char> = letters.chars().collect();
     let mut left_out = Vec::new();
-    if whole.chars().nth(MOST_LETTERS).is_some() {
+    if length > letters.len() as u64 {
         left_out.push(format!(
             "only the first {}",
             counted(MOST_LETTERS as u64, "letter", "letters")
         ));
     }
-    let (pieces, shown, missed) = pieces(reading, &letters, &marks)?;
+    let (pieces, shown, missed) = pieces(reading, &letters, length, &marks)?;
     left_out.extend(missed);
     let names = match by {
         Some(_) => groups,
@@ -150,22 +152,37 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     })
 }
 
-/// The text cut at its marks, how many of these are in it, and why others are not.
+/// The letters cut at their marks, out of a text with this `length`, how many of these are in it, and why others are not.
 fn pieces(
     reading: &Reading<'_>,
     letters: &[char],
+    length: u64,
     marks: &[Found],
 ) -> Result<(Vec<Piece>, u64, Vec<String>), Failure> {
     let words = |from: usize, to: usize| letters[from..to].iter().collect::<String>();
     let (mut pieces, mut at) = (Vec::new(), 0);
-    let [mut shown, mut outside, mut over, mut without] = [0; 4];
+    let [
+        mut shown,
+        mut open,
+        mut behind,
+        mut outside,
+        mut over,
+        mut without,
+    ] = [0; 6];
     for mark in marks.iter().take(MOST_MARKS) {
-        let is_inside = mark.start >= 0.0 && mark.start < mark.end;
-        if !is_inside || mark.end > letters.len() as f64 {
+        let (Some(start), Some(end)) = (mark.start, mark.end) else {
+            open += 1;
+            continue;
+        };
+        if start < 0.0 || start >= end || end > length as f64 {
             outside += 1;
             continue;
         }
-        let (start, end) = (mark.start as usize, mark.end as usize);
+        if end > letters.len() as f64 {
+            behind += 1;
+            continue;
+        }
+        let (start, end) = (start as usize, end as usize);
         let Some(series) = mark.group else {
             without += 1;
             continue;
@@ -195,6 +212,16 @@ fn pieces(
     }
     let mut missed = Vec::new();
     for (count, one, many) in [
+        (
+            open,
+            "mark has no start or no end",
+            "marks have no start or no end",
+        ),
+        (
+            behind,
+            "mark is in the letters that are not shown",
+            "marks are in the letters that are not shown",
+        ),
         (
             outside,
             "mark is outside of the text",
@@ -323,5 +350,25 @@ mod tests {
         .expect("a text");
         assert_eq!(read(&got), [("a", "Marked"), (" b", "-")]);
         assert_eq!(text(&got).kind, "");
+    }
+
+    #[test]
+    fn a_mark_with_only_one_end_and_one_behind_the_shown_letters_are_said() {
+        let sql = table(
+            "('One two', 0, NULL, 'x', 1), ('One two', NULL, 3, 'x', 1), ('One two', NULL, NULL, 'x', 1)",
+        );
+        let got = figure(&sql, SHOW).expect("a text");
+        assert_eq!(got.left_out, ["2 marks have no start or no end"]);
+        let long = "SELECT repeat('é', 20000) AS t, a, a + 5 AS b, 'x' AS kind
+                    FROM (VALUES (0), (9998), (15000), (19998)) AS v(a)";
+        let got = figure(long, SHOW).expect("a text");
+        assert_eq!(
+            got.left_out,
+            [
+                "only the first 10,000 letters",
+                "2 marks are in the letters that are not shown",
+                "1 mark is outside of the text",
+            ]
+        );
     }
 }

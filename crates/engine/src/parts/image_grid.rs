@@ -123,6 +123,7 @@ fn of_table(
         words("name")?,
         reading.from()
     );
+    reading.refuse_large(reading.count(&sql)?)?;
     let known: HashSet<&str> = names.iter().map(String::as_str).collect();
     let (mut all, mut lost, mut images) = (0, 0, Vec::new());
     // One after the other, because a table can have many more rows than there is room for.

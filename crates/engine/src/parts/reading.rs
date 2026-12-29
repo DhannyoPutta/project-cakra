@@ -126,6 +126,11 @@ impl Reading<'_> {
     }
 
     /// Refuses a table with too many rows. Those with a known number were refused before.
+    /// How many rows a query gives.
+    pub fn count(&self, sql: &str) -> Result<u64, Failure> {
+        self.one(&format!("SELECT count(*) FROM ({sql})"), |row| row.get(0))
+    }
+
     pub fn refuse_large(&self, rows: u64) -> Result<(), Failure> {
         match rows > MOST_ROWS {
             true => Err(too_large(&self.table().called)),
@@ -134,11 +139,6 @@ impl Reading<'_> {
     }
 }
 
-/// `1,200 rows`
-pub(super) fn counted(count: u64, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        with_commas(count),
 /// How much of `before` a change is, in percent. Nobody can say how many percent more than nothing
 /// something is, and against nearly nothing it can be more than a number can be.
 pub(super) fn share_of(change: f64, before: f64) -> Option<Val> {
@@ -146,6 +146,11 @@ pub(super) fn share_of(change: f64, before: f64) -> Option<Val> {
     (before > 0.0 && percent.is_finite()).then_some(Val::Percent { percent })
 }
 
+/// `1,200 rows`
+pub(super) fn counted(count: u64, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_commas(count),
         if count == 1 { one } else { many }
     )
 }
