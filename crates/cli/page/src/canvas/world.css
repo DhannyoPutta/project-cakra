@@ -35,6 +35,11 @@
   stroke-width: var(--shapes-lineWirePicked);
 }
 
+/* Those of the chosen card stand out. */
+.wires [data-calm] {
+  opacity: var(--shapes-calmWire);
+}
+
 .wires.pulled path {
   stroke: var(--colours-main);
   stroke-dasharray: var(--shapes-dash);

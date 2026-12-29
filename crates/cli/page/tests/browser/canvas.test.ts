@@ -334,6 +334,24 @@ for (const { name, start } of browsers) {
     assert((await look(browser)).view.zoom < 1);
   });
 
+  test(`${name}: with a card chosen, the wires of all others fade`, async () => {
+    await open(browser, 6);
+    // From the weakest to the strongest, and how many there are of each.
+    const strengths = () => browser.js<Record<string, number>>(`[...document.querySelectorAll(".wires path")]
+      .map((path) => [path.hasAttribute("data-on") ? "own" : "other", getComputedStyle(path).opacity].join(" "))
+      .sort().reduce((all, one) => ({ ...all, [one]: (all[one] ?? 0) + 1 }), {})`);
+    const before = await strengths();
+    assert.deepEqual(Object.keys(before), ["other 1"]);
+    const { name: card } = (await look(browser)).cards[0]!;
+    const at = await grip(browser, card);
+    await browser.mouse("down", at.x, at.y);
+    await browser.mouse("up", at.x, at.y);
+    await look(browser);
+    const after = await strengths();
+    assert.deepEqual(Object.keys(after), ["other 0.2", "own 1"]);
+    assert.equal(after["other 0.2"]! + after["own 1"]!, before["other 1"]);
+  });
+
   test(`${name}: moving one of 200 cards draws only that card and its wires again`, async () => {
     await open(browser, 200);
     const { cards } = await look(browser);

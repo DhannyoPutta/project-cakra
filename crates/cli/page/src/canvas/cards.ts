@@ -61,6 +61,10 @@ export type Wire = {
   label: string | null;
 };
 
+/** Whether a wire fades, so that those of the chosen card stand out. One that was clicked never does. */
+export const isCalm = (wire: Wire, chosen: string | null, picked: Wire | null): boolean =>
+  chosen !== null && wire !== picked && wire.from !== chosen && wire.to !== chosen;
+
 // All of these are whole squares, so connection points lie on grid lines.
 const FIRST_POINT = 3 * SQUARE;
 const BELOW_POINTS = SQUARE;

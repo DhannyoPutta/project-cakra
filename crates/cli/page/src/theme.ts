@@ -158,6 +158,8 @@ export const theme = {
     lineWire: "2px",
     // One that was clicked.
     lineWirePicked: "3.5px",
+    // How strong the others are while a card is chosen.
+    calmWire: "0.2",
     /** Around a word on a wire. */
     lineRim: "5px",
     lineSign: "1.3px",

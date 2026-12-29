@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clockOf, hasRoom, inputPoint, isLongValue, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
+import { clockOf, hasRoom, inputPoint, isCalm, isLongValue, resultPoint, sizeOf, wayOf, type Card } from "../src/canvas/cards.ts";
 import { SQUARE } from "../src/canvas/grid.ts";
 
 const table = (name: string) => ({ name, shape: "table" as const });
@@ -48,6 +48,17 @@ test("connection points lie on grid lines, inputs before results", () => {
 test("a wire between level points is straight and ends at both", () => {
   const way = wayOf([{ x: 0, y: 60 }, { x: 100, y: 60 }], ARROW);
   assert.equal(way, "M0 60C30 60 70 60 100 60M47 55L53 60L47 65");
+});
+
+test("with a card chosen, only the wires of others are calm", () => {
+  const wire = (from: string, to: string) => ({ from, result: "output", to, input: null, label: null });
+  const [own, next, other] = [wire("daily", "forecast"), wire("sales", "daily"), wire("sales", "chart-days")];
+  const calm = (chosen: string | null, picked: typeof own | null) => [own, next, other].map((one) => isCalm(one, chosen, picked));
+  assert.deepEqual(calm(null, null), [false, false, false]);
+  assert.deepEqual(calm("daily", null), [false, false, true]);
+  // One that somebody clicked is what they look at.
+  assert.deepEqual(calm("daily", other), [false, false, false]);
+  assert.deepEqual(calm("chart-days", null), [true, true, false]);
 });
 
 const ARROW = { length: 6, width: 10 };
