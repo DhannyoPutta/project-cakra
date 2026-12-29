@@ -7,6 +7,8 @@ import process from "node:process";
 import { after, before, test } from "node:test";
 import { browsers, nap, type Browser } from "./browser.ts";
 import { click, tab, text, until } from "./hands.ts";
+import { read } from "../../src/colour.ts";
+import { themes } from "../../src/wear.ts";
 import { putBack, serveProject, type Served } from "./project.ts";
 
 const IS_ELSEWHERE = process.env["BOARD_TERMINAL"] !== undefined;
@@ -145,7 +147,8 @@ for (const { name, start } of browsers) {
       await enter(browser, `printf '\\033[31mr%sd\\033[0m\\n' e`);
       await until(browser, says("red"));
       const colour = `getComputedStyle([...${shown(".xterm-rows")}.querySelectorAll("span")].find((part) => part.textContent === "red")).color`;
-      assert.equal(await browser.js(colour), "rgb(229, 85, 79)");
+      const [red, green, blue] = read(themes.dark.terminal.red);
+      assert.equal(await browser.js(colour), `rgb(${red}, ${green}, ${blue})`);
       assert.equal(await browser.js(`document.documentElement.scrollHeight - innerHeight`), 0);
 
       // A new page gets what was said before, and the shell gets nothing that nobody typed.
