@@ -28,14 +28,18 @@ Future<void> _watch(Directory folder) async {
   while (true) {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     for (final asked in folder.listSync().where((one) => one.path.endsWith('.now'))) {
-      final view = RendererBinding.instance.renderViews.single, ratio = view.flutterView.devicePixelRatio;
-      // ignore: invalid_use_of_protected_member
-      final image = await (view.layer! as OffsetLayer).toImage(Offset.zero & view.flutterView.physicalSize, pixelRatio: 1);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      File(asked.path.replaceFirst('.now', '.part')).writeAsBytesSync(bytes!.buffer.asUint8List());
-      File(asked.path.replaceFirst('.now', '.part')).renameSync(asked.path.replaceFirst('.now', '.png'));
-      File(asked.path.replaceFirst('.now', '.txt')).writeAsStringSync('$ratio');
-      asked.deleteSync();
+      try {
+        final view = RendererBinding.instance.renderViews.single, ratio = view.flutterView.devicePixelRatio;
+        // ignore: invalid_use_of_protected_member
+        final image = await (view.layer! as OffsetLayer).toImage(Offset.zero & view.flutterView.physicalSize, pixelRatio: 1);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        File(asked.path.replaceFirst('.now', '.part')).writeAsBytesSync(bytes!.buffer.asUint8List());
+        File(asked.path.replaceFirst('.now', '.part')).renameSync(asked.path.replaceFirst('.now', '.png'));
+        File(asked.path.replaceFirst('.now', '.txt')).writeAsStringSync('$ratio');
+        asked.deleteSync();
+      } on FileSystemException {
+        // Whoever asked took it away.
+      }
     }
   }
 }
