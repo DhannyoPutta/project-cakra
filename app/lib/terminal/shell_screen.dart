@@ -2,7 +2,9 @@
 // looks. What it said stays on the screen for as long as the project is open.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -16,8 +18,9 @@ import 'shell.dart';
 /// How long to wait before trying again.
 const _again = Duration(seconds: 1);
 
-/// So many letters may come before they are drawn. More would make Ctrl-C seem slow.
-const _flood = 128 * 1024;
+/// So long a frame may take what the shell said, in pieces of so many letters. The rest waits for the next frame, as
+/// a small file can be much work.
+const _most = Duration(milliseconds: 8), _piece = 512;
 
 /// One for each project that has a terminal.
 class ShellScreen extends Teller {
@@ -72,8 +75,8 @@ class ShellScreen extends Teller {
         _say(null);
         await for (final said in _server.ears!(_server.at, _spot, signal)) {
           if (isGone) return;
-          _show(Said(said));
-          if (_isFlood) await SchedulerBinding.instance.endOfFrame;
+          _take(Said(said));
+          await _show();
         }
       } on Object catch (error) {
         if (signal.isOver) return;
@@ -89,35 +92,59 @@ class ShellScreen extends Teller {
   /// A piece can end inside of a letter. The rest of it comes with the next one.
   ByteConversionSink _newBytes() => const Utf8Decoder(allowMalformed: true).startChunkedConversion(StringConversionSink.fromStringSink(_letters));
 
-  void _show(Said said) {
+  /// What is not on the screen yet.
+  final _todo = Queue<VoidCallback>();
+  Future<void>? _showing;
+
+  Future<void> _show() => _showing ??= _showAll().whenComplete(() => _showing = null);
+
+  Future<void> _showAll() async {
+    while (_todo.isNotEmpty) {
+      final watch = Stopwatch()..start();
+      while (_todo.isNotEmpty && watch.elapsed < _most) {
+        _todo.removeFirst()();
+      }
+      if (_todo.isNotEmpty) await SchedulerBinding.instance.endOfFrame;
+      if (isGone) return;
+    }
+  }
+
+  void _take(Said said) {
     // At once, or it would come twice after a quick change of tabs.
     _spot = said.spot;
     _shell = said.shell;
     if (said.isStart) {
-      terminal.reset();
-      // What was asked was about the one before.
-      chosen.answer(isYes: false);
+      // What is left of the one before does not matter any more.
+      _todo
+        ..clear()
+        ..add(_begin);
       _bytes = _newBytes();
       _letters.clear();
     }
     _bytes.add(bytesOf(said.text));
     // Programs ask the terminal things, such as where the cursor is. What is past was answered then, or it is too late
     // for it. The shell would take the answer for something typed.
-    _isQuiet = said.isPast;
-    terminal.write(_letters.toString());
-    _isQuiet = false;
+    final text = _letters.toString(), isPast = said.isPast;
     _letters.clear();
-    if (said.isOver && !_isOver) terminal.write('\r\n\x1b[0;90mThe shell has ended. Press Enter to start a new one.\x1b[0m\r\n');
+    for (int from = 0, to; from < text.length; from = to) {
+      to = min(from + _piece, text.length);
+      // Not between the two halves of a sign.
+      if (to < text.length && text.codeUnitAt(to) & 0xFC00 == 0xDC00) to++;
+      final piece = text.substring(from, to);
+      _todo.add(() {
+        _isQuiet = isPast;
+        terminal.write(piece);
+        _isQuiet = false;
+      });
+    }
+    if (said.isOver && !_isOver) _todo.add(() => terminal.write('\r\n\x1b[0;90mThe shell has ended. Press Enter to start a new one.\x1b[0m\r\n'));
     _isOver = said.isOver;
-    _count(said.text.length);
   }
 
-  int _waiting = 0;
-  bool get _isFlood => _waiting >= _flood;
-
-  void _count(int letters) {
-    if (_waiting == 0) SchedulerBinding.instance.addPostFrameCallback((_) => _waiting = 0);
-    _waiting += letters;
+  void _begin() {
+    terminal.reset();
+    // What was asked was about the one before.
+    chosen.answer(isYes: false);
   }
 
   // What somebody types.

@@ -1,6 +1,7 @@
 // The terminal in its tab, with a shell that is made up.
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/server.dart';
@@ -252,6 +253,47 @@ void main() {
       await end(tester);
     }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
   }
+
+  testWidgets('a small file with much work in it does not stop the window', (tester) async {
+    final shells = await start(tester);
+    shells.say('${'a\x1b[65535b' * 14000}\r\nlast', isPast: true);
+    int frames = 0;
+    final watch = Stopwatch();
+    int longest = 0;
+    while (!shells.text.contains('last') && frames < 5000) {
+      watch..reset()..start();
+      await tester.pump(const Duration(milliseconds: 16));
+      longest = max(longest, watch.elapsedMilliseconds);
+      frames++;
+    }
+    expect((shells.text.contains('last'), frames > 3), (true, true));
+    expect(longest, lessThan(500));
+    // Somebody goes away and comes back meanwhile. What comes then stands behind it, and a new start does not wait for it.
+    Future<void> again() async {
+      await tester.pumpWidget(const SizedBox());
+      await show(tester, Terminal(shell: shells.screen, onLeave: () {}), size: const Size(760, 340));
+      await tester.pump();
+    }
+
+    shells.say('${'b\x1b[65535b' * 7000}\r\nlater', isPast: true);
+    await tester.pump();
+    await again();
+    expect(shells.text.contains('later'), false);
+    shells.say(' and end');
+    for (int i = 0; i < 5000 && !shells.text.contains('end'); i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(shells.text.trim(), endsWith('later and end'));
+    shells.say('${'c\x1b[65535b' * 7000}\r\nlater', isPast: true);
+    await tester.pump();
+    await again();
+    shells.say('new', isStart: true);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(shells.text.trim(), 'new');
+    await end(tester);
+  });
 
   testWidgets('a problem goes away with the next key that arrives', (tester) async {
     final shells = await start(tester);
