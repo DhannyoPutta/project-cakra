@@ -18,6 +18,9 @@ endfunction()
 set(FLUTTER_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter")
 add_subdirectory(${FLUTTER_MANAGED_DIR})
 add_subdirectory("runner")
+# Shows the pages that steps make. A program of its own.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../viewer" viewer)
+add_dependencies(${BINARY_NAME} viewer)
 
 # What the app needs lies next to it, in the folder where it is built.
 set(BUNDLE "$<TARGET_FILE_DIR:${BINARY_NAME}>")
@@ -26,6 +29,8 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   set(CMAKE_INSTALL_PREFIX "${BUNDLE}" CACHE PATH "..." FORCE)
 endif()
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(TARGETS viewer RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+install(FILES "${VIEWER_LICENSE}" DESTINATION "${CMAKE_INSTALL_PREFIX}/data" RENAME WebView2-LICENSE.txt COMPONENT Runtime)
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${CMAKE_INSTALL_PREFIX}/data" COMPONENT Runtime)
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 # Without this, files that are gone would stay.
