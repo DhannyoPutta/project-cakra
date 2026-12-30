@@ -20,8 +20,10 @@ const _wide = 180.0;
 
 class TextField extends StatefulWidget {
   const TextField({
-    super.key, required this.words, required this.value, required this.onType, this.isNamed = false, this.hint, this.wrong, this.isWrong = false, this.isOff = false,
-    this.isFirst = false, this.isLow = false, this.unit, this.width, this.isCode = false, this.isSearch = false, this.onEnter, this.onEscape, this.onKey, this.onLeave,
+    super.key, required this.words, required this.value, required this.onType, this.isNamed = false, this.hint, this.wrong, this.isWrong = false,
+    this.isOff = false,
+    this.isFirst = false, this.isLow = false, this.unit, this.width, this.isCode = false, this.isSearch = false, this.onEnter, this.onEscape, this.onKey,
+    this.onLeave,
     this.letters, this.most, this.isPicked = false, this.offers, this.focus,
   });
 
@@ -109,7 +111,8 @@ class _TextFieldState extends State<TextField> {
   }
 
   KeyEventResult _onKey(KeyEvent event) {
-    final key = event.logicalKey, isEnter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter, isEscape = key == LogicalKeyboardKey.escape;
+    final key = event.logicalKey, isEnter = key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter,
+      isEscape = key == LogicalKeyboardKey.escape;
     if (widget.offers != null) {
       final offers = _offers, isOpen = _isOffering && offers.isNotEmpty;
       if (key == LogicalKeyboardKey.arrowDown || (key == LogicalKeyboardKey.arrowUp && isOpen)) {
@@ -155,7 +158,8 @@ class _TextFieldState extends State<TextField> {
         all: offers, at: _at, chosen: -1, isCode: isCode, opener: _focus, onPoint: (line) => setState(() => _at = line), onTake: _take,
       )),
       child: Around(
-        words: words, isNamed: widget.isNamed, wrong: wrong, isWrong: widget.isWrong, isOff: isOff, isLow: isLow, width: width ?? fitted ?? _wide, focus: _focus,
+        words: words, isNamed: widget.isNamed, wrong: wrong, isWrong: widget.isWrong, isOff: isOff, isLow: isLow, width: width ?? fitted ?? _wide,
+        focus: _focus,
         before: isSearch ? Shape(Signs.search, colour: look.colours.soft) : null, unit: unit,
         child: Typing(
           words: words, value: value, style: style, hint: hint, why: wrong, isWrong: widget.isWrong || wrong != null, isOff: isOff, isFirst: widget.isFirst,
@@ -274,12 +278,15 @@ class _NumberFieldState extends State<NumberField> {
   Widget build(BuildContext context) {
     final NumberField(:words, :value, :from, :to, :step, :isOff, :isLow, :wrong) = widget;
     return Around(
-      words: words, isNamed: widget.isNamed, wrong: wrong, isWrong: widget.isWrong, isOff: isOff, isLow: isLow, unit: widget.unit, width: widget.width ?? _wide, focus: _focus,
+      words: words, isNamed: widget.isNamed, wrong: wrong, isWrong: widget.isWrong, isOff: isOff, isLow: isLow, unit: widget.unit,
+      width: widget.width ?? _wide, focus: _focus,
       after: isOff ? null : _Turns(
-        words: words, onLess: value != null && from != null && value <= from ? null : () => _turn(-step), onMore: value != null && to != null && value >= to ? null : () => _turn(step),
+        words: words, onLess: value != null && from != null && value <= from ? null : () => _turn(-step),
+        onMore: value != null && to != null && value >= to ? null : () => _turn(step),
       ),
       child: Typing(
-        words: words, value: _typed ?? (value == null ? '' : numberWords(value)), hint: widget.hint, why: wrong, isWrong: widget.isWrong || wrong != null, isOff: isOff,
+        words: words, value: _typed ?? (value == null ? '' : numberWords(value)), hint: widget.hint, why: wrong, isWrong: widget.isWrong || wrong != null,
+        isOff: isOff,
         isFirst: widget.isFirst, focus: _focus, only: RegExp(r'[-+0-9.eE]'), onKey: _onKey, onLeave: () => _type(null),
         style: Look.of(context).words(size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line),
         onType: (text) {

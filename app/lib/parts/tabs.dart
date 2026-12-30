@@ -1,6 +1,9 @@
 // The row on top of an area: what it is about, its tabs, and at the end what one can do with it.
 // The middle of all letters in it is on one line.
 
+import 'dart:math';
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -37,9 +40,7 @@ class Bar extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: Heights.bar), width: double.infinity, padding: const EdgeInsets.only(left: Gaps.l, right: Gaps.s),
         child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: SizedBox(width: double.infinity, child: DefaultTextStyle(
           style: look.words(size: Fonts.calm),
-          child: end.isEmpty ? _line(children) : Wrap(
-            alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [_line(children), _line(end)],
-          ),
+          child: end.isEmpty ? _line(children) : _Ends(children: [_line(children), _line(end)]),
         ))),
       ),
     );
@@ -48,6 +49,57 @@ class Bar extends StatelessWidget {
     if (isClosed || onPointerDown != null) bar = MouseRegion(cursor: isClosed ? SystemMouseCursors.click : SystemMouseCursors.grab, child: bar);
     return bar;
   }
+}
+
+/// Two parts at both ends of a line. If there is no room for that, the second one stands below, at
+/// the right too.
+class _Ends extends MultiChildRenderObjectWidget {
+  const _Ends({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderEnds();
+}
+
+class _End extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderEnds extends RenderBox with ContainerRenderObjectMixin<RenderBox, _End>, RenderBoxContainerDefaultsMixin<RenderBox, _End> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _End) child.parentData = _End();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => max(firstChild!.getMinIntrinsicWidth(height), lastChild!.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => firstChild!.getMaxIntrinsicWidth(height) + lastChild!.getMaxIntrinsicWidth(height);
+
+  @override
+  double computeMinIntrinsicHeight(double width) => computeDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => computeMinIntrinsicHeight(width);
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild, null);
+
+  @override
+  void performLayout() => size = _layout(constraints, ChildLayoutHelper.layoutChild, (child, at) => (child.parentData! as _End).offset = at);
+
+  Size _layout(BoxConstraints constraints, Size Function(RenderBox child, BoxConstraints limits) lay, void Function(RenderBox child, Offset at)? put) {
+    final each = BoxConstraints(maxWidth: constraints.maxWidth), first = lay(firstChild!, each), last = lay(lastChild!, each), both = first.width + last.width;
+    final wide = constraints.maxWidth.isFinite ? constraints.maxWidth : both, isBeside = both <= wide;
+    final high = isBeside ? max(first.height, last.height) : first.height + last.height;
+    put?.call(firstChild!, Offset(0, isBeside ? (high - first.height) / 2 : 0));
+    put?.call(lastChild!, Offset(wide - last.width, isBeside ? (high - last.height) / 2 : first.height));
+    return constraints.constrain(Size(wide, high));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) => defaultHitTestChildren(result, position: position);
 }
 
 /// What the area is about. It has an edge of its own, or it would look like a tab. A quiet one is
@@ -189,7 +241,8 @@ class _TabState extends State<Tab> {
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
-    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed);
+    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10
+      && HardwareKeyboard.instance.isShiftPressed);
     if (!isMenu || event is! KeyDownEvent || widget.onMenu == null) return KeyEventResult.ignored;
     widget.onMenu!(_focus, null);
     return KeyEventResult.handled;
@@ -207,13 +260,15 @@ class _TabState extends State<Tab> {
         // At the top, the row says which colour they have.
         final colour = isTop ? DefaultTextStyle.of(context).style.color : isOn || now.isOver ? colours.text : colours.soft;
         final face = DefaultTextStyle(
-          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false, overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
+          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false,
+          overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
           child: child ?? Text(words),
         );
         if (isTop) return Align(alignment: Alignment.centerLeft, widthFactor: 1, child: face);
         return DecoratedBox(
           decoration: BoxDecoration(border: isOn ? Border(bottom: BorderSide(color: colours.main, width: Shapes.lineChosen)) : null),
-          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line), child: Center(widthFactor: 1, child: face)),
+          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line),
+            child: Center(widthFactor: 1, child: face)),
         );
       },
     );

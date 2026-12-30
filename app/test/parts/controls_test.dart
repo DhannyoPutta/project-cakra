@@ -84,7 +84,8 @@ void main() {
 
   testWidgets('there are two heights, and buttons and fields share them', (tester) async {
     await open(tester);
-    final all = find.byWidgetPredicate((one) => (one is Button && one.kind != 'text') || one is SignButton || (one is PickList && one.kind == 'field') || (one is Frame && !one.isLong) || one is OneOf);
+    final all = find.byWidgetPredicate((one) => (one is Button && one.kind != 'text') || one is SignButton || (one is PickList && one.kind == 'field')
+      || (one is Frame && !one.isLong) || one is OneOf);
     expect({for (final one in all.evaluate()) one.size!.height}, {24, 30});
   });
 
@@ -336,7 +337,8 @@ void main() {
     await open(tester);
     final wrong = tester.getSemantics(find.descendant(of: field('Limit'), matching: find.byType(EditableText))).getSemanticsData();
     expect((wrong.hint, wrong.validationResult), ('This must be a number.', SemanticsValidationResult.invalid));
-    expect(tester.getSemantics(inside(Slider, find.byWidgetPredicate((one) => one is Semantics && one.properties.slider == true)).first).getSemanticsData().value, '62%');
+    expect(tester.getSemantics(inside(Slider, find.byWidgetPredicate((one) => one is Semantics
+      && one.properties.slider == true)).first).getSemanticsData().value, '62%');
     expect(tester.getSemantics(find.text('All')), isSemantics(label: 'All', isCheckStateMixed: true, hasCheckedState: true));
     expect(tester.getSemantics(find.text('Ask before heavy steps')), isSemantics(hasToggledState: true, isToggled: true));
     expect(tester.getSemantics(inside(Tabs, find.text('Result'))), isSemantics(isSelected: true));

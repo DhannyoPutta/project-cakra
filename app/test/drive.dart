@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/launch.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/frame.dart';
@@ -29,15 +30,25 @@ Future<Object?> _do(Core? core, String line) async {
     case 'address': await system.openAddress(about);
     case 'page': await system.openPage(about);
     case 'picture': return (await system.copiedPicture())?.take(8).toList();
+    case 'pictures': return (await system.choosePictures(about))?.map((one) => one.length).toList();
     case 'title': system.setTitle(about);
     case 'theme': _theme.value = about;
     case 'licences': return (await licences()).length;
-    // It is asked with an answer, because it starts something heavy.
-    case 'run': return core!.door.post('/api/at/1/run', const {});
-    case 'state': return core!.door.get('/api/at/1/state');
+    case 'run': return _run(core!.door);
+    case 'shell':
+      final Json shell = await core!.door.post('/api/at/1/terminal', const {'columns': 80, 'rows': 24}) as Json;
+      return core.door.post('/api/at/1/terminal/keys', {'shell': shell['shell'], 'text': '$about\r'});
     case 'stop': await core!.stop();
   }
   return 'yes';
+}
+
+/// Says yes to everything that is asked before.
+Future<Object?> _run(Door door) async {
+  final state = await door.get('/api/at/1/state') as Json;
+  if (state['question'] case {'id': final Object id}) await door.post('/api/at/1/allow', {'id': id});
+  final run = await door.post('/api/at/1/run', const {});
+  return run is Json && run['asks'] != null ? door.post('/api/at/1/run', {'heavy': (run['asks'] as Json)['id']}) : run;
 }
 
 Future<void> _listen(List<String> words) async {
@@ -67,5 +78,12 @@ Future<void> _listen(List<String> words) async {
 void main(List<String> words) {
   addLicences();
   runApp(ValueListenableBuilder(valueListenable: _theme, builder: (_, theme, _) => App(looks: readLooks({'theme': theme}), child: const Center(child: Text('The app with a hand')))));
+  system.dropped.listen((drop) async {
+    try {
+      _say('dropped at ${drop.at.dx} ${drop.at.dy}: ${(await drop.pictures()).map((one) => one.length).toList()}');
+    } on Object catch (error) {
+      _say('dropped at ${drop.at.dx} ${drop.at.dy} !! $error');
+    }
+  });
   unawaited(_listen(words));
 }

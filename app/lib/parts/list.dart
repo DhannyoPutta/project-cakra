@@ -188,7 +188,8 @@ class _PickListState extends State<PickList> {
       Flexible(fit: width == null ? FlexFit.loose : FlexFit.tight, child: Text(
         words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
         style: look.words(
-          size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, isCode: isCode, decoration: isText && isOver ? TextDecoration.underline : null,
+          size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, isCode: isCode,
+          decoration: isText && isOver ? TextDecoration.underline : null,
         ),
       )),
       if (!isText) Shape(Signs.hide, colour: colours.soft),
@@ -245,7 +246,8 @@ class _Beside extends SingleChildLayoutDelegate {
 /// The lines of an open list. Only those that show are built.
 class Lined extends StatefulWidget {
   const Lined({
-    super.key, required this.all, required this.at, required this.chosen, required this.opener, required this.onPoint, required this.onTake, this.isCode = false,
+    super.key, required this.all, required this.at, required this.chosen, required this.opener, required this.onPoint, required this.onTake,
+    this.isCode = false,
   });
 
   final List<Choice> all;

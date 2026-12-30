@@ -10,11 +10,17 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeSystem implements System {
-  FakeSystem({this.choice, this.picture, this.problem});
+  FakeSystem({this.choice, this.picture, this.pictures, this.problem});
 
   /// What the user chooses in a dialog. Null cancels it.
   String? choice;
   Uint8List? picture;
+
+  /// What the user chooses as pictures. Null cancels it.
+  List<Uint8List>? pictures;
+
+  /// `drops.add((at: …, pictures: () async => […]))` is what somebody drags into the window.
+  final drops = StreamController<Drop>.broadcast(sync: true);
 
   /// Thrown by everything that can go wrong.
   Object? problem;
@@ -43,6 +49,15 @@ class FakeSystem implements System {
   }
 
   @override
+  Future<List<Uint8List>?> choosePictures(String title) async {
+    _ask('pictures $title');
+    return pictures;
+  }
+
+  @override
+  Stream<Drop> get dropped => drops.stream;
+
+  @override
   Future<void> openAddress(String address) async => _ask('address $address');
 
   @override
@@ -62,8 +77,8 @@ class FakeSystem implements System {
 }
 
 /// The app has this one until the test is over.
-FakeSystem useFakeSystem({String? choice, Uint8List? picture, Object? problem}) {
-  final before = system, fake = FakeSystem(choice: choice, picture: picture, problem: problem);
+FakeSystem useFakeSystem({String? choice, Uint8List? picture, List<Uint8List>? pictures, Object? problem}) {
+  final before = system, fake = FakeSystem(choice: choice, picture: picture, pictures: pictures, problem: problem);
   system = fake;
   addTearDown(() => system = before);
   return fake;

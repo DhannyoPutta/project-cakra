@@ -53,7 +53,8 @@ class GalleryState extends State<Gallery> {
   Widget part(String title, List<Widget> children) => Padding(padding: const EdgeInsets.only(bottom: 24), child: Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(title, style: Look.of(context).words(size: Fonts.title, line: 20, weight: FontWeight.w700))),
+      Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(title,
+        style: Look.of(context).words(size: Fonts.title, line: 20, weight: FontWeight.w700))),
       ...children,
     ],
   ));
@@ -74,18 +75,21 @@ class GalleryState extends State<Gallery> {
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
     void nothing(Object? _) => press('off')();
-    return Container(color: colours.panel, padding: const EdgeInsets.all(24), child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line), child: Column(
+    return Container(color: colours.panel, padding: const EdgeInsets.all(24),
+      child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line), child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         part('Buttons', [
           line([Button('Run all', kind: 'main', onPress: press('main')), Button('Run all', kind: 'main', isOff: true, onPress: press('off'))]),
           line([
-            Button('Cancel', onPress: press('plain')), Button('Cancel', isOff: true, onPress: press('off')), Button('Running', isWorking: true, onPress: press('off')),
+            Button('Cancel', onPress: press('plain')), Button('Cancel', isOff: true, onPress: press('off')),
+            Button('Running', isWorking: true, onPress: press('off')),
             const Button('Step', sign: Signs.add, onPress: null),
           ]),
           line([Button('Show all', kind: 'text', onPress: press('text')), Button('Show all', kind: 'text', isOff: true, onPress: press('off'))]),
           line([
-            SignButton(words: 'Filter', sign: Signs.filter, onPress: press('sign')), SignButton(words: 'Filter, off', sign: Signs.filter, isOff: true, onPress: press('off')),
+            SignButton(words: 'Filter', sign: Signs.filter, onPress: press('sign')),
+            SignButton(words: 'Filter, off', sign: Signs.filter, isOff: true, onPress: press('off')),
             const Button('Run it', isLow: true, onPress: null), SignButton(words: 'Keep', sign: Signs.star, isLow: true, isOn: true, onPress: press('low')),
             const Button('Snap: on', isLow: true, isOn: true, onPress: null), Press(onPress: () {}, builder: (_, _) => const Text('Anything')),
           ]),
@@ -118,11 +122,13 @@ class GalleryState extends State<Gallery> {
               Choice('teal', words: 'Teal', colour: colours.seriesTeal),
             ]),
             PickList(words: 'Off list', value: 'Milan', all: cities, isOff: true, onPick: nothing),
-            PickList(words: 'Many', isCode: true, isLow: true, value: 'column_7', all: [for (var i = 1; i <= 60; i++) Choice('column_$i')], onPick: (_) => press('many')()),
+            PickList(words: 'Many', isCode: true, isLow: true, value: 'column_7', all: [for (var i = 1; i <= 60; i++) Choice('column_$i')],
+              onPick: (_) => press('many')()),
           ])),
           line([
             PickList(
-              words: 'Add an input', kind: 'text', value: '', hint: '+ add', all: const [...cities, Choice('', words: 'Nothing else', isOff: true)], onPick: (_) => press('added')(),
+              words: 'Add an input', kind: 'text', value: '', hint: '+ add', all: const [...cities, Choice('', words: 'Nothing else', isOff: true)],
+              onPick: (_) => press('added')(),
             ),
             Days(from: span.from, to: span.to, near: '2027-01-01', onPick: (now) => set(() => span = now)),
           ]),
@@ -163,7 +169,8 @@ class GalleryState extends State<Gallery> {
         ]),
         part('Messages', [
           for (final one in [
-            Message(kind: 'news', acts: [Button('Run it', isLow: true, onPress: press('run it'))], child: const Bolder(['The result of ', 'visits', ' is out of date.'])),
+            Message(kind: 'news', acts: [Button('Run it', isLow: true, onPress: press('run it'))],
+              child: const Bolder(['The result of ', 'visits', ' is out of date.'])),
             const Message(kind: 'note', isSaid: true, acts: [Button('Compare', isLow: true, onPress: null)], child: Text('Another program changed this file.')),
             const Message(kind: 'wrong', isSaid: true, child: Bolder(['Line 4: there is no column called ', 'citty', '.'])),
           ]) Padding(padding: const EdgeInsets.only(bottom: 16), child: one),

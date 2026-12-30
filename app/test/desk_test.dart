@@ -59,7 +59,7 @@ void main() {
     begin();
     answer = (asked) => {'undo': null};
     desk.menu = (is_: 'step', from: (step: 'sales', result: 'sales'), to: null, at: const Offset(400, 100));
-    expect(await desk.add(Change.addStep(name: 'late', kind: 'sql', from: (step: 'sales', result: null)), 'Code'), isNull);
+    expect(await desk.add(Change.addStep(name: 'late', kind: 'sql', from: (step: 'sales', result: null)), 'late', 'Code'), isNull);
     expect(core.asked.last.path, '/change');
     expect((core.asked.last.body! as Json)['place'], isNotNull);
     expect((desk.menu, desk.step?.name == 'late'), (null, false));

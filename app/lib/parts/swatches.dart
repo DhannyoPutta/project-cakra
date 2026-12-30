@@ -67,7 +67,8 @@ class _SwatchesState extends State<Swatches> {
             child: Press(
               about: 'Own colour', hint: 'Own colour', isOpen: _isOpen, focus: _opener, ring: null, value: chosen < 0 ? value : null,
               onPress: () => setState(() => _isOpen = !_isOpen),
-              builder: (context, now) => _Square(colour: chosen < 0 && _own.hasMatch(value) ? readColour(value) : null, isOn: chosen < 0, isFocused: now.isFocused),
+              builder: (context, now) => _Square(colour: chosen < 0 && _own.hasMatch(value) ? readColour(value) : null, isOn: chosen < 0,
+                isFocused: now.isFocused),
             ),
           ),
         ]),
@@ -136,12 +137,14 @@ class _ColourPickerState extends State<ColourPicker> {
     padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
       _Pad(
-        words: 'How strong and how bright', said: '${(100 * _now.saturation).round()}% strong, ${(100 * _now.value).round()}% bright', size: const Size(200, 120),
+        words: 'How strong and how bright', said: '${(100 * _now.saturation).round()}% strong, ${(100 * _now.value).round()}% bright',
+        size: const Size(200, 120),
         at: Offset(_now.saturation, 1 - _now.value), onMove: (at) => _pick(_now.withSaturation(at.dx).withValue(1 - at.dy)),
         gradients: [
           LinearGradient(colors: [const HSVColor.fromAHSV(1, 0, 0, 1).toColor(), HSVColor.fromAHSV(1, _now.hue, 1, 1).toColor()]),
           LinearGradient(
-            begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [const HSVColor.fromAHSV(0, 0, 0, 0).toColor(), const HSVColor.fromAHSV(1, 0, 0, 0).toColor()],
+            begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [const HSVColor.fromAHSV(0, 0, 0, 0).toColor(),
+              const HSVColor.fromAHSV(1, 0, 0, 0).toColor()],
           ),
         ],
       ),
@@ -151,7 +154,8 @@ class _ColourPickerState extends State<ColourPicker> {
         gradients: [LinearGradient(colors: [for (var hue = 0; hue <= 360; hue += 60) HSVColor.fromAHSV(1, hue.toDouble(), 1, 1).toColor()])],
       ),
       TextField(
-        words: 'The colour as #rrggbb', value: _typed ?? _hexOf(widget.value), isCode: true, width: 200, isWrong: _typed != null && !_own.hasMatch(_typed!.trim()),
+        words: 'The colour as #rrggbb', value: _typed ?? _hexOf(widget.value), isCode: true, width: 200,
+        isWrong: _typed != null && !_own.hasMatch(_typed!.trim()),
         onLeave: () => setState(() => _typed = null),
         onType: (text) {
           if (_own.hasMatch(text.trim())) _pick(HSVColor.fromColor(readColour(text.trim())));
@@ -164,7 +168,8 @@ class _ColourPickerState extends State<ColourPicker> {
 
 /// A field of colours with a mark that goes with the pointer and the arrow keys.
 class _Pad extends StatefulWidget {
-  const _Pad({required this.words, required this.said, required this.size, required this.at, required this.onMove, required this.gradients, this.isLine = false});
+  const _Pad({required this.words, required this.said, required this.size, required this.at, required this.onMove, required this.gradients,
+    this.isLine = false});
   final String words, said;
   final Size size;
 
