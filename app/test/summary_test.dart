@@ -112,14 +112,14 @@ void main() {
       await top(tester, heavy(), theme: theme);
       expect(find.textContaining('480 GB in chart, grows as O(n²).', findRichText: true), findsOneWidget);
       expect(find.text(title), findsNothing);
-      await tester.tap(grade);
+      await tester.tap(grade, warnIfMissed: false);
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text(title), findsOneWidget);
       expect([for (final name in ['chart', 'forecast', 'daily', 'shopping']) tester.getTopLeft(find.text(name)).dy], isSorted);
       expect(find.text('heaviest, mostly joining'), findsOneWidget);
       expect(find.textContaining('Twice the rows are four times the work.', findRichText: true), findsOneWidget);
       await see(tester, 'weights $theme');
-      await tester.tap(grade);
+      await tester.tap(grade, warnIfMissed: false);
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text(title), findsNothing);
     });
@@ -163,7 +163,7 @@ void main() {
     });
     await top(tester, state);
     expect(find.textContaining('Unknown: shopping.', findRichText: true), findsOneWidget);
-    await tester.tap(grade);
+    await tester.tap(grade, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 200));
     expect(tester.renderObject<RenderParagraph>(find.text(why)).didExceedMaxLines, isFalse);
     expect(find.text('Unknown'), findsOneWidget);
