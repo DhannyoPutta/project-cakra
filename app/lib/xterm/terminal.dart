@@ -1,5 +1,3 @@
-import 'dart:math' show max;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:cakrawala_app/xterm/core/buffer/buffer.dart';
@@ -94,7 +92,7 @@ class Terminal extends ChangeNotifier {
 
   /// Can happen while the window is laid out, so listeners are not told.
   void resize(int width, int height) {
-    width = max(width, 2);
+    width = width.clamp(2, Buffer.mostColumns);
     height = height.clamp(1, Buffer.mostRows);
     if (width == _viewWidth && height == _viewHeight) return;
     altBuffer.resize(width, height);

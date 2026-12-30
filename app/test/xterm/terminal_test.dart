@@ -120,6 +120,20 @@ void main() {
     expect(said.toString(), '\x1b[200~a\r\u241b[201~ls\r\x1b[201~');
   });
 
+  test('no number of a program makes more work than a screen has room for', () {
+    final terminal = after(['a\x1b[65535b'], width: 10, height: 3, scrollback: 1000);
+    expect(linesOf(terminal), ['a' * 10, '+${'a' * 10}', '+${'a' * 10}', '+a']);
+    final watch = Stopwatch()..start();
+    for (final end in '@ABCDEFGHIJKLMPSTXZ`abdefgr'.split('')) {
+      terminal.write('a\x1b[2;9H\x1b[99999999999;99999999999$end' * 1000);
+      final (x, y) = cursorOf(terminal);
+      expect((x >= 0 && x < 10, y >= 0 && y < 3, terminal.buffer.height <= 1003), (true, true, true), reason: end);
+    }
+    expect(watch.elapsedMilliseconds, lessThan(3000));
+    terminal.resize(1 << 30, 1 << 30);
+    expect((terminal.viewWidth, terminal.viewHeight), (1000, 1000));
+  });
+
   test('keys', () {
     String? press(LogicalKeyboardKey key, {String? character, bool shift = false, bool alt = false, bool ctrl = false, String before = '', bool isMac = false}) {
       final said = StringBuffer(), terminal = after([before], said: said);
