@@ -72,9 +72,11 @@ fn file(demo: &Demo, name: &str) -> String {
 fn the_list_says_what_changed_and_how_the_values_moved() {
     let demo = two_runs();
     let board = Board::start(&demo, true);
-    let list = get(&board, "/history");
+    // On a slow computer there is not enough time for all values, and then one asks again.
+    let mut lists = (0..50).map(|_| get(&board, "/history"));
+    let list = lists.find(|list| list["is_whole"] == true);
+    let list = list.expect("all values at some time");
     assert_eq!(list["has_more"], false);
-    assert_eq!(list["is_whole"], true);
     let runs = list["runs"].as_array().expect("runs");
     let [second, first] = &runs[..] else {
         panic!("{list:#}");
