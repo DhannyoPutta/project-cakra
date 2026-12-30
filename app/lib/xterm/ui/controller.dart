@@ -57,8 +57,34 @@ class TerminalController extends ChangeNotifier {
 
   Future<void> paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (text == null || text.isEmpty) return;
+    if (text != null && text.isNotEmpty) give(text);
+  }
+
+  String? _asked;
+
+  /// So many lines wait for an answer, because each of them would run at once.
+  int waiting = 0;
+
+  /// Text that somebody did not type letter by letter.
+  void give(String text) {
     clearSelection();
-    terminal.paste(text);
+    waiting = terminal.linesAtOnce(text);
+    if (waiting == 0) return terminal.paste(text);
+    _asked = text;
+    notifyListeners();
+  }
+
+  void answer({required bool isYes}) {
+    final text = _asked;
+    if (text == null) return;
+    forget();
+    notifyListeners();
+    if (isYes) terminal.paste(text);
+  }
+
+  /// Nobody sees the question any more.
+  void forget() {
+    _asked = null;
+    waiting = 0;
   }
 }

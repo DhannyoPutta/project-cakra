@@ -14,6 +14,9 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
+# Never through a proxy of this computer, or the key would go there.
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 class Core:
     def __init__(self, folder: str) -> None:
@@ -35,7 +38,7 @@ class Core:
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.start + path, data, {"Cakrawala-Key": self.key, "Content-Type": "application/json"})
         try:
-            answer = urllib.request.urlopen(request, timeout=60)
+            answer = _direct.open(request, timeout=60)
         except urllib.error.HTTPError as error:
             sys.exit(json.load(error)["message"])
         proof = answer.headers["Cakrawala-Proof"]

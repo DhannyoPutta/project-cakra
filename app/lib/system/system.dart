@@ -34,8 +34,8 @@ abstract interface class System {
   /// Opens a web page in the browser of the user, if `webAddress` lets it through.
   Future<void> openAddress(String address);
 
-  /// Opens an `.html` file of this computer there.
-  Future<void> openPage(String path);
+  /// Opens a page there that our core gives once (`openPage` in `clean.dart`).
+  Future<void> openOurs(String address);
 
   /// The picture in the clipboard as a PNG, or null. Some programs put one next to a copied text, so
   /// ask for the text first.
@@ -110,7 +110,7 @@ class NativeSystem implements System {
       await _browse(webAddress(address) ?? (throw const Refusal('bad_address', 'Only addresses that begin with https:// can be opened')));
 
   @override
-  Future<void> openPage(String path) async => await _browse(await pageAddress(path));
+  Future<void> openOurs(String address) async => await _browse(ourAddress(address) ?? (throw const Refusal('bad_address', 'This is no page of Cakrawala')));
 
   @override
   Future<Uint8List?> copiedPicture() => _ask('picture', const []);

@@ -48,9 +48,14 @@ bool isSvg(Uint8List bytes) {
   final start = Uint8List.sublistView(bytes, 0, bytes.length < 4096 ? bytes.length : 4096);
   final isWide = start.length > 1 && (start[0] == 0xff && start[1] == 0xfe || start[0] == 0xfe && start[1] == 0xff);
   final text = isWide ? textOf(start) : utf8.decode(start, allowMalformed: true);
-  final first = text.replaceFirst('\ufeff', '').trimLeft();
-  if (!first.startsWith('<')) return false;
-  return RegExp(r'<(?:[\w.-]+:)?svg[\s>/]|<!DOCTYPE\s+svg\b').hasMatch(first);
+  var rest = text.replaceFirst('\ufeff', '').trimLeft();
+  while (rest.startsWith('<?') || rest.startsWith('<!--')) {
+    final end = rest.startsWith('<?') ? '?>' : '-->', at = rest.indexOf(end);
+    if (at < 0) return false;
+    rest = rest.substring(at + end.length).trimLeft();
+  }
+  // A page can have drawings further down, and stays a page.
+  return RegExp(r'<(?:[\w.-]+:)?svg[\s>/]|<!DOCTYPE\s+(?:[\w.-]+:)?svg\b').matchAsPrefix(rest) != null;
 }
 
 /// The outermost part. Throws `Unreadable`.

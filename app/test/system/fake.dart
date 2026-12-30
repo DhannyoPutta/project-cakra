@@ -58,10 +58,10 @@ class FakeSystem implements System {
   Stream<Drop> get dropped => drops.stream;
 
   @override
-  Future<void> openAddress(String address) async => _ask('address $address');
+  Future<void> openOurs(String address) async => _ask('ours $address');
 
   @override
-  Future<void> openPage(String path) async => _ask('page $path');
+  Future<void> openAddress(String address) async => _ask('address $address');
 
   @override
   Future<Uint8List?> copiedPicture() async {

@@ -78,9 +78,10 @@ class _AnsweringState extends State<Answering> {
   Offset? _place;
   bool _isAsked = false, _hasRing = false;
 
-  /// What else the row of the chosen one has, and what ends the question for it.
-  (Hit, List<Said>)? _others;
-  Hit? _rested;
+  /// What else the row of the chosen one has, and what ends the question for it. Both have its number,
+  /// because of a cloud each point is made again whenever somebody wants it.
+  (int, List<Said>)? _others;
+  int? _rested;
   Timer? _timer;
   Signal? _signal;
 
@@ -117,19 +118,19 @@ class _AnsweringState extends State<Answering> {
 
   Hit? get _hit => switch (_now.at) { null => null, final at => _awake.hits[at] };
 
-  Told _toldOf(Hit hit) {
-    final own = hit.tell(), others = _others;
-    return others == null || others.$1 != hit ? own : (head: own.head, rows: [...own.rows, for (final one in others.$2) ...rowsOf(one)]);
+  Told _toldOf(int at) {
+    final own = _awake.hits[at].tell(), others = _others;
+    return others == null || others.$1 != at ? own : (head: own.head, rows: [...own.rows, for (final one in others.$2) ...rowsOf(one)]);
   }
 
   /// Puts the box where it belongs now.
   void _say() {
-    final hit = _hit;
-    if (!identical(hit, _rested)) _askFor(hit);
+    final at = _now.at, hit = _hit;
+    if (at != _rested) _askFor(at, hit);
     _telt.value = hit == null || _now.drag != null
         ? null
         : (
-            told: _toldOf(hit), at: hit.at, isBelow: hit.isBelow?.call() ?? false, wide: widget.plot.width, paper: paperOf(Look.of(context).colours),
+            told: _toldOf(at!), at: hit.at, isBelow: hit.isBelow?.call() ?? false, wide: widget.plot.width, paper: paperOf(Look.of(context).colours),
             onClose: _now.kept == null ? null : _close,
           );
   }
@@ -145,9 +146,9 @@ class _AnsweringState extends State<Answering> {
 
   /// The app has only what it draws, so the rest of a row comes from the core, and never while the
   /// pointer only passes.
-  void _askFor(Hit? hit) {
+  void _askFor(int? at, Hit? hit) {
     _forget();
-    _rested = hit;
+    _rested = at;
     final ask = widget.ask, row = hit?.row;
     if (ask == null || row == null) return;
     _timer = Timer(_rest, () async {
@@ -155,7 +156,7 @@ class _AnsweringState extends State<Answering> {
       try {
         final said = await ask(row, signal);
         if (signal.isOver || !mounted) return;
-        _others = (hit!, said);
+        _others = (at!, said);
         _say();
       } on Object {
         // Without an answer, the box says what it said before.
@@ -260,7 +261,7 @@ class _AnsweringState extends State<Answering> {
     return KeyEventResult.handled;
   }
 
-  String _valueAt(int? at) => at == null ? '$_how${widget.onCloser == null ? '' : _closer}' : saidOf(_toldOf(_awake.hits[at]));
+  String _valueAt(int? at) => at == null ? '$_how${widget.onCloser == null ? '' : _closer}' : saidOf(_toldOf(at));
 
   @override
   Widget build(BuildContext context) {

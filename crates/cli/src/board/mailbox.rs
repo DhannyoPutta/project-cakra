@@ -95,6 +95,10 @@ impl Mailbox {
         while !is_over() {
             for (file, asked) in self.asked() {
                 let said = open(&asked.folder, asked.opens);
+                if is_over() {
+                    // Whoever asks sees that this one is gone, and starts its own.
+                    return;
+                }
                 let text = serde_json::to_string(&said).unwrap_or_default();
                 // If that fails, the other one stops waiting after a while.
                 let _ = replace(&self.folder, &file.with_extension(SAID), &text);
@@ -161,7 +165,7 @@ pub fn ask(home: &Path, project: &Path, opens: bool) -> Result<Option<Said>, Str
         if let Some(answer) = read(&said) {
             let _ = fs::remove_file(&said);
             let odd = || {
-                "the board that is open gave an answer that this version does not know. End it with Ctrl-C and start it again".to_owned()
+                "the board that is open gave an answer that this version does not know. Close it and try again".to_owned()
             };
             return answer.map(Some).ok_or_else(odd);
         }
@@ -174,7 +178,9 @@ pub fn ask(home: &Path, project: &Path, opens: bool) -> Result<Option<Said>, Str
             if is_gone {
                 return Ok(None);
             }
-            return Err("the board that is open does not answer. End it with Ctrl-C in its terminal and try again".to_owned());
+            return Err(
+                "the Cakrawala that is open does not answer. Close it and try again".to_owned(),
+            );
         }
         thread::sleep(PAUSE / 2);
     }

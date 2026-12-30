@@ -5,13 +5,17 @@
 typedef Part = (String, String?);
 
 class Language {
-  Language._(this._parts, String words, {this.comment = '#', String numbers = '', Map<String, (RegExp, String)> ends = const {}, bool ignoresCase = false})
-      : _words = {for (final word in words.split(' ')) word: 'word', for (final word in numbers.split(' ')) word: 'number'}, _ignoresCase = ignoresCase, _ends = ends;
+  Language._(this._parts, String words, {this.comment = '#', String numbers = '', String calls = '', Map<String, (RegExp, String)> ends = const {}, bool ignoresCase = false})
+      : _words = {for (final word in words.split(' ')) word: 'word', for (final word in numbers.split(' ')) word: 'number'}, _calls = calls.split(' ').toSet(),
+        _ignoresCase = ignoresCase, _ends = ends;
 
   /// The names of the groups say what a part is. `open` begins something that can go on in other lines.
   final RegExp _parts;
   final Map<String, String> _words;
   final bool _ignoresCase;
+
+  /// Functions, which look like words of the language where they are called. Elsewhere the same name is a column.
+  final Set<String> _calls;
 
   /// How each thing that can go on ends, and what it is.
   final Map<String, (RegExp, String)> _ends;
@@ -23,6 +27,7 @@ class Language {
     'sql' => sql, 'py' => python, 'r' => r, 'sh' || 'bash' || 'zsh' => shell, 'ps1' => powerShell, _ => null,
   };
 
+  static final _opens = RegExp(r'\s*\(');
   static const _number = r'(?<number>\b(?:0[xX][\da-fA-F_]+|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d+)?)\b)';
   static const _name = r'(?<name>[\p{L}_][\p{L}\d_]*)';
 
@@ -32,6 +37,8 @@ class Language {
     'case when then else end and or not in is between like ilike similar exists any some cast try_cast over partition rows range groups unbounded preceding following current row '
     'filter within qualify window values insert into update set delete create table view temp temporary replace if drop alter asc desc nulls first last interval pivot unpivot sample exclude columns describe explain',
     ends: {'/*': (RegExp(r'\*/'), 'comment'), r'$$': (RegExp(r'\$\$'), 'text'), "'": (RegExp("'"), 'text')}, comment: '--', numbers: 'true false null', ignoresCase: true,
+    calls: 'abs avg ceil coalesce concat count date_trunc dense_rank exp extract first_value floor greatest lag last_value lead least length ln lower max median min mod ntile nullif '
+        'power quantile range rank replace round row_number sqrt stddev strftime strptime substring sum trim unnest upper variance',
   );
 
   static final python = Language._(
@@ -90,8 +97,8 @@ class Language {
       add(found.start, null);
       String? of(String name) => found.groupNames.contains(name) ? found.namedGroup(name) : null;
       open = of('open') ?? of('begun');
-      final name = of('name');
-      add(found.end, open != null ? _ends[open]!.$2 : name != null ? _words[_ignoresCase ? name.toLowerCase() : name]
+      final written = of('name'), name = _ignoresCase ? written?.toLowerCase() : written;
+      add(found.end, open != null ? _ends[open]!.$2 : name != null ? _words[name] ?? (_calls.contains(name) && _opens.matchAsPrefix(line, found.end) != null ? 'word' : null)
           : of('comment') != null ? 'comment' : (of('text') ?? of('quoted')) != null ? 'text' : of('number') != null ? 'number' : null);
     }
     add(line.length, null);

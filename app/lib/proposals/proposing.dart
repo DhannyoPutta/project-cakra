@@ -112,7 +112,10 @@ class Proposing extends Teller {
     _refusal = null;
   }
 
-  Future<void> take(About about) => act(() async {
+  /// `what` is what was asked for when it was read. If the agent changed it or somebody ticked
+  /// something else since, this does nothing.
+  Future<void> take(About about, String what) => act(() async {
+    if (isOther || what != this.what) return;
     // What somebody just typed can be in the way of it, and has to be in the version from before.
     final why = await save();
     if (why != null) return say(why);
@@ -122,7 +125,9 @@ class Proposing extends Teller {
     _forgetChoice();
   }, say);
 
-  Future<void> refuse(Proposed one, String why) => act(() async {
+  /// The same for this.
+  Future<void> refuse(Proposed one, String what, String why) => act(() async {
+    if (isOther || what != this.what) return;
     final said = await _server.post('${_pathOf(one.name)}/refuse', {'id': one.proposal, 'why': why}) as Json;
     final earlier = listOf(said['earlier'], Earlier.new);
     _forgetChoice();

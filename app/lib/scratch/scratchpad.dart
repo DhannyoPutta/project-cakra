@@ -22,6 +22,7 @@ import '../parts/choice.dart';
 import '../parts/flow.dart';
 import '../parts/hint.dart';
 import '../parts/message.dart';
+import '../parts/photo.dart';
 import '../parts/scrolled.dart';
 import '../parts/sends.dart';
 import '../state.dart';
@@ -398,10 +399,7 @@ class _Shot extends StatelessWidget {
     builder: (_, bytes, problem) {
       if (problem != null) return Note(sentence(problem));
       if (bytes == null) return const SizedBox.shrink();
-      return ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: Image.memory(
-        bytes, scale: 1, gaplessPlayback: true, semanticLabel: 'Picture $number of try $id', filterQuality: FilterQuality.medium,
-        errorBuilder: (_, _, _) => const Note('This picture is broken.'),
-      ));
+      return ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: Photo(bytes, words: 'Picture $number of try $id'));
     },
   );
 }

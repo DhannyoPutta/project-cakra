@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' hide Canvas;
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../parts/above.dart' show Over;
 import 'scene.dart';
 import 'view.dart';
 
@@ -80,7 +81,7 @@ class OnBoard extends StatelessWidget {
       }),
       child: Focus(
         focusNode: focus, canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
-        child: Container(
+        child: Over(child: Container(
           width: isWide ? 420 : 280,
           decoration: BoxDecoration(
             color: colours.card, border: Border.all(color: colours.tagEdge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundPanel),
@@ -92,7 +93,7 @@ class OnBoard extends StatelessWidget {
                 ? Padding(padding: const EdgeInsets.all(Gaps.m), child: child)
                 : SingleChildScrollView(padding: const EdgeInsets.all(Gaps.m), child: child),
           ),
-        ),
+        )),
       ),
     );
   }

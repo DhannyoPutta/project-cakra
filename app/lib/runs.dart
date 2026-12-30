@@ -186,8 +186,12 @@ class Runs extends Teller {
     }
   }
 
-  /// The yes to the first question. Then what was wanted runs.
-  Future<void> allow() => _send(() async {
+  /// Whether this question is still the one that waits. A click can come after the next one is
+  /// there and before it is drawn, and must not answer what nobody saw.
+  Future<void> _answer(String key, Future<void> Function() work) => open?.key == key ? _send(work) : Future.value();
+
+  /// The yes to the first question with this key. Then what was wanted runs.
+  Future<void> allow(String key) => _answer(key, () async {
     final wanted = _wanted, shown = _shown;
     if (wanted == null || shown == null) return;
     try {
@@ -201,8 +205,8 @@ class Runs extends Teller {
     await _go(wanted);
   });
 
-  /// The answer to the question about heavy steps: with them, or only the rest.
-  Future<void> answer({required bool withThem}) => _send(() async {
+  /// The answer to the question about heavy steps with this key: with them, or only the rest.
+  Future<void> answer(String key, {required bool withThem}) => _answer(key, () async {
     if (_state.asks case final asks?) await _go((step: asks.step), heavy: {'id': asks.id, 'allow': withThem});
   });
 

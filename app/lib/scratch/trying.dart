@@ -78,27 +78,29 @@ class Trying extends Teller {
     }
   }
 
-  /// The yes to the first question. Then the try runs.
-  Future<void> allow() => act(() async {
+  /// The yes to the first question with this id. Then the try runs. If another one took its place
+  /// before it was drawn, this does nothing.
+  Future<void> allow(String id) => act(() async {
     final wanted = _wanted, question = open?.question;
-    if (wanted == null || question == null) return;
+    if (wanted == null || question?.id != id) return;
     try {
-      await _server.post('/tries/${wanted.id}/allow', {'id': question.id});
+      await _server.post('/tries/${wanted.id}/allow', {'id': id});
     } on Refusal catch (no) {
       if (no.error != 'question_changed') rethrow;
       // The new one comes with the state.
-      return _want(wanted.id, answered: question.id, hasChanged: true);
+      return _want(wanted.id, answered: id, hasChanged: true);
     }
-    _want(wanted.id, answered: question.id, hasChanged: wanted.hasChanged);
+    _want(wanted.id, answered: id, hasChanged: wanted.hasChanged);
     await _go(wanted.id);
   }, say);
 
-  /// The answer to the question about heavy work.
-  Future<void> answer({required bool withIt}) async {
+  /// The answer to the question about heavy work with this id, in the same way.
+  Future<void> answer(String id, {required bool withIt}) async {
     final wanted = _wanted, asks = open?.asks;
-    if (wanted == null || asks == null || !withIt) return _drop();
-    _want(wanted.id, answered: asks.id, hasChanged: wanted.hasChanged);
-    await act(() => _go(wanted.id, asks.id), say);
+    if (wanted == null || asks?.id != id) return;
+    if (!withIt) return _drop();
+    _want(wanted.id, answered: id, hasChanged: wanted.hasChanged);
+    await act(() => _go(wanted.id, id), say);
   }
 
   /// Closes what is open. Nothing runs.

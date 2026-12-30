@@ -146,7 +146,7 @@ class EscapeParser {
   /// The number at this place, or what it stands for when it is left out.
   int _value(int index, [int otherwise = 0]) => index < _params.length && _params[index] >= 0 ? _params[index] : otherwise;
 
-  /// How often. It can not be more often than there is room for.
+  /// How often, or which place. The buffer does not go further than its edges, and not on for longer than a screen.
   int _times() => _value(0).clamp(1, 0xFFFF);
 
   void _run(String end) {

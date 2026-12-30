@@ -244,8 +244,9 @@ class _FilterOfState extends State<FilterOf> {
     return Popup(title: 'Filter ${column.name}', opener: opener, onClose: onClose, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
-        child: way == 'values' ? _values(own) : Wrap(spacing: Gaps.l, runSpacing: Gaps.s, children: [
-          _Ends([
+        child: way == 'values' ? _values(own) : Wrap(runSpacing: Gaps.s, children: [
+          // The gap is part of the first, because a `Wrap` leaves its own gaps out of its natural width.
+          Padding(padding: EdgeInsets.only(right: way == 'day' ? Gaps.l : 0), child: _Ends([
             ('From', TextField(
               words: 'From', isFirst: true, isWrong: own.from.trim().isNotEmpty && endOf(own.from, way) == null,
               hint: way == 'day' ? 'such as 2026-03-31' : 'any',
@@ -255,7 +256,7 @@ class _FilterOfState extends State<FilterOf> {
               words: 'Up to', isWrong: own.to.trim().isNotEmpty && endOf(own.to, way) == null, hint: way == 'day' ? 'such as 2026-03-31' : 'any',
               width: double.infinity, value: own.to, onType: (text) => _change(own.copy(to: text), isTyped: true),
             )),
-          ]),
+          ])),
           if (way == 'day') Days(from: dayIn(own.from), to: dayIn(own.to), near: near, onPick: (days) => _change(withDays(own, days))),
         ]),
       ),

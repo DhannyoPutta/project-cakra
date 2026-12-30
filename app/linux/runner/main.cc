@@ -1,5 +1,7 @@
 // The window of the app on Linux. Everything in it is drawn by Flutter.
 
+#include <unistd.h>
+
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 
@@ -53,5 +55,8 @@ int main(int count, char** words) {
   g_autoptr(GtkApplication) application = gtk_application_new(APPLICATION_ID, G_APPLICATION_NON_UNIQUE);
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), words + 1);
   // The words are for Dart. GTK would refuse those that it does not know.
-  return g_application_run(G_APPLICATION(application), 1, words);
+  const int status = g_application_run(G_APPLICATION(application), 1, words);
+  // Everything is saved by now. The threads of Flutter still draw, and would crash while the rest of the
+  // program is cleared away under them.
+  _exit(status);
 }

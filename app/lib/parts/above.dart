@@ -4,6 +4,7 @@
 import 'dart:math';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import '../look/colours.dart';
@@ -161,9 +162,53 @@ class _AboveState extends State<Above> with WidgetsBindingObserver {
         // What opened it can come in the same frame, or move in it.
         if (mounted && _hears && Above.rectOf(widget.opener) != _around) setState(() {});
       });
-      return CustomSingleChildLayout(delegate: widget.place(_around), child: KeyedSubtree(key: _place, child: Builder(builder: widget.above)));
+      return CustomSingleChildLayout(delegate: widget.place(_around), child: KeyedSubtree(key: _place, child: Over(child: Builder(builder: widget.above))));
     },
   );
+}
+
+/// Lies above other things. A page that a step made is a window of its own over everything that Flutter
+/// draws, so it has to hide while one of these is on it (`viewer/shown_page.dart`). `Above` has it already.
+class Over extends SingleChildRenderObjectWidget {
+  const Over({super.key, required Widget super.child});
+
+  static final _all = <_RenderOver>{};
+
+  /// Whether one of them covers something of `area`, which belongs to `under`. Those around `under` do not
+  /// count, because it stands in them. Only after a frame, when all have their places.
+  static bool covers(Rect area, RenderObject under) {
+    if (_all.isEmpty || area.isEmpty) return false;
+    final around = <RenderObject>{for (RenderObject? one = under; one != null; one = one.parent) one};
+    return _all.any((one) => !around.contains(one) && one.hasSize && !one.size.isEmpty && !seenOf(one).intersect(area).isEmpty);
+  }
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderOver();
+}
+
+class _RenderOver extends RenderProxyBox {
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    Over._all.add(this);
+  }
+
+  @override
+  void detach() {
+    Over._all.remove(this);
+    super.detach();
+  }
+}
+
+/// How much of `box` its surroundings let through, in the window. Empty if nothing of it is drawn.
+Rect seenOf(RenderBox box) {
+  var seen = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+  for (RenderObject child = box; child.parent != null; child = child.parent!) {
+    final parent = child.parent!;
+    if (!parent.paintsChild(child)) return Rect.zero;
+    if (parent.describeApproximatePaintClip(child) case final clip?) seen = seen.intersect(MatrixUtils.transformRect(parent.getTransformTo(null), clip));
+  }
+  return seen.width > 0 && seen.height > 0 ? seen : Rect.zero;
 }
 
 /// The shadow of something that lies `down` above the rest. `blur` is as in CSS.

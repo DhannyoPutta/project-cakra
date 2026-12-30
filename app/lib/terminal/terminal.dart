@@ -9,7 +9,10 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
+import '../parts/above.dart';
+import '../parts/button.dart';
 import '../parts/message.dart';
+import '../parts/question.dart';
 import '../xterm/xterm.dart' show TerminalView;
 import 'shell.dart';
 import 'shell_screen.dart';
@@ -134,6 +137,30 @@ class _SeenState extends State<_Seen> {
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.s, children: [
     if (_shell.problem case final problem?) Message(kind: 'note', isSaid: true, child: Text(problem)),
-    Expanded(child: TerminalView(_shell.terminal, controller: _shell.chosen, focusNode: _shell.focus, onKeyEvent: _onKey, label: 'Terminal. F6 leaves it')),
+    Expanded(child: ListenableBuilder(
+      listenable: _shell.chosen,
+      builder: (context, screen) => Stack(fit: StackFit.expand, children: [
+        AbsorbPointer(absorbing: _shell.chosen.waiting > 0, child: screen),
+        if (_shell.chosen.waiting > 0) _AskPaste(_shell.chosen.waiting, onAnswer: ({required isYes}) => _shell.chosen.answer(isYes: isYes)),
+      ]),
+      child: TerminalView(_shell.terminal, controller: _shell.chosen, focusNode: _shell.focus, onKeyEvent: _onKey, label: 'Terminal. F6 leaves it'),
+    )),
   ]);
+}
+
+/// Before lines are pasted into a shell that runs each of them at once.
+class _AskPaste extends StatelessWidget {
+  const _AskPaste(this.lines, {required this.onAnswer});
+  final int lines;
+  final void Function({required bool isYes}) onAnswer;
+
+  @override
+  Widget build(BuildContext context) => Center(child: SizedBox(width: 320, child: Raised(child: Question(
+    about: 'A question before it is pasted', title: lines == 1 ? 'Paste 1 line?' : 'Paste $lines lines?', onLeave: () => onAnswer(isYes: false),
+    acts: [
+      Button('Cancel', onPress: () => onAnswer(isYes: false)),
+      Ready(what: '$lines', builder: (context, isReady) => Button('Paste', kind: 'main', isOff: !isReady, onPress: () => onAnswer(isYes: true))),
+    ],
+    children: [Text(lines == 1 ? 'It runs at once in this shell.' : 'Each line runs at once in this shell.')],
+  ))));
 }

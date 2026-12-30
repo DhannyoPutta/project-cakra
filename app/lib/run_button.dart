@@ -55,7 +55,10 @@ class _RunButtonState extends State<RunButton> {
           light.hint == null ? Text(trouble, style: note) : Hint(words: light.hint!, child: Text(trouble, style: note))
         else if (needsYes(state))
           Text('Paused: allow this project first.', style: note),
-        Semantics(liveRegion: true, child: Text(runs.words, textAlign: TextAlign.right, style: small.copyWith(color: look.colours.soft))),
+        Semantics(
+          liveRegion: true,
+          child: runs.words.isEmpty ? const SizedBox() : Text(runs.words, textAlign: TextAlign.right, style: small.copyWith(color: look.colours.soft)),
+        ),
         if (run == null && last?.notice != null) Text(last!.notice!, textAlign: TextAlign.right, style: note),
       ]),
     );

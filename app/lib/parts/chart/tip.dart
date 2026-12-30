@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../look/theme.dart';
 import '../../look/wear.dart';
-import '../above.dart' show shadowOf;
+import '../above.dart' show Over, shadowOf;
 import '../button.dart';
 import 'paper.dart';
 import 'plot.dart' show Spot;
@@ -75,7 +75,7 @@ class _TellingState extends State<Telling> {
                   link: _link, showWhenUnlinked: false,
                   child: _Beside(
                     at: now.at, isBelow: now.isBelow, wide: now.wide,
-                    child: ExcludeSemantics(child: IgnorePointer(ignoring: now.onClose == null, child: RepaintBoundary(child: Tip(now.told, now.paper, onClose: now.onClose)))),
+                    child: ExcludeSemantics(child: IgnorePointer(ignoring: now.onClose == null, child: RepaintBoundary(child: Over(child: Tip(now.told, now.paper, onClose: now.onClose))))),
                   ),
                 ),
               ),
@@ -112,9 +112,10 @@ class _TipState extends State<Tip> {
     const digits = [FontFeature.tabularFigures()];
     final name = look.words(colour: colours.soft).copyWith(fontFeatures: digits), value = look.words().copyWith(fontFeatures: digits);
     final head = look.words(weight: Fonts.strong).copyWith(fontFeatures: digits), cross = onClose == null ? 0.0 : Gaps.l;
-    double wideOf(String words, TextStyle style) {
+    /// On one line, or with `isLeast` only the longest word of it.
+    double wideOf(String words, TextStyle style, {bool isLeast = false}) {
       final painter = TextPainter(text: TextSpan(text: words, style: style), textDirection: TextDirection.ltr)..layout();
-      final wide = painter.width.ceilToDouble();
+      final wide = (isLeast ? painter.minIntrinsicWidth : painter.width).ceilToDouble();
       painter.dispose();
       return wide;
     }
@@ -126,9 +127,11 @@ class _TipState extends State<Tip> {
     ];
     final wide = [_least - edge, wideOf(told.head, head) + cross, for (final (row: _, :name, :value) in rows) name + Gaps.l + value].reduce(max).clamp(0, room).toDouble();
 
-    /// Both get smaller as they are, if there is not enough room.
+    /// Both get smaller as they are, if there is not enough room. No word of the name breaks for that.
     Widget line(Fact row, double nameWide, double valueWide) {
-      final free = wide - Gaps.l, own = min(nameWide + valueWide <= free ? nameWide : free * nameWide / (nameWide + valueWide), 0.7 * wide);
+      final free = wide - Gaps.l, mark = row.colour == null ? 0 : _mark + Gaps.s;
+      final fair = nameWide + valueWide <= free ? nameWide : max(free * nameWide / (nameWide + valueWide), mark + wideOf(row.name, name, isLeast: true));
+      final own = min(fair, 0.7 * wide);
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.l,
         children: [
