@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 200" font-family="Selawik">
+<defs>
+ <symbol id="star" viewBox="0 0 10 10"><path d="M5 0L6.5 3.5 10 4 7.5 6.5 8 10 5 8 2 10 2.5 6.5 0 4 3.5 3.5z"/></symbol>
+ <g id="pair"><circle r="4"/><rect x="6" y="-4" width="8" height="8" rx="2"/></g>
+ <pattern id="dots" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><rect width="8" height="8" fill="#def"/><circle cx="4" cy="4" r="2" fill="navy"/></pattern>
+ <pattern id="quarter" width=".25" height=".5" viewBox="0 0 10 10"><path d="M0 0h5v5h-5z" fill="purple"/></pattern>
+</defs>
+<rect width="100%" height="100%" fill="hsl(200, 60%, 95%)"/>
+<use href="#star" x="10" y="10" width="40" height="40" fill="gold" stroke="#333" stroke-width=".3"/>
+<use href="#pair" transform="translate(70 30) scale(2)" fill="rgb(10% 50% 90% / 50%)"/>
+<rect x="120" y="10" width="60" height="40" fill="url(#dots)" stroke="black"/>
+<ellipse cx="225" cy="30" rx="30" ry="20" fill="url(#quarter)" stroke="black"/>
+<g opacity=".5"><rect x="265" y="10" width="20" height="25" fill="red"/><rect x="270" y="20" width="20" height="25" fill="blue"/></g>
+<text x="10" y="80" font-size="16">Left <tspan font-weight="bold" fill="crimson">bold</tspan>   and
+  more</text>
+<text x="290" y="80" font-size="16" text-anchor="end">to the end</text>
+<text x="150" y="100" style="font: bold 14px Selawik; text-anchor: middle; stroke: teal; stroke-width: .5; fill: none">outline</text>
+<text x="10 24 40" y="120 124 120" font-size="14">placed far</text>
+<text transform="translate(150 150) rotate(-90)" text-anchor="middle" dominant-baseline="hanging" font-size="12">turned</text>
+<svg x="180" y="110" width="50" height="70" viewBox="0 0 10 10" preserveAspectRatio="xMidYMax slice"><circle cx="5" cy="5" r="5" fill="orange"/><path d="M0 0L10 10" stroke="black"/></svg>
+<path d="M10 150h30M10 160h30M10 170h30" stroke="black" stroke-width="6" stroke-linecap="square" stroke-dasharray="1 9"/>
+<path d="M60 145l20 40 20-40" fill="none" stroke="black" stroke-width="8" stroke-linejoin="bevel"/>
+<path d="M240 120a20 20 0 0140 0a5 5 0 1 0-10 0 20 30 45 01-30 0zM250 160c10-20 20 20 30 0s20 20 0 20-20-10-30-20" fill="#a52a2a80" stroke="#000" vector-effect="non-scaling-stroke"/>
+<image x="20" y="180" width="40" height="15" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAHklEQVR4nGP4z8DAsACI//8/wcAApv9XVFScYDgBAHTIClvDJO0aAAAAAElFTkSuQmCC"/>
+<g visibility="hidden"><circle cx="110" cy="180" r="10"/><circle visibility="visible" cx="130" cy="180" r="10" fill="currentColor" color="green"/></g>
+<circle cx="110" cy="180" r="10" display="none"/>
+</svg>

@@ -28,6 +28,52 @@ flutter:
         - asset: fonts/CascadiaMono-Regular.ttf
         - asset: fonts/CascadiaMono-SemiBold.ttf
           weight: 600
+    # For equations. Each file is a family of its own.
+    - family: KaTeX_AMS-Regular
+      fonts:
+        - asset: fonts/KaTeX_AMS-Regular.ttf
+    - family: KaTeX_Caligraphic-Regular
+      fonts:
+        - asset: fonts/KaTeX_Caligraphic-Regular.ttf
+    - family: KaTeX_Main-Bold
+      fonts:
+        - asset: fonts/KaTeX_Main-Bold.ttf
+    - family: KaTeX_Main-Italic
+      fonts:
+        - asset: fonts/KaTeX_Main-Italic.ttf
+    - family: KaTeX_Main-Regular
+      fonts:
+        - asset: fonts/KaTeX_Main-Regular.ttf
+    - family: KaTeX_Math-BoldItalic
+      fonts:
+        - asset: fonts/KaTeX_Math-BoldItalic.ttf
+    - family: KaTeX_Math-Italic
+      fonts:
+        - asset: fonts/KaTeX_Math-Italic.ttf
+    - family: KaTeX_SansSerif-Regular
+      fonts:
+        - asset: fonts/KaTeX_SansSerif-Regular.ttf
+    - family: KaTeX_Script-Regular
+      fonts:
+        - asset: fonts/KaTeX_Script-Regular.ttf
+    - family: KaTeX_Size1-Regular
+      fonts:
+        - asset: fonts/KaTeX_Size1-Regular.ttf
+    - family: KaTeX_Size2-Regular
+      fonts:
+        - asset: fonts/KaTeX_Size2-Regular.ttf
+    - family: KaTeX_Size3-Regular
+      fonts:
+        - asset: fonts/KaTeX_Size3-Regular.ttf
+    - family: KaTeX_Size4-Regular
+      fonts:
+        - asset: fonts/KaTeX_Size4-Regular.ttf
+    - family: KaTeX_Typewriter-Regular
+      fonts:
+        - asset: fonts/KaTeX_Typewriter-Regular.ttf
   assets:
     - fonts/Selawik-OFL.txt
     - fonts/CascadiaMono-OFL.txt
+    - fonts/KaTeX-LICENSE.txt
+    - lib/xterm/LICENSE
+    - lib/editor/LICENSE

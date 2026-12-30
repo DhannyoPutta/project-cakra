@@ -20,4 +20,8 @@ const _words = {'VARCHAR': 'text', 'DATE': 'date', 'TIME': 'time', 'BOOLEAN': 'y
 bool _isName(String column) => RegExp(r'(^|[_\s-])id$', caseSensitive: false).hasMatch(column) || RegExp(r'[a-z]I[dD]$').hasMatch(column);
 
 /// A value as somebody reads it, such as 1,284,003.
-String cellWords(String value, {required String name, required String type}) => kindOf(type).isNumber && !_isName(name) ? separated(value) : value;
+String cellWords(String value, {required String name, required String type}) => cellWordsOf(name: name, type: type)(value);
+
+/// The same for many values of one column, which is looked at only once.
+String Function(String value) cellWordsOf({required String name, required String type}) => kindOf(type).isNumber && !_isName(name) ? separated
+    : (value) => value;

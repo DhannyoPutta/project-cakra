@@ -13,12 +13,23 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../core/door.dart';
 import 'address.dart';
 
+/// Files that somebody let go above the window, `at` this place in it. Whoever is there asks for the
+/// pictures, and only then they are read. Like `choosePictures`, it can throw a `Refusal`.
+typedef Drop = ({Offset at, Future<List<Uint8List>> Function() pictures});
+
 abstract interface class System {
   /// Lets the user choose a folder. The dialog begins in `start`.
   Future<String?> chooseFolder(String title, {String? start});
 
   /// Asks where the file goes, and only then for its bytes. Gives where it is now.
   Future<String?> saveFile(String title, {required String name, required FutureOr<Uint8List> Function() bytes});
+
+  /// Lets the user choose one or more pictures, and reads them. The core still looks at what is in
+  /// them. Without SVG, because that can have a program in it.
+  Future<List<Uint8List>?> choosePictures(String title);
+
+  /// Each time that files of this computer are dragged into the window.
+  Stream<Drop> get dropped;
 
   /// Opens a web page in the browser of the user, if `webAddress` lets it through.
   Future<void> openAddress(String address);
@@ -50,6 +61,15 @@ class NativeSystem implements System {
   /// gives, and no browser starts.
   late final bool _isAway = (_said['APP_AWAY'] ?? '').isNotEmpty;
 
+  late final StreamController<Drop> _dropped = StreamController.broadcast(onListen: () => _channel.setMethodCallHandler((call) async {
+    if ((call.method, call.arguments) case ('dropped', [final double x, final double y, final List<Object?> paths]) when paths.isNotEmpty) {
+      _dropped.add((at: Offset(x, y), pictures: () => readPictures(paths.cast())));
+    }
+  }));
+
+  @override
+  Stream<Drop> get dropped => _dropped.stream;
+
   Future<T?> _ask<T>(String what, List<Object?> about) async {
     try {
       return await _channel.invokeMethod<T>(what, about);
@@ -77,6 +97,12 @@ class NativeSystem implements System {
     return path;
   }
 
+  @override
+  Future<List<Uint8List>?> choosePictures(String title) async {
+    final paths = _isAway ? _said['APP_CHOICE']?.split('\n') : await _ask<List<Object?>>('pictures', [title, pictureEndings]);
+    return paths == null ? null : await readPictures(paths.cast());
+  }
+
   Future<void> _browse(String address) async => _isAway ? null : await _ask<void>('browser', [address]);
 
   @override
@@ -94,6 +120,32 @@ class NativeSystem implements System {
 
   @override
   void setLook({required bool isDark, required Color page}) => _tell('look', [isDark, page.toARGB32() & 0xffffff]);
+}
+
+/// Those that a story can have (`images.rs`).
+const pictureEndings = ['png', 'jpg', 'jpeg', 'gif', 'webp'];
+
+/// In megabytes. The core takes no larger one. The second is for all together, because they are in
+/// the memory at the same time.
+const _largest = 20, _most = 200;
+
+/// All of them, or a `Refusal` that says which one does not fit.
+Future<List<Uint8List>> readPictures(List<String> paths) async {
+  final files = [for (final path in paths) File(path)];
+  var size = 0;
+  try {
+    for (final file in files) {
+      final name = file.uri.pathSegments.lastWhere((part) => part.isNotEmpty, orElse: () => ''), about = await file.stat();
+      if (about.type != FileSystemEntityType.file || !pictureEndings.contains(name.split('.').last.toLowerCase())) {
+        throw Refusal('no_picture', '$name is no picture. It can be a PNG, JPEG, GIF or WebP file');
+      }
+      if (about.size > _largest * 1024 * 1024) throw Refusal('too_large', '$name has more than $_largest MB');
+      if ((size += about.size) > _most * 1024 * 1024) throw const Refusal('too_large', 'These are more than $_most MB together. Take fewer at once');
+    }
+    return [for (final file in files) await file.readAsBytes()];
+  } on FileSystemException catch (error) {
+    throw Refusal('not_read', 'The picture could not be read: ${error.osError?.message ?? error.message}');
+  }
 }
 
 /// A name that every system can write.

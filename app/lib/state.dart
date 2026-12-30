@@ -336,6 +336,9 @@ extension type Project(Json json) {
   /// How often the project was looked at. What is shown of a step can be different then.
   int get looks => json['looks'];
   List<Link>? get wires => json['wires'] == null ? null : listOf(json['wires'], Link.new);
+
+  /// A step and all that it needs. A wire from it to one of these would lead in a circle.
+  Set<String> needsOf(String step) => _needsOf(this, step);
 }
 
 String noResultYet(String kind) => kind == 'python' ? 'No result yet. Python steps start only when you click Run.' : 'No result yet.';
@@ -550,6 +553,15 @@ String? valueWords(Glance look) {
 }
 
 String count(int many, String what) => '${_grouped('$many')} $what${many == 1 ? '' : 's'}';
+
+/// Such as 1,284.
+String inGroups(int many) => _grouped('$many');
+
+/// The words of the core, as a sentence.
+String sentence(String text) {
+  final whole = text.trim();
+  return whole.isEmpty || RegExp(r'[.!?:…]$').hasMatch(whole) ? whole : '$whole.';
+}
 
 String large(String text) => text.isEmpty ? text : text[0].toUpperCase() + text.substring(1);
 

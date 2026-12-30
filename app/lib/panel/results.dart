@@ -1,0 +1,164 @@
+// What a step gave: tables, texts, pictures and pages.
+
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+
+import '../core/door.dart';
+import '../core/here.dart';
+import '../history/history.dart';
+import '../look/theme.dart';
+import '../look/wear.dart';
+import '../parts/button.dart';
+import '../parts/message.dart';
+import '../parts/scrolled.dart';
+import '../state.dart';
+import 'seen.dart';
+import 'table.dart';
+
+/// Runs the step that is open. Nothing if there is nothing to run.
+typedef RunThis = ({String words, bool isOff, VoidCallback start})?;
+
+/// Shows a result that is a page or a drawing. It can come from a stranger, so whoever shows it
+/// gives it no scripts and no rights. It fills its place, and reads the file by itself.
+typedef PageOf = Widget Function(Seen step, Result result);
+
+class Results extends StatelessWidget {
+  const Results({super.key, required this.step, required this.state, required this.runThis, required this.page});
+  final Seen step;
+  final Project state;
+  final RunThis runThis;
+  final PageOf page;
+
+  static Widget _box(Widget child, {double above = 0}) =>
+      SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(Gaps.l, above, Gaps.l, 0), child: child));
+
+  @override
+  Widget build(BuildContext context) {
+    final (:shown, :areOld, :why, :age) = resultsNow(state, step);
+    final colours = Look.of(context).colours, is_ = step.standing.is_;
+    final mistake = step.mistake?.message, runThis = this.runThis, isThen = thenOf(state) != null;
+    final slivers = [if (mistake != null) _box(Printed(mistake, colour: colours.extreme))];
+    if (areOld) {
+      final said = [
+        if (why != null) isThen ? Note(why) : Text(why),
+        if (age != null) Text.rich(TextSpan(children: [TextSpan(text: age.word, style: TextStyle(color: colours.note)), TextSpan(text: ' ${age.why}')])),
+      ];
+      // The button goes away when it runs, and whoever uses the keyboard should not get lost.
+      final act = runThis == null || mistake != null || isThen ? null : Builder(builder: (context) => Button(
+        runThis.words, kind: shown.isEmpty ? 'main' : 'plain', isLow: shown.isNotEmpty, isOff: runThis.isOff, onPress: () {
+          Scrolled.maybeOf(context)?.focus();
+          runThis.start();
+        },
+      ));
+      if (isThen) {
+        slivers.addAll([for (final one in said) _box(one)]);
+      } else if (said.isNotEmpty || act != null) {
+        slivers.add(_box(shown.isEmpty
+            ? Align(alignment: Alignment.centerLeft,
+                child: Empty(part: is_ == 'running' ? step.standing.progress?.part : null, isFailed: is_ == 'failed', act: act, children: said))
+            : Message(kind: is_ == 'failed' ? 'wrong' : 'note', acts: [?act], child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: said,
+              ))));
+      }
+    }
+    final all = _All(step: step, results: shown, page: page), hasAbove = slivers.isNotEmpty, isTable = shown.firstOrNull?.shows == 'rows';
+    if (shown.isNotEmpty) {
+      slivers.add(!areOld ? all : SliverPadding(padding: const EdgeInsets.only(top: Gaps.l), sliver: SliverOpacity(opacity: 0.6, sliver: all)));
+    }
+    return Scrolled(
+      isText: true, about: 'Result of ${step.name}', slivers: slivers,
+      // A table begins at the edge.
+      padding: EdgeInsets.only(top: !hasAbove && !areOld && isTable ? 0 : Gaps.m, bottom: Gaps.m),
+    );
+  }
+}
+
+class _All extends StatelessWidget {
+  const _All({required this.step, required this.results, required this.page});
+  final Seen step;
+  final List<Result> results;
+  final PageOf page;
+
+  @override
+  Widget build(BuildContext context) => SliverMainAxisGroup(slivers: [
+    for (final (i, result) in results.indexed) ...[
+      if (i > 0) SliverToBoxAdapter(child: SizedBox(height: result.shows == 'rows' ? Gaps.xs : Gaps.l)),
+      // These say it themselves.
+      if (step.results.length > 1 && result.shows != 'text' && result.shows != 'rows') _called(result.name),
+      KeyedSubtree(key: ValueKey(result.name), child: _Shown(step: step, result: result, page: page)),
+    ],
+  ]);
+}
+
+Widget _called(String name) => Results._box(Builder(builder: (context) => Padding(
+  padding: const EdgeInsets.only(bottom: Gaps.s),
+  child: Semantics(header: true, child: Text(name, style: Look.of(context).words(size: Fonts.point, weight: Fonts.strong, isCode: true))),
+)));
+
+const _nothing = SliverToBoxAdapter();
+
+class _Shown extends StatelessWidget {
+  const _Shown({required this.step, required this.result, required this.page});
+  final Seen step;
+  final Result result;
+  final PageOf page;
+
+  Object get _what => (result.name, step.version);
+
+  /// As high as the panel, but not lower than one can see something.
+  Widget _asHigh(Widget Function(double high) child) =>
+      Results._box(Builder(builder: (context) => child(max(120, Scrolled.highOf(context)))));
+
+  @override
+  Widget build(BuildContext context) => switch (result.shows) {
+    'rows' => SliverToBoxAdapter(child: ResultTable(step: step, result: result.name)),
+    'text' => Load<Json>(
+      what: _what, load: (server, signal) => server.read(step.name, 'text', about: {'result': result.name}, signal: signal),
+      builder: (context, value, problem) => problem != null ? Results._box(Note(sentence(problem))) : value == null ? _nothing : _textOf(context, value),
+    ),
+    // Only a browser can draw it.
+    'picture' when result.type == 'svg' => _page(),
+    'picture' => _picture(),
+    'page' => _page(),
+    'file' => Results._box(Note('A file that the board cannot show (${result.type}).')),
+    _ => Results._box(const Note('A folder. The board cannot show it yet.')),
+  };
+
+  Widget _textOf(BuildContext context, Json value) {
+    final String text = value['text'];
+    if (result.type == 'value' || result.type == 'choice') {
+      final look = Look.of(context);
+      return Results._box(Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: Text.rich(TextSpan(children: [
+        TextSpan(text: '${result.name}: ', style: TextStyle(color: look.colours.soft)),
+        TextSpan(text: text, style: look.words(isCode: true, weight: Fonts.strong)),
+      ]))));
+    }
+    return SliverMainAxisGroup(slivers: [
+      if (step.results.length > 1) _called(result.name),
+      SliverPadding(padding: const EdgeInsets.symmetric(horizontal: Gaps.l), sliver: PrintedLong(text)),
+      if (value['has_more'] == true) Results._box(const Note('Only the start of it.')),
+    ]);
+  }
+
+  Widget _picture() => Load<Uint8List>(
+    what: _what, load: (server, signal) => server.fetchFile(step.name, result.name, signal: signal),
+    builder: (context, bytes, problem) {
+      if (problem != null) return Results._box(Note(sentence(problem)));
+      if (bytes == null) return _nothing;
+      return _asHigh((high) => Align(alignment: Alignment.centerLeft, child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: high),
+        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Image.memory(
+          bytes, scale: 1, gaplessPlayback: true, semanticLabel: '${result.name} of ${step.name}', filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => const Note('This picture is broken.'),
+        )),
+      )));
+    },
+  );
+
+  Widget _page() => _asHigh((high) => ClipRRect(
+    borderRadius: BorderRadius.circular(Shapes.roundWell),
+    child: SizedBox(height: high, child: Semantics(container: true, label: '${result.name} of ${step.name}', child: page(step, result))),
+  ));
+}

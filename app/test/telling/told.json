@@ -1,0 +1,5042 @@
+{
+ "/state": {
+  "asks": null,
+  "charts": [
+   {
+    "cards": [
+     {
+      "across": "date",
+      "draw": [
+       {
+        "colour": null,
+        "columns": [
+         "cups"
+        ],
+        "from": "daily",
+        "line": 4,
+        "name": null,
+        "way": "line"
+       }
+      ],
+      "line": 1,
+      "mistake": null,
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": null,
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "Cups each day",
+      "value": null
+     }
+    ],
+    "mistake": null,
+    "name": "daily",
+    "title": null,
+    "version": "4c54f153083f79123f68136668293d2b968db85d7cbde03363c4e52237a827a3"
+   },
+   {
+    "cards": [
+     {
+      "across": null,
+      "draw": [],
+      "line": 1,
+      "mistake": null,
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": {
+       "line": 2,
+       "part": "bar_chart",
+       "settings": {
+        "across": "product",
+        "from": "products",
+        "of": "cups"
+       }
+      },
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "Products",
+      "value": null
+     }
+    ],
+    "mistake": null,
+    "name": "products",
+    "title": null,
+    "version": "0c653b4f7fe3e7183dff90cd0e38f897ac4080b8049eb9d1fbda4196aac85499"
+   },
+   {
+    "cards": [
+     {
+      "across": null,
+      "draw": [],
+      "line": 1,
+      "mistake": {
+       "line": 2,
+       "message": "there is no step `totl`. Did you mean `total`?"
+      },
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": null,
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "Not there",
+      "value": null
+     }
+    ],
+    "mistake": null,
+    "name": "wrong",
+    "title": null,
+    "version": "82f1300be4f53bb2466a30a666f3db0c7dce3deb69d59f6e2b5dcba91037bf88"
+   }
+  ],
+  "folder": "/home/me/cups",
+  "is_running_elsewhere": false,
+  "last_run": null,
+  "light": {
+   "hint": null,
+   "is_on": true,
+   "next": [],
+   "trouble": null
+  },
+  "looks": 2,
+  "mistakes": null,
+  "name": "cups",
+  "open_cards": [],
+  "order": [
+   "sales",
+   "daily",
+   "products",
+   "total"
+  ],
+  "overall": {
+   "at_least": false,
+   "fastest": null,
+   "grade": "light",
+   "growth": "O(n log n)",
+   "heaviest": {
+    "mostly": "reading",
+    "step": "daily",
+    "work": "58 MB"
+   },
+   "steps": 3,
+   "unknown": [],
+   "words": "Light",
+   "would_run": 0
+  },
+  "placed": 0,
+  "places": {},
+  "proposals": {
+   "all": [],
+   "halves": [],
+   "trouble": null
+  },
+  "question": null,
+  "run": null,
+  "steps": [
+   {
+    "file": "sales.csv",
+    "growth": null,
+    "inputs": [],
+    "kind": "data",
+    "looks": [],
+    "mistake": null,
+    "name": "sales",
+    "old": null,
+    "results": [
+     {
+      "is_old": false,
+      "is_there": true,
+      "name": "output",
+      "shows": "rows",
+      "type": "csv"
+     }
+    ],
+    "rows": 126,
+    "setup": {
+     "knobs": [],
+     "may": null,
+     "settings": null
+    },
+    "slow": null,
+    "standing": {
+     "brief": null,
+     "is": "data",
+     "more": "",
+     "word": ""
+    },
+    "trouble": null,
+    "unknown": null,
+    "weight": null
+   },
+   {
+    "file": "daily.sql",
+    "growth": "O(n log n)",
+    "inputs": [
+     {
+      "from": "sales",
+      "name": "sales",
+      "result": "output",
+      "type": "csv"
+     }
+    ],
+    "kind": "sql",
+    "looks": [],
+    "mistake": null,
+    "name": "daily",
+    "old": null,
+    "results": [
+     {
+      "is_old": false,
+      "is_there": true,
+      "name": "output",
+      "shows": "rows",
+      "type": "table"
+     }
+    ],
+    "rows": 42,
+    "setup": {
+     "knobs": [],
+     "may": null,
+     "settings": null
+    },
+    "slow": null,
+    "standing": {
+     "brief": null,
+     "is": "up_to_date",
+     "more": "today 02:42, took 0.7 s",
+     "ran_at": 1798659751,
+     "seconds": 0.653756415,
+     "word": "up to date"
+    },
+    "trouble": null,
+    "unknown": null,
+    "weight": {
+     "by": "plan",
+     "bytes": 57731794.0,
+     "grade": "light",
+     "mostly": "reading",
+     "part": 0.43787110186126244,
+     "words": "light",
+     "work": "58 MB"
+    }
+   },
+   {
+    "file": "products.sql",
+    "growth": "O(n log n)",
+    "inputs": [
+     {
+      "from": "sales",
+      "name": "sales",
+      "result": "output",
+      "type": "csv"
+     }
+    ],
+    "kind": "sql",
+    "looks": [],
+    "mistake": null,
+    "name": "products",
+    "old": null,
+    "results": [
+     {
+      "is_old": false,
+      "is_there": true,
+      "name": "output",
+      "shows": "rows",
+      "type": "table"
+     }
+    ],
+    "rows": 3,
+    "setup": {
+     "knobs": [],
+     "may": null,
+     "settings": null
+    },
+    "slow": null,
+    "standing": {
+     "brief": null,
+     "is": "up_to_date",
+     "more": "today 02:42, took 0.5 s",
+     "ran_at": 1798659751,
+     "seconds": 0.495017843,
+     "word": "up to date"
+    },
+    "trouble": null,
+    "unknown": null,
+    "weight": {
+     "by": "plan",
+     "bytes": 57712583.71428572,
+     "grade": "light",
+     "mostly": "reading",
+     "part": 0.4377254000150183,
+     "words": "light",
+     "work": "58 MB"
+    }
+   },
+   {
+    "file": "total.sql",
+    "growth": "O(n)",
+    "inputs": [
+     {
+      "from": "daily",
+      "name": "daily",
+      "result": "output",
+      "type": "table"
+     }
+    ],
+    "kind": "sql",
+    "looks": [
+     {
+      "result": "output",
+      "type": "INTEGER",
+      "value": "4918"
+     }
+    ],
+    "mistake": null,
+    "name": "total",
+    "old": null,
+    "results": [
+     {
+      "is_old": false,
+      "is_there": true,
+      "name": "output",
+      "shows": "rows",
+      "type": "table"
+     }
+    ],
+    "rows": 1,
+    "setup": {
+     "knobs": [],
+     "may": null,
+     "settings": null
+    },
+    "slow": null,
+    "standing": {
+     "brief": null,
+     "is": "up_to_date",
+     "more": "today 02:42, took 0.5 s",
+     "ran_at": 1798659752,
+     "seconds": 0.481747325,
+     "word": "up to date"
+    },
+    "trouble": null,
+    "unknown": null,
+    "weight": {
+     "by": "plan",
+     "bytes": 16402172.0,
+     "grade": "light",
+     "mostly": "reading",
+     "part": 0.12440349812371924,
+     "words": "light",
+     "work": "16 MB"
+    }
+   }
+  ],
+  "stories": {
+   "daily": {
+    "text": "# Cups of each day\n\nWe sold **{total}** cups. The *weekend* sells more, see [the page](https://example.org/cups) and `daily.sql`.\n\n## What to know\n\n- Coffee comes first\n- Tea is ~~forgotten~~ calm\n  - also in the evening\n\n1. Look at the days\n2. Then buy\n\n> A quiet day is a good day for cleaning.\n\n### The best days\n\n{daily}\n\nThe average is $\\frac{a}{b}$, in the middle of a line.\n\n$$\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i$$\n\n```card\ntitle = \"Cups\"\nacross = \"date\"\ndraw = [\n  { line = \"cups\", from = \"daily\", name = \"Sold\" },\n]\n```\n\n![Tiles](pictures/tiles.png)\n\n![far](https://example.org/one.png)\n\n```sql\nSELECT cups FROM daily\n```\n\n---\n\nThe end.\n",
+    "trouble": null,
+    "version": "ebfcc6f4013859635f43ed7cd61bd804bd19469aed3900ca28efe62b22aaa175"
+   }
+  },
+  "tries": [],
+  "trouble": null,
+  "views": [
+   {
+    "cards": [
+     {
+      "across": "date",
+      "draw": [
+       {
+        "colour": null,
+        "columns": [
+         "low",
+         "high"
+        ],
+        "from": "daily",
+        "line": 9,
+        "name": "Likely",
+        "way": "band"
+       },
+       {
+        "colour": null,
+        "columns": [
+         "cups"
+        ],
+        "from": "daily",
+        "line": 10,
+        "name": "Sold",
+        "way": "line"
+       }
+      ],
+      "line": 3,
+      "mistake": null,
+      "note": "in all days together",
+      "picture": null,
+      "rows": null,
+      "show": null,
+      "style": null,
+      "table": null,
+      "text": "Weekends sell more than other days. The band says what `daily` found likely.",
+      "title": "Cups sold",
+      "value": "total"
+     },
+     {
+      "across": null,
+      "draw": [],
+      "line": 14,
+      "mistake": null,
+      "note": null,
+      "picture": null,
+      "rows": 3,
+      "show": null,
+      "style": null,
+      "table": "daily",
+      "text": null,
+      "title": "Days",
+      "value": null
+     },
+     {
+      "across": null,
+      "draw": [],
+      "line": 19,
+      "mistake": {
+       "line": 21,
+       "message": "there is no step `totl`. Did you mean `total`?"
+      },
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": null,
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "Wrong name",
+      "value": null
+     },
+     {
+      "across": "date",
+      "draw": [
+       {
+        "colour": null,
+        "columns": [
+         "cupps"
+        ],
+        "from": "daily",
+        "line": 27,
+        "name": null,
+        "way": "bars"
+       }
+      ],
+      "line": 23,
+      "mistake": null,
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": null,
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "Wrong column",
+      "value": null
+     },
+     {
+      "across": null,
+      "draw": [],
+      "line": 30,
+      "mistake": null,
+      "note": null,
+      "picture": null,
+      "rows": null,
+      "show": {
+       "line": 32,
+       "part": "bar_chart",
+       "settings": {
+        "across": "product",
+        "from": "products",
+        "of": "cups"
+       }
+      },
+      "style": null,
+      "table": null,
+      "text": null,
+      "title": "By product",
+      "value": null
+     }
+    ],
+    "mistake": null,
+    "name": "week",
+    "title": "This month",
+    "version": "7223371f5fc76dca8a0e6f8f41e9f0252cf231fcfb7b6a33c8935da90a6c5b29"
+   },
+   {
+    "cards": [],
+    "mistake": null,
+    "name": "zero",
+    "title": "Empty",
+    "version": "0e42f79190585153f25ca37d012e1f294fa9ef40986cfff57e8fe28cc57ddefa"
+   }
+  ],
+  "warnings": [],
+  "wires": [
+   {
+    "answer": null,
+    "from": "sales",
+    "input": "sales",
+    "result": "output",
+    "to": "daily"
+   },
+   {
+    "answer": null,
+    "from": "sales",
+    "input": "sales",
+    "result": "output",
+    "to": "products"
+   },
+   {
+    "answer": null,
+    "from": "daily",
+    "input": "daily",
+    "result": "output",
+    "to": "total"
+   }
+  ]
+ },
+ "/api/parts": [
+  {
+   "about": "The newest number, and how much more or less it is than the one before. Take it for this week against last week.",
+   "group": "One number",
+   "name": "number_with_change",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says what comes after what, mostly days. The last one counts",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Number with change"
+  },
+  {
+   "about": "The newest number, with a small line of how it got there. Take it for a number that somebody looks at every day.",
+   "group": "One number",
+   "name": "number_with_sparkline",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says what comes after what, mostly days. The last one counts",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Number with sparkline"
+  },
+  {
+   "about": "How much of a goal is reached, as a bar.",
+   "group": "One number",
+   "name": "progress_bar",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "the number to reach, above zero",
+     "is_needed": true,
+     "name": "goal",
+     "takes": {
+      "is": "number"
+     }
+    }
+   ],
+   "title": "Progress bar"
+  },
+  {
+   "about": "One bar for each day, weekday, class or other group: name its column in `across` or in `by`. With both there are several bars at each place, beside or on each other. Take it to compare a few groups. For many groups or long names, `horizontal_bar_chart` is easier to read.",
+   "group": "Compare",
+   "name": "bar_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right",
+     "is_needed": false,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups. With `across` they get a colour each, and without it a bar each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "how the groups stand at one place: beside each other, on each other, or on each other as shares of 100%",
+     "is_needed": false,
+     "name": "groups",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "beside",
+       "stacked",
+       "shares"
+      ]
+     }
+    }
+   ],
+   "title": "Bar chart"
+  },
+  {
+   "about": "Lying bars with the largest one on top and its number beside it. Take it for what sells most, or for groups with long names. Of many groups it shows the first ones.",
+   "group": "Compare",
+   "name": "horizontal_bar_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "how many groups to show. Without it, 10",
+     "is_needed": false,
+     "name": "most",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 50
+     }
+    }
+   ],
+   "title": "Horizontal bar chart"
+  },
+  {
+   "about": "The largest one on top, each as a dot at the end of a line. It says the same as `horizontal_bar_chart` with less colour. Take it where many rows of thick bars are too much.",
+   "group": "Compare",
+   "name": "lollipop_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "how many groups to show. Without it, 10",
+     "is_needed": false,
+     "name": "most",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 50
+     }
+    }
+   ],
+   "title": "Lollipop chart"
+  },
+  {
+   "about": "Two dots for each group with a line between them, orange where it got less. Take it to see who changed how much, such as before and after a new menu.",
+   "group": "Compare",
+   "name": "dumbbell_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers before",
+     "is_needed": true,
+     "name": "before",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the numbers after",
+     "is_needed": true,
+     "name": "after",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same name, such as many days of one shop. Without it, each name must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Dumbbell chart"
+  },
+  {
+   "about": "What was added and what was taken away, one after the other, and what that comes to. Take it to explain why a number changed, such as the profit since last year.",
+   "group": "Compare",
+   "name": "waterfall_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the name of each step, in the order of the rows",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the changes. One below zero takes something away",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "a column with `true` for each row that is not a change but a whole, such as the profit of last year. Without it, a last bar shows all changes together",
+     "is_needed": false,
+     "name": "whole",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Waterfall chart"
+  },
+  {
+   "about": "A ring with the share of each group, the largest one first. Take it for a whole with two to five parts. More than five become `Other`, and `horizontal_bar_chart` shows them better.",
+   "group": "Compare",
+   "name": "donut_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Donut chart"
+  },
+  {
+   "about": "A box for each group, as large as its share of the whole. Take it for a whole with more parts than a `donut_chart` can show. Very small ones become `Other`.",
+   "group": "Compare",
+   "name": "treemap",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Treemap"
+  },
+  {
+   "about": "How many are left after each step, and which share of the step before that is. Take it for things that people do one after the other, where some leave each time.",
+   "group": "Compare",
+   "name": "funnel_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the name of each step, in the order of the rows",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column that says how many there are at each step",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Funnel chart"
+  },
+  {
+   "about": "A few names with their values, such as how many rows and days there are. A table with one row gives a fact for each of its columns. With more rows, name the two columns.",
+   "group": "Tables",
+   "name": "key_facts",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the names",
+     "is_needed": false,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the values, which can also be words or days",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Key facts"
+  },
+  {
+   "about": "A table with the largest group on top, and a bar beside each number. Take it where people want to read the numbers and still see at once which one is large.",
+   "group": "Tables",
+   "name": "table_with_data_bars",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "how many groups to show. Without it, 10",
+     "is_needed": false,
+     "name": "most",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 50
+     }
+    }
+   ],
+   "title": "Table with data bars"
+  },
+  {
+   "about": "A number for each pair of two groups, on a stronger colour for more. Take it instead of a `heatmap` where people want to read the numbers too.",
+   "group": "Tables",
+   "name": "highlight_table",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups below each other",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Highlight table"
+  },
+  {
+   "about": "A number for each pair of two groups, and `All` for each row, each column and the whole table. `All` comes from the rows themselves, so that an average is right too.",
+   "group": "Tables",
+   "name": "pivot_table",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups below each other",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Pivot table"
+  },
+  {
+   "about": "A line for each column: a small histogram and the median, or how many different words there are and the most frequent one, and how many rows are empty. Take it to get to know a table.",
+   "group": "Tables",
+   "name": "column_profile",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    }
+   ],
+   "title": "Column profile"
+  },
+  {
+   "about": "Which columns are empty and in which rows, from the first row to the last. Take it before a model, to see whether values are missing here and there or for a whole time.",
+   "group": "Tables",
+   "name": "missing_values",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    }
+   ],
+   "title": "Missing values"
+  },
+  {
+   "about": "Which rows changed, are gone or are new between two tables, with the values before and after. Take it for yesterday and today, or for two ways to work out the same.",
+   "group": "Tables",
+   "name": "table_diff",
+   "settings": [
+    {
+     "about": "the result to compare with",
+     "is_needed": true,
+     "name": "before",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the result that is newer, or the other way",
+     "is_needed": true,
+     "name": "after",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says which rows belong together, such as a number of an order. Both results have it",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Table diff"
+  },
+  {
+   "about": "A line from left to right, or one for each group, with a range behind it and marks for what happened if you like. Take it for numbers over time.",
+   "group": "Over time",
+   "name": "line_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right, mostly days",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one line each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "the column with the lower edge of a range, such as what was expected",
+     "is_needed": false,
+     "name": "low",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its upper edge",
+     "is_needed": false,
+     "name": "high",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "a result with events, one in each row",
+     "is_needed": false,
+     "name": "with",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column of `with` that says when. Without it, the one called like `across`",
+     "is_needed": false,
+     "name": "at",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column of `with` with the name of each event",
+     "is_needed": false,
+     "name": "event",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Line chart"
+  },
+  {
+   "about": "A line that is filled down to 0, or one area for each group on top of each other. Take it for amounts over time that add up, such as cups of each drink. To compare groups with each other, `line_chart` is easier to read.",
+   "group": "Over time",
+   "name": "area_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right, mostly days",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one area each. A group without a value at a place counts as 0 there",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    },
+    {
+     "about": "whether the groups stand on each other as they are, or as shares of 100%",
+     "is_needed": false,
+     "name": "groups",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "stacked",
+       "shares"
+      ]
+     }
+    }
+   ],
+   "title": "Area chart"
+  },
+  {
+   "about": "A small line chart for each group, all with the same axes, and the newest value beside its name. Take it when more than four or five lines would cover each other.",
+   "group": "Over time",
+   "name": "small_multiples",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right, mostly days",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one chart each. Of more than 12, those with the most rows are shown",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Small multiples"
+  },
+  {
+   "about": "Who is ahead, and how the places change: a line for each group through its place, with the largest number on top. Only the group that climbed most and the one that fell most have a colour. If two have the same number, the one that was ahead before stays ahead.",
+   "group": "Over time",
+   "name": "bump_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right, mostly months or years",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups, one line each. Of more than 12, those with the largest numbers are shown",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Bump chart"
+  },
+  {
+   "about": "Numbers over time, split in three: the trend, what comes back in each period, and what is left. All have one scale, so their sizes compare. Take it to see whether something grows apart from its usual weeks or years, and which days are unusual. The trend is the average of a whole period around each place.",
+   "group": "Over time",
+   "name": "seasonal_decomposition",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the days, times or numbers, evenly apart and none missing",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "after how many rows it begins again: 7 for days that repeat each week, 12 for months that repeat each year",
+     "is_needed": true,
+     "name": "period",
+     "takes": {
+      "from": 2,
+      "is": "whole",
+      "to": 10000
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Seasonal decomposition"
+  },
+  {
+   "about": "A cell for each day in weeks from left to right, with Monday on top, stronger in colour for more. Take it to see which days stand out. Of a longer time, the newest 53 weeks are shown.",
+   "group": "Over time",
+   "name": "calendar_heatmap",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the day",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Calendar heatmap"
+  },
+  {
+   "about": "A lying bar for each task or period, from its start to its end. Take it for plans, and to see what goes on at the same time.",
+   "group": "Over time",
+   "name": "gantt_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says what each row is called. Those with the same name share a row",
+     "is_needed": true,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with its first day or time",
+     "is_needed": true,
+     "name": "start",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with its last day, which still belongs to it, or its last moment",
+     "is_needed": true,
+     "name": "end",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "whether a line stands at the day on which you look at it",
+     "is_needed": false,
+     "name": "today",
+     "takes": {
+      "is": "yes"
+     }
+    }
+   ],
+   "title": "Gantt chart"
+  },
+  {
+   "about": "Four prices of each day: the bar goes from the first to the last one, and the thin line to the highest and the lowest. Take it for prices that need one row for each day. Of many, the newest 120 are shown.",
+   "group": "Over time",
+   "name": "candlestick_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right, mostly days",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the first price",
+     "is_needed": true,
+     "name": "open",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the highest price",
+     "is_needed": true,
+     "name": "high",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the lowest price",
+     "is_needed": true,
+     "name": "low",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the last price",
+     "is_needed": true,
+     "name": "close",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Candlestick chart"
+  },
+  {
+   "about": "Which pitches are in a sound or another signal, and when: time from left to right, pitch from low to high, and a stronger colour is louder. It takes the signal itself, one row for each measurement, all the same time apart. The highest pitch it can show is half as many as there are measurements in a second. In a table with days it finds what comes back every few days.",
+   "group": "Over time",
+   "name": "spectrogram",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the time. If it is called `second` or `ms`, or has times, pitches are in hertz",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what was measured",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Spectrogram"
+  },
+  {
+   "about": "How often which numbers come in one column, with one bar for each range. Take it to see where most values are, and whether there are two peaks or a long tail.",
+   "group": "How numbers spread",
+   "name": "histogram",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "how many bars. They are equally wide and go from the smallest number to the largest. Without it, the bars have round ends, and a long tail is only counted",
+     "is_needed": false,
+     "name": "bins",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 200
+     }
+    }
+   ],
+   "title": "Histogram"
+  },
+  {
+   "about": "Where most numbers of a column are, as a smooth curve, or one for each group. Take it to compare how two or three groups spread. For one group, `histogram` shows the rows as they are.",
+   "group": "How numbers spread",
+   "name": "density_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one curve each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "how smooth the curve is, from 0.1 to 10. 1 is usual, less shows more detail, and more hides it",
+     "is_needed": false,
+     "name": "smooth",
+     "takes": {
+      "is": "number"
+     }
+    }
+   ],
+   "title": "Density plot"
+  },
+  {
+   "about": "Where most numbers of each group are: the box holds the middle half, with a line at the median, and numbers far away are points. Take it to compare how spread out groups are, and not only their averages.",
+   "group": "How numbers spread",
+   "name": "box_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one box each. Without it, there is one box",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Box plot"
+  },
+  {
+   "about": "A shape for each group that is wide where many of its numbers are, with the median and the middle half. Take it instead of `box_plot` if groups can have more than one peak.",
+   "group": "How numbers spread",
+   "name": "violin_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one shape each. Without it, there is one",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "how smooth the curve is, from 0.1 to 10. 1 is usual, less shows more detail, and more hides it",
+     "is_needed": false,
+     "name": "smooth",
+     "takes": {
+      "is": "number"
+     }
+    }
+   ],
+   "title": "Violin plot"
+  },
+  {
+   "about": "Every row as a point above its group, with a line at the median. The points are spread a little to the sides, which means nothing, so that they do not hide each other. Take it if there are few rows, or if single ones matter.",
+   "group": "How numbers spread",
+   "name": "strip_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups. Without it, all points are in one",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Strip plot"
+  },
+  {
+   "about": "A curve for each group, below each other and a little over each other. Take it to see how the spread moves from group to group, such as from month to month.",
+   "group": "How numbers spread",
+   "name": "ridgeline_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one curve each",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "how smooth the curve is, from 0.1 to 10. 1 is usual, less shows more detail, and more hides it",
+     "is_needed": false,
+     "name": "smooth",
+     "takes": {
+      "is": "number"
+     }
+    }
+   ],
+   "title": "Ridgeline plot"
+  },
+  {
+   "about": "How many percent of the rows are at most each number, as a line from 0% to 100%. Take it for questions such as how long 9 of 10 people wait at most.",
+   "group": "How numbers spread",
+   "name": "ecdf_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one line each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "a share in percent to mark: with 90, the chart says within which number 9 of 10 rows are",
+     "is_needed": false,
+     "name": "share",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 99
+     }
+    }
+   ],
+   "title": "ECDF plot"
+  },
+  {
+   "about": "Whether numbers follow a normal curve, and where they leave it. Each point is a row: how high it is says its number, and how far to the right the number that a normal curve has in its place. Points on the line follow the curve. The band is where chance alone puts each of them 95 times of 100.",
+   "group": "How numbers spread",
+   "name": "q_q_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Q-Q plot"
+  },
+  {
+   "about": "One point for each row, by two of its numbers. Take it to see whether one number goes with another, with a straight line through them if you like.",
+   "group": "How two things go together",
+   "name": "scatter_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers that go up",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column that says what each point is",
+     "is_needed": false,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "whether to draw the straight line that fits best (least squares)",
+     "is_needed": false,
+     "name": "trend",
+     "takes": {
+      "is": "yes"
+     }
+    }
+   ],
+   "title": "Scatter plot"
+  },
+  {
+   "about": "One circle for each row, by two of its numbers, and larger for more of a third one. Take it for a few things that have three numbers each, such as shops. The area is the amount, and not the width.",
+   "group": "How two things go together",
+   "name": "bubble_chart",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that goes from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers that go up",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how large each circle is, not below zero",
+     "is_needed": true,
+     "name": "size",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column that says what each circle is. It stands beside those with room",
+     "is_needed": false,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Bubble chart"
+  },
+  {
+   "about": "Hexagons over two numbers of each row, stronger in colour for more rows. Take it instead of `scatter_plot` if there are so many that they cover each other.",
+   "group": "How two things go together",
+   "name": "hexbin_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with numbers or days that goes from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers that go up",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Hexbin plot"
+  },
+  {
+   "about": "Directions in a field, such as wind, water or a force: an arrow at each place, longer for more. Take it for a table where each row has a place and how far something goes there to the right and up.",
+   "group": "How two things go together",
+   "name": "quiver_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the place from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the place from bottom to top",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how much it goes to the right there. Below 0, it goes to the left",
+     "is_needed": true,
+     "name": "to_right",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how much it goes up there, in the same unit. Below 0, it goes down",
+     "is_needed": true,
+     "name": "to_up",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Quiver plot"
+  },
+  {
+   "about": "A cell for each pair of two groups, stronger in colour for more, such as weekday and hour. Take it to see where much happens at once.",
+   "group": "How two things go together",
+   "name": "heatmap",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups below each other",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take of the numbers that belong together. Without it, their sum",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Heatmap"
+  },
+  {
+   "about": "How one number depends on two others, as on a map of hills: each line goes through all places with the same number, and a stronger colour is more. Take it if both others were tried in steps, such as heat and time, with one row for each pair. For groups instead of numbers there is `heatmap`.",
+   "group": "How two things go together",
+   "name": "contour_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with numbers or days that goes from left to right",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the numbers that go up",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the number that makes the hills",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what to take if several rows have the same place, such as many sales on one day. Without it, each place must have only one row",
+     "is_needed": false,
+     "name": "take",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "sum",
+       "average",
+       "median",
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Contour plot"
+  },
+  {
+   "about": "How strongly each two columns with numbers go up and down together, from -1 (always opposite) over 0 (not at all) to 1 (always the same way). Take it to find out what is worth a closer look with `scatter_plot`.",
+   "group": "How two things go together",
+   "name": "correlation_matrix",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "`straight` looks for a straight line (Pearson). `ranks` only asks whether both go the same way, also in a bend, and a few far values change little (Spearman). Without it, `straight`",
+     "is_needed": false,
+     "name": "method",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "straight",
+       "ranks"
+      ]
+     }
+    }
+   ],
+   "title": "Correlation matrix"
+  },
+  {
+   "about": "The first four columns with numbers, each against each other as points, and how often which numbers come in each. Take it for a first look at a table.",
+   "group": "How two things go together",
+   "name": "pair_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    }
+   ],
+   "title": "Pair plot"
+  },
+  {
+   "about": "Compares rows by many numbers at once: each column with numbers has a scale of its own, and each row is a line from one to the next. A thick line is the median of a group. Take it to see in which numbers groups differ.",
+   "group": "How two things go together",
+   "name": "parallel_coordinates",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Parallel coordinates"
+  },
+  {
+   "about": "Which things are alike, and which groups they make: a tree that joins the most alike rows first (Ward's method). The farther to the left two of them meet, the more they differ. It goes by all columns with numbers, and each counts the same.",
+   "group": "How two things go together",
+   "name": "dendrogram",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says what each row is",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "into how many groups to cut it, one colour each. Without it, it stays whole",
+     "is_needed": false,
+     "name": "groups",
+     "takes": {
+      "from": 2,
+      "is": "whole",
+      "to": 12
+     }
+    }
+   ],
+   "title": "Dendrogram"
+  },
+  {
+   "about": "What a model said against what was true: one row for each true class and one column for each predicted one. Take it to see which classes a model mixes up.",
+   "group": "Judge a model",
+   "name": "confusion_matrix",
+   "settings": [
+    {
+     "about": "the result with one row for each prediction",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what is true",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what the model said",
+     "is_needed": true,
+     "name": "predicted",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "what the percentages are out of: all of a true class, all that was predicted as one class, or all rows",
+     "is_needed": false,
+     "name": "share",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "row",
+       "column",
+       "all"
+      ]
+     }
+    }
+   ],
+   "title": "Confusion matrix"
+  },
+  {
+   "about": "How many a model finds against how many false alarms it raises, for every limit of its score. Take it to compare models that say yes or no. The nearer to the upper left corner, the better.",
+   "group": "Judge a model",
+   "name": "roc_curve",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what is true, with two classes",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how sure the model is, higher for yes",
+     "is_needed": true,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the model, one curve each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the class in `truth` that is to be found. It is only needed if that is not clear, as it is with yes and no, true and false, or 1 and 0",
+     "is_needed": false,
+     "name": "positive",
+     "takes": {
+      "is": "text"
+     }
+    }
+   ],
+   "title": "ROC curve"
+  },
+  {
+   "about": "How many of its hits are right against how many a model finds, for every limit of its score. Take it instead of `roc_curve` if what is to be found is rare. The nearer to the upper right corner, the better.",
+   "group": "Judge a model",
+   "name": "precision_recall_curve",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what is true, with two classes",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how sure the model is, higher for yes",
+     "is_needed": true,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the model, one curve each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the class in `truth` that is to be found. It is only needed if that is not clear, as it is with yes and no, true and false, or 1 and 0",
+     "is_needed": false,
+     "name": "positive",
+     "takes": {
+      "is": "text"
+     }
+    }
+   ],
+   "title": "Precision-recall curve"
+  },
+  {
+   "about": "What share really came true, for everything that a model called about equally likely. Take it to see whether one can trust its percentages. On the dashed line they are exactly right.",
+   "group": "Judge a model",
+   "name": "calibration_curve",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what is true, with two classes",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how sure the model is, higher for yes",
+     "is_needed": true,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the model, one curve each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the class in `truth` that is to be found. It is only needed if that is not clear, as it is with yes and no, true and false, or 1 and 0",
+     "is_needed": false,
+     "name": "positive",
+     "takes": {
+      "is": "text"
+     }
+    },
+    {
+     "about": "into how many equal parts to put the scores from 0 to 1. Without it, 10",
+     "is_needed": false,
+     "name": "bins",
+     "takes": {
+      "from": 2,
+      "is": "whole",
+      "to": 50
+     }
+    }
+   ],
+   "title": "Calibration curve"
+  },
+  {
+   "about": "How good a model is after each round, on the data it learned from and on new data. Take it to see when more rounds stop helping: the best round on new data is marked.",
+   "group": "Judge a model",
+   "name": "learning_curve",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the round, one row each",
+     "is_needed": true,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the error on the data it learned from",
+     "is_needed": true,
+     "name": "learned",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the error on new data",
+     "is_needed": true,
+     "name": "new",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "which number is the best: the smallest one, as for an error, or the largest one, as for a share that is right. Without it, the smallest",
+     "is_needed": false,
+     "name": "best",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "smallest",
+       "largest"
+      ]
+     }
+    }
+   ],
+   "title": "Learning curve"
+  },
+  {
+   "about": "Lying bars for how much each thing counts that a model looks at, the strongest on top. Take it for importances or for the weights of a linear model, of which some are below zero. Of many it shows the first 15.",
+   "group": "Judge a model",
+   "name": "feature_importance",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what the model looks at, one row each",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how much each one counts",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the lower end of where the number can be",
+     "is_needed": false,
+     "name": "low",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its upper end",
+     "is_needed": false,
+     "name": "high",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Feature importance"
+  },
+  {
+   "about": "Why a model says what it says: for each thing that it looks at a row of points, one for each guess, further to the right the more it added. Small and orange is a low value of that thing, and large and blue a high one. The strongest is on top, and of many the first 12 show. A step works out the SHAP values, such as with the package `shap`, and gives one row for each guess and thing.",
+   "group": "Judge a model",
+   "name": "shap_beeswarm_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what the model looks at",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how much it added to the guess, below 0 if it took away",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the value it had there, which says how low or high",
+     "is_needed": true,
+     "name": "value",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "SHAP beeswarm plot"
+  },
+  {
+   "about": "One point for each row, by its real number and what a model said. Take it to see how far off a model is that predicts numbers. On the dashed line it was exactly right.",
+   "group": "Judge a model",
+   "name": "actual_vs_predicted",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the real numbers",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with what the model said",
+     "is_needed": true,
+     "name": "predicted",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Actual vs. predicted"
+  },
+  {
+   "about": "Predicted minus real for each row, against what was predicted. Take it to see whether a model is often too high or too low, and where it misses most.",
+   "group": "Judge a model",
+   "name": "residual_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the real numbers",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with what the model said",
+     "is_needed": true,
+     "name": "predicted",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Residual plot"
+  },
+  {
+   "about": "How often two models are right on the same rows, with precision, recall and F1. Take it to see whether a new model is better than the one before. With more than two classes, each number is the average over all of them.",
+   "group": "Judge a model",
+   "name": "model_comparison",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with what is true",
+     "is_needed": true,
+     "name": "truth",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what the model said",
+     "is_needed": true,
+     "name": "predicted",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what the model said that it is compared with",
+     "is_needed": true,
+     "name": "other",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the class in `truth` that is to be found. It is only needed if that is not clear, as it is with yes and no, true and false, or 1 and 0",
+     "is_needed": false,
+     "name": "positive",
+     "takes": {
+      "is": "text"
+     }
+    }
+   ],
+   "title": "Model comparison"
+  },
+  {
+   "about": "A point for how good each run was, and a line for the best one so far. Take it after a search for good settings, to see whether more runs would still help. The settings of the best run stand below.",
+   "group": "Judge a model",
+   "name": "optimization_history",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with how good each run was",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the number of the run. Without it, runs are counted from the first row on",
+     "is_needed": false,
+     "name": "across",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "which number is the best. Without it, the largest one. For an error it is the smallest",
+     "is_needed": false,
+     "name": "best",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "largest",
+       "smallest"
+      ]
+     }
+    }
+   ],
+   "title": "Optimization history"
+  },
+  {
+   "about": "Whether groups that were found, such as with k-means, are really apart. Each row has a thin bar: near 1 it is much closer to its own group than to the next one, near 0 it is between both, and below 0 it is closer to another group. All other columns with numbers say how far two rows are from each other, so give it only the columns that made the groups, brought to one scale. A number such as a visit number would count too.",
+   "group": "Judge a model",
+   "name": "silhouette_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the groups",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Silhouette plot"
+  },
+  {
+   "about": "The questions that a model asks, one after the other, and what it says in the end. The table has one row for each node. Of two below the same question, the first row is for yes and the second one for no. It shows two questions deep, and says how many nodes are further down.",
+   "group": "Judge a model",
+   "name": "decision_tree",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column that says which node it is, such as its number",
+     "is_needed": true,
+     "name": "node",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the node above it. It is empty for the first one",
+     "is_needed": true,
+     "name": "parent",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the question",
+     "is_needed": true,
+     "name": "text",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what the model says at this node, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how many rows come to this node. More make a wider line",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with which part of these rows is as `by` says, from 0 to 1",
+     "is_needed": false,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Decision tree"
+  },
+  {
+   "about": "The average of each group as a dot, with a line for its uncertainty: where the true average is, 95 times of 100. Take it to see whether groups really differ or only by chance. The fewer rows a group has, the longer its line.",
+   "group": "How sure it is",
+   "name": "error_bar_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the numbers",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the groups, one dot each. Without it, there is one dot",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Error bar plot"
+  },
+  {
+   "about": "One line for each study or group: its estimate, the range where the true one could be, and a dashed line where nothing differs. A diamond below is what all say together. Take it when each row of a result already has an estimate and a range. The overall result is weighted by inverse variance (fixed effect): the narrower a range, the more it counts.",
+   "group": "How sure it is",
+   "name": "forest_plot",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the studies or groups, one row each",
+     "is_needed": true,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the estimates",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the lower ends of the ranges. To count an overall result, these must be ranges for 95 times of 100",
+     "is_needed": true,
+     "name": "low",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with their upper ends",
+     "is_needed": true,
+     "name": "high",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what the estimates are. A difference is 0 where nothing differs, and a ratio, such as twice as many, is 1",
+     "is_needed": false,
+     "name": "compares",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "difference",
+       "ratio"
+      ]
+     }
+    },
+    {
+     "about": "the name of the row with the overall result, if the table has one. Without it, the overall result is counted from all rows",
+     "is_needed": false,
+     "name": "overall",
+     "takes": {
+      "is": "text"
+     }
+    }
+   ],
+   "title": "Forest plot"
+  },
+  {
+   "about": "Which share is still there as time goes on, from 100% down in steps (a survival curve). Take it for how long guests stay, machines run or patients live. Rows where it has not happened yet count for as long as they were watched, so nobody has to leave them out. The band is where the true share is, 95 times of 100.",
+   "group": "How sure it is",
+   "name": "kaplan_meier_curve",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with how long each row was watched, such as in months",
+     "is_needed": true,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column that says whether it happened then, with true and false, yes and no, or 1 and 0. No means that it had not happened yet when somebody looked last",
+     "is_needed": true,
+     "name": "happened",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the groups, one line each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Kaplan-Meier curve"
+  },
+  {
+   "about": "Where things go: bands from one place to the next, as wide as their amounts (a flow). Take it for guests from how they came to what they did, or for money and energy. A place that is a `target` in one row and a `source` in another one is a stage between them. Nothing can go in a circle.",
+   "group": "Flows, texts and images",
+   "name": "sankey_diagram",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the place where something comes from",
+     "is_needed": true,
+     "name": "source",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the place where it goes to",
+     "is_needed": true,
+     "name": "target",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how many or how much. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    }
+   ],
+   "title": "Sankey diagram"
+  },
+  {
+   "about": "Who or what is linked with whom, and who links the groups: dots with lines between them. Those that are linked stand close to each other, and it does not matter which of two is the `source`. More makes a wider line and a larger dot.",
+   "group": "Flows, texts and images",
+   "name": "network_graph",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with one end of a link",
+     "is_needed": true,
+     "name": "source",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with the other end",
+     "is_needed": true,
+     "name": "target",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how much a link is. Without it, rows are counted",
+     "is_needed": false,
+     "name": "of",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "a result that says in which group each one is, with a row for each",
+     "is_needed": false,
+     "name": "with",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column of `with` with the same names as `source` and `target`",
+     "is_needed": false,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column of `with` with the group, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    }
+   ],
+   "title": "Network graph"
+  },
+  {
+   "about": "A text with marked words, such as the names, places or complaints that a model found in it. Each row of the result is one mark, with the whole text beside it. A text without marks has one row in which `start` and `end` are empty.",
+   "group": "Flows, texts and images",
+   "name": "annotated_text",
+   "settings": [
+    {
+     "about": "the result with the rows",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the whole text",
+     "is_needed": true,
+     "name": "text",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with how many letters stand before the mark",
+     "is_needed": true,
+     "name": "start",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how many letters there are up to its end, as `text[start:end]` in Python",
+     "is_needed": true,
+     "name": "end",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with the kind of mark, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column that says how sure each is, from 0 to 1",
+     "is_needed": false,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "which text to show, counted from 1. Without it, the first one",
+     "is_needed": false,
+     "name": "nth",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 1000000
+     }
+    }
+   ],
+   "title": "Annotated text"
+  },
+  {
+   "about": "An image with marked rectangles, such as the things that a model found in it. Each row of the result is one rectangle, counted from the upper left corner of the image.",
+   "group": "Flows, texts and images",
+   "name": "annotated_image",
+   "settings": [
+    {
+     "about": "the result with the images, or with the only one",
+     "is_needed": true,
+     "name": "images",
+     "takes": {
+      "is": "images"
+     }
+    },
+    {
+     "about": "the result with a row for each rectangle",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with the name of the image in the folder. Needed if `images` is a folder",
+     "is_needed": false,
+     "name": "file",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with its left edge",
+     "is_needed": true,
+     "name": "left",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its upper edge",
+     "is_needed": true,
+     "name": "top",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its right edge",
+     "is_needed": false,
+     "name": "right",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its lower edge",
+     "is_needed": false,
+     "name": "bottom",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its width, instead of `right`",
+     "is_needed": false,
+     "name": "width",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with its height, instead of `bottom`",
+     "is_needed": false,
+     "name": "height",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "what these are counted in: pixels, or shares of the whole image from 0 to 1",
+     "is_needed": false,
+     "name": "unit",
+     "takes": {
+      "is": "one_of",
+      "words": [
+       "pixels",
+       "shares"
+      ]
+     }
+    },
+    {
+     "about": "the column with what each one is, one colour each",
+     "is_needed": false,
+     "name": "by",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column that says how sure each is, from 0 to 1",
+     "is_needed": false,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "which image to show, in the order of the rows and counted from 1. Without it, the first",
+     "is_needed": false,
+     "name": "nth",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 1000000
+     }
+    }
+   ],
+   "title": "Annotated image"
+  },
+  {
+   "about": "How long things in one image are, such as grains under a microscope or cracks in a wall. Each row of the table is a line from one point to another one, in pixels from the upper left corner. A bar shows how long something is there.",
+   "group": "Flows, texts and images",
+   "name": "image_measurements",
+   "settings": [
+    {
+     "about": "the result that is the image, or a folder with only this one",
+     "is_needed": true,
+     "name": "images",
+     "takes": {
+      "is": "images"
+     }
+    },
+    {
+     "about": "the result with a row for each line",
+     "is_needed": true,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column with how far to the right a line begins",
+     "is_needed": true,
+     "name": "x1",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how far down it begins",
+     "is_needed": true,
+     "name": "y1",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how far to the right it ends",
+     "is_needed": true,
+     "name": "x2",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "the column with how far down it ends",
+     "is_needed": true,
+     "name": "y2",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "how much one pixel is in `unit`, such as 1.55. Without it, 1",
+     "is_needed": false,
+     "name": "scale",
+     "takes": {
+      "is": "number"
+     }
+    },
+    {
+     "about": "what the lengths are measured in, such as µm. Without it, pixels",
+     "is_needed": false,
+     "name": "unit",
+     "takes": {
+      "is": "text"
+     }
+    }
+   ],
+   "title": "Image measurements"
+  },
+  {
+   "about": "The images of a folder beside each other. With a table that has a row for each image, such as what a model says, they come in the order of that table and with its words below.",
+   "group": "Flows, texts and images",
+   "name": "image_grid",
+   "settings": [
+    {
+     "about": "the result with the images",
+     "is_needed": true,
+     "name": "images",
+     "takes": {
+      "is": "images"
+     }
+    },
+    {
+     "about": "the result with a row for each image, in the order in which you want to see them",
+     "is_needed": false,
+     "name": "from",
+     "takes": {
+      "is": "table"
+     }
+    },
+    {
+     "about": "the column of `from` with the name of the file in the folder",
+     "is_needed": false,
+     "name": "file",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column with what stands below each image. Without it, the name of its file",
+     "is_needed": false,
+     "name": "name",
+     "takes": {
+      "is": "column"
+     }
+    },
+    {
+     "about": "the column that says how sure each is, from 0 to 1",
+     "is_needed": false,
+     "name": "score",
+     "takes": {
+      "is": "numbers"
+     }
+    },
+    {
+     "about": "how many images to show. Without it, 8",
+     "is_needed": false,
+     "name": "most",
+     "takes": {
+      "from": 1,
+      "is": "whole",
+      "to": 48
+     }
+    }
+   ],
+   "title": "Image grid"
+  }
+ ],
+ "/figure {\"show\":{\"part\":\"bar_chart\",\"settings\":{\"across\":\"product\",\"from\":\"products\",\"of\":\"cups\"}}}": {
+  "about": "cups by product",
+  "across": {
+   "is": "words",
+   "name": null,
+   "words": [
+    "coffee",
+    "tea",
+    "chocolate"
+   ]
+  },
+  "answers": "place",
+  "bars": "beside",
+  "is": "chart",
+  "left_out": [],
+  "marks": [
+   {
+    "is": "bars",
+    "points": [
+     [
+      0.0,
+      2975.0
+     ],
+     [
+      1.0,
+      1195.0
+     ],
+     [
+      2.0,
+      748.0
+     ]
+    ],
+    "series": 0
+   }
+  ],
+  "now": [],
+  "series": [
+   {
+    "colour": "blue",
+    "name": "cups"
+   }
+  ],
+  "up": {
+   "from": null,
+   "is": "number",
+   "is_whole": false,
+   "name": null,
+   "to": null
+  }
+ },
+ "/steps/daily/drawn?way=band&across=date&column=low&upper=high": {
+  "across": "day",
+  "all_rows": 42,
+  "is_part": false,
+  "points": [
+   [
+    1793577600000.0,
+    [
+     14.0,
+     110.0
+    ]
+   ],
+   [
+    1793664000000.0,
+    [
+     13.0,
+     124.0
+    ]
+   ],
+   [
+    1793750400000.0,
+    [
+     14.0,
+     102.0
+    ]
+   ],
+   [
+    1793836800000.0,
+    [
+     15.0,
+     110.0
+    ]
+   ],
+   [
+    1793923200000.0,
+    [
+     16.0,
+     132.0
+    ]
+   ],
+   [
+    1794009600000.0,
+    [
+     26.0,
+     170.0
+    ]
+   ],
+   [
+    1794096000000.0,
+    [
+     25.0,
+     192.0
+    ]
+   ],
+   [
+    1794182400000.0,
+    [
+     15.0,
+     104.0
+    ]
+   ],
+   [
+    1794268800000.0,
+    [
+     17.0,
+     112.0
+    ]
+   ],
+   [
+    1794355200000.0,
+    [
+     17.0,
+     120.0
+    ]
+   ],
+   [
+    1794441600000.0,
+    [
+     15.0,
+     128.0
+    ]
+   ],
+   [
+    1794528000000.0,
+    [
+     17.0,
+     130.0
+    ]
+   ],
+   [
+    1794614400000.0,
+    [
+     21.0,
+     212.0
+    ]
+   ],
+   [
+    1794700800000.0,
+    [
+     23.0,
+     174.0
+    ]
+   ],
+   [
+    1794787200000.0,
+    [
+     15.0,
+     124.0
+    ]
+   ],
+   [
+    1794873600000.0,
+    [
+     15.0,
+     116.0
+    ]
+   ],
+   [
+    1794960000000.0,
+    [
+     16.0,
+     124.0
+    ]
+   ],
+   [
+    1795046400000.0,
+    [
+     17.0,
+     136.0
+    ]
+   ],
+   [
+    1795132800000.0,
+    [
+     17.0,
+     126.0
+    ]
+   ],
+   [
+    1795219200000.0,
+    [
+     24.0,
+     216.0
+    ]
+   ],
+   [
+    1795305600000.0,
+    [
+     26.0,
+     202.0
+    ]
+   ],
+   [
+    1795392000000.0,
+    [
+     13.0,
+     122.0
+    ]
+   ],
+   [
+    1795478400000.0,
+    [
+     13.0,
+     132.0
+    ]
+   ],
+   [
+    1795564800000.0,
+    [
+     13.0,
+     130.0
+    ]
+   ],
+   [
+    1795651200000.0,
+    [
+     17.0,
+     112.0
+    ]
+   ],
+   [
+    1795737600000.0,
+    [
+     13.0,
+     104.0
+    ]
+   ],
+   [
+    1795824000000.0,
+    [
+     26.0,
+     202.0
+    ]
+   ],
+   [
+    1795910400000.0,
+    [
+     27.0,
+     218.0
+    ]
+   ],
+   [
+    1795996800000.0,
+    [
+     15.0,
+     114.0
+    ]
+   ],
+   [
+    1796083200000.0,
+    [
+     15.0,
+     104.0
+    ]
+   ],
+   [
+    1796169600000.0,
+    [
+     13.0,
+     124.0
+    ]
+   ],
+   [
+    1796256000000.0,
+    [
+     17.0,
+     134.0
+    ]
+   ],
+   [
+    1796342400000.0,
+    [
+     15.0,
+     134.0
+    ]
+   ],
+   [
+    1796428800000.0,
+    [
+     24.0,
+     192.0
+    ]
+   ],
+   [
+    1796515200000.0,
+    [
+     27.0,
+     194.0
+    ]
+   ],
+   [
+    1796601600000.0,
+    [
+     16.0,
+     120.0
+    ]
+   ],
+   [
+    1796688000000.0,
+    [
+     17.0,
+     110.0
+    ]
+   ],
+   [
+    1796774400000.0,
+    [
+     13.0,
+     120.0
+    ]
+   ],
+   [
+    1796860800000.0,
+    [
+     13.0,
+     116.0
+    ]
+   ],
+   [
+    1796947200000.0,
+    [
+     13.0,
+     124.0
+    ]
+   ],
+   [
+    1797033600000.0,
+    [
+     25.0,
+     198.0
+    ]
+   ],
+   [
+    1797120000000.0,
+    [
+     25.0,
+     182.0
+    ]
+   ]
+  ]
+ },
+ "/steps/daily/drawn?way=bars&across=date&column=cupps": {
+  "error": "trouble",
+  "message": "`daily` has no column `cupps`. Did you mean `cups`?"
+ },
+ "/steps/daily/drawn?way=line&across=date&column=cups": {
+  "across": "day",
+  "all_rows": 42,
+  "is_part": false,
+  "points": [
+   [
+    1793577600000.0,
+    [
+     93.0
+    ]
+   ],
+   [
+    1793664000000.0,
+    [
+     100.0
+    ]
+   ],
+   [
+    1793750400000.0,
+    [
+     91.0
+    ]
+   ],
+   [
+    1793836800000.0,
+    [
+     98.0
+    ]
+   ],
+   [
+    1793923200000.0,
+    [
+     106.0
+    ]
+   ],
+   [
+    1794009600000.0,
+    [
+     151.0
+    ]
+   ],
+   [
+    1794096000000.0,
+    [
+     162.0
+    ]
+   ],
+   [
+    1794182400000.0,
+    [
+     93.0
+    ]
+   ],
+   [
+    1794268800000.0,
+    [
+     94.0
+    ]
+   ],
+   [
+    1794355200000.0,
+    [
+     103.0
+    ]
+   ],
+   [
+    1794441600000.0,
+    [
+     106.0
+    ]
+   ],
+   [
+    1794528000000.0,
+    [
+     106.0
+    ]
+   ],
+   [
+    1794614400000.0,
+    [
+     160.0
+    ]
+   ],
+   [
+    1794700800000.0,
+    [
+     153.0
+    ]
+   ],
+   [
+    1794787200000.0,
+    [
+     100.0
+    ]
+   ],
+   [
+    1794873600000.0,
+    [
+     96.0
+    ]
+   ],
+   [
+    1794960000000.0,
+    [
+     105.0
+    ]
+   ],
+   [
+    1795046400000.0,
+    [
+     112.0
+    ]
+   ],
+   [
+    1795132800000.0,
+    [
+     102.0
+    ]
+   ],
+   [
+    1795219200000.0,
+    [
+     175.0
+    ]
+   ],
+   [
+    1795305600000.0,
+    [
+     162.0
+    ]
+   ],
+   [
+    1795392000000.0,
+    [
+     96.0
+    ]
+   ],
+   [
+    1795478400000.0,
+    [
+     107.0
+    ]
+   ],
+   [
+    1795564800000.0,
+    [
+     101.0
+    ]
+   ],
+   [
+    1795651200000.0,
+    [
+     99.0
+    ]
+   ],
+   [
+    1795737600000.0,
+    [
+     90.0
+    ]
+   ],
+   [
+    1795824000000.0,
+    [
+     163.0
+    ]
+   ],
+   [
+    1795910400000.0,
+    [
+     174.0
+    ]
+   ],
+   [
+    1795996800000.0,
+    [
+     93.0
+    ]
+   ],
+   [
+    1796083200000.0,
+    [
+     89.0
+    ]
+   ],
+   [
+    1796169600000.0,
+    [
+     97.0
+    ]
+   ],
+   [
+    1796256000000.0,
+    [
+     107.0
+    ]
+   ],
+   [
+    1796342400000.0,
+    [
+     105.0
+    ]
+   ],
+   [
+    1796428800000.0,
+    [
+     160.0
+    ]
+   ],
+   [
+    1796515200000.0,
+    [
+     163.0
+    ]
+   ],
+   [
+    1796601600000.0,
+    [
+     100.0
+    ]
+   ],
+   [
+    1796688000000.0,
+    [
+     95.0
+    ]
+   ],
+   [
+    1796774400000.0,
+    [
+     97.0
+    ]
+   ],
+   [
+    1796860800000.0,
+    [
+     96.0
+    ]
+   ],
+   [
+    1796947200000.0,
+    [
+     100.0
+    ]
+   ],
+   [
+    1797033600000.0,
+    [
+     162.0
+    ]
+   ],
+   [
+    1797120000000.0,
+    [
+     156.0
+    ]
+   ]
+  ]
+ },
+ "/steps/daily/rows?most=1": {
+  "all_rows": 42,
+  "columns": [
+   {
+    "name": "date",
+    "type": "DATE"
+   },
+   {
+    "name": "cups",
+    "type": "INTEGER"
+   },
+   {
+    "name": "low",
+    "type": "INTEGER"
+   },
+   {
+    "name": "high",
+    "type": "INTEGER"
+   }
+  ],
+  "fits": null,
+  "from": 0,
+  "has_more": true,
+  "more_columns": 0,
+  "rows": [
+   [
+    "2026-11-02",
+    "93",
+    "14",
+    "110"
+   ]
+  ]
+ },
+ "/steps/daily/rows?most=3": {
+  "all_rows": 42,
+  "columns": [
+   {
+    "name": "date",
+    "type": "DATE"
+   },
+   {
+    "name": "cups",
+    "type": "INTEGER"
+   },
+   {
+    "name": "low",
+    "type": "INTEGER"
+   },
+   {
+    "name": "high",
+    "type": "INTEGER"
+   }
+  ],
+  "fits": null,
+  "from": 0,
+  "has_more": true,
+  "more_columns": 0,
+  "rows": [
+   [
+    "2026-11-02",
+    "93",
+    "14",
+    "110"
+   ],
+   [
+    "2026-11-03",
+    "100",
+    "13",
+    "124"
+   ],
+   [
+    "2026-11-04",
+    "91",
+    "14",
+    "102"
+   ]
+  ]
+ },
+ "/figure {\"show\":{\"part\":\"histogram\",\"settings\":{\"from\":\"daily\",\"of\":\"cups\"}}}": {
+  "about": "cups, 42 rows",
+  "across": {
+   "from": 80.0,
+   "is": "number",
+   "is_whole": true,
+   "name": "cups",
+   "to": 180.0
+  },
+  "answers": "place",
+  "bars": "beside",
+  "is": "chart",
+  "left_out": [],
+  "marks": [
+   {
+    "bins": [
+     {
+      "from": 80.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 15.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 100.0,
+      "value": 15.0
+     },
+     {
+      "from": 100.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 15.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 120.0,
+      "value": 15.0
+     },
+     {
+      "from": 120.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 0.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 140.0,
+      "value": 0.0
+     },
+     {
+      "from": 140.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 3.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 160.0,
+      "value": 3.0
+     },
+     {
+      "from": 160.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 9.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 180.0,
+      "value": 9.0
+     }
+    ],
+    "is": "bins",
+    "series": 0
+   },
+   {
+    "at": 102.5,
+    "is": "rule",
+    "is_event": false,
+    "is_upright": true,
+    "name": "half are at most"
+   }
+  ],
+  "now": [
+   {
+    "name": "Median",
+    "value": 102.5
+   },
+   {
+    "name": "Smallest",
+    "value": 89.0
+   },
+   {
+    "name": "Largest",
+    "value": 175.0
+   }
+  ],
+  "series": [
+   {
+    "colour": "blue",
+    "name": "cups"
+   }
+  ],
+  "up": {
+   "from": 0.0,
+   "is": "number",
+   "is_whole": false,
+   "name": null,
+   "to": null
+  }
+ },
+ "/figure {\"show\":{\"part\":\"histogram\",\"settings\":{\"from\":\"daily\",\"of\":\"cups\",\"bins\":4}}}": {
+  "about": "cups, 42 rows",
+  "across": {
+   "from": 89.0,
+   "is": "number",
+   "is_whole": false,
+   "name": "cups",
+   "to": 175.0
+  },
+  "answers": "place",
+  "bars": "beside",
+  "is": "chart",
+  "left_out": [],
+  "marks": [
+   {
+    "bins": [
+     {
+      "from": 89.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 29.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 110.5,
+      "value": 29.0
+     },
+     {
+      "from": 110.5,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 1.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 132.0,
+      "value": 1.0
+     },
+     {
+      "from": 132.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 2.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 153.5,
+      "value": 2.0
+     },
+     {
+      "from": 153.5,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 42.0,
+         "count": 10.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 175.0,
+      "value": 10.0
+     }
+    ],
+    "is": "bins",
+    "series": 0
+   },
+   {
+    "at": 102.5,
+    "is": "rule",
+    "is_event": false,
+    "is_upright": true,
+    "name": "half are at most"
+   }
+  ],
+  "now": [
+   {
+    "name": "Median",
+    "value": 102.5
+   },
+   {
+    "name": "Smallest",
+    "value": 89.0
+   },
+   {
+    "name": "Largest",
+    "value": 175.0
+   }
+  ],
+  "series": [
+   {
+    "colour": "blue",
+    "name": "cups"
+   }
+  ],
+  "up": {
+   "from": 0.0,
+   "is": "number",
+   "is_whole": false,
+   "name": null,
+   "to": null
+  }
+ },
+ "/figure {\"show\":{\"part\":\"line_chart\",\"settings\":{\"from\":\"daily\",\"across\":\"date\",\"of\":\"cups\"}}}": {
+  "about": "cups",
+  "across": {
+   "is": "time",
+   "is_day": true,
+   "name": null
+  },
+  "answers": "place",
+  "bars": "beside",
+  "is": "chart",
+  "left_out": [],
+  "marks": [
+   {
+    "is": "line",
+    "is_dashed": false,
+    "is_guide": false,
+    "points": [
+     [
+      1793577600000.0,
+      93.0
+     ],
+     [
+      1793664000000.0,
+      100.0
+     ],
+     [
+      1793750400000.0,
+      91.0
+     ],
+     [
+      1793836800000.0,
+      98.0
+     ],
+     [
+      1793923200000.0,
+      106.0
+     ],
+     [
+      1794009600000.0,
+      151.0
+     ],
+     [
+      1794096000000.0,
+      162.0
+     ],
+     [
+      1794182400000.0,
+      93.0
+     ],
+     [
+      1794268800000.0,
+      94.0
+     ],
+     [
+      1794355200000.0,
+      103.0
+     ],
+     [
+      1794441600000.0,
+      106.0
+     ],
+     [
+      1794528000000.0,
+      106.0
+     ],
+     [
+      1794614400000.0,
+      160.0
+     ],
+     [
+      1794700800000.0,
+      153.0
+     ],
+     [
+      1794787200000.0,
+      100.0
+     ],
+     [
+      1794873600000.0,
+      96.0
+     ],
+     [
+      1794960000000.0,
+      105.0
+     ],
+     [
+      1795046400000.0,
+      112.0
+     ],
+     [
+      1795132800000.0,
+      102.0
+     ],
+     [
+      1795219200000.0,
+      175.0
+     ],
+     [
+      1795305600000.0,
+      162.0
+     ],
+     [
+      1795392000000.0,
+      96.0
+     ],
+     [
+      1795478400000.0,
+      107.0
+     ],
+     [
+      1795564800000.0,
+      101.0
+     ],
+     [
+      1795651200000.0,
+      99.0
+     ],
+     [
+      1795737600000.0,
+      90.0
+     ],
+     [
+      1795824000000.0,
+      163.0
+     ],
+     [
+      1795910400000.0,
+      174.0
+     ],
+     [
+      1795996800000.0,
+      93.0
+     ],
+     [
+      1796083200000.0,
+      89.0
+     ],
+     [
+      1796169600000.0,
+      97.0
+     ],
+     [
+      1796256000000.0,
+      107.0
+     ],
+     [
+      1796342400000.0,
+      105.0
+     ],
+     [
+      1796428800000.0,
+      160.0
+     ],
+     [
+      1796515200000.0,
+      163.0
+     ],
+     [
+      1796601600000.0,
+      100.0
+     ],
+     [
+      1796688000000.0,
+      95.0
+     ],
+     [
+      1796774400000.0,
+      97.0
+     ],
+     [
+      1796860800000.0,
+      96.0
+     ],
+     [
+      1796947200000.0,
+      100.0
+     ],
+     [
+      1797033600000.0,
+      162.0
+     ],
+     [
+      1797120000000.0,
+      156.0
+     ]
+    ],
+    "series": 0
+   }
+  ],
+  "now": [],
+  "series": [
+   {
+    "colour": "blue",
+    "name": "cups"
+   }
+  ],
+  "up": {
+   "from": null,
+   "is": "number",
+   "is_whole": false,
+   "name": null,
+   "to": null
+  }
+ },
+ "/steps/products/rows?most=1": {
+  "all_rows": 3,
+  "columns": [
+   {
+    "name": "product",
+    "type": "VARCHAR"
+   },
+   {
+    "name": "cups",
+    "type": "INTEGER"
+   }
+  ],
+  "fits": null,
+  "from": 0,
+  "has_more": true,
+  "more_columns": 0,
+  "rows": [
+   [
+    "coffee",
+    "2975"
+   ]
+  ]
+ },
+ "/figure {\"show\":{\"part\":\"histogram\",\"settings\":{\"from\":\"products\",\"of\":\"cups\"}}}": {
+  "about": "cups, 3 rows",
+  "across": {
+   "from": 500.0,
+   "is": "number",
+   "is_whole": true,
+   "name": "cups",
+   "to": 3000.0
+  },
+  "answers": "place",
+  "bars": "beside",
+  "is": "chart",
+  "left_out": [],
+  "marks": [
+   {
+    "bins": [
+     {
+      "from": 500.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 3.0,
+         "count": 1.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 1000.0,
+      "value": 1.0
+     },
+     {
+      "from": 1000.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 3.0,
+         "count": 1.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 1500.0,
+      "value": 1.0
+     },
+     {
+      "from": 1500.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 3.0,
+         "count": 0.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 2000.0,
+      "value": 0.0
+     },
+     {
+      "from": 2000.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 3.0,
+         "count": 0.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 2500.0,
+      "value": 0.0
+     },
+     {
+      "from": 2500.0,
+      "said": [
+       {
+        "name": "Rows",
+        "value": {
+         "all": 3.0,
+         "count": 1.0,
+         "is_amount": false,
+         "of": "all"
+        }
+       }
+      ],
+      "to": 3000.0,
+      "value": 1.0
+     }
+    ],
+    "is": "bins",
+    "series": 0
+   },
+   {
+    "at": 1195.0,
+    "is": "rule",
+    "is_event": false,
+    "is_upright": true,
+    "name": "half are at most"
+   }
+  ],
+  "now": [
+   {
+    "name": "Median",
+    "value": 1195.0
+   },
+   {
+    "name": "Smallest",
+    "value": 748.0
+   },
+   {
+    "name": "Largest",
+    "value": 2975.0
+   }
+  ],
+  "series": [
+   {
+    "colour": "blue",
+    "name": "cups"
+   }
+  ],
+  "up": {
+   "from": 0.0,
+   "is": "number",
+   "is_whole": false,
+   "name": null,
+   "to": null
+  }
+ },
+ "/steps/daily/story": {
+  "file": "stories/daily.md",
+  "run": null,
+  "text": "# Cups of each day\n\nWe sold **{total}** cups. The *weekend* sells more, see [the page](https://example.org/cups) and `daily.sql`.\n\n## What to know\n\n- Coffee comes first\n- Tea is ~~forgotten~~ calm\n  - also in the evening\n\n1. Look at the days\n2. Then buy\n\n> A quiet day is a good day for cleaning.\n\n### The best days\n\n{daily}\n\nThe average is $\\frac{a}{b}$, in the middle of a line.\n\n$$\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i$$\n\n```card\ntitle = \"Cups\"\nacross = \"date\"\ndraw = [\n  { line = \"cups\", from = \"daily\", name = \"Sold\" },\n]\n```\n\n![Tiles](pictures/tiles.png)\n\n![far](https://example.org/one.png)\n\n```sql\nSELECT cups FROM daily\n```\n\n---\n\nThe end.\n",
+  "version": "ebfcc6f4013859635f43ed7cd61bd804bd19469aed3900ca28efe62b22aaa175",
+  "why": null
+ },
+ "/stories/pictures/tiles.png": "iVBORw0KGgoAAAANSUhEUgAAAPAAAABaCAIAAAAJsExNAAABoklEQVR4nO3cMQ2AUBAFwVODB6SgCI0IwAcKKH/BMskTMLlsfXMd26Lt571ozMxvmy+imZkFzfwLs6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmcc5mEtmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8rsnS5zyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmR8qlhjTAhvSvgAAAABJRU5ErkJggg==",
+ "/stories/cards {\"texts\":[\"title = \\\"Cups\\\"\\nacross = \\\"date\\\"\\ndraw = [\\n  { line = \\\"cups\\\", from = \\\"daily\\\", name = \\\"Sold\\\" },\\n]\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": "date",
+    "draw": [
+     {
+      "colour": null,
+      "columns": [
+       "cups"
+      ],
+      "from": "daily",
+      "line": 4,
+      "name": "Sold",
+      "way": "line"
+     }
+    ],
+    "line": 1,
+    "mistake": null,
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": "Cups",
+    "value": null
+   }
+  ]
+ },
+ "/stories/cards {\"texts\":[\"title = \\\"Cups sold\\\"\\nacross = \\\"date\\\"\\ndraw = [\\n  { line = \\\"cups\\\", from = \\\"daily\\\", name = \\\"Sold\\\" },\\n]\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": "date",
+    "draw": [
+     {
+      "colour": null,
+      "columns": [
+       "cups"
+      ],
+      "from": "daily",
+      "line": 4,
+      "name": "Sold",
+      "way": "line"
+     }
+    ],
+    "line": 1,
+    "mistake": null,
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": "Cups sold",
+    "value": null
+   }
+  ]
+ },
+ "/stories/cards {\"texts\":[\"value = \\\"totl\\\"\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": null,
+    "draw": [],
+    "line": 1,
+    "mistake": {
+     "line": 1,
+     "message": "there is no step `totl`. Did you mean `total`?"
+    },
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": null,
+    "value": null
+   }
+  ]
+ },
+ "/stories/pictures/daily-1.png": {
+  "error": "no_result",
+  "message": "There is no picture `daily-1.png`"
+ }
+}

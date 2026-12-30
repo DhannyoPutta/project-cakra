@@ -11,13 +11,13 @@ const _gpl = '                    GNU GENERAL PUBLIC LICENSE\n                  
 final _ofl = File('fonts/Selawik-OFL.txt').readAsStringSync();
 
 /// An app with one package that has this licence.
-String made(String? licence, {String from = 'https://pub.dev', Map<String, String> files = const {}, String assets = ''}) {
+String made(String? licence, {String from = 'https://pub.dev', Map<String, String> files = const {}, String assets = '', String fonts = ''}) {
   final folder = Directory.systemTemp.createTempSync('licences');
   addTearDown(() => folder.deleteSync(recursive: true));
   void write(String path, String text) => File('${folder.path}/$path')
     ..createSync(recursive: true)
     ..writeAsStringSync(text);
-  write('app/pubspec.yaml', 'name: app\nflutter:\n  assets:\n$assets');
+  write('app/pubspec.yaml', 'name: app\nflutter:\n  assets:\n$assets  fonts:\n$fonts');
   write('app/pubspec.lock', 'packages:\n  made_up:\n    dependency: "direct main"\n    description:\n      name: made_up\n      url: "$from"\n    source: hosted\n    version: "1.0.0"\nsdks:\n  dart: ">=3.14.0"\n');
   write('app/.dart_tool/package_config.json', jsonEncode({'packages': [{'name': 'made_up', 'rootUri': '../../made_up'}]}));
   if (licence != null) write('made_up/LICENSE', licence);
@@ -32,7 +32,7 @@ void main() {
     final (:kinds, :problems) = look(Directory.current.path);
     expect(problems, isEmpty);
     expect(kinds['BSD'], greaterThan(20));
-    expect(kinds['OFL'], 2);
+    expect(kinds['OFL'], greaterThan(1));
   });
 
   test('a package under the GPL may not come in', () {
@@ -60,10 +60,16 @@ void main() {
     expect(look(made(_mit, files: {place: _ofl}, assets: listed)).problems, hasLength(1), reason: 'only for letters');
   });
 
+  test('letters have a licence', () {
+    const fonts = '    - family: Some Letters_Bold\n', listed = '    - fonts/SomeLetters-OFL.txt\n';
+    expect(look(made(_mit, fonts: fonts)).problems, ['SomeLetters: there is no file with the licence of these letters']);
+    expect(look(made(_mit, fonts: fonts, files: {'fonts/SomeLetters-OFL.txt': _ofl}, assets: listed)).problems, isEmpty);
+  });
+
   test('the app has the texts', () async {
     addLicences();
     final all = await licences();
     expect(all.firstWhere((one) => one.of.contains('Selawik')).text, contains('SIL OPEN FONT LICENSE'));
-    expect(all.expand((one) => one.of), contains('CascadiaMono'));
+    expect(all.expand((one) => one.of), containsAll(['CascadiaMono', 'KaTeX']));
   });
 }

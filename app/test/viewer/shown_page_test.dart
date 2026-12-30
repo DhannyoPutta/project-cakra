@@ -55,8 +55,8 @@ void main() {
     await show(tester, Padding(padding: const EdgeInsets.fromLTRB(100, 50, 200, 80), child: ShownPage(page, name: 'report', open: open)), size: const Size(800, 600));
     expect(all.single.page, page);
     expect(find.byType(Working), findsOneWidget);
-    // The app has 8 around everything.
-    expect(all.single.at, (frame: place(108, 58, 592, 512), page: place(108, 58, 592, 512), zoom: 1000));
+    // The app has 8 above everything and 16 on the other sides.
+    expect(all.single.at, (frame: place(116, 58, 584, 504), page: place(116, 58, 584, 504), zoom: 1000));
     await say(tester, 'shown');
     expect(find.byType(Working), findsNothing);
     await leave(tester);
@@ -68,7 +68,7 @@ void main() {
     tester.view.devicePixelRatio = 1.5;
     await tester.pump();
     final at = all.single.at!.page;
-    expect((at.left, at.top, at.right, at.bottom), (12, 12, 788, 588));
+    expect((at.left, at.top, at.right, at.bottom), (24, 12, 776, 576));
     await leave(tester);
   });
 
@@ -79,10 +79,10 @@ void main() {
       controller: scroll,
       child: Column(children: [const SizedBox(height: 300), SizedBox(height: 400, child: RepaintBoundary(child: ShownPage(page, name: 'report', open: open))), const SizedBox(height: 2000)]),
     ), size: const Size(800, 600));
-    expect(all.single.at, (frame: place(8, 308, 792, 592), page: place(8, 308, 792, 708), zoom: 1000));
+    expect(all.single.at, (frame: place(16, 308, 784, 584), page: place(16, 308, 784, 708), zoom: 1000));
     scroll.jumpTo(350);
     await tester.pump();
-    expect(all.single.at, (frame: place(8, 8, 792, 358), page: place(8, -42, 792, 358), zoom: 1000));
+    expect(all.single.at, (frame: place(16, 8, 784, 358), page: place(16, -42, 784, 358), zoom: 1000));
     scroll.jumpTo(1500);
     await tester.pump();
     expect(all.single.at!.frame, place(0, 0, 0, 0));
@@ -94,7 +94,7 @@ void main() {
     await show(tester, around(true, 1), size: const Size(800, 600));
     expect(all.single.at!.frame, place(0, 0, 0, 0));
     await show(tester, around(false, 0.5), size: const Size(800, 600));
-    expect(all.single.at, (frame: place(8, 8, 400, 300), page: place(8, 8, 400, 300), zoom: 500));
+    expect(all.single.at, (frame: place(16, 8, 400, 296), page: place(16, 8, 400, 296), zoom: 500));
     await leave(tester);
   });
 

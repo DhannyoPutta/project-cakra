@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.11.2, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 345.6 
+L 460.8 345.6 
+L 460.8 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 342.6048 174.528 
+C 342.6048 146.307911 331.382456 119.214776 311.42784 99.26016 
+C 291.473224 79.305544 264.380089 68.0832 236.16 68.0832 
+C 207.939911 68.0832 180.846776 79.305544 160.89216 99.26016 
+C 140.937544 119.214776 129.7152 146.307911 129.7152 174.528 
+L 236.16 174.528 
+z
+" style="fill: #1f77b4"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 129.7152 174.528 
+C 129.7152 193.211574 134.634312 211.56995 143.976099 227.7504 
+C 153.317886 243.93085 166.75715 257.370114 182.9376 266.711901 
+C 199.11805 276.053688 217.476426 280.9728 236.16 280.9728 
+C 254.843574 280.9728 273.20195 276.053688 289.3824 266.711901 
+L 236.16 174.528 
+z
+" style="fill: #ff7f0e"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 289.3824 266.711901 
+C 305.56285 257.370114 319.002114 243.93085 328.343901 227.7504 
+C 337.685688 211.56995 342.6048 193.211574 342.6048 174.528 
+L 236.16 174.528 
+z
+" style="fill: #2ca02c"/>
+   </g>
+   <g id="matplotlib.axis_1"/>
+   <g id="matplotlib.axis_2"/>
+   <g id="text_1">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="236.16" y="60.036376" transform="rotate(-0 236.16 60.036376)">x</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: end" x="177.61536" y="278.527947" transform="rotate(-0 177.61536 278.527947)">y</text>
+   </g>
+   <g id="text_3">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: start" x="337.562291" y="235.670296" transform="rotate(-0 337.562291 235.670296)">z</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: middle" x="236.16" y="113.258776" transform="rotate(-0 236.16 113.258776)">50%</text>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: middle" x="204.22656" y="232.435997" transform="rotate(-0 204.22656 232.435997)">33%</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 10px; font-family: 'Selawik', 'DejaVu Sans', 'Bitstream Vera Sans', 'Computer Modern Sans Serif', 'Lucida Grande', 'Verdana', 'Geneva', 'Lucid', 'Arial', 'Helvetica', 'Avant Garde', sans-serif; text-anchor: middle" x="291.470341" y="209.059096" transform="rotate(-0 291.470341 209.059096)">16%</text>
+   </g>
+  </g>
+ </g>
+</svg>
