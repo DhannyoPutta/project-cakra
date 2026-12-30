@@ -25,13 +25,15 @@ class FileLines extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours, style = look.words(size: Fonts.point, line: 1.55 * Fonts.point, isCode: true);
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: Gaps.s), decoration: BoxDecoration(color: colours.well, borderRadius: BorderRadius.circular(Shapes.roundWell)),
+      padding: const EdgeInsets.symmetric(vertical: Gaps.s),
+      decoration: BoxDecoration(color: colours.well, borderRadius: BorderRadius.circular(Shapes.roundWell)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         for (final line in lines)
           Semantics(
             container: true, label: '${line.read ?? ''}${line.text}', excludeSemantics: true,
             child: Container(
-              color: switch (line.is_) { 'gone' => colours.lineGone, 'new' => colours.lineNew, _ => null }, padding: const EdgeInsets.symmetric(horizontal: Gaps.m),
+              color: switch (line.is_) { 'gone' => colours.lineGone, 'new' => colours.lineNew, _ => null },
+              padding: const EdgeInsets.symmetric(horizontal: Gaps.m),
               child: DefaultTextStyle(
                 style: style.copyWith(color: switch (line.is_) { 'cut' => colours.soft, 'more' => colours.note, _ => null }),
                 // Long lines go on below, so that nobody misses their end.
@@ -78,7 +80,8 @@ class _Rows extends StatelessWidget {
     return _Few(
       heads: [
         // Its name stands above both.
-        if (!isOne) [for (final _ in key) cell(''), for (final (i, name) in columns.indexed) ...key.isEmpty && i == 0 ? [cell(name), cell('')] : [cell(''), cell(name)]],
+        if (!isOne)
+          [for (final _ in key) cell(''), for (final (i, name) in columns.indexed) ...key.isEmpty && i == 0 ? [cell(name), cell('')] : [cell(''), cell(name)]],
         [for (final name in key) cell(name), for (final name in columns) ...[cell(names.before, hint: name), cell(names.now, hint: name)]],
       ],
       rows: [
@@ -100,7 +103,8 @@ class ValuesTable extends StatelessWidget {
     _Cell cell(String words, [String? tone]) => (words: words, none: '', hint: null, tone: tone);
     return _Few(
       heads: [[cell(''), cell(names.before), cell(names.now)]],
-      rows: [for (final value in values) [cell(resultName(value.step, value.result), 'soft'), cell(value.before), cell(value.now, value.isSame ? null : 'note')]],
+      rows: [for (final value in values)
+        [cell(resultName(value.step, value.result), 'soft'), cell(value.before), cell(value.now, value.isSame ? null : 'note')]],
     );
   }
 }
@@ -129,7 +133,8 @@ class _FewState extends State<_Few> {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours, scaler = MediaQuery.textScalerOf(context);
-    final plain = look.words(size: Fonts.point, line: Fonts.line).copyWith(fontFeatures: const [FontFeature.tabularFigures()]), soft = plain.copyWith(color: colours.soft);
+    final plain = look.words(size: Fonts.point, line: Fonts.line).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          soft = plain.copyWith(color: colours.soft);
     final _Few(:heads, :rows) = widget;
     final many = heads.last.length;
     double roomBefore(int column) => column == 0 ? 0 : Gaps.l;

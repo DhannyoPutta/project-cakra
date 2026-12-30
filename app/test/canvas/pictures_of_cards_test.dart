@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -25,22 +26,29 @@ List<Step> steps(Object ranAt, {bool isThere = true}) {
   return state.steps!;
 }
 
+/// Until there is another picture, however busy the computer is.
+Future<void> change(CardPictures pictures) {
+  final done = Completer<void>();
+  void onChange() => done.isCompleted ? null : done.complete();
+  pictures.addListener(onChange);
+  return done.future.whenComplete(() => pictures.removeListener(onChange)).timeout(const Duration(seconds: 20));
+}
+
 void main() {
   testWidgets('a picture is fetched once per run, and dropped when nobody shows it', (tester) async {
     await tester.runAsync(() async {
       final file = await pictureOf(3000, 100), server = Answers(onFile: (_, _) => file), pictures = CardPictures();
-      Future<void> later() => Future.delayed(const Duration(milliseconds: 100));
       expect(pictures.nameOf('chart', 'picture'), null);
       pictures
         ..show(steps(1), server)
         ..show(steps(1), server);
-      await later();
+      await change(pictures);
       final name = pictures.nameOf('chart', 'picture'), image = pictures.images[name]!;
       // A huge one is kept smaller.
       expect([server.files, image.width, image.height], [['chart picture'], 1200, 40]);
       pictures.show(steps(2), server);
       expect(pictures.nameOf('chart', 'picture'), name, reason: 'the old one stays until the new one is there');
-      await later();
+      await change(pictures);
       expect([server.files.length, pictures.nameOf('chart', 'picture'), pictures.images.length], [2, isNot(name), 1]);
       expect(image.debugDisposed, false);
       tester.binding.scheduleFrame();
@@ -49,13 +57,25 @@ void main() {
       // An earlier run is asked by itself.
       final past = Answers(onFile: (_, _) => file, past: 3);
       pictures.show(steps(2), past);
-      await later();
+      await change(pictures);
       expect(past.files, hasLength(1));
       pictures.show(steps(2, isThere: false), past);
       expect([pictures.images, pictures.nameOf('chart', 'picture')], [isEmpty, null]);
       pictures.dispose();
       tester.binding.scheduleFrame();
       await tester.pump();
+    });
+  });
+
+  testWidgets('a drawing is shown as large as the largest card needs it', (tester) async {
+    await tester.runAsync(() async {
+      final file = utf8.encode('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><rect width="40" height="10" fill="red"/></svg>');
+      final pictures = CardPictures()..show(steps(1), Answers(onFile: (_, _) => file));
+      await change(pictures);
+      final image = pictures.images[pictures.nameOf('chart', 'picture')]!;
+      expect([image.width, image.height], [1200, 300]);
+      expect((await image.toByteData())!.getUint32(0), 0xff0000ff);
+      pictures.dispose();
     });
   });
 

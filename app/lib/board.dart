@@ -1,0 +1,254 @@
+// The inside of one project: its grade, its cards, and what there is about the chosen card.
+
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/widgets.dart' hide Canvas;
+
+import 'asking.dart';
+import 'canvas/canvas.dart';
+import 'canvas/cards.dart' show Card;
+import 'canvas/new_card.dart';
+import 'change.dart';
+import 'charts/chart_face.dart';
+import 'charts/charts.dart';
+import 'charts/new_chart.dart';
+import 'core/here.dart';
+import 'core/server.dart';
+import 'desk.dart';
+import 'drawn.dart';
+import 'history/history_tab.dart';
+import 'history/then.dart';
+import 'history/top.dart';
+import 'look/theme.dart';
+import 'mistakes.dart';
+import 'panel/areas.dart' show leastOf, lowest;
+import 'panel/arranging.dart';
+import 'panel/room.dart';
+import 'panel/seen.dart';
+import 'panel/setup.dart' show codeFor, nameFor;
+import 'panel/step_panel.dart';
+import 'parts/button.dart';
+import 'parts/choice.dart';
+import 'parts/message.dart';
+import 'parts/panel.dart';
+import 'parts/scrolled.dart';
+import 'parts/toast.dart';
+import 'projects.dart' show Leave;
+import 'proposals/proposals.dart';
+import 'proposals/proposals_tab.dart';
+import 'run_button.dart';
+import 'state.dart' hide cardOf;
+import 'story/on_board.dart' as told;
+import 'summary.dart';
+import 'tabs/closing.dart';
+import 'terminal/terminal.dart';
+import 'views/card_form.dart';
+import 'views/views_tab.dart';
+
+class Board extends StatefulWidget {
+  const Board({
+    super.key, required this.at, required this.state, required this.server, required this.arranging, required this.hasTerminal, required this.isTelling, required this.leaving,
+    required this.isUnderTab,
+  });
+
+  /// The number of its tab.
+  final int at;
+  final Project state;
+  final Server server;
+
+  /// The same in all projects, as whether the stories show.
+  final Arranging arranging;
+  final told.Telling isTelling;
+  final bool hasTerminal;
+
+  /// It puts in here what it does before its tab closes.
+  final Map<int, Leave> leaving;
+  final bool isUnderTab;
+
+  @override
+  State<Board> createState() => _BoardState();
+}
+
+class _BoardState extends State<Board> {
+  late final desk = Desk(widget.server, widget.state, hasTerminal: widget.hasTerminal, arranging: widget.arranging, isTelling: widget.isTelling);
+
+  /// Around the cards, and around the tabs of a project without cards.
+  final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _bare = FocusNode(skipTraversal: true, canRequestFocus: false);
+
+  late final _onlyProject = BarOf.ofProjectOnly();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.leaving[widget.at] = desk.leave;
+  }
+
+  @override
+  void didUpdateWidget(Board old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.state, widget.state)) desk.state = widget.state;
+  }
+
+  @override
+  void dispose() {
+    widget.leaving.remove(widget.at);
+    desk.dispose();
+    _cards.dispose();
+    _bare.dispose();
+    super.dispose();
+  }
+
+  /// The keyboard goes on where most of the work is, after what had it is gone.
+  void _toCards() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) (desk.isBare ? _bare : _cards).traversalDescendants.firstOrNull?.requestFocus();
+  });
+
+  @override
+  Widget build(BuildContext context) => Here(server: widget.server, child: Stack(children: [
+    Positioned.fill(child: ListenableBuilder(listenable: desk, builder: (context, _) => _whole())),
+    Positioned.fill(child: Toast(desk.toasts)),
+  ]));
+
+  Widget _whole() {
+    final top = _top(), hasCards = desk.good != null || desk.then != null || desk.state.mistakes != null;
+    // In a low window, all of it scrolls, so that the cards and the panel always have the room that they need.
+    return CustomScrollView(primary: false, slivers: [
+      SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
+      if (hasCards)
+        SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
+          final least = desk.isBare || desk.arranging.isHidden ? lowest : max(lowest, leastOf(desk.arranging.areas).height);
+          return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
+        })),
+    ]);
+  }
+
+  /// What stands above the cards.
+  List<Widget> _top() {
+    final state = desk.state, then = desk.then, undecided = desk.undecided, mistakes = state.mistakes, halves = Proposals(state.proposals).halves;
+    // With a mistake there is no grade to show.
+    final hasSummary = state.steps != null || state.run != null || state.trouble != null || mistakes == null;
+    final named = state.name != null ? state : Project({...state.json, 'name': desk.good?.name});
+    var isUnderTab = widget.isUnderTab;
+    bool first() {
+      final was = isUnderTab;
+      isUnderTab = false;
+      return was;
+    }
+
+    return [
+      if (undecided != null)
+        Closing(
+          key: ValueKey('${undecided.tab} ${undecided.step}'), open: undecided, onKept: () => desk.decide(isKept: true), onStay: () => desk.decide(isKept: false),
+          onCompare: desk.compareUndecided,
+        ),
+      if (then != null) PastLine(key: const ValueKey('past'), history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards)
+      else ...[
+        if (hasSummary)
+          Summary(key: const ValueKey('summary'), state: named, isUnderTab: first(), side: state.steps == null && state.run == null ? null : RunButton(state: state, runs: desk.runs)),
+        if (mistakes != null) Mistakes(key: const ValueKey('mistakes'), mistakes: mistakes, hasCards: desk.good != null, hasTerminal: desk.hasTerminal, isUnderTab: first()),
+        if (halves.isNotEmpty) Halves(key: const ValueKey('halves'), halves),
+        if (topWords(desk.proposing.all) != null) ProposalsLine(key: const ValueKey('proposals'), desk.proposing.all, onLook: () => desk.showOfProject('Proposals')),
+      ],
+      if (desk.placing.trouble case final trouble? when !desk.isBare)
+        Message(key: const ValueKey('places'), kind: 'note', isSaid: true, child: Text('The places of the cards could not be saved: $trouble')),
+    ];
+  }
+
+  Widget _flow() {
+    if (desk.isBare) return Focus(focusNode: _bare, child: _question() ?? _panel(_onlyProject));
+    return Areas(
+      arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
+      cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
+    );
+  }
+
+  /// What has to be answered first, in place of the largest area.
+  Widget? _question() {
+    final Desk(:history, :runs, :trying) = desk;
+    if (history.asked != null) return AskBack(history: history, onNowhere: _toCards);
+    if (runs.open != null) return Asking.ofRun(runs, onNowhere: _toCards);
+    if (trying.open != null) return Asking.ofTry(trying, onNowhere: _toCards);
+    return desk.isDrafting ? _form() : null;
+  }
+
+  Widget _form() {
+    final charting = desk.charting, draft = charting.draft!, isNew = draft.chart == null;
+    return Semantics(container: true, explicitChildNodes: true, label: isNew ? 'New chart' : 'Change the chart', child: Panel(child: CardForm(
+      form: (shows: draft.shows, isNew: isNew, isSending: charting.isSending, write: charting.write, save: desk.saveChart, drop: charting.drop),
+      state: desk.shown, chosen: desk.step?.name, parts: cardParts,
+    )));
+  }
+
+  Widget _canvas() {
+    final Desk(:cards, :placing, :then, :turns) = desk;
+    return Canvas(
+      cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onFold: desk.opened.turn,
+      onPlace: then == null ? placing.put : null, isSnapping: placing.isSnapping, onSnap: placing.snap, tidyWords: placing.isTidied ? 'Put back' : 'Tidy up', onTidy: placing.tidy,
+      telling: (stories: desk.stories, isOn: desk.isTelling.value, onTurn: (isOn) => desk.isTelling.value = isOn, onOpen: (name) => desk.showTab(name, 'Story')),
+      editing: then == null ? _editing() : null, turning: then == null ? (onTurn: turns.turn, onMore: (name) => desk.showTab(name, 'Setup')) : null, face: _face,
+    );
+  }
+
+  Widget _face(BuildContext context, Card card, {required bool isFar}) {
+    final Desk(:charting, :then) = desk;
+    final chart = desk.chartNamed(card.name);
+    if (chart == null) return const SizedBox();
+    final face = ChartFace(
+      chart: chart, title: titleOfChart(chart, charting.parts), state: then ?? desk.shown, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
+      acts: then != null ? null : (onChange: desk.changeChart, onDelete: (chart) => unawaited(charting.delete(chart)), isSending: charting.isSending),
+    );
+    return then == null ? face : Here(server: desk.history.server, child: face);
+  }
+
+  Editing _editing() {
+    final menu = desk.menu;
+    void open(String is_) => desk.menu = (is_: is_, from: null, at: null, to: null);
+    bool isOpen(String is_) => menu?.is_ == is_ && menu?.from == null;
+    return Editing(
+      onConnect: desk.connect, onPull: desk.pull, onCut: desk.cut, onCloseMenu: () => desk.menu = null,
+      buttons: [for (final (is_, words) in const [('step', '+ Step'), ('data', '+ Data'), ('chart', '+ Chart')]) Button(words, isLow: true, isOpen: isOpen(is_), onPress: () => open(is_))],
+      menu: menu == null ? null : (at: menu.at, from: menu.from, isWide: menu.is_ == 'chart', content: _inMenu(menu)),
+    );
+  }
+
+  Widget _inMenu(BoardMenu menu) {
+    final (:is_, :from, :to, at: _) = menu;
+    final source = from == null ? null : desk.drawableAt(from);
+    // A pulled wire can lead to either.
+    Widget orChart(bool canBe, Widget child) => !canBe ? child : Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
+      OneOf(
+        words: 'What it leads to', isLow: true, all: const [('chart', 'Chart'), ('step', 'Step')], value: is_,
+        onPick: (is_) => desk.menu = (is_: is_, from: from, at: menu.at, to: null),
+      ),
+      child,
+    ]);
+    return switch (is_) {
+      'step' => orChart(source != null, NewStep(
+        from: from, isAnswer: desk.isChoiceAt(from), codeFor: (name, kind) => codeFor(name, kind, desk.shown.folder),
+        onAdd: ({required name, required kind, required from}) => desk.add(Change.addStep(name: name, kind: kind, from: from), name, 'Code'),
+      )),
+      'chart' => orChart(from != null, NewChart(from: source?.name, chosen: desk.step?.name, parts: desk.charting.parts, state: desk.shown, onAdd: desk.addChart, onAsk: desk.beginChart)),
+      'data' => NewData(nameFor: nameFor, onAdd: ({required name, required data}) => desk.add(Change.addData(name: name, data: data), name, 'Result')),
+      _ => When(from: from!.step, to: to!, onPick: (answer) => desk.pickAnswer(from, to, answer)),
+    };
+  }
+
+  Widget _panel(BarOf bar) {
+    final Desk(:step, :then, :state, :shown, :history, :order) = desk;
+    Widget soft(String words) => Scrolled.one(Note(words));
+    return StepPanel(
+      step: step == null ? null : Seen.of(step, times: then == null ? '${state.looks}' : 'run ${then.past.id}', timesOfCode: state.looks),
+      state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
+      edits: desk.edits, telling: desk.telling,
+      others: Others(
+        code: (step) => soft('Code'), story: (step) => soft('Story'), terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
+        scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : soft('Scratchpad'),
+        views: (_) => Scrolled.one(then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
+        history: (_) => Scrolled.one(HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
+        proposals: (_) => then != null
+            ? soft('A proposal is about the project as it is now. Click Back to now to see it.') : Scrolled.one(ProposalsTab(proposing: desk.proposing, state: shown, cardOf: cardOf)),
+      ),
+    );
+  }
+}

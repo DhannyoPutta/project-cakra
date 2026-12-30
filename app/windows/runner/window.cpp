@@ -107,6 +107,9 @@ LRESULT Window::Handle(UINT message, WPARAM wide, LPARAM data) noexcept {
     case WM_ERASEBKGND:
       if (system_) system_->Paint(reinterpret_cast<HDC>(wide));
       return 1;
+    case WM_DROPFILES:
+      if (system_) system_->Drop(reinterpret_cast<HDROP>(wide));
+      return 0;
     case WM_FONTCHANGE:
       if (view_) view_->engine()->ReloadSystemFonts();
       return 0;

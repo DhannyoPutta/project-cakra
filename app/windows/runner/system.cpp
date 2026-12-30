@@ -26,19 +26,25 @@ std::optional<std::wstring> Words(const EncodableList& with, size_t at) {
   return text == nullptr ? std::nullopt : std::make_optional(Wide(*text));
 }
 
-// `path` stays empty if the user cancels.
-HRESULT Choose(HWND window, bool is_folder, const std::wstring& title, const std::optional<std::wstring>& start, std::wstring* path) {
+enum class What { kFolder, kFile, kPictures };
+
+// `paths` stays empty if the user cancels. `start` is where it begins, the name of the file or the
+// endings of the pictures.
+HRESULT Choose(HWND window, What what, const std::wstring& title, const std::optional<std::wstring>& start, EncodableList* paths) {
   ComPtr<IFileDialog> dialog;
-  HRESULT how = CoCreateInstance(is_folder ? CLSID_FileOpenDialog : CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
+  HRESULT how = CoCreateInstance(what == What::kFile ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog));
   if (FAILED(how)) return how;
   DWORD options = 0;
   dialog->GetOptions(&options);
-  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (is_folder ? FOS_PICKFOLDERS : FOS_OVERWRITEPROMPT));
+  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (what == What::kFolder ? FOS_PICKFOLDERS : what == What::kFile ? FOS_OVERWRITEPROMPT : FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST));
   dialog->SetTitle(title.c_str());
   std::wstring ending, pattern;
-  if (is_folder && start) {
+  if (what == What::kFolder && start) {
     ComPtr<IShellItem> folder;
     if (SUCCEEDED(SHCreateItemFromParsingName(start->c_str(), nullptr, IID_PPV_ARGS(&folder)))) dialog->SetFolder(folder.Get());
+  } else if (what == What::kPictures) {
+    const COMDLG_FILTERSPEC kind = {L"Pictures", start->c_str()};
+    dialog->SetFileTypes(1, &kind);
   } else if (start) {
     dialog->SetFileName(start->c_str());
     // Who types only a name gets a file of the same kind.
@@ -53,13 +59,22 @@ HRESULT Choose(HWND window, bool is_folder, const std::wstring& title, const std
   how = dialog->Show(window);
   if (how == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return S_OK;
   if (FAILED(how)) return how;
+  const auto add = [paths](IShellItem* chosen) {
+    wchar_t* said = nullptr;
+    const HRESULT found = chosen->GetDisplayName(SIGDN_FILESYSPATH, &said);
+    if (SUCCEEDED(found)) paths->push_back(EncodableValue(Narrow(said)));
+    CoTaskMemFree(said);
+    return found;
+  };
   ComPtr<IShellItem> chosen;
-  wchar_t* said = nullptr;
-  how = dialog->GetResult(&chosen);
-  if (SUCCEEDED(how)) how = chosen->GetDisplayName(SIGDN_FILESYSPATH, &said);
-  if (FAILED(how)) return how;
-  *path = said;
-  CoTaskMemFree(said);
+  if (what != What::kPictures) return SUCCEEDED(how = dialog->GetResult(&chosen)) ? add(chosen.Get()) : how;
+  ComPtr<IFileOpenDialog> open;
+  ComPtr<IShellItemArray> all;
+  DWORD count = 0;
+  if (FAILED(how = dialog.As(&open)) || FAILED(how = open->GetResults(&all)) || FAILED(how = all->GetCount(&count))) return how;
+  for (DWORD at = 0; at < count; at++) {
+    if (FAILED(how = all->GetItemAt(at, chosen.ReleaseAndGetAddressOf())) || FAILED(how = add(chosen.Get()))) return how;
+  }
   return S_OK;
 }
 
@@ -129,6 +144,22 @@ System::System(HWND window, flutter::BinaryMessenger* messenger)
   channel_.SetMethodCallHandler([this](const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<Result> result) {
     Answer(call.method_name(), std::get<EncodableList>(*call.arguments()), *result);
   });
+  DragAcceptFiles(window_, TRUE);
+}
+
+void System::Drop(HDROP files) {
+  POINT at;
+  DragQueryPoint(files, &at);
+  EncodableList paths;
+  const UINT count = DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0);
+  for (UINT one = 0; one < count; one++) {
+    std::wstring path(DragQueryFileW(files, one, nullptr, 0) + 1, L'\0');
+    path.resize(DragQueryFileW(files, one, path.data(), static_cast<UINT>(path.size())));
+    paths.push_back(EncodableValue(Narrow(path)));
+  }
+  DragFinish(files);
+  const double scale = GetDpiForWindow(window_) / 96.0;
+  channel_.InvokeMethod("dropped", std::make_unique<EncodableValue>(EncodableList{at.x / scale, at.y / scale, paths}));
 }
 
 void System::Paint(HDC on) const {
@@ -149,11 +180,19 @@ void System::Answer(const std::string& name, const EncodableList& with, Result& 
     // The number of `DWMWA_USE_IMMERSIVE_DARK_MODE`, which older tools do not know.
     DwmSetWindowAttribute(window_, 20, &is_dark, sizeof(is_dark));
     result.Success();
-  } else if (name == "folder" || name == "file") {
-    std::wstring path;
-    const HRESULT how = Choose(window_, name == "folder", *Words(with, 0), Words(with, 1), &path);
+  } else if (name == "folder" || name == "file" || name == "pictures") {
+    const What what = name == "folder" ? What::kFolder : name == "file" ? What::kFile : What::kPictures;
+    std::optional<std::wstring> start;
+    if (what != What::kPictures) {
+      start = Words(with, 1);
+    } else {
+      start = L"";
+      for (const EncodableValue& ending : std::get<EncodableList>(with.at(1))) *start += L"*." + Wide(std::get<std::string>(ending)) + L";";
+    }
+    EncodableList paths;
+    const HRESULT how = Choose(window_, what, *Words(with, 0), start, &paths);
     if (FAILED(how)) return result.Error("no_dialog", "Windows did not open the dialog (" + std::to_string(how) + ")");
-    result.Success(path.empty() ? EncodableValue() : EncodableValue(Narrow(path)));
+    result.Success(paths.empty() ? EncodableValue() : what == What::kPictures ? EncodableValue(paths) : paths.front());
   } else if (name == "browser") {
     if (!Browse(*Words(with, 0))) return result.Error("no_browser", "No browser could be started");
     result.Success();

@@ -37,13 +37,16 @@ class Arranging extends Teller {
     unawaited(keepArrangement(_door, _now.json).then<void>((_) {}, onError: (_) {}));
   }
 
+  /// Does not wait for the pause, because the app closes.
+  void keepNow() {
+    if (!(_timer?.isActive ?? false)) return;
+    _timer!.cancel();
+    _keep();
+  }
+
   @override
   void dispose() {
-    // The app can close before the pause is over.
-    if (_timer?.isActive ?? false) {
-      _timer!.cancel();
-      _keep();
-    }
+    keepNow();
     super.dispose();
   }
 }

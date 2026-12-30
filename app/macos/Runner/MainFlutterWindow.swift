@@ -3,6 +3,7 @@
 
 import Cocoa
 import FlutterMacOS
+import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
   // For tests: somewhere that nobody looks at, and without the keyboard.
@@ -40,6 +41,7 @@ class MainFlutterWindow: NSWindow {
       self.answer(call.method, call.arguments as? [Any?] ?? [], on: view, result)
     }
     self.channel = channel
+    registerForDraggedTypes([.fileURL])
     super.awakeFromNib()
   }
 
@@ -73,6 +75,12 @@ class MainFlutterWindow: NSWindow {
       panel.message = with[0] as? String
       panel.nameFieldStringValue = with[1] as? String ?? ""
       ask(panel, result)
+    case "pictures":
+      let panel = NSOpenPanel()
+      panel.allowsMultipleSelection = true
+      panel.message = with[0] as? String
+      panel.allowedContentTypes = (with[1] as? [String] ?? []).compactMap { UTType(filenameExtension: $0) }
+      panel.beginSheetModal(for: self) { answer in result(answer == .OK ? panel.urls.map(\.path) : nil) }
     case "browser":
       browse(with[0] as? String ?? "", result)
     case "picture":
@@ -80,6 +88,16 @@ class MainFlutterWindow: NSWindow {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  // Files that somebody drags above the window, and lets go there.
+  @objc func draggingEntered(_ drag: NSDraggingInfo) -> NSDragOperation { .copy }
+  @objc func performDragOperation(_ drag: NSDraggingInfo) -> Bool {
+    let files = drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    // The Mac counts from below.
+    let at = drag.draggingLocation, height = contentView?.frame.height ?? 0
+    channel?.invokeMethod("dropped", arguments: [Double(at.x), Double(height - at.y), files.map(\.path)])
+    return !files.isEmpty
   }
 
   private func ask(_ panel: NSSavePanel, _ result: @escaping FlutterResult) {

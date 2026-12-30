@@ -108,6 +108,50 @@ void main() {
     expect(await native.copiedPicture(), [1, 2]);
   });
 
+  test('several pictures are chosen at once, and only pictures', () async {
+    List<Object?>? choice;
+    final asked = answer((_) => choice);
+    expect(await native.choosePictures('Add pictures'), isNull);
+    expect(asked.single, isMethodCall('pictures', arguments: ['Add pictures', ['png', 'jpg', 'jpeg', 'gif', 'webp']]));
+    File(at('a.png')).writeAsBytesSync([1]);
+    File(at('b b.JPG')).writeAsBytesSync([2, 3]);
+    choice = [at('a.png'), at('b b.JPG')];
+    expect(await native.choosePictures('Add'), [[1], [2, 3]]);
+    File(at('c.svg')).writeAsStringSync('<svg/>');
+    Directory(at('d.png')).createSync();
+    for (final no in ['c.svg', 'd.png', 'none.png']) {
+      choice = [at('a.png'), at(no)];
+      await expectLater(native.choosePictures('Add'), throwsA(isA<Refusal>().having((it) => it.message, 'words', startsWith('$no is no picture'))));
+    }
+  });
+
+  test('a picture that the core does not take is not read, and not too much at once', () async {
+    void make(String name, int size) => File(at(name)).openSync(mode: FileMode.write)
+      ..truncateSync(size)
+      ..closeSync();
+    const full = 20 * 1024 * 1024;
+    make('full.png', full);
+    make('long.png', full + 1);
+    expect(await readPictures([at('full.png')]), hasLength(1));
+    await expectLater(readPictures([at('long.png')]), refuses('too_large'));
+    await expectLater(readPictures([for (var i = 0; i < 11; i++) at('full.png')]), refuses('too_large'));
+  });
+
+  test('files that are dragged into the window say where, and are read when somebody wants them', () async {
+    File(at('a.png')).writeAsBytesSync([1]);
+    final drops = <Drop>[], hearing = native.dropped.listen(drops.add);
+    addTearDown(hearing.cancel);
+    Future<void> drop(List<String> paths) => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+      _channel.name, const StandardMethodCodec().encodeMethodCall(MethodCall('dropped', [12.5, 30.0, paths])), null);
+    await drop([at('a.png')]);
+    await drop([]);
+    await drop([at('none.txt')]);
+    expect(drops, hasLength(2));
+    expect(drops.first.at, const Offset(12.5, 30));
+    expect(await drops.first.pictures(), [[1]]);
+    await expectLater(drops.last.pictures(), refuses('no_picture'));
+  });
+
   test('away from the screen, no dialog and no browser comes up', () async {
     final asked = answer((_) => fail('it asked'));
     final away = NativeSystem(environment: {'APP_AWAY': '1', 'APP_CHOICE': at('a.txt')});
