@@ -55,7 +55,7 @@ class _ShownPageState extends State<ShownPage> {
   /// Somebody left the page with Escape, so its place gets the focus back but the page does not.
   bool _isLeft = false;
 
-  /// `opening`, `shown`, `browser` (there is no viewer here), `missing` (no WebView2), `problem` or `ended`.
+  /// `opening`, `shown`, `browser` (there is no viewer here), `missing` (no WebView2), `late`, `problem` or `ended`.
   String _now = 'opening';
 
   @override
@@ -94,7 +94,7 @@ class _ShownPageState extends State<ShownPage> {
     _placed = null;
     _isSeen = true;
     _said = viewer.said.listen(_hear, onDone: () => _stop('ended'));
-    _late = Timer(_patience, () => _stop('problem'));
+    _late = Timer(_patience, () => _stop('late'));
     if (!_isWatching) {
       _isWatching = true;
       WidgetsBinding.instance.addPostFrameCallback(_follow);
@@ -193,6 +193,8 @@ class _ShownPageState extends State<ShownPage> {
       'missing' => 'Pages are shown with WebView2 from Microsoft, and this computer does not have it.',
       'browser' => widget.onBrowser == null ? 'Pages show only in the app for Windows so far.' : 'This page opens in your browser.',
       'ended' => 'The page has stopped.',
+      // Mostly a page that keeps the browser counting, such as one with 130,000 boxes inside of each other.
+      'late' => 'This page took too long to open, so it was stopped. It may be too large.',
       'problem' => 'The page could not be shown here.',
       _ => null,
     };
@@ -212,7 +214,7 @@ class _ShownPageState extends State<ShownPage> {
             Wrap(
               spacing: Gaps.s, runSpacing: Gaps.s,
               children: [
-                if (_now == 'ended' || _now == 'problem') Button('Show it again', onPress: _again),
+                if (_now case 'ended' || 'late' || 'problem') Button('Show it again', onPress: _again),
                 if (widget.onBrowser case final open?) Button('Open in the browser', onPress: open, about: 'Open ${widget.name} in the browser'),
               ],
             ),
