@@ -14,6 +14,9 @@ import 'cards.dart';
 import 'look.dart' as look;
 
 class Scene extends ChangeNotifier {
+  /// What is left out, to see what costs time.
+  static Set<String> without = {};
+
   List<Card> cards = [];
   List<Wire> wires = [];
   Map<String, Card> byName = {};
@@ -26,6 +29,11 @@ class Scene extends ChangeNotifier {
   Timer? _still;
 
   final _faces = <Card, (ui.Picture, ui.Picture)>{};
+  /// Each card as an image, for while somebody zooms: letters of another size in every frame take
+  /// too long. As soon as the zoom rests, the letters are sharp again.
+  final _images = <Card, (ui.Image, ui.Image)>{};
+  bool _isMaking = false;
+  bool _isZooming = false;
   Map<Wire, Lane> _lanes = {};
   Map<Wire, Detour> _detours = {};
   final _ways = <Wire, Path>{};
@@ -40,10 +48,32 @@ class Scene extends ChangeNotifier {
       final faces = _faces.remove(card);
       faces?.$1.dispose();
       faces?.$2.dispose();
+      final images = _images.remove(card);
+      images?.$1.dispose();
+      images?.$2.dispose();
     }
     if (showsAll) seeAll();
     _findWays();
     notifyListeners();
+    _makeImages();
+  }
+
+  /// One after the other and not in a frame, so that nobody waits for them.
+  Future<void> _makeImages() async {
+    if (_isMaking || without.contains('images')) return;
+    _isMaking = true;
+    for (Card? card; (card = cards.where((card) => !_images.containsKey(card)).firstOrNull) != null;) {
+      final faces = _facesOf(card!), wide = card.size.width.ceil(), high = card.size.height.ceil();
+      final both = await Future.wait([faces.$1.toImage(wide, high), faces.$2.toImage(wide, high)]);
+      final made = (both[0], both[1]);
+      if (byName[card.name] == card) {
+        _images[card] = made;
+      } else {
+        made.$1.dispose();
+        made.$2.dispose();
+      }
+    }
+    _isMaking = false;
   }
 
   Rect boxOf(Card card) => places[card.name]! & card.size;
@@ -63,11 +93,13 @@ class Scene extends ChangeNotifier {
 
   void see(Sight now) {
     showsAll = false;
+    if (now.zoom != view.zoom) _isZooming = true;
     view = now;
     _still?.cancel();
     // While somebody zooms, the cards stay as they are.
     _still = Timer(const Duration(milliseconds: 150), () {
-      if (isSimple == view.isSimple) return;
+      if (isSimple == view.isSimple && !_isZooming) return;
+      _isZooming = false;
       isSimple = view.isSimple;
       notifyListeners();
     });
@@ -127,14 +159,14 @@ class Scene extends ChangeNotifier {
   void paint(Canvas canvas) {
     canvas.clipRect(Offset.zero & size);
     canvas.drawColor(look.panel, BlendMode.src);
-    _drawGrid(canvas);
+    if (!without.contains('grid')) _drawGrid(canvas);
     canvas.save();
     canvas.translate(view.at.dx, view.at.dy);
     canvas.scale(view.zoom);
     final seen = Rect.fromPoints(view.toBoard(Offset.zero), view.toBoard(size.bottomRight(Offset.zero)));
     bool moves(Wire wire) => held != null && (wire.from == held || wire.to == held);
     final calm = Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = look.wire;
-    for (final MapEntry(key: wire, value: way) in _ways.entries) {
+    for (final MapEntry(key: wire, value: way) in without.contains('wires') ? <MapEntry<Wire, Path>>[] : _ways.entries) {
       if (moves(wire) || !way.getBounds().inflate(5).overlaps(seen)) continue;
       canvas.drawPath(way, _paintOf(wire, calm));
     }
@@ -143,7 +175,7 @@ class Scene extends ChangeNotifier {
       canvas.drawPath(wayOf(pointsOf(from, to, null, _lanes[wire])), _paintOf(wire, calm));
     }
     for (final card in cards) {
-      if (card.name != held && boxOf(card).overlaps(seen)) _drawCard(canvas, card, places[card.name]!);
+      if (!without.contains('cards') && card.name != held && boxOf(card).overlaps(seen)) _drawCard(canvas, card, places[card.name]!);
     }
     if (held != null) _drawCard(canvas, byName[held]!, heldAt);
     canvas.restore();
@@ -162,7 +194,12 @@ class Scene extends ChangeNotifier {
     canvas.save();
     canvas.translate(at.dx, at.dy);
     final faces = _facesOf(card);
-    canvas.drawPicture(isSimple ? faces.$2 : faces.$1);
+    final images = _isZooming && view.zoom <= 1 ? _images[card] : null;
+    if (images != null) {
+      canvas.drawImage(isSimple ? images.$2 : images.$1, Offset.zero, Paint()..filterQuality = FilterQuality.medium);
+    } else {
+      canvas.drawPicture(isSimple ? faces.$2 : faces.$1);
+    }
     if (chosen == card.name) _frame(canvas, card.size, 2, look.mainBlue);
     canvas.restore();
   }
@@ -227,6 +264,7 @@ TextPainter _text(String text, double size, Color colour, {bool isCode = false, 
 
 /// `middle` is where the middle of the line is, from the top of the card.
 double _put(Canvas canvas, TextPainter text, double x, double middle, {bool isRight = false}) {
+  if (Scene.without.contains('text')) return text.width;
   text.paint(canvas, Offset(isRight ? x - text.width : x, middle - text.height / 2));
   return text.width;
 }

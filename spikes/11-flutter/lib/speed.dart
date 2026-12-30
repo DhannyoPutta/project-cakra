@@ -31,10 +31,13 @@ Future<String> frames(String what, Future<void> Function() act) async {
   final ticker = Ticker((_) {})..start();
   await act();
   ticker.stop();
+  final last = PlatformDispatcher.instance.frameData.frameNumber;
   // They come in batches, at most once in a second.
   await _nap(1100);
   SchedulerBinding.instance.removeTimingsCallback(hear);
   ticker.dispose();
+  // One more comes when the zoom rests, which nobody waited for.
+  all.removeWhere((one) => one.frameNumber > last);
   List<double> between(int Function(FrameTiming) when) => [for (var i = 1; i < all.length; i++) (when(all[i]) - when(all[i - 1])) / 1000];
   final ready = between((one) => one.timestampInMicroseconds(FramePhase.rasterFinish)).where((time) => time < 900).toList();
   final build = [for (final one in all) one.buildDuration.inMicroseconds / 1000], raster = [for (final one in all) one.rasterDuration.inMicroseconds / 1000];

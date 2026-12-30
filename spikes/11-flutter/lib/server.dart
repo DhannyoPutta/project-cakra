@@ -74,6 +74,6 @@ Future<(Process, String)> serve(List<String> words) async {
     final found = line.split('The board is at ');
     if (found.length == 2 && !address.isCompleted) address.complete(found[1].trim());
   }, onDone: () => address.isCompleted ? null : address.completeError('the board ended'));
-  board.stderr.drain<void>();
+  board.stderr.transform(utf8.decoder).listen(stderr.write);
   return (board, await address.future);
 }

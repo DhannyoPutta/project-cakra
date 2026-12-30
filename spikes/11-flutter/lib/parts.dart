@@ -89,7 +89,7 @@ class Editor extends StatelessWidget {
     final mode = switch (file.split('.').last) { 'sql' => ('sql', langSql), 'py' => ('python', langPython), _ => ('bash', langBash) };
     const words = TextStyle(color: look.codeWord), texts = TextStyle(color: look.codeText), numbers = TextStyle(color: look.codeNumber);
     return CodeEditor(
-      controller: code, focusNode: focus, autofocus: false, wordWrap: false,
+      controller: code, focusNode: focus, autofocus: false, wordWrap: false, autocompleteSymbols: false,
       style: CodeEditorStyle(
         fontSize: 12.5, fontFamily: look.code, fontFamilyFallback: look.otherCode, fontHeight: 1.6,
         textColor: look.text, backgroundColor: look.panel, cursorColor: look.text, cursorLineColor: look.card,
@@ -122,7 +122,9 @@ class _Find extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) => find.value == null
       ? const SizedBox.shrink()
-      : Container(
+      : CallbackShortcuts(
+          bindings: {const SingleActivator(LogicalKeyboardKey.escape): find.close, const SingleActivator(LogicalKeyboardKey.enter): find.nextMatch},
+          child: Container(
           height: 40, color: look.card, padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(children: [
             Text('Search', style: plain(colour: look.soft)), const SizedBox(width: 8),
@@ -130,7 +132,7 @@ class _Find extends StatelessWidget implements PreferredSizeWidget {
             Text(find.value!.result == null ? 'nothing found' : '${find.value!.result!.index + 1} of ${find.value!.result!.matches.length}', style: plain(colour: look.soft)),
             const SizedBox(width: 8), Press('Next', onPress: find.nextMatch), const SizedBox(width: 8), Press('Close', onPress: find.close),
           ]),
-        );
+        ));
 }
 
 const _colours = TerminalTheme(
@@ -152,7 +154,12 @@ abstract interface class ShellLine {
 
 /// Keeps the shell of the project while its tab does not show.
 class Shell {
+  /// The newest one, for a test that wants to read all of it.
+  static Shell? last;
+
+
   Shell(this.line) {
+    last = this;
     terminal.onOutput = _type;
     terminal.onResize = (columns, rows, _, _) {
       if (_shell == null) {
@@ -164,7 +171,7 @@ class Shell {
   }
 
   final ShellLine line;
-  final terminal = Terminal(maxLines: 5000);
+  final terminal = Terminal(maxLines: 12000);
   final controller = TerminalController();
   int? _shell;
   bool _isPast = false, _isGoing = false;
@@ -194,6 +201,10 @@ class Shell {
 }
 
 class ShellView extends StatelessWidget {
+  /// One of the two ways of the package to hear the keyboard. The other one also takes letters that a
+  /// system puts together, such as those of Chinese.
+  static bool onlyKeys = false;
+
   const ShellView(this.shell, {super.key, this.focus});
   final Shell shell;
   final FocusNode? focus;
@@ -215,7 +226,7 @@ class ShellView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TerminalView(
-    shell.terminal, controller: shell.controller, focusNode: focus, theme: _colours, onKeyEvent: _key, padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+    shell.terminal, controller: shell.controller, focusNode: focus, theme: _colours, onKeyEvent: _key, hardwareKeyboardOnly: onlyKeys, padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
     textStyle: TerminalStyle(fontSize: 13, fontFamily: look.code, fontFamilyFallback: look.otherCode),
   );
 }

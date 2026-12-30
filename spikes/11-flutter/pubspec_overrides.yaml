@@ -1,0 +1,3 @@
+dependency_overrides:
+  xterm:
+    path: third/xterm
