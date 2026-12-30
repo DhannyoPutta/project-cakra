@@ -17,8 +17,8 @@ class Buffer {
 
   final Terminal terminal;
 
-  /// Nobody has a taller screen.
-  static const mostRows = 1000;
+  /// Nobody has a larger screen.
+  static const mostRows = 1000, mostColumns = 1000;
 
   /// So many lines are kept above the screen.
   final int maxScrollBack;
@@ -86,8 +86,9 @@ class Buffer {
     _cursorX += width;
   }
 
-  /// Writes the letter before the cursor again.
+  /// Writes the letter before the cursor again. More than a screen of it would only be work.
   void repeat(int count) {
+    count = min(count, viewWidth * viewHeight);
     int x = _cursorX - 1;
     if (x > 0 && currentLine.getWidth(x - 1) == 2) x--;
     final code = x < 0 ? 0 : currentLine.getCodePoint(x);

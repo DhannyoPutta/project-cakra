@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import 'clean.dart';
+import 'core/door.dart' show wordsOf;
 import 'core/here.dart';
 import 'look/theme.dart';
 import 'panel/seen.dart' show Seen;
@@ -45,7 +47,38 @@ Widget pageOf(Seen step, Result result) => Load<Uint8List>(
   builder: (context, bytes, problem) => problem != null ? Note(sentence(problem)) : bytes == null ? const SizedBox() : _pageOr(bytes, '${result.name} of ${step.name}'),
 );
 
-Widget _pageOr(Uint8List bytes, String words) => isSvg(bytes) ? Drawn(bytes, words: words) : ShownPage(bytes, name: words);
+Widget _pageOr(Uint8List bytes, String words) => isSvg(bytes) ? Drawn(bytes, words: words) : _Page(bytes, words: words);
+
+/// A page in its closed viewer. It can go to the browser too, without everything that could reach
+/// the network.
+class _Page extends StatefulWidget {
+  const _Page(this.bytes, {required this.words});
+  final Uint8List bytes;
+  final String words;
+
+  @override
+  State<_Page> createState() => _PageState();
+}
+
+class _PageState extends State<_Page> {
+  String? _why;
+
+  Future<void> _open() async {
+    String? why;
+    try {
+      await system.openOurs(await placePage(Here.of(context).door, widget.bytes));
+    } on Object catch (error) {
+      why = wordsOf(error);
+    }
+    if (mounted) setState(() => _why = why);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (_why case final why?) Note(sentence(why)),
+    Expanded(child: ShownPage(widget.bytes, name: widget.words, onBrowser: () => unawaited(_open()))),
+  ]);
+}
 
 Widget pictureOf(BuildContext context, ({String step, String? result, String what, String about}) picture) => Load<Uint8List>(
   what: picture.what, load: (server, signal) => server.fetchFile(picture.step, picture.result, signal: signal),

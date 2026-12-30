@@ -124,6 +124,9 @@ class Door {
     }
   }
 
+  /// For a browser. It has no key in it.
+  String addressOf(String path) => _start + path;
+
   void close() => _client.close(force: true);
 }
 

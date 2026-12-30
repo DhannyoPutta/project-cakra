@@ -28,7 +28,6 @@ Future<Object?> _do(Core? core, String line) async {
     case 'folder': return system.chooseFolder(about);
     case 'save': return system.saveFile('Save as', name: about, bytes: () => File(Platform.resolvedExecutable).readAsBytes().then((all) => all.sublist(0, 1000)));
     case 'address': await system.openAddress(about);
-    case 'page': await system.openPage(about);
     case 'picture': return (await system.copiedPicture())?.take(8).toList();
     case 'pictures': return (await system.choosePictures(about))?.map((one) => one.length).toList();
     case 'title': system.setTitle(about);

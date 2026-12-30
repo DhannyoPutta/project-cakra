@@ -6,8 +6,6 @@ import 'dart:math';
 
 import 'package:cakrawala_app/clean.dart';
 import 'package:cakrawala_app/core/door.dart';
-import 'package:cakrawala_app/core/server.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const address = 'http://127.0.0.1:9';
@@ -64,9 +62,6 @@ Set<String> seenIn(String page) =>
 class _Files extends Door {
   _Files() : super('http://127.0.0.1:1/#key=abc');
   final sent = <(String, Object, String?)>[];
-
-  @override
-  Future<Uint8List> bytes(String path, {Signal? signal}) async => utf8.encode('<h1>é</h1><script>x</script>');
 
   @override
   Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) async {
@@ -178,7 +173,7 @@ void main() {
 
   test('the core gets the clean page and says where it is', () async {
     final door = _Files();
-    expect(await openPage(Server(door, 1), 'report', 'output'), '/result/1');
+    expect(await placePage(door, utf8.encode('<script>x</script><h1>é</h1>')), 'http://127.0.0.1:1/result/1');
     expect(door.sent, [('/api/page', '<!doctype html>\n<h1>é</h1>', 'text/plain; charset=utf-8')]);
   });
 }

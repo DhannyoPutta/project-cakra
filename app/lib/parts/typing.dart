@@ -10,9 +10,8 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
-import 'above.dart';
+import 'edit_menu.dart';
 import 'menu.dart';
-import 'pick.dart';
 
 class Typing extends StatefulWidget {
   const Typing({
@@ -70,9 +69,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
   late final _hands = _Hands(this);
   bool _hasFocus = false;
 
-  /// Where the menu of the right button is, and the line of it that the keys are on.
-  Offset? _menu;
-  int _at = -1;
+  final _menu = GlobalKey<EditMenuState>();
 
   @override
   final editableTextKey = GlobalKey<EditableTextState>();
@@ -119,18 +116,13 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
 
   void _onFocus() {
     if (_focus.hasFocus == _hasFocus) return;
-    if (mounted) {
-      setState(() {
-        _hasFocus = _focus.hasFocus;
-        if (!_hasFocus) _menu = null;
-      });
-    }
+    if (mounted) setState(() => _hasFocus = _focus.hasFocus);
     if (_focus.hasFocus) return;
     widget.onLeave?.call();
   }
 
   void _onType(String text) {
-    if (_menu != null) setState(() => _menu = null);
+    _menu.currentState?.close();
     widget.onType(text);
     // Nobody took it, or somebody made something else of it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -140,15 +132,6 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
 
   /// Marks everything in it, so that what is typed next takes its place.
   void pickAll() => _text.selection = TextSelection(baseOffset: 0, extentOffset: _text.text.length);
-
-  void _openMenu(Offset at) => setState(() {
-    _menu = at;
-    _at = -1;
-  });
-
-  void _closeMenu() {
-    if (mounted) setState(() => _menu = null);
-  }
 
   List<Act> get _acts {
     final isMarked = !_text.selection.isCollapsed;
@@ -160,33 +143,15 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
     ];
   }
 
-  void _pick(Act act) {
-    if (act.isOff) return;
-    _closeMenu();
-    act.onPick();
-  }
-
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (_menu != null) {
-      final key = event.logicalKey, acts = _acts, next = nextLine(key, _at, acts.length);
-      if (next != null) {
-        setState(() => _at = next);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.enter && _at >= 0) {
-        _pick(acts[_at]);
-        return KeyEventResult.handled;
-      }
-      _closeMenu();
-      if (key == LogicalKeyboardKey.escape) return KeyEventResult.handled;
-    }
+    if (_menu.currentState!.onKey(event)) return KeyEventResult.handled;
     final composing = _text.value.composing;
     // Enter and the arrows belong to the signs that are put together.
     if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.contextMenu ||
         (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed))) {
-      _openMenu(_focus.rect.bottomLeft);
+      _menu.currentState!.open(_focus.rect.bottomLeft);
       return KeyEventResult.handled;
     }
     return widget.onKey?.call(event) ?? KeyEventResult.ignored;
@@ -218,16 +183,8 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
       // Enter does not take the keyboard away.
       onEditingComplete: () {},
     );
-    return Above(
-      isOpen: _menu != null, opener: _focus, isOpenerPart: false, onAway: _closeMenu, place: (_) => _AtPoint(_menu ?? Offset.zero),
-      // The field keeps the keyboard and its marks.
-      above: (_) => TextFieldTapRegion(child: Raised(child: Padding(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, act) in _acts.indexed)
-            if (_line(act, i) case final line) act.isApart ? Apart(child: line) : line,
-        ],
-      ))))),
+    return EditMenu(
+      key: _menu, opener: _focus, acts: () => _acts,
       child: Focus(
         canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
         child: MergeSemantics(child: Semantics(
@@ -244,35 +201,6 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
       ),
     );
   }
-
-  Widget _line(Act act, int i) => Semantics(
-    container: true, button: true, enabled: !act.isOff, label: act.words, onTap: () => _pick(act),
-    child: MouseRegion(
-      cursor: act.isOff ? SystemMouseCursors.basic : SystemMouseCursors.click, onHover: (_) => i == _at ? null : setState(() => _at = i),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: () => _pick(act),
-        child: ExcludeSemantics(child: ItemFace(act.words, isOff: act.isOff, isAt: i == _at)),
-      ),
-    ),
-  );
-}
-
-class _AtPoint extends SingleChildLayoutDelegate {
-  _AtPoint(this.at);
-  final Offset at;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints room) => room.loosen();
-
-  /// To the left or above, if there is no room for it on the other side.
-  @override
-  Offset getPositionForChild(Size room, Size own) {
-    double put(double at, double size, double room) => at + size <= room ? at : (at - size).clamp(0, double.infinity);
-    return Offset(put(at.dx, own.width, room.width), put(at.dy, own.height, room.height));
-  }
-
-  @override
-  bool shouldRelayout(_AtPoint old) => true;
 }
 
 /// The pointer in a field, as everywhere on the system, but with our own menu.
@@ -305,6 +233,6 @@ class _Hands extends TextSelectionGestureDetectorBuilder {
     final marked = field._text.selection, at = renderEditable.getPositionForPoint(_at).offset;
     final isOnMarked = marked.isValid && !marked.isCollapsed && marked.start <= at && at <= marked.end;
     if (!renderEditable.hasFocus || !isOnMarked) renderEditable.selectPositionAt(from: _at, cause: SelectionChangedCause.tap);
-    field._openMenu(_at);
+    field._menu.currentState!.open(_at);
   }
 }

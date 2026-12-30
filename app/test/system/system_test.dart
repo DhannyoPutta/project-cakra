@@ -51,23 +51,12 @@ void main() {
     }
   });
 
-  test('a page is a file with this ending on this computer, wherever a link leads', () async {
-    File(at('a b.html')).writeAsStringSync('<p>');
-    expect(await pageAddress(at('a b.html')), Uri.file(at('a b.html')).toString());
-    expect(await pageAddress(at('a b.html')), allOf(startsWith('file:///'), endsWith('a%20b.html')));
-    File(at('run.sh')).writeAsStringSync('');
-    Directory(at('folder.html')).createSync();
-    if (!Platform.isWindows) Link(at('link.html')).createSync(at('run.sh'));
-    final bad = ['a.html', '', at('none.html'), at('run.sh'), at('folder.html'), if (!Platform.isWindows) at('link.html'), r'\\other\share\a.html', '//other/share/a.html', 'https://example.com/a.html', '--a.html', at('run.exe:a.html')];
-    for (final path in bad) {
-      await expectLater(pageAddress(path), refuses('no_page'), reason: path);
-    }
-  });
-
   test('what is refused never reaches the system', () async {
     final asked = answer((_) => null);
     await expectLater(native.openAddress('http://example.com'), refuses('bad_address'));
-    await expectLater(native.openPage(at('none.html')), refuses('no_page'));
+    for (final other in ['http://127.0.0.1:80@example.com/a', 'http://127.0.0.1.example.com/a', 'https://127.0.0.1:80/a', 'http://127.0.0.1:80/a?b', 'http://127.0.0.1:80/a b']) {
+      await expectLater(native.openOurs(other), refuses('bad_address'));
+    }
     expect(asked, isEmpty);
     await native.openAddress('https://example.com/');
     expect(asked.single, isMethodCall('browser', arguments: ['https://example.com/']));

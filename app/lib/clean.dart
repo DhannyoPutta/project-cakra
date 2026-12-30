@@ -7,9 +7,9 @@
 // matter whether a browser reads the old one in another way than this file does.
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'core/door.dart';
-import 'core/server.dart';
 
 Set<String> _setOf(String names) => names.trim().split(RegExp(r'\s+')).toSet();
 
@@ -81,12 +81,11 @@ String cleanPage(String text) {
   throw const Refusal('trouble', 'This page is written in a way that cannot be shown safely');
 }
 
-/// Cleans a page that is a result, and gives it to the core. What comes back is where it can be
-/// opened, once.
-Future<String> openPage(Server server, String step, String? result, {Signal? signal}) async {
-  final page = utf8.decode(await server.fetchFile(step, result, signal: signal), allowMalformed: true);
-  final said = await server.door.post('/api/page', cleanPage(page), type: 'text/plain; charset=utf-8', signal: signal);
-  return (said as Json)['path'];
+/// Cleans a page that is a result, and gives it to the core. What comes back is the address where a
+/// browser gets it, once.
+Future<String> placePage(Door door, Uint8List page) async {
+  final said = await door.post('/api/page', cleanPage(utf8.decode(page, allowMalformed: true)), type: 'text/plain; charset=utf-8');
+  return door.addressOf((said as Json)['path']);
 }
 
 /// The elements that are open, so that one finds at once whether an element is among them.

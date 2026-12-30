@@ -32,6 +32,7 @@ void main() {
     expect(seen('a.sql', "SELECT n, 'it''s' FROM \"from\" -- end\nWHERE a1 > 12.5 /* a\nb */ and x"),
         "word:SELECT text:'it''s' word:FROM text:\"from\" comment:-- end | word:WHERE number:12.5 comment:/* a | comment:b */ word:and");
     expect(seen('a.sql', "select 'two\nlines' as x"), "word:select text:'two | text:lines' word:as");
+    expect(seen('a.sql', 'select count(*), SUM (a), sum, mine(b)'), 'word:select word:count word:SUM', reason: 'a column can have the name of a function');
   });
   test('python', () {
     expect(seen('a.py', 'def f(x):  # why\n    return f"a \\" # b" + \'c\' * 0x1F'), "word:def comment:# why | word:return text:f\"a \\\" # b\" text:'c' number:0x1F");
