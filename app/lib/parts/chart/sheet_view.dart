@@ -184,15 +184,13 @@ List<double> _widthsOf(int columns, double room, List<List<_Need>> rows) {
   ];
 }
 
-class _BarPainter extends CustomPainter {
+class _BarPainter extends PiecedIn {
   const _BarPainter(this.from, this.to, this.colour);
   final double from, to;
   final Color colour;
 
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawRRect(
-    RRect.fromLTRBR(from * size.width, 0, to * size.width, size.height, const Radius.circular(Shapes.roundBar)), Paint()..color = colour,
-  );
+  List<Piece> piecesIn(Size size) => [BoxPiece((x: from * size.width, y: 0, wide: (to - from) * size.width, high: size.height), round: Shapes.roundBar, fill: colour)];
 
   @override
   bool shouldRepaint(_BarPainter old) => old.from != from || old.to != to || old.colour != colour;
