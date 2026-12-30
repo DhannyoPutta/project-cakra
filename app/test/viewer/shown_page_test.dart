@@ -3,7 +3,9 @@
 
 import 'dart:async';
 
+import 'package:cakrawala_app/parts/above.dart';
 import 'package:cakrawala_app/parts/button.dart';
+import 'package:cakrawala_app/parts/toast.dart';
 import 'package:cakrawala_app/viewer/shown_page.dart';
 import 'package:cakrawala_app/viewer/viewer.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +31,17 @@ class MadeUp implements Viewer {
   void focus(String to) => heard.add('focus $to');
   @override
   void close() => heard.add('close');
+}
+
+class _At extends SingleChildLayoutDelegate {
+  const _At(this.at);
+  final Offset at;
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+  @override
+  Offset getPositionForChild(Size size, Size child) => at;
+  @override
+  bool shouldRelayout(_At old) => old.at != at;
 }
 
 void main() {
@@ -98,13 +111,52 @@ void main() {
     await leave(tester);
   });
 
-  testWidgets('it hides while something of the app has to be above it', (tester) async {
-    final above = ValueNotifier(true);
-    addTearDown(above.dispose);
-    await show(tester, ShownPage(page, name: 'report', above: above, open: open));
+  testWidgets('it hides while something open is on it, and not for what is beside it', (tester) async {
+    final onIt = FocusNode(), beside = FocusNode();
+    addTearDown(onIt.dispose);
+    addTearDown(beside.dispose);
+    Widget one({bool isOnIt = false, bool isBeside = false}) {
+      Widget open_(FocusNode opener, bool isOpen, Offset at) => Above(
+        isOpen: isOpen, opener: opener, onAway: () {}, place: (_) => _At(at), above: (_) => const SizedBox(width: 100, height: 100),
+        child: Focus(focusNode: opener, child: const SizedBox(width: 10, height: 10)),
+      );
+      return Column(children: [
+        open_(onIt, isOnIt, const Offset(200, 300)), open_(beside, isBeside, const Offset(600, 300)),
+        Expanded(child: Align(alignment: Alignment.centerLeft, child: SizedBox(width: 400, child: ShownPage(page, name: 'report', open: open)))),
+      ]);
+    }
+
+    await show(tester, one(), size: const Size(800, 600));
+    await show(tester, one(isBeside: true), size: const Size(800, 600));
+    expect(all.single.heard, isEmpty);
+    await show(tester, one(isBeside: true, isOnIt: true), size: const Size(800, 600));
     expect(all.single.heard, ['show false']);
-    above.value = false;
+    await show(tester, one(isBeside: true), size: const Size(800, 600));
+    await tester.pump();
     expect(all.single.heard, ['show false', 'show true']);
+    await leave(tester);
+  });
+
+  testWidgets('a toast hides it only while it is there, and what the page stands in does not', (tester) async {
+    final toasts = Toasts();
+    addTearDown(toasts.dispose);
+    await show(tester, Over(child: Stack(children: [Positioned.fill(child: ShownPage(page, name: 'report', open: open)), Positioned.fill(child: Toast(toasts))])), size: const Size(800, 600));
+    expect(all.single.heard, isEmpty);
+    toasts.say('Saved');
+    await tester.pump();
+    expect(all.single.heard, ['show false']);
+    toasts.close();
+    await tester.pump();
+    expect(all.single.heard, ['show false', 'show true']);
+    await leave(tester);
+  });
+
+  testWidgets('it is not there while it is kept but not visible', (tester) async {
+    Widget one(bool isVisible) => Visibility.maintain(visible: isVisible, child: ShownPage(page, name: 'report', open: open));
+    await show(tester, one(false), size: const Size(800, 600));
+    expect(all.single.at!.frame, place(0, 0, 0, 0));
+    await show(tester, one(true), size: const Size(800, 600));
+    expect(all.single.at!.frame, all.single.at!.page);
     await leave(tester);
   });
 
@@ -217,5 +269,8 @@ void main() {
     await see(tester, 'page-browser');
     await tester.tap(find.text('Open in the browser'));
     expect(opened, 1);
+    // Without a way to the browser, it promises none.
+    await show(tester, ShownPage(page, name: 'report', open: (_) => null));
+    expect(find.textContaining('browser'), findsNothing);
   });
 }

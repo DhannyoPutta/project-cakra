@@ -6,7 +6,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cakrawala_app/main.dart';
+import 'package:cakrawala_app/frame.dart';
+import 'package:cakrawala_app/parts/above.dart';
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/viewer/shown_page.dart';
 import 'package:cakrawala_app/viewer/viewer.dart';
@@ -104,13 +105,18 @@ class _TryState extends State<Try> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(children: [
+  Widget build(BuildContext context) => Stack(children: [
+    _under(),
+    ValueListenableBuilder(valueListenable: above, builder: (_, isOver, _) => isOver ? const Positioned(left: 100, top: 200, child: Over(child: SizedBox(width: 80, height: 80))) : const SizedBox()),
+  ]);
+
+  Widget _under() => Column(children: [
     Button('before', focus: before, onPress: () {}),
     Expanded(child: SingleChildScrollView(
       controller: scroll,
       child: Column(children: [
         const SizedBox(height: 60),
-        SizedBox(height: 500, child: isThere ? ShownPage(page, name: 'report', above: above, 
+        SizedBox(height: 500, child: isThere ? ShownPage(page, name: 'report', 
           // ignore: invalid_use_of_visible_for_testing_member
           open: (Uint8List page) => Heard(openViewer(page)!)) : null),
         const SizedBox(height: 900),

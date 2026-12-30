@@ -97,9 +97,9 @@ class Target extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);
-    return IgnorePointer(child: CustomPaint(
+    return Over(child: IgnorePointer(child: CustomPaint(
       painter: _TargetPainter(look.colours.target, look.colours.main), child: Center(child: Text(words, style: look.words(), textAlign: TextAlign.center)),
-    ));
+    )));
   }
 }
 
@@ -130,10 +130,10 @@ class InHand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
-    return IgnorePointer(child: Container(
+    return Over(child: IgnorePointer(child: Container(
       constraints: const BoxConstraints(maxWidth: 260), padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
       decoration: BoxDecoration(color: colours.edge, borderRadius: BorderRadius.circular(Shapes.round), boxShadow: [shadowOf(colours, down: 4, blur: 14)]),
       child: Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.calm)),
-    ));
+    )));
   }
 }
