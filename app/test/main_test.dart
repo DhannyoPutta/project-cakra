@@ -1,0 +1,315 @@
+// The app from its start to its end, with a core that is made up, and two projects in it.
+
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:cakrawala_app/board.dart';
+import 'package:cakrawala_app/canvas/canvas.dart';
+import 'package:cakrawala_app/code/edits.dart' show CodeRead;
+import 'package:cakrawala_app/core/door.dart';
+import 'package:cakrawala_app/core/launch.dart';
+import 'package:cakrawala_app/desk.dart';
+import 'package:cakrawala_app/main.dart';
+import 'package:cakrawala_app/panel/areas.dart' show Arrangement, usual;
+import 'package:cakrawala_app/parts/tabs.dart' show Tab;
+import 'package:cakrawala_app/tabs/closing.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' hide Canvas;
+import 'package:flutter_test/flutter_test.dart';
+
+import 'see.dart';
+import 'system/fake.dart';
+import 'whole.dart';
+
+class _Core implements Core {
+  @override
+  final Whole door = Whole();
+  final _end = Completer<int>();
+  Object? wrongAtEnd;
+
+  /// What was sent before it was stopped.
+  List<(String, Object)>? before;
+
+  @override
+  Future<int> get end => _end.future;
+
+  @override
+  Future<void> stop() async {
+    before ??= [...door.sent];
+    door.close();
+    if (wrongAtEnd case final wrong?) throw wrong;
+    die();
+  }
+
+  /// It is gone, for whatever reason.
+  void die() => _end.isCompleted ? null : _end.complete(1);
+}
+
+Json _tab(int at, String name) => {'at': at, 'name': name, 'folder': '/home/you/$name', 'is': null, 'mistakes': 0};
+Json _row(List<Json> tabs, {int wanted = 1}) => {
+  'tabs': tabs, 'wanted': {'at': wanted, 'times': 1}, 'has_terminal': false, 'arrangement': Arrangement.of(usual(), isHidden: false).json,
+};
+
+class _App {
+  _App(this.tester);
+  final WidgetTester tester;
+  final fake = useFakeSystem(), cores = <_Core>[];
+
+  /// What the next starts give. After that, each gives a core.
+  final starts = <FutureOr<Core> Function()>[];
+  final asked = <String?>[];
+  _Core get core => cores.last;
+
+  _Core made() => (cores..add(_Core())).last;
+
+  Future<void> start({String? folder}) async {
+    await tester.runAsync(letters);
+    tester.view
+      ..physicalSize = const Size(1440, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(RepaintBoundary(child: Main(folder: folder, start: ({folder, hasTerminal = false, from}) async {
+      asked.add(folder);
+      return starts.isEmpty ? made() : await starts.removeAt(0)();
+    })));
+    await settle(tester);
+  }
+
+  /// Two projects are open, and the first one shows.
+  Future<void> open() async {
+    await start();
+    core.door.say('row', _row([_tab(1, 'cafe'), _tab(2, 'taxi')]));
+    await settle(tester);
+    core.door.say('state', cafeWith());
+    await settle(tester);
+  }
+
+  Future<void> chooseTab(String title, {Json? state}) async {
+    await tester.hitWords(title);
+    core.door.say('state', state ?? cafeWith(changed: {'name': title}));
+    await settle(tester);
+  }
+
+  Future<AppExitResponse> exit() async {
+    final said = tester.binding.handleRequestAppExit();
+    await settle(tester);
+    return said;
+  }
+
+  Desk deskOf(int at) => (tester.state(find.byWidgetPredicate((one) => one is Board && one.at == at, skipOffstage: false)) as dynamic).desk as Desk;
+
+  /// Somebody typed in the code of `daily`, and the same file was changed outside before it was saved.
+  Future<void> clash(int at) async {
+    final edit = deskOf(at).edits.of('daily');
+    edit.reading()(CodeRead({'run': null, 'file': 'nodes/daily.sql', 'text': 'old', 'version': 'v old', 'why': null}));
+    edit.type('mine');
+    core.door.answer = (path, body) => !path.endsWith('/daily/code') || body == null ? null : (body as Json)['before'] != 'v theirs'
+        ? {'version': null, 'now': {'text': 'theirs', 'version': 'v theirs'}} : {'version': 'v mine', 'now': null};
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(edit.standing.is_, 'changed');
+  }
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+  }
+}
+
+void main() {
+  testWidgets('it says that it starts, and then shows the project', (tester) async {
+    final app = _App(tester), waiting = Completer<Core>();
+    app.starts.add(() => waiting.future);
+    await app.start(folder: '/home/you/cafe');
+    expect(app.asked, ['/home/you/cafe']);
+    expect(allWords(tester), 'Starting…');
+    waiting.complete(app.made());
+    await settle(tester);
+    expect(allWords(tester), 'Looking at the project…');
+    app.core.door.say('row', _row([_tab(1, 'cafe')]));
+    await settle(tester);
+    expect(app.fake.title, 'cafe · Cakrawala');
+    app.core.door.say('state', cafeWith());
+    await settle(tester);
+    expect(find.byType(Canvas), findsOneWidget);
+    await see(tester, 'main');
+    await app.close();
+  });
+
+  testWidgets('a core that does not start says why, and can be tried again', (tester) async {
+    final app = _App(tester);
+    app.starts.add(() => throw const Refusal('no_core', 'Cakrawala could not be started: no such file'));
+    await app.start();
+    expect(allWords(tester), contains('Cakrawala could not be started: no such file'));
+    await see(tester, 'main no core');
+    await tester.hitWords('Try again');
+    expect(allWords(tester), 'Looking at the project…');
+    expect(app.asked.length, 2);
+    await app.close();
+  });
+
+  testWidgets('a core that does not answer at first is stopped before another one starts', (tester) async {
+    final app = _App(tester);
+    app.starts.add(() => app.made()..door.answer = (_, _) => throw const Refusal('trouble', 'Cakrawala does not answer'));
+    await app.start();
+    expect(allWords(tester), contains('Cakrawala does not answer'));
+    expect(app.core.door.isClosed, isTrue);
+    await tester.hitWords('Try again');
+    expect(app.cores.length, 2);
+    expect(app.core.door.isClosed, isFalse);
+    await app.close();
+  });
+
+  testWidgets('a project that opened in the other window is no mistake', (tester) async {
+    final app = _App(tester);
+    app.starts.add(() => throw const Elsewhere('cafe is now a tab in the Cakrawala that you have open.'));
+    await app.start();
+    expect(allWords(tester), 'cafe is now a tab in the Cakrawala that you have open.');
+    await app.close();
+  });
+
+  testWidgets('when the core ends, all that was typed stays', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    await app.clash(1);
+    app.core.die();
+    app.core.door.end();
+    await settle(tester);
+    expect(allWords(tester), contains('Cakrawala does not answer. It may have ended; then start it again.'));
+    expect(find.byType(Canvas), findsOneWidget);
+    expect(app.deskOf(1).edits.undecided().keys, ['daily']);
+    await see(tester, 'main ended');
+    await app.close();
+  });
+
+  testWidgets('the window closes only when nothing is lost with it', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    await app.clash(1);
+    await app.chooseTab('taxi');
+    expect(app.fake.title, 'taxi · Cakrawala');
+    // It shows the project that has a question, and closes nothing until there is an answer.
+    final first = tester.binding.handleRequestAppExit();
+    await settle(tester);
+    expect(app.fake.title, 'cafe · Cakrawala');
+    expect(find.byType(Closing).hitTestable(), findsOneWidget);
+    await see(tester, 'main closing');
+    expect(await app.exit(), AppExitResponse.cancel, reason: 'it asks already');
+    expect(app.core.before, isNull);
+    await tester.hitWords('Do not close');
+    expect(await first, AppExitResponse.cancel);
+    expect(app.core.before, isNull);
+    // Now without a question.
+    app.deskOf(1).edits.forget('daily');
+    expect(await app.exit(), AppExitResponse.exit);
+    expect(app.core.before, isNotNull);
+    await app.close();
+  });
+
+  testWidgets('where the areas are arrives before the core ends', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    final sent = Completer<void>();
+    app.core.door.answer = (path, _) => path == '/api/areas' ? sent.future.then((_) => const {}) : null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await tester.pump();
+    final said = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect([for (final (path, _) in app.core.door.sent) path], contains('/api/areas'));
+    expect(app.core.before, isNull);
+    sent.complete();
+    await settle(tester);
+    expect(await said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('trouble at the end does not hold the window open', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    app.core.wrongAtEnd = StateError('no pipe');
+    app.core.door.answer = (path, _) => path == '/api/areas' ? Completer<Object>().future : null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    final said = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(seconds: 3));
+    expect(await said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('a core that comes after the window was closed ends at once', (tester) async {
+    final app = _App(tester), waiting = Completer<Core>();
+    app.starts.add(() => waiting.future);
+    await app.start();
+    expect(await app.exit(), AppExitResponse.exit);
+    waiting.complete(app.made());
+    await settle(tester);
+    expect(app.core.door.isClosed, isTrue);
+    await app.close();
+  });
+
+  testWidgets('a project is as it was left when its tab shows again', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    await tester.clickCard('forecast');
+    await tester.hit(tab('Setup'));
+    final desk = app.deskOf(1);
+    await app.chooseTab('taxi');
+    expect(app.core.door.followed.last, '/api/changes?at=2');
+    expect(app.deskOf(2).chosen, isNot('forecast'));
+    // What is asked in the second one goes to the second one.
+    app.core.door.looked.clear();
+    await tester.clickCard('daily');
+    expect(app.core.door.looked, isNotEmpty);
+    expect(app.core.door.looked, everyElement(startsWith('/api/at/2/')));
+    await app.chooseTab('cafe');
+    expect(app.deskOf(1), same(desk));
+    expect(desk.chosen, 'forecast');
+    expect(tester.widget<Tab>(tab('Setup').hitTestable()).isOn, isTrue);
+    await app.close();
+  });
+
+  testWidgets('two projects next to each other work on their own, with the same areas', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    await tester.clickCard('forecast');
+    final desk = app.deskOf(1), hand = await tester.startGesture(tester.getCenter(find.text('cafe').hitTestable().first), kind: PointerDeviceKind.mouse);
+    await hand.moveTo(const Offset(1100, 300));
+    await tester.pump();
+    await hand.up();
+    await settle(tester);
+    expect(app.core.door.followed.last, '/api/changes?at=2&beside=1');
+    app.core.door.say('state', cafeWith(changed: {'name': 'taxi'}, without: ['shopping']));
+    app.core.door.say('state beside', cafeWith());
+    await settle(tester);
+    expect(find.byType(Canvas).hitTestable(), findsNWidgets(2));
+    expect(app.deskOf(1), same(desk), reason: 'it only moved');
+    expect(desk.chosen, 'forecast');
+    expect(app.deskOf(2).shown.steps!.map((step) => step.name), isNot(contains('shopping')));
+    await see(tester, 'main two');
+    // One key hides the panels of both.
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    await settle(tester);
+    expect(tab('Result').hitTestable(), findsNothing);
+    await see(tester, 'main two hidden');
+    // The title is that of the project in use.
+    expect(app.fake.title, 'cafe · Cakrawala');
+    await tester.tapAt(const Offset(200, 500), kind: PointerDeviceKind.mouse);
+    await settle(tester);
+    expect(app.fake.title, 'taxi · Cakrawala');
+    expect(desk.chosen, 'forecast');
+    await app.close();
+  });
+
+  testWidgets('a tab with a question stays until there is an answer', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    await app.clash(1);
+    await app.chooseTab('taxi');
+    await tester.hit(find.bySemanticsLabel('Close cafe'));
+    expect(app.fake.title, 'cafe · Cakrawala');
+    expect(find.byType(Closing).hitTestable(), findsOneWidget);
+    expect(app.core.door.to('/close'), isEmpty);
+    await tester.hitWords('Keep mine and close');
+    expect(app.core.door.to('/close'), [{'at': 1}]);
+    await app.close();
+  });
+}

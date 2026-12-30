@@ -10,6 +10,7 @@ import 'core/server.dart';
 import 'frame.dart';
 import 'look/theme.dart';
 import 'look/wear.dart';
+import 'panel/areas.dart' show Arrangement;
 import 'panel/arranging.dart';
 import 'parts/button.dart';
 import 'parts/message.dart';
@@ -48,8 +49,8 @@ class _MainState extends State<Main> {
   Wearing? _wearing;
   Ears? _ears;
   Arranging? _arranging;
-  String? _problem;
-  bool _isOver = false, _isLeaving = false;
+  Object? _problem;
+  bool _isOver = false, _isLeaving = false, _isArranged = false;
 
   @override
   void initState() {
@@ -60,17 +61,29 @@ class _MainState extends State<Main> {
 
   Future<void> _start() async {
     setState(() => _problem = null);
+    Core? core;
     try {
-      final core = _core = await widget.start(folder: widget.folder, hasTerminal: widget.hasTerminal);
+      core = await widget.start(folder: widget.folder, hasTerminal: widget.hasTerminal);
       final looks = readLooks(await fetchLooks(core.door));
-      if (!mounted) return unawaited(core.stop());
+      // The window closed in the meantime.
+      if (!mounted || _isOver) return await _stop(core);
+      _core = core;
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
-      unawaited(core.end.then((_) => mounted && !_isOver ? setState(() => _problem = 'Cakrawala has ended.') : null));
       _again();
     } on Object catch (error) {
-      if (mounted) setState(() => _problem = wordsOf(error));
+      if (core != null) await _stop(core);
+      if (mounted) setState(() => _problem = error);
+    }
+  }
+
+  /// Its input closes with the app, so it ends in any case.
+  Future<void> _stop(Core core) async {
+    try {
+      await core.stop();
+    } on Object {
+      // It ended before.
     }
   }
 
@@ -79,7 +92,7 @@ class _MainState extends State<Main> {
   /// What the window is called: as the project that shows.
   void _name() {
     final following = _following!, row = following.row, sides = following.sides;
-    if (row != null) _arranging ??= Arranging(following.door, row.arrangement);
+    if (row != null) _arranging ??= Arranging(following.door, row.arrangement)..addListener(() => _isArranged = true);
     final at = sides.all.isEmpty ? null : sides.all[sides.active].on, tab = row?.tabs.where((tab) => tab.at == at).firstOrNull;
     system.setTitle(tab == null ? 'Cakrawala' : '${tab.title} · Cakrawala');
   }
@@ -90,15 +103,26 @@ class _MainState extends State<Main> {
     if (_isLeaving) return AppExitResponse.cancel;
     _isLeaving = true;
     try {
-      if (_problem == null && !(await _projects.currentState?.leaveAll() ?? true)) return AppExitResponse.cancel;
+      if (!(await _projects.currentState?.leaveAll() ?? true)) return AppExitResponse.cancel;
     } finally {
       _isLeaving = false;
     }
     _isOver = true;
-    // It keeps what was changed last.
-    _arranging?.keepNow();
-    await _core?.stop();
+    if (_core case final core?) {
+      if (_isArranged) await _keepAreas(core.door);
+      await _stop(core);
+    }
     return AppExitResponse.exit;
+  }
+
+  /// What was moved last has to arrive before the core ends. Nobody waits long for that.
+  Future<void> _keepAreas(Door door) async {
+    final Arranging(:areas, :isHidden) = _arranging!;
+    try {
+      await keepArrangement(door, Arrangement.of(areas, isHidden: isHidden).json).timeout(const Duration(seconds: 1));
+    } on Object {
+      // Then they are somewhere else the next time.
+    }
   }
 
   /// The same one for as long as the app runs, so what a tab loads stays.
@@ -123,7 +147,7 @@ class _MainState extends State<Main> {
   Widget build(BuildContext context) {
     final following = _following, wearing = _wearing, problem = _problem;
     return App(looks: wearing?.looks, child: problem != null
-        ? _Problem(problem, onAgain: _following == null ? _start : null)
+        ? _Problem(problem, onAgain: _start)
         : following == null || wearing == null
         ? Builder(builder: (context) => Text('Starting…', style: Look.of(context).words(colour: Look.of(context).colours.soft)))
         : Projects(
@@ -136,15 +160,16 @@ class _MainState extends State<Main> {
   }
 }
 
-/// Why there is nothing to see.
+/// Why there is nothing to see. That another window has the project is no mistake.
 class _Problem extends StatelessWidget {
-  const _Problem(this.words, {required this.onAgain});
-  final String words;
-  final Future<void> Function()? onAgain;
+  const _Problem(this.why, {required this.onAgain});
+  final Object why;
+  final Future<void> Function() onAgain;
 
   @override
   Widget build(BuildContext context) => Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.only(top: Gaps.s), child: Message(
-    kind: 'wrong', isSaid: true, acts: [if (onAgain != null) Button('Try again', onPress: () => unawaited(onAgain!()))], child: Text(words),
+    kind: why is Elsewhere ? 'note' : 'wrong', isSaid: true, acts: [if (why is! Elsewhere) Button('Try again', onPress: () => unawaited(onAgain()))],
+    child: Text(wordsOf(why)),
   )));
 }
 
