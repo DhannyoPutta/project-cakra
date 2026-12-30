@@ -1,6 +1,7 @@
 // What a card and a wire are, how large a card is and where its connection points lie.
 // Knows nothing of widgets.
 
+import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
 
@@ -80,11 +81,30 @@ class Card {
 
   late final Size size = chart ?? _sizeOf(this);
 
-  Card copy({List<Knob>? knobs, bool? isOpen, String? mark}) => Card(
-    name: name, kind: kind, foot: foot, grade: grade, growth: growth, work: work, inputs: inputs, results: results,
+  /// All that it says. Two cards that say the same are the same, so that only what changed is drawn again.
+  late final String _all = jsonEncode([
+    name, kind, grade?.word, grade?.tone, growth, work?.text, work?.isGuess, for (final port in [...inputs, null, ...results]) [port?.name, port?.shape], knobs, isOpen,
+    look?.value, look?.picture, look?.isOld, foot.mark, foot.tone, foot.text, foot.seconds, mark, isWrong, isData, chart?.width, chart?.height,
+  ]);
+
+  @override
+  bool operator ==(Object other) => identical(this, other) || (other is Card && other._all == _all);
+  @override
+  int get hashCode => _all.hashCode;
+
+  Card copy({List<Knob>? knobs, bool? isOpen, String? mark, bool hasGrade = true}) => Card(
+    name: name, kind: kind, foot: foot, grade: hasGrade ? grade : null, growth: growth, work: work, inputs: inputs, results: results,
     knobs: knobs ?? this.knobs, isOpen: isOpen ?? this.isOpen, look: look, mark: mark ?? this.mark, isWrong: isWrong, isData: isData, chart: chart,
   );
 }
+
+/// All words of a card, for whoever hears them. How long it runs is not in there, or it would be read again and again.
+String wordsOfCard(Card card) => [
+  card.mark, card.name, card.grade?.word, card.kind, card.growth, for (final port in [...card.inputs, ...card.results]) port.name,
+  if (card.knobs.isNotEmpty) ...[foldWords(card.knobs), changedWords(card.knobs.where((knob) => knob.isSet).length)],
+  if (card.isOpen) for (final knob in shownOf(card.knobs).shown) '${knob.name} ${knob.value ?? noValue}',
+  card.look?.value, '${card.foot.mark} ${card.foot.text}'.trim(), if (hasRoom(card)) card.work?.text,
+].where((words) => words != null && words.isNotEmpty).join(', ');
 
 /// `result` is nothing if it comes from the answer of a choice, or only says what comes first. The
 /// label is such as the answer that it stands for.
