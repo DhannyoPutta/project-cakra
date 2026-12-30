@@ -32,4 +32,13 @@ void main() {
     await tester.pump();
     expect(core.paths, ['/run']);
   });
+
+  testWidgets('no words about a run take no room', (tester) async {
+    final (server, _) = madeUp((_) => const <String, Object>{});
+    final state = cafeState({'last_run': null}), runs = Runs(server, state, save: () async => const []);
+    addTearDown(runs.dispose);
+    await show(tester, RunButton(state: state, runs: runs), size: const Size(600, 200));
+    expect(runs.words, '');
+    expect(find.text(''), findsNothing);
+  });
 }
