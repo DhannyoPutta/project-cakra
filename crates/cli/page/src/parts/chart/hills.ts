@@ -5,7 +5,7 @@ import { amountOn } from "./colours.ts";
 import type { Chart, Hills } from "./figure.ts";
 import { numberFormat, type Written } from "./format.ts";
 import { widestOf, wideOf } from "./letters.ts";
-import { spot } from "./paths.ts";
+import { block, spot } from "./paths.ts";
 import { NOTHING, REACH, type Hit, type Label, type Plot, type Shape, type Spot } from "./plot.ts";
 import { round } from "./signs.ts";
 import { numberWords, valueWords } from "./words.ts";
@@ -51,13 +51,18 @@ export function hillsOf({ across, up, finish = {} }: Chart, mark: Hills, width: 
   // Every second one is enough to know the others, and the last one is most important.
   const named = hills.filter((_, i) => (hills.length - 1 - i) % (hills.length > 5 ? 2 : 1) === 0);
   const labels: Label[] = [];
+  /** The line stops around its number, as on a printed map. So no other colour is below it. */
+  const under: Shape[] = [];
   for (const { level, lines } of named.toReversed()) {
     const at = placeFor(lines.map((line) => line.map(([x, y]) => ({ x: xOf(x), y: yOf(y) }))), best);
     const words = written(level);
     const half = wideOf(words) / 2;
     const isFree = at && at.x - half > 2 && at.x + half < right - 2 && at.y > TOP + 8 && at.y < bottom - 6
       && [...labels, best].every((other) => Math.hypot(other.x - at.x, other.y - at.y) >= APART);
-    if (isFree) labels.push({ x: at.x, y: at.y + 4.5, words, anchor: "middle", isClear: true, isOver: true });
+    if (!isFree) continue;
+    const { fill, ink } = paintOf(hills.findIndex((hill) => hill.level === level) + 1);
+    under.push({ is: "bars", colour: fill, path: block({ x: at.x - half - 3, y: at.y - 7, wide: 2 * half + 6, high: 14 }) });
+    labels.push({ x: at.x, y: at.y + 4.5, words, anchor: "middle", ink, isCalm: true });
   }
   return {
     width, height, right, top: TOP, bottom, lines: [], reach: REACH.dot, window: { x: 0, y: TOP, wide: right, high: bottom - TOP },
@@ -68,6 +73,7 @@ export function hillsOf({ across, up, finish = {} }: Chart, mark: Hills, width: 
         { is: "bars", colour: paintOf(i + 1).fill, path: ringsOf(edges) },
         { is: "line", colour: DARK, thick: THIN, path: lines.map(pathOf).join("") },
       ]),
+      ...under,
       { is: "signs", colour: "var(--colours-text)", path: round(DOT)(best) },
     ],
     labels: [

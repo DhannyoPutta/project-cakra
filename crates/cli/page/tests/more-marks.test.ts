@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { contrast, read } from "../src/colour.ts";
 import { closerTo } from "../src/parts/chart/closer.ts";
 import { amountOf } from "../src/parts/chart/colours.ts";
 import type { Axis, Chart, Figure, Mark } from "../src/parts/chart/figure.ts";
@@ -12,6 +13,8 @@ import { plotOf, type Plot } from "../src/parts/chart/plot.ts";
 import { wake } from "../src/parts/chart/pointer.ts";
 import { halfOf, paintOf } from "../src/parts/chart/swarms.ts";
 import { numbersOf } from "../src/parts/saving/numbers.ts";
+import { theme } from "../src/theme.ts";
+import { themes } from "../src/wear.ts";
 
 const NUMBER: Axis = { is: "number", name: null, from: null, to: null, is_whole: false };
 
@@ -234,6 +237,43 @@ test("a map has a stronger colour for higher ground, a dot on top and its number
   assert.equal(told(plot).length, 8);
   assert.equal(plot.hits()[3]!.at.x, plot.right / 2);
   assert.equal(numbersOf(figureOf(hill))!.split("\n").slice(0, 2).join("|"), "heat,seconds,points|0,10,0");
+});
+
+test("the numbers of the lines on a map stand on one colour, where they can be read", () => {
+  // Rings around one place, from calm ground to the strongest colour.
+  const levels = [1, 2, 3, 4, 5];
+  const rings = levels.map((level) => {
+    const [x, y] = [3 - level / 2, 30 - level * 5];
+    return { level, ring: [[3 - x, 30], [3, 30 - y], [3 + x, 30], [3, 30 + y], [3 - x, 30]] as [number, number][] };
+  });
+  const map = made([{
+    is: "hills", across: [0, 3, 6], up: [0, 30, 60], values: [0, 0, 0, 0, 6, 0, 0, 0, 0], top: 4,
+    ground: [[[0, 0], [6, 0], [6, 60], [0, 60]]],
+    hills: rings.map(({ level, ring }) => ({ level, edges: [ring], lines: [ring] })),
+    ramp: { from: 1, to: 5, name: "points" },
+  }]);
+  const before = theme.colours;
+  try {
+    for (const [side, { colours }] of Object.entries(themes)) {
+      theme.colours = colours;
+      for (const colour of [undefined, "teal", "grey", "#ffff00", "#101010"] as const) {
+        const plot = colour ? looked(map, { amounts: { colour } }) : drawn(map, 900);
+        const fills = plot.shapes.flatMap((shape) => (shape.is === "bars" ? [shape.colour] : []));
+        const numbers = plot.labels.filter(({ words, ink }) => ink !== undefined && words !== "6");
+        assert(numbers.length >= 2, `${side}, ${colour}: ${numbers.length}`);
+        // First the ground, then what is over each line, and then what is below each number.
+        assert.equal(fills.length, 1 + levels.length + numbers.length);
+        numbers.forEach(({ words, ink }, i) => {
+          const under = fills[1 + levels.length + i]!;
+          assert.equal(under, fills[Number(words)], `${side}, ${colour}: ${words}`);
+          const is = contrast(read(ink!), read(under));
+          assert(is >= 4.5, `${side}, ${colour}: ${words} has ${is.toFixed(2)}`);
+        });
+      }
+    }
+  } finally {
+    theme.colours = before;
+  }
 });
 
 test("a map can have other names, ends and colours", () => {
