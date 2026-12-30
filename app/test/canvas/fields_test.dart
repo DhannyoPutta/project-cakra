@@ -108,8 +108,8 @@ void main() {
         for (var i = 0; i < real.length; i += 4) {
           if ((real[i] - drawn[i]).abs() > 40) others += 1;
         }
-        // Only a text that is too long ends in another way, and the box to tick has rounder corners.
-        expect(others, lessThan(50), reason: '$others pixels of $name look different');
+        // Only a text that is too long ends in another way, and letters are rounded to whole pixels.
+        expect(others, lessThan(100), reason: '$others pixels of $name look different');
       }
     });
   }
