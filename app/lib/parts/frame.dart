@@ -9,7 +9,8 @@ import 'press.dart';
 
 class Frame extends StatelessWidget {
   const Frame({
-    super.key, required this.child, this.isLow = false, this.isOff = false, this.isWrong = false, this.isActive = false, this.isOver = false, this.isLong = false,
+    super.key, required this.child, this.isLow = false, this.isOff = false, this.isWrong = false, this.isActive = false, this.isOver = false,
+    this.isLong = false,
     this.width,
   });
 

@@ -76,9 +76,11 @@ class _EdgeState extends State<_Edge> {
     final box = Container(
       height: Heights.row, padding: widget.padding,
       decoration: BoxDecoration(
-        color: colours.well, border: Border.all(color: _hasFocus ? colours.main : colours.edge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.round),
+        color: colours.well, border: Border.all(color: _hasFocus ? colours.main : colours.edge, width: Shapes.line),
+        borderRadius: BorderRadius.circular(Shapes.round),
       ),
-      child: DefaultTextStyle(style: look.words(size: Fonts.point, line: 20, isCode: true, colour: widget.isChanged ? colours.text : colours.soft), child: widget.child),
+      child: DefaultTextStyle(style: look.words(size: Fonts.point, line: 20, isCode: true, colour: widget.isChanged ? colours.text : colours.soft),
+        child: widget.child),
     );
     if (!widget.isActive) return box;
     return Focus(canRequestFocus: false, skipTraversal: true, onFocusChange: (hasFocus) => setState(() => _hasFocus = hasFocus), child: box);
@@ -117,7 +119,8 @@ class _Own extends StatelessWidget {
         // them can be the same as this one.
         return PickList(
           kind: 'bare', isCode: true, words: words, value: value == null ? '' : '=$value',
-          all: [if (canGoBack && (value == null || usual == null)) const Choice('', words: noValue), for (final one in options ?? const <String>[]) Choice('=$one', words: one)],
+          all: [if (canGoBack && (value == null || usual == null)) const Choice('', words: noValue),
+            for (final one in options ?? const <String>[]) Choice('=$one', words: one)],
           // What stands there can be nothing that one could choose.
           hint: value ?? noValue, onPick: (one) => turn(one.isEmpty ? null : one.substring(1)),
         );
@@ -172,7 +175,8 @@ class _Yes extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => turn == null ? _face(context, false) : Press(
-    about: words, kind: 'tick', isOn: value == 'true', ring: null, onPress: () => turn!('${value != 'true'}'), builder: (context, now) => _face(context, now.isFocused),
+    about: words, kind: 'tick', isOn: value == 'true', ring: null, onPress: () => turn!('${value != 'true'}'),
+    builder: (context, now) => _face(context, now.isFocused),
   );
 }
 
@@ -242,11 +246,13 @@ class _FieldState extends State<_Field> {
     if (widget.turn == null) {
       final none = knob.value == null;
       return Center(child: Text(
-        knob.value ?? noValue, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: none ? TextStyle(color: soft) : null,
+        knob.value ?? noValue, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
+        style: none ? TextStyle(color: soft) : null,
       ));
     }
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Align(alignment: Alignment.center, child: Typing(
-      key: _typing, words: widget.words, value: _typed ?? knob.value ?? '', hint: noValue, hintColour: Look.of(context).colours.soft, style: style, align: TextAlign.center, isPicked: true, focus: _focus,
+      key: _typing, words: widget.words, value: _typed ?? knob.value ?? '', hint: noValue, hintColour: Look.of(context).colours.soft, style: style,
+      align: TextAlign.center, isPicked: true, focus: _focus,
       onType: _set, onLeave: _commit, onKey: _onKey,
     )));
   }

@@ -52,7 +52,8 @@ class _OneByState extends State<OneBy> {
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final key = event.logicalKey, keys = HardwareKeyboard.instance, count = widget.names.length;
     if (event is KeyUpEvent || keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
-    final by = key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowDown ? 1 : key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowUp ? -1 : 0;
+    final by = key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowDown ? 1 : key == LogicalKeyboardKey.arrowLeft
+      || key == LogicalKeyboardKey.arrowUp ? -1 : 0;
     if (by != 0) {
       setState(() => _isByKey = true);
       widget.onPick(widget.at < 0 ? (by > 0 ? 0 : count - 1) : (widget.at + by) % count);
@@ -77,7 +78,8 @@ class _OneByState extends State<OneBy> {
     container: true, inMutuallyExclusiveGroup: true, checked: i == widget.at, label: widget.names[i], onTap: () => _press(i),
     child: MouseRegion(
       cursor: SystemMouseCursors.click, onEnter: (_) => _hover(i, true), onExit: (_) => _hover(i, false),
-      child: GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: () => _press(i), child: ExcludeSemantics(child: face(_over == i))),
+      child: GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: () => _press(i),
+        child: ExcludeSemantics(child: face(_over == i))),
     ),
   );
 
@@ -108,7 +110,8 @@ class OneOf<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
     return OneBy(
-      words: words, at: all.indexWhere((one) => one.$1 == value), names: [for (final (_, words) in all) words], onPick: (i) => onPick(all[i].$1), isFirst: isFirst,
+      words: words, at: all.indexWhere((one) => one.$1 == value), names: [for (final (_, words) in all) words], onPick: (i) => onPick(all[i].$1),
+      isFirst: isFirst,
       builder: (context, isFocused, one) => CustomPaint(
         foregroundPainter: isFocused ? RingPainter(colours.main, round: Shapes.roundButton) : null,
         child: Container(
@@ -164,7 +167,8 @@ class Lines<T> extends StatelessWidget {
 }
 
 class Tick extends StatelessWidget {
-  const Tick(this.words, {super.key, required this.isOn, required this.onTurn, this.isSome = false, this.isOff = false, this.isWide = false, this.child, this.focus});
+  const Tick(this.words, {super.key, required this.isOn, required this.onTurn, this.isSome = false, this.isOff = false, this.isWide = false, this.child,
+    this.focus});
 
   /// What a screen reader says, and what stands there if there is no `child`.
   final String words;
@@ -189,7 +193,8 @@ class Tick extends StatelessWidget {
         width: 16, height: 16, alignment: Alignment.center,
         decoration: BoxDecoration(
           color: isOff ? colours.off : isFull ? colours.main : colours.well,
-          border: Border.all(color: isOff ? colours.edge : isFull ? colours.main : colours.boxEdge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundTag),
+          border: Border.all(color: isOff ? colours.edge : isFull ? colours.main : colours.boxEdge, width: Shapes.line),
+          borderRadius: BorderRadius.circular(Shapes.roundTag),
         ),
         child: isFull ? Shape(isSome ? Signs.some : Signs.tick, size: 12, line: Shapes.lineMark, colour: isOff ? colours.onOff : colours.onMain) : null,
       );

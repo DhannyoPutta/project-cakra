@@ -36,7 +36,8 @@ class Popup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Above(
-    isOpen: isOpen, opener: opener, onAway: onClose, isFirm: true, isOpenerPart: at == null, place: (around) => _At(at ?? around.bottomLeft + const Offset(0, Gaps.xs)), child: child,
+    isOpen: isOpen, opener: opener, onAway: onClose, isFirm: true, isOpenerPart: at == null,
+    place: (around) => _At(at ?? around.bottomLeft + const Offset(0, Gaps.xs)), child: child,
     above: (_) => _PopupBody(title: title, opener: opener, at: at, onClose: onClose, children: children),
   );
 }
@@ -113,7 +114,7 @@ class _PopupBodyState extends State<_PopupBody> {
     child: FocusTraversalGroup(child: Focus(
       focusNode: _focus, skipTraversal: true, onKeyEvent: _onKey,
       onFocusChange: (hasFocus) {
-        if (!hasFocus && isElsewhere(widget.opener, isOpenerPart: widget.at == null)) widget.onClose();
+        if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose(), isOpenerPart: widget.at == null);
       },
       child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [PopupTitle(widget.title), ...widget.children],

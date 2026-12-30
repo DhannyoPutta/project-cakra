@@ -16,7 +16,8 @@ import 'pick.dart';
 
 class Typing extends StatefulWidget {
   const Typing({
-    super.key, required this.words, required this.value, required this.onType, required this.style, this.hint, this.hintColour, this.why, this.isWrong = false, this.isOff = false,
+    super.key, required this.words, required this.value, required this.onType, required this.style, this.hint, this.hintColour, this.why, this.isWrong = false,
+    this.isOff = false,
     this.isFirst = false, this.isPicked = false, this.align = TextAlign.start, this.rows, this.most, this.only, this.onKey, this.onLeave, this.focus,
   });
 
@@ -118,9 +119,13 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
 
   void _onFocus() {
     if (_focus.hasFocus == _hasFocus) return;
-    _hasFocus = _focus.hasFocus;
-    if (_hasFocus) return;
-    if (mounted) setState(() => _menu = null);
+    if (mounted) {
+      setState(() {
+        _hasFocus = _focus.hasFocus;
+        if (!_hasFocus) _menu = null;
+      });
+    }
+    if (_focus.hasFocus) return;
     widget.onLeave?.call();
   }
 
@@ -190,20 +195,24 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
   @override
   Widget build(BuildContext context) {
     final Typing(:words, :value, :style, :hint, :why, :isWrong, :isOff, :align, :rows, :most, :only) = widget;
-    final colours = Look.of(context).colours, hinted = style.copyWith(color: isOff ? colours.onOff : widget.hintColour ?? colours.hint), isEmpty = _text.text.isEmpty;
+    final colours = Look.of(context).colours, hinted = style.copyWith(color: isOff ? colours.onOff : widget.hintColour ?? colours.hint),
+      isEmpty = _text.text.isEmpty;
     final validation = isWrong ? SemanticsValidationResult.invalid : SemanticsValidationResult.none;
     if (isOff) {
       return Semantics(
         container: true, textField: true, enabled: false, label: words, value: value, validationResult: validation, hint: why,
         child: ExcludeSemantics(child: SizedBox(width: double.infinity, child: Text(
-          value.isEmpty ? hint ?? '' : value, style: value.isEmpty ? hinted : style.copyWith(color: colours.onOff), textAlign: align, maxLines: rows ?? 1, softWrap: rows != null,
+          value.isEmpty ? hint ?? '' : value, style: value.isEmpty ? hinted : style.copyWith(color: colours.onOff), textAlign: align, maxLines: rows ?? 1,
+          softWrap: rows != null,
         ))),
       );
     }
     final typed = EditableText(
       key: editableTextKey, controller: _text, focusNode: _focus, style: style, textAlign: align,
-      cursorColor: style.color ?? colours.text, cursorWidth: Shapes.line, backgroundCursorColor: colours.soft, selectionColor: colours.main.withValues(alpha: 0.4),
-      selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true, mouseCursor: SystemMouseCursors.text,
+      cursorColor: style.color ?? colours.text, cursorWidth: Shapes.line, backgroundCursorColor: colours.soft,
+      selectionColor: _hasFocus ? colours.main.withValues(alpha: 0.4) : null,
+      selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true,
+      mouseCursor: SystemMouseCursors.text,
       inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (most != null) LengthLimitingTextInputFormatter(most)],
       autocorrect: false, enableSuggestions: false, onChanged: _onType,
       // Enter does not take the keyboard away.
