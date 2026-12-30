@@ -7,7 +7,6 @@ import 'package:cakrawala_app/look/themes/light.dart';
 import 'package:cakrawala_app/parts/chart/closer.dart';
 import 'package:cakrawala_app/parts/chart/figure.dart';
 import 'package:cakrawala_app/parts/chart/look.dart';
-import 'package:cakrawala_app/parts/chart/numbers.dart';
 import 'package:cakrawala_app/parts/chart/paper.dart';
 import 'package:cakrawala_app/parts/chart/plot.dart';
 import 'package:cakrawala_app/parts/chart/pointer.dart';
@@ -132,6 +131,3 @@ String? differenceOf(Object? mine, Object? page, String at) {
   }
   return mine == page ? null : '$at: $mine and not $page';
 }
-
-/// Shown as numbers with few digits.
-String roughly(double value) => plain(short(value));
