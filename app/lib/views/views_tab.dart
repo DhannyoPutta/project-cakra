@@ -113,14 +113,14 @@ class _One extends StatelessWidget {
       about: jsonEncode(showsOf(card)),
       onChange: mistake == null ? () => viewing.begin(view, at) : null, onDelete: () => viewing.deleteCard(view, at), isSending: viewing.isSending,
       saves: saves, onSave: (card, way) => parts.give(card, title: saves!, way: way),
-      builder: (context, now, more, below) => CardGround(
+      builder: (context, now, more, below) => RepaintBoundary(key: now.around, child: CardGround(
         isWrong: mistake != null, label: title ?? 'Card ${at + 1}',
         child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
           if (mistake != null) ...[TitleLine(title, more: more), WrongWords.of(mistake), const SoftWords('Nothing else is affected. The other cards stay.')]
           else ViewCard(shows: card, state: state, parts: parts, card: now, more: more),
           ?below,
         ]),
-      ),
+      )),
     );
   }
 }

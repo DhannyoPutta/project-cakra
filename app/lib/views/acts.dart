@@ -10,7 +10,8 @@ import '../parts/menu.dart';
 import '../parts/saving/save.dart';
 import 'card_parts.dart';
 
-/// Gives the dots with their menu to `builder`, and what stands below the card after a choice.
+/// Gives the dots with their menu to `builder`, and what stands below the card after a choice. Around
+/// what belongs into a picture of the card, `builder` puts a `RepaintBoundary` with `card.around`.
 class Acts extends StatefulWidget {
   const Acts({
     super.key, required this.name, required this.about, required this.onDelete, required this.builder, this.onChange, this.saves, this.onSave, this.isSending = false,
@@ -90,6 +91,6 @@ class _ActsState extends State<Acts> {
       ]),
       _ => null,
     };
-    return RepaintBoundary(key: _card.around, child: widget.builder(context, _card, more, below));
+    return widget.builder(context, _card, more, below);
   }
 }
