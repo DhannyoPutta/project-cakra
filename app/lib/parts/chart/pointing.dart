@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../press.dart' show RingPainter;
+import '../saving/passing.dart';
 import 'letters.dart';
 import 'tip.dart';
 import 'words.dart' show Told;
@@ -203,13 +204,13 @@ class _PointingState extends State<Pointing> {
                   if (_chosen != null)
                     Positioned.fromRect(
                       rect: _box.inflate(Shapes.lineChosen),
-                      child: IgnorePointer(
+                      child: Passing(child: IgnorePointer(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             border: Border.all(color: colours.frame, width: Shapes.lineChosen), borderRadius: BorderRadius.circular(Shapes.roundWell + Shapes.lineChosen),
                           ),
                         ),
-                      ),
+                      )),
                     ),
                   // A screen reader says what is chosen as soon as it is.
                   ValueListenableBuilder(

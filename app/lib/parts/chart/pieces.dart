@@ -22,17 +22,26 @@ Paint _line(Color colour, double thick) => Paint()
 
 Rect rectOf(Box box) => Rect.fromLTWH(box.x, box.y, box.wide, box.high);
 
-/// Paints pieces. Whoever saves a picture of the app takes them from here.
-abstract class Pieced extends CustomPainter {
+/// Paints pieces. Whoever saves a drawing of the app takes them from here.
+abstract class PiecedIn extends CustomPainter {
+  const PiecedIn({super.repaint});
+  List<Piece> piecesIn(Size size);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final piece in piecesIn(size)) {
+      piece.paint(canvas);
+    }
+  }
+}
+
+/// The same for pieces that know themselves how large they are.
+abstract class Pieced extends PiecedIn {
   const Pieced({super.repaint});
   List<Piece> get pieces;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    for (final piece in pieces) {
-      piece.paint(canvas);
-    }
-  }
+  List<Piece> piecesIn(Size size) => pieces;
 }
 
 class PiecesPainter extends Pieced {
@@ -137,22 +146,24 @@ class ImagePiece extends Piece {
 }
 
 class GroupPiece extends Piece {
-  const GroupPiece(this.pieces, {this.at = Offset.zero, this.opacity = 1, this.window});
+  const GroupPiece(this.pieces, {this.at = Offset.zero, this.scale = 1, this.opacity = 1, this.window, this.round = 0});
   final List<Piece> pieces;
 
   /// How far all of it is moved.
   final Offset at;
-  final double opacity;
+  final double scale, opacity;
 
-  /// Nothing outside of it shows. It moves along.
+  /// Nothing outside of it shows. It moves along. `round` are its corners.
   final Box? window;
+  final double round;
 
   @override
   void paint(Canvas canvas) {
     canvas
       ..save()
-      ..translate(at.dx, at.dy);
-    if (window case final window?) canvas.clipRect(rectOf(window));
+      ..translate(at.dx, at.dy)
+      ..scale(scale);
+    if (window case final window?) canvas.clipRRect(RRect.fromRectAndRadius(rectOf(window), Radius.circular(round)));
     if (opacity < 1) canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
     for (final piece in pieces) {
       piece.paint(canvas);

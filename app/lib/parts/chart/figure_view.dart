@@ -7,6 +7,7 @@ import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../../named.dart';
 import '../button.dart';
+import '../saving/passing.dart';
 import 'answering.dart';
 import 'closer.dart';
 import 'figure.dart';
@@ -179,7 +180,7 @@ class _NowLine extends StatelessWidget {
               ? Text(valueWords(one.value), style: soft)
               : Text.rich(TextSpan(children: [TextSpan(text: '${one.name} '), TextSpan(text: valueWords(one.value, written), style: clear)]), style: soft),
         // No higher than the words beside it, or the card would grow.
-        if (onAll case final onAll?) SizedBox(height: Fonts.line, child: Button('Show all', kind: 'text', isLow: true, onPress: onAll)),
+        if (onAll case final onAll?) Passing(child: SizedBox(height: Fonts.line, child: Button('Show all', kind: 'text', isLow: true, onPress: onAll))),
       ]),
     ));
   }

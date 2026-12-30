@@ -76,15 +76,12 @@ class Cards extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Align(
     alignment: Alignment.topLeft,
-    child: Padding(
-      padding: const EdgeInsets.all(8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 16, children: [
-        for (var i = 0; i < shown.length; i += 3)
-          Row(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 16, children: [
-            for (final one in shown.skip(i).take(3)) PartCard(one),
-          ]),
-      ]),
-    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 16, children: [
+      for (var i = 0; i < shown.length; i += 3)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: 16, children: [
+          for (final one in shown.skip(i).take(3)) PartCard(one),
+        ]),
+    ]),
   );
 }
 

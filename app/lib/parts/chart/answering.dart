@@ -14,6 +14,7 @@ import '../../hold.dart';
 import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../press.dart' show RingPainter;
+import '../saving/passing.dart';
 import 'closer.dart' show Part;
 import 'figure.dart';
 import 'letters.dart';
@@ -268,7 +269,7 @@ class _AnsweringState extends State<Answering> {
     final size = Size(plot.width, plot.height);
     final picture = Stack(children: [
       PlotPicture(plot: plot, paper: paper, isFar: isFar),
-      Positioned.fill(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _OverPainter(_now, () => _hit, plot, paper))))),
+      Positioned.fill(child: Passing(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _OverPainter(_now, () => _hit, plot, paper)))))),
     ]);
     return ListenableBuilder(
       // Only the words for a screen reader are built again. The rest paints itself.
