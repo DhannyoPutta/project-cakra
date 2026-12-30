@@ -6,6 +6,7 @@ import 'package:cakrawala_app/look/themes/light.dart';
 import 'package:cakrawala_app/parts/chart/for_cards.dart';
 import 'package:cakrawala_app/parts/chart/marked_view.dart';
 import 'package:cakrawala_app/parts/chart/sheet_view.dart';
+import 'package:cakrawala_app/parts/saving/passing.dart';
 import 'package:cakrawala_app/views/card_parts.dart' show CardNow;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,21 @@ void main() {
     final svg = (await tester.runAsync(() => saving))!;
     expect(svg, matches(RegExp('<text [^>]*text-decoration="line-through"[^>]*>Coffee</text>')));
     expect(svg, contains('opacity="0.45"'));
+  });
+
+  testWidgets('a picture has nothing that only somebody with a pointer needs', (tester) async {
+    final now = CardNow()..paper = dark.colours.card;
+    addTearDown(now.dispose);
+    const black = SizedBox.square(dimension: 20, child: ColoredBox(color: Color(0xff000000)));
+    await show(tester, Align(alignment: Alignment.topLeft, child: Taking(isTaken: now.isTaken, child: RepaintBoundary(key: now.around, child: const Passing(child: black)))));
+    final saving = now.picture();
+    await tester.pump();
+    await tester.runAsync(() async {
+      final image = (await (await ui.instantiateImageCodec((await saving)!)).getNextFrame()).image;
+      final pixels = (await image.toByteData())!;
+      expect(Color.fromARGB(255, pixels.getUint8(0), pixels.getUint8(1), pixels.getUint8(2)), dark.colours.card);
+      image.dispose();
+    });
   });
 
   testWidgets('a picture is three times as large, on the colour of the card', (tester) async {

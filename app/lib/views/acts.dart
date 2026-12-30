@@ -7,6 +7,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/button.dart';
 import '../parts/menu.dart';
+import '../parts/saving/passing.dart';
 import '../parts/saving/save.dart';
 import 'card_parts.dart';
 
@@ -67,8 +68,7 @@ class _ActsState extends State<Acts> {
     final Acts(:name, :about, :onChange, :onDelete, :isSending) = widget;
     final open = _asked?.about == about ? _asked : null, isMenu = open?.is_ == 'menu', look = Look.of(context);
     _card.paper = look.colours.card;
-    final more = ValueListenableBuilder(
-      valueListenable: _card.isTaken, builder: (context, isTaken, child) => Visibility.maintain(visible: !isTaken, child: child!),
+    final more = Passing(
       child: Menu(
         words: 'More about $name', opener: _dots, isOpen: isMenu, onClose: () => _ask(null),
         items: [
@@ -91,6 +91,6 @@ class _ActsState extends State<Acts> {
       ]),
       _ => null,
     };
-    return widget.builder(context, _card, more, below);
+    return Taking(isTaken: _card.isTaken, child: Builder(builder: (context) => widget.builder(context, _card, more, below)));
   }
 }
