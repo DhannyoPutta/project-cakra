@@ -346,11 +346,13 @@ class _PlotPictureState extends State<PlotPicture> {
     final PlotPicture(:plot, :paper, :isFar) = widget;
     _cloud?.dispose();
     final cloud = _cloud = hasCloud(plot) ? cloudOf(plot, paper, _sharp) : null;
-    return [
+    final all = [
       if (!isFar) ...linesOf(plot, paper),
       if (cloud != null) ImagePiece((x: 0, y: 0, wide: cloud.width / _sharp, high: cloud.height / _sharp), cloud),
       ...marksOf(plot, paper, hasWords: !isFar),
     ];
+    GroupPiece(all).prepare();
+    return all;
   }
 
   @override

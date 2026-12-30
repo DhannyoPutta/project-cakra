@@ -13,6 +13,9 @@ import 'plot.dart' show Box;
 sealed class Piece {
   const Piece();
   void paint(Canvas canvas);
+
+  /// Does the work that can go wrong, so that it does while the chart is built and not while it is painted.
+  void prepare() {}
 }
 
 Paint _line(Color colour, double thick) => Paint()
@@ -72,6 +75,9 @@ class PathPiece extends Piece {
   final bool isApart;
   late final Path _outline = outlineOf(path);
   late final Path _edge = dashes == null ? _outline : dashed(_outline, dashes!);
+
+  @override
+  void prepare() => _edge;
 
   @override
   void paint(Canvas canvas) {
@@ -165,6 +171,13 @@ class GroupPiece extends Piece {
   /// Nothing outside of it shows. It moves along. `round` are its corners.
   final Box? window;
   final double round;
+
+  @override
+  void prepare() {
+    for (final piece in pieces) {
+      piece.prepare();
+    }
+  }
 
   @override
   void paint(Canvas canvas) {
