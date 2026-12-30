@@ -6,7 +6,7 @@
 | --- | --- |
 | 7. A view from its file | **Pass** on Windows: every word, number, line and bar is the same |
 | 8. The right point is named | **Pass** on Windows: 400 of 400 random places |
-| 8. Moves and zooms at most 2 ms later than an empty window | **Not measured yet** |
+| 8. Moves and zooms at most 2 ms later than an empty window | **Fail**: it held in 3 of 5 runs, and in 2 it was up to 3.1 ms later |
 
 ## Mark 7
 
@@ -30,6 +30,24 @@ The 100,000 points are made up (`check/points.py`, always the same ones) and com
 400 random places at random zooms were asked in the app on Windows. `check/places.py` works each one out again from the file alone, by looking at all 100,000 points. At 124 places a point is within 14 pixels, and the app named the right one with the right numbers. At 276 none is, and the app named none. With one name changed and one taken away on purpose, the check reports both.
 
 The mouse was simulated. The grid lines were put behind the dots after this check, which changes no place.
+
+### How fast it moves and zooms
+
+Five runs on Windows on 31 December 2026 from 04:52 to 04:55, all of them counted. No game was open, which was checked before and during each run. Time between two frames in milliseconds, 95 of 100 are at most this. The screen shows a new one every 5.6 ms.
+
+| Run | Empty window | Chart at rest | Move | Zoom | Zoom, very near | Point | At rest again | At most 2 ms later |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 6.7 | 6.8 | 7.0 | 7.0 | 6.7 | 6.8 | 6.8 | yes |
+| 2 | 7.0 | 6.5 | 7.2 | 7.4 | 7.0 | 6.8 | 7.8 | yes |
+| 3 | 7.0 | 10.2 | 9.6 | 9.1 | 10.1 | 9.6 | 9.8 | **no** |
+| 4 | 7.1 | 8.0 | 9.8 | 9.3 | 10.2 | 9.5 | 8.6 | **no** |
+| 5 | 6.6 | 6.9 | 6.5 | 6.6 | 6.4 | 8.2 | 6.4 | yes |
+
+- The mark says nothing about how many runs have to hold, so all of them do. **It failed.** In runs 1, 2 and 5 the chart was at most 0.4 ms later than the empty window when it moved or zoomed. In runs 3 and 4 it was 2.1 to 3.1 ms later.
+- No frame while it moved or zoomed took more than 16.3 ms. One took 43.6 ms, in run 1, while the pointer went over the points.
+- The work of our own code was at most 2.2 ms for 95 of 100 frames. Flutter's painting step took 5.4 to 9.5 ms, against 0.2 to 0.3 ms in the empty window. It took about as long with the chart at rest, so moving adds little. Some of that step may be waiting for the graphics card, which was not looked at.
+- Why two runs were slower is not known. Chrome, Spotify and others were open, and Linux on the same computer was building another program when run 5 had ended. When that began was not noted. The graphics card ran at its lowest speed before runs 4 and 5, one slow and one good. It was not looked at before the others.
+- The window was outside of the screen, so that it disturbed nobody, and the empty window was measured there too. The mouse was simulated.
 
 ## Should the core give finished shapes?
 
