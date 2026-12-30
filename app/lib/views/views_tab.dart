@@ -87,7 +87,7 @@ class _ViewsState extends State<Views> {
         WrongWords.of(mistake), SoftWords('Correct it in `views/${shown.name}.toml`. It shows here as soon as the file is saved.'),
       ]))
       else if (cards.isEmpty) Text('This view is empty. Press + Card to put something on it.', style: soft),
-      if (cards.isNotEmpty) InColumns(least: 280, gap: Gaps.m, children: [
+      if (cards.isNotEmpty) InColumns(least: 280, most: CardGround.widest, gap: Gaps.m, children: [
         for (final (at, card) in cards.indexed)
           _One(key: ValueKey('${shown.name} $at'), card: card, at: at, view: shown, viewing: viewing, state: state, parts: parts),
       ]),

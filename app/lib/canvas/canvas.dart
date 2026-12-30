@@ -711,7 +711,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   left: Gaps.m, right: Gaps.m, bottom: Gaps.m,
                   child: Focus(
                     focusNode: _corner, includeSemantics: false,
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.end, spacing: Gaps.s, children: [
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.s, children: [
                       for (final one in editing?.buttons ?? const <Widget>[]) Over(child: one),
                       Expanded(child: Wrap(alignment: WrapAlignment.end, spacing: Gaps.s, runSpacing: Gaps.s, children: [for (final one in _buttons) Over(child: one)])),
                     ]),

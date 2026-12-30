@@ -38,9 +38,7 @@ class Tile extends StatelessWidget {
     return Press(
       about: [part.title, ?below].join('. '), hint: part.about, onPress: onPress, isOn: isOn, isOff: isOff, round: Shapes.round,
       builder: (context, now) {
-        final face = widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
-          Picture(of: part.name), Text(part.title, style: look.words(size: Fonts.calm, line: Fonts.line)),
-        ]);
+        final picture = Picture(of: part.name);
         return Container(
           padding: const EdgeInsets.all(Gaps.s),
           decoration: BoxDecoration(
@@ -48,7 +46,8 @@ class Tile extends StatelessWidget {
             borderRadius: BorderRadius.circular(Shapes.round),
           ),
           child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.xs, mainAxisSize: MainAxisSize.min, children: [
-            isOff ? Opacity(opacity: 0.5, child: face) : face,
+            isOff ? Opacity(opacity: 0.5, child: picture) : picture,
+            Text(part.title, style: look.words(size: Fonts.calm, line: Fonts.line)),
             if (below case final below?) Text(below, style: look.words(size: Fonts.small, line: Fonts.line, colour: colours.soft)),
           ]),
         );

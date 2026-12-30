@@ -46,15 +46,18 @@ class _At extends SingleChildLayoutDelegate {
   _At(this.at);
   final Offset at;
 
+  /// As far from the edge of the window as all that lies in it.
+  static const _edge = Gaps.l;
+
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints room) {
-    final most = min(480.0, room.maxWidth);
+    final most = max(0.0, min(480.0, room.maxWidth - 2 * _edge));
     return BoxConstraints(minWidth: min(190, most), maxWidth: most, maxHeight: 0.7 * room.maxHeight);
   }
 
   @override
   Offset getPositionForChild(Size room, Size own) {
-    double within(double at, double size, double room) => max(0, min(at, room - size));
+    double within(double at, double size, double room) => max(_edge, min(at, room - size - _edge));
     return Offset(within(at.dx, own.width, room.width), within(at.dy, own.height, room.height));
   }
 

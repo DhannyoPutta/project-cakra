@@ -144,8 +144,11 @@ class _RenderInLines extends _RenderMany {
 /// In columns that are all as wide, and at least `least`. What stands in a row is as high as the
 /// highest of it.
 class InColumns extends MultiChildRenderObjectWidget {
-  const InColumns({super.key, required super.children, this.least = 0, this.count, this.gap = Gaps.s, this.keepsEmpty = false});
-  final double least, gap;
+  const InColumns({super.key, required super.children, this.least = 0, this.most = double.infinity, this.count, this.gap = Gaps.s, this.keepsEmpty = false});
+
+  /// How narrow a column may be, and how wide what stands in it.
+  final double least, most;
+  final double gap;
 
   /// So many columns, whatever room there is.
   final int? count;
@@ -154,14 +157,15 @@ class InColumns extends MultiChildRenderObjectWidget {
   final bool keepsEmpty;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderInColumns(gap, least, count, keepsEmpty);
+  RenderObject createRenderObject(BuildContext context) => _RenderInColumns(gap, least, most, count, keepsEmpty);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
     final render = renderObject as _RenderInColumns..change(gap, gap);
-    if (render.least == least && render.count == count && render.keepsEmpty == keepsEmpty) return;
+    if (render.least == least && render.most == most && render.count == count && render.keepsEmpty == keepsEmpty) return;
     render
       ..least = least
+      ..most = most
       ..count = count
       ..keepsEmpty = keepsEmpty
       ..markNeedsLayout();
@@ -169,8 +173,8 @@ class InColumns extends MultiChildRenderObjectWidget {
 }
 
 class _RenderInColumns extends _RenderMany {
-  _RenderInColumns(double gap, this.least, this.count, this.keepsEmpty) : super(gap, gap);
-  double least;
+  _RenderInColumns(double gap, this.least, this.most, this.count, this.keepsEmpty) : super(gap, gap);
+  double least, most;
   int? count;
   bool keepsEmpty;
 
@@ -183,7 +187,7 @@ class _RenderInColumns extends _RenderMany {
     final own = (wide - gap * (many - 1)) / many;
     var top = 0.0;
     for (var from = 0; from < children.length; from += many) {
-      final row = children.sublist(from, min(children.length, from + many)), limits = BoxConstraints(maxWidth: own, minWidth: own);
+      final row = children.sublist(from, min(children.length, from + many)), limits = BoxConstraints.tightFor(width: min(own, most));
       final sizes = [for (final child in row) lay(child, limits)], high = sizes.fold(0.0, (most, size) => max(most, size.height));
       if (from > 0) top += gap;
       for (final (i, child) in row.indexed) {

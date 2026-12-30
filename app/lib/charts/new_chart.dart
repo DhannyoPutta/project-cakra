@@ -136,7 +136,8 @@ class _NewChartState extends State<NewChart> {
             if (first != null) _choose(first);
           },
         ),
-        if (seen.isNotEmpty) ConstrainedBox(constraints: const BoxConstraints(maxHeight: 300), child: OwnScroll(
+        // It gives way first where the board is low.
+        if (seen.isNotEmpty) Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 300), child: OwnScroll(
           padding: const EdgeInsets.only(right: Gaps.xs),
           child: InColumns(count: 3, children: [
             for (final fit in seen) Tile(
@@ -144,7 +145,7 @@ class _NewChartState extends State<NewChart> {
               onPress: () => _choose(fit),
             ),
           ]),
-        ))
+        )))
         else if (known != null && parts.isNotEmpty) Text('No chart has these words.', style: soft),
         trouble,
         Text('It takes columns that fit, so the chart shows at once.', style: look.words(size: Fonts.small, line: Fonts.line, colour: look.colours.soft)),

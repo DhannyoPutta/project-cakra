@@ -1,6 +1,7 @@
 // Small windows, toasts, questions, and what is held with the pointer.
 
 import 'package:cakrawala_app/hold.dart';
+import 'package:cakrawala_app/look/theme.dart';
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/field.dart';
 import 'package:cakrawala_app/parts/list.dart';
@@ -92,11 +93,11 @@ void main() {
       await open(tester);
       expect(box().top, closeTo(tester.getRect(find.widgetWithText(Button, 'Open')).bottom + 4, 2));
       await open(tester, where: Alignment.bottomRight);
-      expect([box().right <= 616, box().bottom <= 416, box().left >= 0, box().top >= 0], everyElement(true));
+      expect([box().right <= 616 - Gaps.l, box().bottom <= 416 - Gaps.l, box().left >= 0, box().top >= 0], everyElement(true));
       await open(tester, at: const Offset(100, 90));
       expect((box().left, box().top), (101, 91));
       await open(tester, at: const Offset(600, 400));
-      expect([box().right <= 616, box().bottom <= 416], everyElement(true));
+      expect([box().right <= 616 - Gaps.l, box().bottom <= 416 - Gaps.l], everyElement(true));
     });
 
     testWidgets('closes when the keyboard goes elsewhere, and not if it comes back at once', (tester) async {
