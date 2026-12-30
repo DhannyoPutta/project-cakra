@@ -1,0 +1,49 @@
+// What a screen reader hears on Windows, where Flutter passes on less than elsewhere:
+// spikes/12-flutter-risks/windows/RESULT.md says how that was found out.
+
+import 'dart:ui' show Tristate;
+
+import 'package:cakrawala_app/parts/button.dart';
+import 'package:cakrawala_app/parts/choice.dart';
+import 'package:cakrawala_app/parts/tabs.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../see.dart';
+
+const _onWindows = TargetPlatformVariant({TargetPlatform.windows}), _onOthers = TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.macOS});
+
+void main() {
+  void nothing() {}
+  SemanticsData said(String label) => find.semantics.byLabel(label).evaluate().single.getSemanticsData();
+  final buttons = Row(children: [
+    Button('Snap', isOn: true, onPress: nothing), Button('Run', onPress: nothing), Switch('Light SQL', isOn: false, onTurn: (_) {}),
+  ]);
+  final tabs = Tabs(at: 0, count: 2, onGo: (_) {}, children: [Tab('Result', isOn: true, onPress: nothing), Tab('Code', isOn: false, onPress: nothing)]);
+
+  testWidgets('one that stays pressed is something to tick, because a button cannot say that it is on', (tester) async {
+    final hears = tester.ensureSemantics();
+    await show(tester, buttons);
+    expect((said('Snap').flagsCollection.isButton, said('Snap').flagsCollection.isToggled), (false, Tristate.isTrue));
+    expect((said('Run').flagsCollection.isButton, said('Run').flagsCollection.isToggled), (true, Tristate.none));
+    expect(said('Light SQL').flagsCollection.isToggled, Tristate.isFalse);
+    hears.dispose();
+  }, variant: _onWindows);
+
+  testWidgets('a tab says that it is one', (tester) async {
+    final hears = tester.ensureSemantics();
+    await show(tester, tabs);
+    expect((said('Result, tab').flagsCollection.isButton, said('Result, tab').flagsCollection.isSelected), (true, Tristate.isTrue));
+    expect((said('Code, tab').flagsCollection.isButton, said('Code, tab').flagsCollection.isSelected), (true, Tristate.isFalse));
+    hears.dispose();
+  }, variant: _onWindows);
+
+  testWidgets('elsewhere they are what they were', (tester) async {
+    final hears = tester.ensureSemantics();
+    await show(tester, Column(children: [buttons, tabs]));
+    expect((said('Snap').flagsCollection.isButton, said('Snap').flagsCollection.isToggled), (true, Tristate.isTrue));
+    expect((said('Result').flagsCollection.isButton, said('Result').flagsCollection.isSelected), (false, Tristate.isTrue));
+    hears.dispose();
+  }, variant: _onOthers);
+}
