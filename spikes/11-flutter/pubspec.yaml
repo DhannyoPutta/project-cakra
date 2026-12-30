@@ -1,0 +1,16 @@
+name: board_trial
+description: The board in Flutter. Throwaway, see README.md.
+publish_to: none
+version: 0.0.1
+environment:
+  sdk: ^3.8.0
+dependencies:
+  flutter:
+    sdk: flutter
+  re_editor: 0.10.0
+  re_highlight: ^0.0.3
+  xterm: 4.0.0
+flutter:
+  uses-material-design: false
+  assets:
+    - assets/cards200.json
