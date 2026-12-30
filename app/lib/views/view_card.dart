@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/rendering.dart' hide Layer;
 import 'package:flutter/widgets.dart';
 
+import '../canvas/cards.dart' show hasMistake;
 import '../core/door.dart';
 import '../core/here.dart';
 import '../look/theme.dart';
@@ -183,7 +184,7 @@ class ViewCard extends StatelessWidget {
       hasNote: note != null && value == null, isShared: style is String, isSmall: isSmall, isFar: isFar, gap: gap, state: state, coming: coming, parts: parts, card: card,
     );
     Widget below(Widget child) => Below(gap, child: child);
-    Widget words(Widget child) => _Seen(isFar: isFar, child: child);
+    Widget words(Widget child) => Seen(isFar: isFar, child: child);
     Widget from(String name, Widget Function(Source source) builder) {
       final source = sourceOf(name, steps);
       if (source == null) return words(coming.contains(stepIn(name)) ? SoftWords(_soonWords(name)) : WrongWords('there is no step `$name`'));
@@ -225,14 +226,22 @@ class ViewCard extends StatelessWidget {
   }
 }
 
-/// What nobody can read from far away keeps its room and does not show.
-class _Seen extends StatelessWidget {
-  const _Seen({required this.isFar, required this.child});
+/// What nobody can read from far away keeps its room and does not show. Of a mistake, a few large
+/// words say that there is one.
+class Seen extends StatelessWidget {
+  const Seen({super.key, required this.isFar, required this.child});
   final bool isFar;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Visibility.maintain(visible: !isFar, child: child);
+  Widget build(BuildContext context) {
+    final kept = Visibility(visible: !isFar, maintainState: true, maintainAnimation: true, maintainSize: true, child: child), look = Look.of(context);
+    if (child is! WrongWords) return kept;
+    return Stack(clipBehavior: Clip.none, children: [
+      kept,
+      if (isFar) Positioned(top: 12, left: 0, child: Text(hasMistake, style: look.words(size: simple.word, line: 1.2 * simple.word, colour: look.colours.wrong))),
+    ]);
+  }
 }
 
 /// Far away, the title is larger, and there is no line between it and this.
@@ -288,7 +297,7 @@ class _Large extends StatelessWidget {
     if (found.is_ == 'soon') return const SizedBox();
     if (found.is_ == 'wrong') {
       final why = '`$name` ${found.words}';
-      return _Seen(isFar: isFar, child: coming.contains(stepIn(name)) ? SoftWords(_soonWords(name, why)) : WrongWords(why));
+      return Seen(isFar: isFar, child: coming.contains(stepIn(name)) ? SoftWords(_soonWords(name, why)) : WrongWords(why));
     }
     final look = Look.of(context), value = found.words ?? 'empty', style = look.words(size: Fonts.look, line: Fonts.line, weight: Fonts.strong);
     final all = Text.rich(TextSpan(style: TextStyle(color: look.colours.soft), children: [
@@ -297,7 +306,7 @@ class _Large extends StatelessWidget {
     ]));
     if (!isFar) return all;
     return Stack(children: [
-      _Seen(isFar: true, child: all),
+      Seen(isFar: true, child: all),
       Transform(transform: Matrix4.translationValues(0, 24, 0)..scaleByDouble(1.75, 1.75, 1, 1), child: Text(value, maxLines: 1, style: style)),
     ]);
   }
@@ -360,7 +369,7 @@ class _About {
   /// Something instead of the chart.
   Widget words(Widget child) {
     card?.charted = null;
-    return Below(gap, child: _Seen(isFar: isFar, child: child));
+    return Below(gap, child: Seen(isFar: isFar, child: child));
   }
 }
 
