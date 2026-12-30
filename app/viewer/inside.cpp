@@ -297,6 +297,11 @@ void Listen() {
 
 int Inside(const std::wstring& folder, const Walls& walls) {
   walls_ = walls;
+  // The crash reporter of the browser always fails in the strict box: it opens its pipe a second time, and the
+  // browser lets only the system, the user and "all app packages" do that, which this box gives up. Nothing turns
+  // the reporter off, and the page does not need it. Without this line, which the programs started from here
+  // inherit, Windows shows the user an error window for each page.
+  SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
   uint64_t length = 0;
   from_ = GetStdHandle(STD_INPUT_HANDLE), to_ = GetStdHandle(STD_OUTPUT_HANDLE);
   // Otherwise the browser gets them too, and what it prints would be taken for our words.
