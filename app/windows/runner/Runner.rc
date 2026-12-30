@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+#include "winres.h"
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION VERSION_AS_NUMBER
+ PRODUCTVERSION VERSION_AS_NUMBER
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Dhannyo Putta" "\0"
+            VALUE "FileDescription", "Cakrawala" "\0"
+            VALUE "FileVersion", FLUTTER_VERSION "\0"
+            VALUE "InternalName", "cakrawala-app" "\0"
+            VALUE "LegalCopyright", "Copyright 2026 Dhannyo Putta" "\0"
+            VALUE "OriginalFilename", "cakrawala-app.exe" "\0"
+            VALUE "ProductName", "Cakrawala" "\0"
+            VALUE "ProductVersion", FLUTTER_VERSION "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

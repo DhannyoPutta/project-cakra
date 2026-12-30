@@ -1,0 +1,3 @@
+PRODUCT_NAME = cakrawala-app
+PRODUCT_BUNDLE_IDENTIFIER = io.github.dhannyoputta.cakrawala
+PRODUCT_COPYRIGHT = Copyright 2026 Dhannyo Putta

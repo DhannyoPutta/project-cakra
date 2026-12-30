@@ -3,3 +3,8 @@
 build/
 .flutter-plugins-dependencies
 *.iml
+# Flutter writes these for each build.
+ephemeral/
+generated_plugin*
+GeneratedPluginRegistrant.swift
+xcuserdata/
