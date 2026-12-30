@@ -1,0 +1,215 @@
+// The row on top: a tab for each project that is open, and the + for one that was open before.
+
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+
+import '../core/door.dart';
+import '../core/server.dart';
+import '../core/teller.dart';
+import '../look/theme.dart';
+import '../look/wear.dart';
+import '../parts/button.dart';
+import '../parts/hint.dart';
+import '../parts/line.dart';
+import '../parts/menu.dart';
+import '../parts/popup.dart';
+import '../parts/tabs.dart';
+import 'look_menu.dart';
+import 'row.dart';
+
+/// What the row needs to open and to close projects.
+typedef Opening = ({Door door, Say say, Wearing wearing, Future<void> Function()? chooseFolder});
+
+class TabRow extends StatelessWidget {
+  const TabRow({
+    super.key, required this.tabs, required this.ends, required this.at, required this.isLast, required this.opening, required this.onChoose, required this.onClose,
+    required this.onTake, required this.onMenu, required this.focusOf,
+  });
+
+  final List<ProjectTab> tabs;
+
+  /// What tells those with the same title apart, also from the ones in the other row.
+  final Map<int, String> ends;
+  final int at;
+
+  /// Whether it is the one at the right end.
+  final bool isLast;
+  final Opening opening;
+  final ValueChanged<int> onChoose;
+  final ValueChanged<ProjectTab> onClose;
+
+  /// To move one to the other side.
+  final void Function(PointerDownEvent event, ProjectTab tab) onTake;
+  final void Function(FocusNode opener, Offset? at, ProjectTab tab) onMenu;
+  final FocusNode Function(int at) focusOf;
+
+  static const height = Heights.row + Gaps.xs;
+
+  /// A tab is never narrower. If there is no room for all of them, the row scrolls.
+  static const _least = 96.0;
+
+  Widget _tabs(BuildContext context, BoxConstraints room) {
+    final least = tabs.length * (_least + 2);
+    final all = Tabs(
+      isTop: true, at: tabs.indexWhere((tab) => tab.at == at), count: tabs.length, onGo: (next) => onChoose(tabs[next].at),
+      children: [
+        for (final tab in tabs)
+          _OneTab(
+            key: ValueKey(tab.at), tab: tab, end: ends[tab.at], isOn: tab.at == at, close: closeWords(tab, ends), focus: focusOf(tab.at), onPress: () => onChoose(tab.at),
+            onClose: () => onClose(tab), onTake: (event) => onTake(event, tab), onMenu: (opener, at) => onMenu(opener, at, tab),
+          ),
+      ],
+    );
+    return least > room.maxWidth ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: least, child: all)) : all;
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true, explicitChildNodes: true, label: 'Open projects',
+    child: SizedBox(height: height, child: Row(children: [
+      Expanded(child: Row(spacing: Gaps.xs, children: [if (tabs.isNotEmpty) Flexible(child: LayoutBuilder(builder: _tabs)), _Adder(opening)])),
+      if (isLast) LookMenu(opening.wearing),
+    ])),
+  );
+}
+
+class _OneTab extends StatefulWidget {
+  const _OneTab({
+    super.key, required this.tab, required this.end, required this.isOn, required this.close, required this.focus, required this.onPress, required this.onClose,
+    required this.onTake, required this.onMenu,
+  });
+
+  final ProjectTab tab;
+  final String? end;
+  final bool isOn;
+  final String close;
+  final FocusNode focus;
+  final VoidCallback onPress, onClose;
+  final PointerDownEventListener onTake;
+  final void Function(FocusNode opener, Offset? at) onMenu;
+
+  @override
+  State<_OneTab> createState() => _OneTabState();
+}
+
+class _OneTabState extends State<_OneTab> {
+  bool _isOver = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isOn) _show();
+  }
+
+  @override
+  void didUpdateWidget(_OneTab old) {
+    super.didUpdateWidget(old);
+    if (widget.isOn && !old.isOn) _show();
+  }
+
+  /// If the row scrolls.
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) {
+      for (final policy in const [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
+        unawaited(Scrollable.ensureVisible(context, alignmentPolicy: policy));
+      }
+    }
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final _OneTab(:tab, :end, :isOn, :close, :focus, :onPress, :onClose, :onTake, :onMenu) = widget;
+    final look = Look.of(context), colours = look.colours, mark = markOf(tab);
+    const round = Radius.circular(Shapes.roundPanel);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _isOver = true), onExit: (_) => setState(() => _isOver = false),
+      child: Container(
+        height: TabRow.height, constraints: const BoxConstraints(minWidth: TabRow._least), padding: const EdgeInsets.only(left: Gaps.l, right: Gaps.xs),
+        decoration: BoxDecoration(color: isOn ? colours.panel : _isOver ? colours.tabHover : null, borderRadius: const BorderRadius.vertical(top: round)),
+        child: DefaultTextStyle(
+          style: look.words(size: Fonts.calm, colour: isOn ? colours.text : colours.soft),
+          child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
+            Flexible(child: Hint(words: tab.folder, child: Tab(
+              [tab.title, ?end, ?mark?.word].join(' '), isOn: isOn, focus: focus, onPress: onPress, onPointerDown: onTake, onMenu: onMenu,
+              child: ShrinkingLine(gap: Gaps.s, children: [
+                Text(tab.title, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: Fonts.strong)),
+                if (end != null)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 220),
+                    child: Text(end, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, colour: colours.soft, isCode: true)),
+                  ),
+                // On the page itself, the red of the cards would be hard to read.
+                if (mark != null) Text(mark.word, softWrap: false, style: TextStyle(fontSize: Fonts.tag, color: mark.tone == 'extreme' && !isOn ? colours.wrong : look.tone(mark.tone))),
+              ]),
+            ))),
+            SignButton(words: close, sign: Signs.close, isLow: true, onPress: onClose),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+typedef _Known = ({String id, String name, String folder});
+
+class _Adder extends StatefulWidget {
+  const _Adder(this.opening);
+  final Opening opening;
+
+  @override
+  State<_Adder> createState() => _AdderState();
+}
+
+class _AdderState extends State<_Adder> {
+  final _opener = FocusNode();
+  List<_Known>? _known;
+
+  @override
+  void dispose() {
+    _opener.dispose();
+    super.dispose();
+  }
+
+  void _close() => mounted ? setState(() => _known = null) : null;
+
+  Future<void> _try(Future<void> Function() work) async {
+    try {
+      await work();
+    } on Object catch (error) {
+      _close();
+      widget.opening.say(wordsOf(error));
+    }
+  }
+
+  Future<void> _open() => _try(() async {
+    final all = await fetchKnown(widget.opening.door);
+    if (mounted) setState(() => _known = [for (final one in all) (id: one['id'], name: one['name'], folder: one['folder'])]);
+  });
+
+  /// Closes the small window first.
+  void _then(Future<void> Function() work) {
+    _close();
+    _opener.requestFocus();
+    unawaited(_try(work));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final known = _known, look = Look.of(context), choose = widget.opening.chooseFolder;
+    return Popup(
+      title: 'Projects you opened before', opener: _opener, isOpen: known != null, onClose: _close,
+      children: [
+        for (final (:id, :name, :folder) in known ?? const <_Known>[]) Item(name, below: folder, onPress: () => _then(() => openKnown(widget.opening.door, id))),
+        if (known?.isEmpty ?? false) const PopupWords(child: Text('None besides those that are open.')),
+        if (choose != null) Item('Choose a folder…', isApart: true, onPress: () => _then(choose)),
+        PopupWords(child: Text.rich(TextSpan(children: [
+          TextSpan(text: choose == null ? 'For any other folder, type ' : 'Or type '),
+          TextSpan(text: 'cakrawala board FOLDER', style: look.words(size: Fonts.small, isCode: true)),
+          const TextSpan(text: ' in a terminal. It opens here as a tab.'),
+        ]))),
+      ],
+      child: SignButton(words: 'Open another project', sign: Signs.add, focus: _opener, isOpen: known != null, onPress: () => known == null ? unawaited(_open()) : _close()),
+    );
+  }
+}
