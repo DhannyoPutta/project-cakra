@@ -67,6 +67,7 @@ class _WindowState extends State<Window> {
         await _plot();
       } else {
         // A real click, because some doors only open after one.
+        await wait(700);
         await mouse('mousePressed', 60, 20, 1);
         await mouse('mouseReleased', 60, 20);
         await wait(file.contains('all') ? 5000 : 1500);

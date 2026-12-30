@@ -35,9 +35,14 @@ constexpr wchar_t kRules[] =
 // that it cannot find either.
 constexpr wchar_t kSwitches[] =
     L"--host-resolver-rules=\"MAP * ~NOTFOUND\" --proxy-server=\"socks5://nowhere.invalid:1\" "
-    L"--proxy-bypass-list=\"<-loopback>\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp "
+    L"--proxy-bypass-list=\"<-loopback>\" --webrtc-ip-handling-policy=disable_non_proxied_udp "
     L"--dns-prefetch-disable --no-pings --disable-background-networking --disable-component-update "
     L"--disable-domain-reliability";
+
+// Runs before the page and in each frame. No rule for pages stops these calls to other computers.
+constexpr wchar_t kFirst[] =
+    L"for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', "
+    L"'WebTransport']) Object.defineProperty(window, name, { value: undefined });";
 
 std::wstring Wide(const std::string& text) {
   std::wstring wide(MultiByteToWideChar(CP_UTF8, 0, text.data(), (int)text.size(), nullptr, 0), 0);
@@ -68,6 +73,8 @@ std::wstring Set(const wchar_t* name) {
 
 struct Viewer::Inside : std::enable_shared_from_this<Viewer::Inside> {
   HWND window;
+  // Lies above the picture of Flutter, and holds the page.
+  HWND frame = nullptr;
   flutter::MethodChannel<>* channel = nullptr;
   ComPtr<ICoreWebView2Environment> environment;
   ComPtr<ICoreWebView2Controller> controller;
@@ -75,12 +82,23 @@ struct Viewer::Inside : std::enable_shared_from_this<Viewer::Inside> {
   std::string page;
   RECT place{};
   std::filesystem::path folder;
-  // For the test only: which of the three walls stand. All of them if nothing is said.
+  // For the test only: which of the walls stand. All of them if nothing is said.
   std::wstring walls = Set(L"VIEWER_WALLS");
   bool Has(const wchar_t* wall) { return walls.empty() || walls.find(wall) != std::wstring::npos; }
 
   void Say(const std::string& what, const std::string& more) {
     if (channel) channel->InvokeMethod("said", std::make_unique<EncodableValue>(what + " " + more));
+  }
+
+  void Put(const RECT& there) {
+    place = there;
+    const int wide = there.right - there.left, tall = there.bottom - there.top;
+    if (!frame) {
+      frame = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | SS_NOTIFY, there.left,
+                              there.top, wide, tall, window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    }
+    SetWindowPos(frame, HWND_TOP, there.left, there.top, wide, tall, SWP_NOACTIVATE);
+    if (controller) controller->put_Bounds({0, 0, wide, tall});
   }
 
   bool Failed(HRESULT result, const char* what) {
@@ -125,18 +143,22 @@ struct Viewer::Inside : std::enable_shared_from_this<Viewer::Inside> {
           if (me->Failed(result, "controller")) return S_OK;
           me->controller = made;
           made->get_CoreWebView2(&me->view);
-          made->put_Bounds(me->place);
+          me->Put(me->place);
           ComPtr<ICoreWebView2Controller4> four;
           if (SUCCEEDED(me->controller.As(&four))) four->put_AllowExternalDrop(FALSE);
           me->CloseDoors();
-          me->view->Navigate(kPage);
-          return S_OK;
+          if (!me->Has(L"script")) return me->view->Navigate(kPage);
+          return me->view->AddScriptToExecuteOnDocumentCreated(
+              kFirst, Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>([me](HRESULT added, LPCWSTR) -> HRESULT {
+                        if (!me->Failed(added, "script") && me->view) me->view->Navigate(kPage);
+                        return S_OK;
+                      }).Get());
         });
     ComPtr<ICoreWebView2Environment10> ten;
     ComPtr<ICoreWebView2ControllerOptions> options;
     if (SUCCEEDED(environment.As(&ten)) && SUCCEEDED(ten->CreateCoreWebView2ControllerOptions(&options))) {
-      options->put_IsInPrivateModeEnabled(TRUE);
-      Failed(ten->CreateCoreWebView2ControllerWithOptions(window, options.Get(), done.Get()), "options");
+      options->put_IsInPrivateModeEnabled(Has(L"private"));
+      Failed(ten->CreateCoreWebView2ControllerWithOptions(frame, options.Get(), done.Get()), "options");
     } else {
       Say("problem", "this WebView2 is too old");
     }
@@ -273,6 +295,7 @@ struct Viewer::Inside : std::enable_shared_from_this<Viewer::Inside> {
     view.Reset();
     controller.Reset();
     environment.Reset();
+    if (frame) DestroyWindow(std::exchange(frame, nullptr));
     return std::thread([browser, old = std::exchange(folder, {})] {
       if (browser) {
         if (WaitForSingleObject(browser, 3000) == WAIT_TIMEOUT) TerminateProcess(browser, 1);
@@ -296,10 +319,8 @@ Viewer::Viewer(flutter::FlutterEngine* engine, HWND window) : inside_(std::make_
     const auto* words = std::get_if<EncodableMap>(call.arguments());
     auto number = [&](const char* name) { return (LONG)std::get<int32_t>(words->at(EncodableValue(name))); };
     if (call.method_name() == "show" || call.method_name() == "move") {
-      me->place = {number("left"), number("top"), number("right"), number("bottom")};
-      if (call.method_name() == "move") {
-        if (me->controller) me->controller->put_Bounds(me->place);
-      } else {
+      me->Put({number("left"), number("top"), number("right"), number("bottom")});
+      if (call.method_name() == "show") {
         me->page = std::get<std::string>(words->at(EncodableValue("page")));
         if (me->view) me->view->Navigate(kPage);
         else if (!me->environment) me->Open();
