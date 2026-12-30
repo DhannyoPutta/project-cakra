@@ -21,7 +21,7 @@ class Hold {
   bool get isHeld => _now != null;
 
   /// `move` hears every move, `drop` where it was let go, but not if it was taken back, and `end`
-  /// always comes last.
+  /// always comes last. Only after `dispose` nothing is called any more, not even `end`.
   void begin(PointerDownEvent event, {required void Function(PointerMoveEvent event) move, VoidCallback? drop, VoidCallback? end}) {
     if (_now != null || event.buttons != kPrimaryButton) return;
     _now = _Held(event, move, drop, () {
@@ -30,7 +30,11 @@ class Hold {
     });
   }
 
-  void dispose() => _now?.over();
+  void dispose() {
+    final now = _now;
+    _now = null;
+    now?.over(isLeft: true);
+  }
 }
 
 class _Held extends GestureArenaMember {
@@ -69,13 +73,13 @@ class _Held extends GestureArenaMember {
     return KeyEventResult.handled;
   }
 
-  void over() {
+  void over({bool isLeft = false}) {
     if (_isOver) return;
     _isOver = true;
     GestureBinding.instance.pointerRouter.removeRoute(start.pointer, _hear);
     FocusManager.instance.removeEarlyKeyEventHandler(_onKey);
     if (!_isFar) _entry.resolve(GestureDisposition.rejected);
-    end();
+    if (!isLeft) end();
   }
 
   @override

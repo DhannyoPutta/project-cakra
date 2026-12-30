@@ -27,7 +27,8 @@ class Box extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context), title = titled ?? (this.title == null ? null : Text(this.title!));
     final all = [
-      if (title != null) Semantics(header: true, child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong), child: title)),
+      if (title != null) Semantics(header: true, child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong),
+        child: title)),
       ...children,
     ];
     return Semantics(

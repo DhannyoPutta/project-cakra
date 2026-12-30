@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../look/path.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../named.dart';
 import 'press.dart';
 
 class Button extends StatelessWidget {
@@ -17,9 +18,13 @@ class Button extends StatelessWidget {
     this.words, {
     super.key, required this.onPress, this.kind = 'plain', this.isLow = false, this.isOff = false, this.isWorking = false, this.isOpen, this.isOn,
     this.isFirst = false, this.sign, this.about, this.hint, this.focus, this.isWide = false,
+    this.isNamed = false,
   });
 
   final String words;
+
+  /// The words have a name in them, as in `Named`.
+  final bool isNamed;
   final VoidCallback? onPress;
 
   /// `main`, `plain` or `text`.
@@ -46,13 +51,14 @@ class Button extends StatelessWidget {
   Widget build(BuildContext context) {
     final isStill = isOff || isWorking, isText = kind == 'text';
     return Press(
-      onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus, about: about ?? words,
+      onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus, about: about ?? (isNamed ? words.replaceAll('`', '') : words),
       builder: (context, now) {
         final look = Look.of(context), colours = look.colours, isMain = kind == 'main';
         // Else as the words around it.
         final own = DefaultTextStyle.of(context).style.color ?? colours.text;
         final colour = isStill ? colours.onOff : isMain ? colours.onMain : !isText ? own : now.isOver ? colours.linkHover : colours.medium;
-        final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover : colours.card;
+        final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover
+          : colours.card;
         final isOnPlain = kind == 'plain' && (isOn ?? false);
         final line = isStill || kind != 'plain' ? null : isOnPlain ? colours.main : colours.tagEdge;
         return Container(
@@ -69,8 +75,8 @@ class Button extends StatelessWidget {
             children: [
               if (isWorking) Working(colour: colour) else if (sign case final sign?) Shape(sign, colour: colour),
               Flexible(
-                child: Text(
-                  words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                child: Text.rich(
+                  isNamed ? namedSpan(words) : TextSpan(text: words), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
                   style: look.words(
                     size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, weight: isMain && !isStill ? Fonts.strong : Fonts.plain,
                     decoration: isText && now.isOver ? TextDecoration.underline : null,
@@ -114,7 +120,8 @@ class SignButton extends StatelessWidget {
       return Container(
         width: size, height: size, alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundButton),
+          color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null,
+          borderRadius: BorderRadius.circular(Shapes.roundButton),
         ),
         child: Shape(sign, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
       );
