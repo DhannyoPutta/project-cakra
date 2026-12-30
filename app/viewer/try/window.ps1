@@ -3,7 +3,7 @@ param([switch] $Kill)
 . "$PSScriptRoot\look.ps1"
 $here = "$env:LOCALAPPDATA\cakra-win\flutter-viewer"; $out = "$here\out\window"; Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue; $null = New-Item -ItemType Directory $out
 node -e "import('file:///' + process.argv[1].replaceAll('\\','/')).then((m) => require('fs').writeFileSync(process.argv[2], m.plain))" "$here\viewer\try\pages.mjs" "$out\page.html"
-$env:APP_AWAY = '1'
+$env:APP_AWAY = '1'; $since = Get-Date
 $app = Start-Process "$here\whole\build\windows\x64\runner\Release\cakrawala-app.exe" -ArgumentList "`"$out`"" -PassThru
 function Until($words) { for ($i = 0; $i -lt 400; $i++) { if ((Test-Path "$out\said.txt") -and (Get-Content "$out\said.txt" -Raw) -match $words) { return }; Start-Sleep -Milliseconds 50 }; "never: $words" }
 function Step($name, $wait = 500) { if ($name) { $null = New-Item -ItemType File "$out\$name" }; Start-Sleep -Milliseconds $wait; "$("$name".PadRight(8)) $([V]::Say($top))" }
@@ -22,3 +22,4 @@ $null = New-Item -ItemType File "$out\again"; Until '(?s)STEP again.*said shown'
 if ($Kill) { $viewer = @(& $mine | ? { $_.Name -eq 'viewer.exe' }); Stop-Process -Id $app.Id -Force; Start-Sleep 3; "app killed: $(Left)" }
 else { $null = New-Item -ItemType File "$out\end"; Start-Sleep 3; "app ended: $(Left)" }
 Get-Content "$out\said.txt"
+Judge $since

@@ -18,5 +18,18 @@ public static class V {
     return f == IntPtr.Zero ? "no page; keyboard " + Name(Focus(top)) : "frame " + At(f, t) + (above ? ", above Flutter" : ", BELOW Flutter") + "; page " + At(p, t) + "; browser " + At(k, t) + "; keyboard " + Name(Focus(top)) + (GetForegroundWindow() == top ? "; IN FRONT" : ""); }
 }
 "@
-$mine = { @(Get-CimInstance Win32_Process | ? { ($_.Name -eq 'viewer.exe') -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match 'cakrawala\.page') }) }
+# Only what these tests started: by the folder of the program, and for the browser by the box that it keeps its files in.
+# WhatsApp, Windows Search and others have programs with the same name.
+$mine = { @(Get-CimInstance Win32_Process | ? { ($_.Name -in 'viewer.exe', 'viewer_try.exe' -and $_.ExecutablePath -like "$env:LOCALAPPDATA\cakra-win\flutter-viewer\*") -or
+  ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -match '--user-data-dir="?[^"]*\\Packages\\cakrawala\.page\.[0-9a-f]{32}\\') }) }
 function Left { "$(@(& $mine).Count) processes, $(@(Get-ChildItem "$env:LOCALAPPDATA\Packages" -Filter 'cakrawala.page.*').Count) boxes" }
+# What Windows wrote down about crashes since then: event 1000, and each error window that the user saw. Windows needs
+# some seconds for the first. A log that cannot be read is an error and not a zero.
+function Crashes($since) {
+  Start-Sleep -Seconds 8
+  foreach ($log in 'Application', 'System') { $null = Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop }
+  $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue) + @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Application Popup'; StartTime = $since } -ErrorAction SilentlyContinue)
+  @($all | ? { "$(($_.Properties | % Value) -join ' ')" -match 'msedgewebview2|viewer|cakrawala|probe' } | Sort-Object TimeCreated | % { "$($_.TimeCreated.ToString('HH:mm:ss')) event $($_.Id) $((($_.Properties | Select-Object -First 7 | % Value) -join ' ') -replace '\s+', ' ')" })
+}
+# The last line of each test.
+function Judge($since) { $all = @(Crashes $since); $all; if ($all.Count) { "FAILED: $($all.Count) crashes in the event log"; exit 1 }; 'crashes in the event log: 0' }

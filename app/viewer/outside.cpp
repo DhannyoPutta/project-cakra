@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -280,6 +281,47 @@ std::vector<wchar_t> Surroundings(const std::wstring& folder) {
   return all;
 }
 
+#ifdef VIEWER_TRY
+// Tells which programs in the box crashed, also those that Windows keeps quiet about. `crashed TYPE CODE` for each.
+void WatchCrashes(HANDLE port) {
+  using Query = LONG(WINAPI*)(HANDLE, int, void*, ULONG, ULONG*);
+  const auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess"));
+  struct One { HANDLE process; std::string type; };
+  std::map<DWORD, One> all;
+  DWORD what = 0;
+  ULONG_PTR key = 0;
+  OVERLAPPED* about = nullptr;
+  while (GetQueuedCompletionStatus(port, &what, &key, &about, INFINITE)) {
+    const DWORD number = (DWORD) reinterpret_cast<uintptr_t>(about);
+    if (what == JOB_OBJECT_MSG_NEW_PROCESS) {
+      const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, number);
+      if (!process) { Tell("unwatched " + std::to_string(number)); continue; }
+      // 60 is the command line, as a UNICODE_STRING with its text behind it.
+      std::vector<char> room(1 << 16);
+      std::string type = "main";
+      if (query && query(process, 60, room.data(), (ULONG)room.size() - 2, nullptr) >= 0) {
+        const std::wstring line = *reinterpret_cast<wchar_t**>(room.data() + 8);
+        const size_t at = line.find(L"--type=");
+        if (at != std::wstring::npos) {
+          type.clear();
+          for (size_t i = at + 7; i < line.size() && line[i] != L' ' && line[i] != L'"'; i++) type += (char)line[i];
+        }
+      }
+      all[number] = {process, type};
+    } else if ((what == JOB_OBJECT_MSG_EXIT_PROCESS || what == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) && all.count(number)) {
+      DWORD code = 0;
+      GetExitCodeProcess(all[number].process, &code);
+      CloseHandle(all[number].process);
+      // All codes of a crash begin with 8 or C. An end that somebody asked for has a small number.
+      char words[96];
+      sprintf_s(words, "crashed %.60s %08lx", all[number].type.c_str(), code);
+      if (code >= 0x80000000 && code < 0xF0000000) Tell(words);
+      all.erase(number);
+    }
+  }
+}
+#endif
+
 struct Started {
   HANDLE process = nullptr, job = nullptr;
   std::string problem;
@@ -297,6 +339,11 @@ Started StartInside(PSID box, const std::wstring& folder, const std::wstring& gi
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
   limits.JobMemoryLimit = kMemory;
   if (!started.job || !SetInformationJobObject(started.job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) return fails("job");
+#ifdef VIEWER_TRY
+  JOBOBJECT_ASSOCIATE_COMPLETION_PORT to{nullptr, CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1)};
+  if (!to.CompletionPort || !SetInformationJobObject(started.job, JobObjectAssociateCompletionPortInformation, &to, sizeof to)) return fails("watch");
+  std::thread(WatchCrashes, to.CompletionPort).detach();
+#endif
 
   SIZE_T size = 0;
   InitializeProcThreadAttributeList(nullptr, 4, 0, &size);

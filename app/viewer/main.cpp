@@ -19,6 +19,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (count > 3) {
     given = words[3];
     auto has = [&](const wchar_t* one) { return (L"," + given + L",").find(L"," + std::wstring(one) + L",") != std::wstring::npos; };
+    // The tests start this from node, which gives its children its own silence about crashes. The app does not.
+    if (what == L"show") SetErrorMode(0);
     walls = {has(L"rules"), has(L"requests"), has(L"script"), has(L"switches"), has(L"box"), has(L"scripts")};
   }
 #endif
