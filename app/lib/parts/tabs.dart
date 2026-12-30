@@ -28,20 +28,18 @@ class Bar extends StatelessWidget {
   final bool isClosed;
   final VoidCallback? onPress;
 
-  static Widget _line(List<Widget> all) => Wrap(spacing: Gaps.l, crossAxisAlignment: WrapCrossAlignment.center, children: all);
-
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);
     Widget bar = DecoratedBox(
-      // The line of the open tab lies on it, so it takes no room.
       decoration: BoxDecoration(border: isClosed ? null : Border(bottom: BorderSide(color: look.colours.edge, width: Shapes.line))),
       child: Container(
-        constraints: const BoxConstraints(minHeight: Heights.bar), width: double.infinity, padding: const EdgeInsets.only(left: Gaps.l, right: Gaps.s),
-        child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: SizedBox(width: double.infinity, child: DefaultTextStyle(
-          style: look.words(size: Fonts.calm),
-          child: end.isEmpty ? _line(children) : _Ends(children: [_line(children), _line(end)]),
-        ))),
+        constraints: const BoxConstraints(minHeight: Heights.bar), width: double.infinity,
+        padding: EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.s, isClosed ? 0 : Shapes.line),
+        child: DefaultTextStyle(style: look.words(size: Fonts.calm), child: _Flow(hasEnd: end.isNotEmpty, children: [
+          ...children,
+          if (end.isNotEmpty) Wrap(spacing: Gaps.l, crossAxisAlignment: WrapCrossAlignment.center, children: end),
+        ])),
       ),
     );
     if (onPress != null) bar = GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: onPress, child: bar);
@@ -51,48 +49,83 @@ class Bar extends StatelessWidget {
   }
 }
 
-/// Two parts at both ends of a line. If there is no room for that, the second one stands below, at
-/// the right too.
-class _Ends extends MultiChildRenderObjectWidget {
-  const _Ends({required super.children});
+/// Parts next to each other, the last one at the right if `hasEnd`. What has no room begins the next
+/// line. A part that has to wrap by itself, such as many tabs, has whole lines alone.
+class _Flow extends MultiChildRenderObjectWidget {
+  const _Flow({required this.hasEnd, required super.children});
+  final bool hasEnd;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderEnds();
+  RenderObject createRenderObject(BuildContext context) => _RenderFlow(hasEnd);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFlow renderObject) => renderObject.hasEnd = hasEnd;
 }
 
-class _End extends ContainerBoxParentData<RenderBox> {}
+class _Part extends ContainerBoxParentData<RenderBox> {}
 
-class _RenderEnds extends RenderBox with ContainerRenderObjectMixin<RenderBox, _End>, RenderBoxContainerDefaultsMixin<RenderBox, _End> {
-  @override
-  void setupParentData(RenderBox child) {
-    if (child.parentData is! _End) child.parentData = _End();
+class _RenderFlow extends RenderBox with ContainerRenderObjectMixin<RenderBox, _Part>, RenderBoxContainerDefaultsMixin<RenderBox, _Part> {
+  _RenderFlow(this._hasEnd);
+
+  bool _hasEnd;
+  set hasEnd(bool now) {
+    if (now == _hasEnd) return;
+    _hasEnd = now;
+    markNeedsLayout();
   }
 
   @override
-  double computeMinIntrinsicWidth(double height) => max(firstChild!.getMinIntrinsicWidth(height), lastChild!.getMinIntrinsicWidth(height));
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _Part) child.parentData = _Part();
+  }
+
+  /// In one line, without any end to the room.
+  static double _natural(RenderBox child) => child.getDryLayout(const BoxConstraints()).width;
 
   @override
-  double computeMaxIntrinsicWidth(double height) => firstChild!.getMaxIntrinsicWidth(height) + lastChild!.getMaxIntrinsicWidth(height);
+  double computeMinIntrinsicWidth(double height) => getChildrenAsList().fold(0, (most, child) => max(most, child.getMinIntrinsicWidth(height)));
 
   @override
-  double computeMinIntrinsicHeight(double width) => computeDryLayout(BoxConstraints(maxWidth: width)).height;
+  double computeMaxIntrinsicWidth(double height) => getChildrenAsList().fold(0.0, (all, child) => all + _natural(child)) + Gaps.l * max(0, childCount - 1);
+
+  @override
+  double computeMinIntrinsicHeight(double width) => getDryLayout(BoxConstraints(maxWidth: width)).height;
 
   @override
   double computeMaxIntrinsicHeight(double width) => computeMinIntrinsicHeight(width);
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild, null);
+  Size computeDryLayout(covariant BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild, null);
 
   @override
-  void performLayout() => size = _layout(constraints, ChildLayoutHelper.layoutChild, (child, at) => (child.parentData! as _End).offset = at);
+  void performLayout() => size = _layout(constraints, ChildLayoutHelper.layoutChild, (child, at) => (child.parentData! as _Part).offset = at);
 
   Size _layout(BoxConstraints constraints, Size Function(RenderBox child, BoxConstraints limits) lay, void Function(RenderBox child, Offset at)? put) {
-    final each = BoxConstraints(maxWidth: constraints.maxWidth), first = lay(firstChild!, each), last = lay(lastChild!, each), both = first.width + last.width;
-    final wide = constraints.maxWidth.isFinite ? constraints.maxWidth : both, isBeside = both <= wide;
-    final high = isBeside ? max(first.height, last.height) : first.height + last.height;
-    put?.call(firstChild!, Offset(0, isBeside ? (high - first.height) / 2 : 0));
-    put?.call(lastChild!, Offset(wide - last.width, isBeside ? (high - last.height) / 2 : first.height));
-    return constraints.constrain(Size(wide, high));
+    final room = constraints.maxWidth, lines = <List<(RenderBox, Size)>>[];
+    var used = 0.0, most = 0.0;
+    for (final child in getChildrenAsList()) {
+      final natural = _natural(child), own = lay(child, BoxConstraints(maxWidth: room));
+      final isNext = lines.isEmpty || used + Gaps.l + natural > room;
+      isNext ? lines.add([(child, own)]) : lines.last.add((child, own));
+      used = isNext ? natural : used + Gaps.l + natural;
+      most = max(most, min(used, room));
+    }
+    double high(List<(RenderBox, Size)> line) => line.fold(0, (most, part) => max(most, part.$2.height));
+    final all = lines.fold(0.0, (all, line) => all + high(line)), size = constraints.constrain(Size(room.isFinite ? room : most, all));
+    if (put == null) return size;
+    // What is free in height goes to all lines.
+    final more = lines.isEmpty ? 0.0 : max(0.0, size.height - all) / lines.length;
+    var top = 0.0;
+    for (final line in lines) {
+      final own = high(line) + more;
+      var left = 0.0;
+      for (final (child, box) in line) {
+        put(child, Offset(_hasEnd && child == lastChild ? size.width - box.width : left, top + (own - box.height) / 2));
+        left += box.width + Gaps.l;
+      }
+      top += own;
+    }
+    return size;
   }
 
   @override
@@ -100,6 +133,33 @@ class _RenderEnds extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
 
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) => defaultHitTestChildren(result, position: position);
+}
+
+/// Takes one less in height than it is, so that the line of the open tab lies on the edge of the row.
+class _OnEdge extends SingleChildRenderObjectWidget {
+  const _OnEdge({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderOnEdge();
+}
+
+class _RenderOnEdge extends RenderProxyBox {
+  static Size _less(Size own) => Size(own.width, max(0, own.height - Shapes.line));
+
+  @override
+  double computeMinIntrinsicHeight(double width) => max(0, super.computeMinIntrinsicHeight(width) - Shapes.line);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => max(0, super.computeMaxIntrinsicHeight(width) - Shapes.line);
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) => constraints.constrain(_less(child!.getDryLayout(constraints)));
+
+  @override
+  void performLayout() {
+    child!.layout(constraints, parentUsesSize: true);
+    size = constraints.constrain(_less(child!.size));
+  }
 }
 
 /// What the area is about. It has an edge of its own, or it would look like a tab. A quiet one is
@@ -113,8 +173,8 @@ class Name extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
     return Semantics(header: true, child: Container(
-      // One more below, because of the edge of the row.
-      margin: isQuiet ? const EdgeInsets.fromLTRB(0, 9, 0, 10) : const EdgeInsets.fromLTRB(0, 7, 0, 8),
+      // As high as the tabs. In a narrow area it stands above them.
+      margin: const EdgeInsets.symmetric(vertical: 7),
       // Half a pixel up, so that these letters stand on one line with the smaller ones.
       padding: isQuiet ? null : const EdgeInsets.fromLTRB(6, 0.5, 6, 1.5),
       decoration: isQuiet ? null : BoxDecoration(
@@ -180,7 +240,7 @@ class TabsState extends State<Tabs> {
       canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
       child: widget.isTop
           ? ShrinkingLine(gap: 2, children: all)
-          : Wrap(spacing: Gaps.l, children: all),
+          : _OnEdge(child: Wrap(spacing: Gaps.l, runSpacing: -Shapes.line, children: all)),
     ));
   }
 }
