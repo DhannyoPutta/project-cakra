@@ -1,0 +1,11 @@
+name: chart_trial
+description: A view and a large chart, drawn by our own code. Throwaway.
+publish_to: none
+version: 0.0.1
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  uses-material-design: false
