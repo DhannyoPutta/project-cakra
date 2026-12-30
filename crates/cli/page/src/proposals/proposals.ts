@@ -195,6 +195,17 @@ export function kindOf(name: string): { kind: Kind; title: string } {
   return { kind: "story", title: file.replace(/-?\.md$/, "") };
 }
 
+/** What views, stories and charts do, or nothing if there are only steps. */
+export function quietWords(names: string[]): string | null {
+  const kinds = names.map((name) => kindOf(name).kind);
+  const said = [
+    kinds.some((kind) => kind === "view" || kind === "story") ? "A view and a story run nothing, so they add no weight and no rights." : "",
+    // Without it, the step could run inside another one, or in the database.
+    kinds.includes("chart") ? "A chart runs nothing by itself, but its step then keeps its result on this computer, also if it comes from a database. The weight above counts that." : "",
+  ].filter((one) => one !== "");
+  return said.length === 0 ? null : [...said, "Without the tick, they stay as they are."].join(" ");
+}
+
 /** Such as `2 steps and 1 view`. */
 export function counted(names: string[]): string {
   const many = (kind: Kind) => names.filter((name) => kindOf(name).kind === kind).length;

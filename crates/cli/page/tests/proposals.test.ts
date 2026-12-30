@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listed, uncoded } from "../src/names.ts";
 import {
-  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, kindOf, marksOf, noRightsWords, resultWords, stayWords, stepWords, takenWords, toggled,
+  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, kindOf, marksOf, noRightsWords, quietWords, resultWords, stayWords, stepWords, takenWords, toggled,
   topWords, workWords, type FileOf, type ResultOf, type StepOf, type Waiting, type Weight,
 } from "../src/proposals/proposals.ts";
 import { differing, EMPTY, type Card, type View } from "../src/views/views.ts";
@@ -15,6 +15,15 @@ const step = (name: string, more: Partial<StepOf> = {}): StepOf => ({
   work: [null, null], columns_gone: null, columns_new: null, view: null, ...more,
 });
 const file = (name: string): FileOf => ({ file: name, is_project: name === "cakrawala.toml", is_new: false, lines: [], notes: [] });
+
+test("nobody says of a chart that it changes nothing else, because its step keeps a result for it", () => {
+  assert.equal(quietWords(["daily"]), null);
+  assert.equal(quietWords(["daily", "views/week.toml"]), "A view and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.");
+  const chart = quietWords(["charts/cups.toml"])!;
+  assert.match(chart, /^A chart runs nothing by itself, but its step then keeps its result on this computer, also if it comes from a database\./);
+  assert.doesNotMatch(chart, /no weight|view/);
+  assert.match(quietWords(["stories/daily.md", "charts/cups.toml"])!, /^A view and a story .+ A chart runs nothing by itself.+ Without the tick/);
+});
 
 test("the line at the top names every proposal that can be read", () => {
   assert.equal(topWords([]), null);

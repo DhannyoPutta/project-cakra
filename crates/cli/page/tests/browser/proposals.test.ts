@@ -128,7 +128,7 @@ for (const { name, start } of browsers) {
     await has(step("The story total"), "story changed");
     await has(`${step("The story total")} [data-is="gone"]`, "All days together.");
     await has(`${step("The story total")} [data-is="new"]`, HOSTILE);
-    await has(HERE, "A view, a chart and a story run nothing");
+    await has(HERE, "A view and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.");
     await has(ANSWER, "Take 1 step, 2 views and 1 story");
     assert.equal(await browser.js("window.isHtml"), undefined);
     assert.equal(await browser.js(`document.querySelector("from-project")`), null);

@@ -23,7 +23,7 @@ import "../views/views.css";
 import { ViewCard, Wrong } from "../views/ViewCard.tsx";
 import { differing, stepOf, usedBy, type Card, type View } from "../views/views.ts";
 import {
-  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, isWhole, kindOf, noRightsWords, resultWords,
+  agoOf, alongWords, changesOf, codeWords, counted, earlierWords, filesOf, halfWords, hasMore, isWhole, kindOf, noRightsWords, quietWords, resultWords,
   stayWords, stepWords, takenWords, topWords, workWords, type About, type FileOf, type Half, type ResultOf, type Shown, type StepOf,
   type Waiting, type Weight,
 } from "./proposals.ts";
@@ -154,6 +154,7 @@ const NAMES = { before: "Before", now: "With this" };
 function Whole({ about, proposing, state }: { about: About; proposing: Proposing; state: State }) {
   const { name, steps, since, results, between, is_all, mistakes, reasons, rights, files = [], others = [], stay = [] } = about;
   const { of, rest } = filesOf(steps, files);
+  const quiet = quietWords(steps.map(({ name }) => name));
   const more = results.filter(hasMore);
   const stays = stayWords(stay);
   const coming = new Set(steps.filter(({ is, is_picked }) => is_picked && is !== "gone").map(({ name }) => name));
@@ -183,9 +184,7 @@ function Whole({ about, proposing, state }: { about: About; proposing: Proposing
           {step.view && <Sides {...step.view} state={state} coming={coming} />}
         </Step>
       ))}
-      {steps.some(({ name }) => kindOf(name).kind !== "step") && (
-        <p className="soft">A view, a chart and a story run nothing, so they add no weight and no rights. Without the tick, they stay as they are.</p>
-      )}
+      {quiet && <p className="soft">{quiet}</p>}
       {rest.map((file) => <Box key={file.file} title={<FileName file={file} />}><Changed file={file} /></Box>)}
       {more.length > 0 && (
         <div className="came">

@@ -1104,6 +1104,7 @@ Asked for by the owner, for workflows where one wants to look at a result at onc
 - **One result can go to many charts and many steps at once.** Each has a wire of its own.
 - **There is one kind of card, "Chart", and not one for each chart.** One picks the chart from pictures while adding the card, so it shows at once, and can change to another chart later.
 - **A chart card is not a step.** It draws the result again when the step has run, and changing it runs nothing.
+- **A step keeps its result while a chart draws it**, also a step that would otherwise run inside another one. For a step of a database, its rows are then copied to this computer when it runs. Whoever takes a proposal with a chart is told so.
 - **It is built directly after step 4 and before the lasso**, because it uses the parts of step 4.
 
 ### D57. The board comes with a dark and a light theme (29 December 2026)

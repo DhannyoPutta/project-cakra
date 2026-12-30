@@ -120,7 +120,8 @@ pub fn all(rows: bool) -> Vec<Tool> {
                 a chart made of layers, `across` is a column, and `draw` a list such as \
                 `[{ line = \"cups\", from = \"daily\", name = \"Sold\" }]`, also with `bars`, \
                 `points` or `band`. `charts/NAME.toml` is one such card, without `[[card]]`, that \
-                stands on the canvas beside the step whose result it draws. Deleting one of these files in the branch changes nothing \
+                stands on the canvas beside the step whose result it draws. That step then keeps \
+                its result, also if it would run inside another one without the chart. Deleting one of these files in the branch changes nothing \
                 in the project.",
             takes: json!({
                 "branch": text("The name of the branch"),
