@@ -94,6 +94,7 @@ class ShellScreen extends Teller {
 
   /// What is not on the screen yet.
   final _todo = Queue<VoidCallback>();
+  bool get isBehind => _todo.isNotEmpty;
   Future<void>? _showing;
 
   Future<void> _show() => _showing ??= _showAll().whenComplete(() => _showing = null);

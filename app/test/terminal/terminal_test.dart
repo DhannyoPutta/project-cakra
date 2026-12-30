@@ -19,7 +19,7 @@ import '../see.dart';
 
 /// Remembers all that was said and typed.
 class Shells {
-  Shells(WidgetTester tester) {
+  Shells(this.tester) {
     addTearDown(() => screen.dispose());
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'];
@@ -28,6 +28,7 @@ class Shells {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
   }
 
+  final WidgetTester tester;
   late final MadeUp door = MadeUp((asked) {
     if (refusal != null && asked.path == '/terminal/keys') throw Refusal('trouble', refusal!);
     return asked.path == '/terminal' ? {'shell': shell} : null;
@@ -58,6 +59,14 @@ Future<Shells> start(WidgetTester tester, {String theme = 'dark', VoidCallback? 
   return shells;
 }
 
+/// On a slow computer, what the shell said can need more than one frame.
+Future<void> hear(Shells shells) async {
+  await shells.tester.pump();
+  while (shells.screen.isBehind) {
+    await shells.tester.pump();
+  }
+}
+
 /// Lets the shell listen no more, so that no timer is left.
 Future<void> end(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
@@ -79,7 +88,7 @@ void main() {
       expect((asked.body! as Json)['columns'], greaterThan(80));
       expect((asked.body! as Json)['rows'], greaterThan(15));
       shells.say('\x1b[32mme@here\x1b[0m:\x1b[34m~/cafe\x1b[0m\$ ls\r\n\x1b[1mdata\x1b[0m  cakrawala.toml  \x1b[31mred\x1b[0m\r\n', isStart: true);
-      await tester.pump();
+      await hear(shells);
       expect(shells.text, contains('data  cakrawala.toml  red'));
       await tester.pump();
       await see(tester, 'terminal_$theme');
@@ -92,7 +101,7 @@ void main() {
     shells.say('caf\xc3');
     shells.say('\xa9 \xf0\x9f');
     shells.say('\x98\x80.');
-    await tester.pump();
+    await hear(shells);
     expect(shells.text, contains('café 😀.'));
     await end(tester);
   });
@@ -101,7 +110,7 @@ void main() {
     final shells = await start(tester);
     shells.say(r'$ ');
     shells.screen.takesFocus = true;
-    await tester.pump();
+    await hear(shells);
     await tester.pump();
     expect(shells.screen.focus.hasFocus, isTrue);
     tester.testTextInput.enterText('ls');
@@ -114,7 +123,7 @@ void main() {
   testWidgets('it goes on where it was after something else showed, and gets the keyboard back', (tester) async {
     final shells = await start(tester);
     shells.say('one\r\n', isStart: true);
-    await tester.pump();
+    await hear(shells);
     shells.screen.focus.requestFocus();
     await tester.pump();
     final wasSpot = shells.lines.single.spot;
@@ -130,7 +139,7 @@ void main() {
     expect(shells.sizes, hasLength(1));
     expect(shells.screen.focus.hasFocus, isTrue);
     shells.say('two\r\n');
-    await tester.pump();
+    await hear(shells);
     expect(shells.text, contains('one\ntwo'));
     await end(tester);
   });
@@ -141,7 +150,7 @@ void main() {
     // Somebody goes through the tabs with the keyboard.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.home);
     shells.screen.takesFocus = true;
-    await tester.pump();
+    await hear(shells);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.home);
     await tester.pump();
     expect(shells.screen.focus.hasFocus, isFalse);
@@ -152,7 +161,7 @@ void main() {
     int times = 0;
     final shells = await start(tester, onLeave: () => times += 1);
     shells.screen.takesFocus = true;
-    await tester.pump();
+    await hear(shells);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.f6);
     expect(times, 1);
@@ -163,10 +172,10 @@ void main() {
   testWidgets('a program that asks gets one answer, and only at once', (tester) async {
     final shells = await start(tester);
     shells.say('\x1b[6n');
-    await tester.pump();
+    await hear(shells);
     expect(shells.typed, '\x1b[1;1R');
     shells.say('\x1b[6n', isPast: true);
-    await tester.pump();
+    await hear(shells);
     expect(shells.typed, '\x1b[1;1R');
     await end(tester);
   });
@@ -175,7 +184,7 @@ void main() {
     final shells = await start(tester);
     shells.say('choose\r\n');
     shells.screen.takesFocus = true;
-    await tester.pump();
+    await hear(shells);
     await tester.pump();
     final mouse = await tester.startGesture(const Offset(33, 24), kind: PointerDeviceKind.mouse);
     await mouse.moveBy(const Offset(200, 0));
@@ -200,7 +209,7 @@ void main() {
     testWidgets('lines that would run at once are only pasted after a yes ($theme)', (tester) async {
       final shells = await start(tester, theme: theme)..copied = 'cd data\nls\nrm old.csv\n'..say(r'$ ');
       shells.screen.takesFocus = true;
-      await tester.pump();
+      await hear(shells);
       await tester.pump();
       Finder button(String words) => find.widgetWithText(Button, words);
       Future<void> key(LogicalKeyboardKey key) async {
@@ -239,12 +248,12 @@ void main() {
       expect((shells.typed, button('Paste').evaluate().length, shells.screen.focus.hasFocus), ('cd data\rls\rrm old.csv\r', 0, true));
       // A shell that is told where pasted text ends needs no question.
       shells.say('\x1b[?2004h');
-      await tester.pump();
+      await hear(shells);
       await paste();
       expect(shells.typed, endsWith('\x1b[200~cd data\rls\rrm old.csv\r\x1b[201~'));
       // Nor does it wait where nobody sees it.
       shells.say('\x1b[?2004l');
-      await tester.pump();
+      await hear(shells);
       shells.copied = 'ls\n';
       await paste();
       expect(find.text('It runs at once in this shell.'), findsOneWidget);
@@ -317,7 +326,7 @@ void main() {
   testWidgets('nobody listens in a hidden window', (tester) async {
     final shells = await start(tester);
     shells.say('here\r\n');
-    await tester.pump();
+    await hear(shells);
     void turn(AppLifecycleState state) => tester.binding.handleAppLifecycleStateChanged(state);
     turn(AppLifecycleState.inactive);
     turn(AppLifecycleState.hidden);
@@ -346,7 +355,7 @@ void main() {
   testWidgets('after exit, Enter starts a new shell', (tester) async {
     final shells = await start(tester);
     shells.say('exit\r\n', isStart: true, isOver: true);
-    await tester.pump();
+    await hear(shells);
     expect(shells.text, contains('The shell has ended. Press Enter to start a new one.'));
     shells.screen.terminal.textInput('a');
     await tester.pump();
@@ -357,7 +366,7 @@ void main() {
     expect(shells.door.paths.where((path) => path == '/terminal'), hasLength(2));
     shells.from = 0;
     shells.say(r'new$ ', isStart: true);
-    await tester.pump();
+    await hear(shells);
     expect(shells.text, isNot(contains('ended')));
     shells.screen.terminal.textInput('b');
     await tester.pump();
@@ -368,7 +377,7 @@ void main() {
   testWidgets('it tries again when the line breaks, and says why it cannot', (tester) async {
     final shells = await start(tester);
     shells.say('one ');
-    await tester.pump();
+    await hear(shells);
     shells.lines.last.line.addError(const Refusal('trouble', 'Cakrawala does not answer'));
     await tester.pump();
     await tester.pump();
