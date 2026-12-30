@@ -113,6 +113,7 @@ class _Reader {
     final waiting = [root];
     while (waiting.isNotEmpty) {
       final part = waiting.removeLast();
+      _many++;
       if (part.values['id'] case final id?) _ids.putIfAbsent(id, () => part);
       if (part.name == 'style') _rules.read(part.words);
       if (part.name == 'image') _pictures.add(part);
@@ -123,6 +124,7 @@ class _Reader {
 
   final Part root;
   final Map<String, ui.Image> images;
+  int _many = 0;
   final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
   final _open = <Part>{}, _clips = <String, Path>{}, _fades = <String, _Fade?>{};
   final _pieces = <ui.Picture>[];
@@ -253,15 +255,15 @@ class _Reader {
     }
   }
 
-  /// So long nothing else in the window has to wait.
-  static const _slice = Duration(milliseconds: 6);
+  /// So long nothing else in the window has to wait, if there are that many parts.
+  static const _slice = Duration(milliseconds: 6), _manyParts = 1000;
   final _watch = Stopwatch();
 
   Future<ui.Picture> _recordAll() async {
     final recorder = ui.PictureRecorder();
     _canvas = Canvas(recorder);
     _isDrawing = true;
-    _watch.start();
+    if (_many > _manyParts) _watch.start();
     try {
       if (_enter(root, Wearing()) case (:final look, :final leave)?) {
         await _drawAll(root.parts, look.wear);
