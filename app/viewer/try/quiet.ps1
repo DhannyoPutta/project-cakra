@@ -5,7 +5,7 @@ Add-Type -Namespace Q -Name Shell -MemberDefinition '[DllImport("shell32.dll")] 
 function Who {
   $state = 0; $null = [Q.Shell]::SHQueryUserNotificationState([ref] $state)
   if ($state -in 2, 3, 4) { return "a program fills the screen (state $state)" }
-  $game = Get-Process | ? { $_.Path -match '\\(steamapps\\common|Epic Games|GOG Galaxy\\Games|GOG Games|XboxGames|EA Games|Ubisoft Game Launcher\\games)\\' -and $_.Path -notmatch '\\Epic Games\\(Launcher|Epic Online Services)\\' -or $_.Name -match '^(Astro|NeedForSpeed)' } | Select-Object -First 1
+  $game = Get-Process | ? { $_.Path -match '\\(steamapps\\common|Epic Games|GOG Galaxy\\Games|GOG Games|XboxGames|EA Games|Ubisoft Game Launcher\\games)\\' -and $_.Path -notmatch '\\Epic Games\\(Launcher|Epic Online Services)\\|wallpaper_engine|SteamVR' -or $_.Name -match '^(Astro|NeedForSpeed)' } | Select-Object -First 1
   if ($game) { return "$($game.Name) runs" }
 }
 if (-not $Until) { $who = Who; if ($who) { $who } else { 'quiet' }; exit }
