@@ -1,4 +1,5 @@
 # Asks Windows where the page is in the window of the app and who has the keyboard. The other scripts read it in.
+[Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'  # What it starts gets the same.
 Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class V {
