@@ -119,6 +119,12 @@ class _WayState extends State<_Way> {
   int? _ringed;
 
   @override
+  void initState() {
+    super.initState();
+    watchKeys();
+  }
+
+  @override
   void dispose() {
     _hold.dispose();
     for (final node in _nodes) {
@@ -198,7 +204,7 @@ class _WayState extends State<_Way> {
               onIncrease: isOff ? null : () => _turn(i, values[i] + step), onDecrease: isOff ? null : () => _turn(i, values[i] - step),
               child: Focus(
                 focusNode: _nodes[i], canRequestFocus: !isOff, onKeyEvent: (_, event) => _onKey(i, event),
-                onFocusChange: (hasFocus) => setState(() => _ringed = hasFocus && HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty ? i : _ringed == i ? null : _ringed),
+                onFocusChange: (hasFocus) => setState(() => _ringed = hasFocus && isByKey ? i : _ringed == i ? null : _ringed),
                 child: CustomPaint(
                   foregroundPainter: _ringed == i ? RingPainter(colours.main, round: _handle / 2) : null,
                   child: SizedBox.square(dimension: _handle, child: DecoratedBox(decoration: BoxDecoration(color: isOff ? colours.onOff : colours.knob, shape: BoxShape.circle))),

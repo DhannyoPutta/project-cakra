@@ -185,6 +185,12 @@ class _PadState extends State<_Pad> {
   bool _isByKey = false;
 
   @override
+  void initState() {
+    super.initState();
+    watchKeys();
+  }
+
+  @override
   void dispose() {
     _hold.dispose();
     _focus.dispose();
@@ -215,7 +221,7 @@ class _PadState extends State<_Pad> {
     return Semantics(
       container: true, slider: true, label: words, value: said,
       child: Focus(
-        focusNode: _focus, onKeyEvent: _onKey, onFocusChange: (_) => setState(() => _isByKey = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
+        focusNode: _focus, onKeyEvent: _onKey, onFocusChange: (_) => setState(() => _isByKey = isByKey),
         child: MouseRegion(cursor: SystemMouseCursors.precise, child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (event) {

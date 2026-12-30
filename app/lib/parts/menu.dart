@@ -193,7 +193,7 @@ class Item extends StatelessWidget {
   Widget build(BuildContext context) {
     final line = Press(
       about: [words, ?more, ?below].join(' '), onPress: onPress, isOff: isOff, focus: focus, round: Shapes.roundItem, ring: isInMenu ? null : -Shapes.focus,
-      builder: (context, now) => ItemFace(words, isOff: isOff, isAt: now.isOver || Focus.of(context).hasPrimaryFocus, isCode: isCode, more: more, below: below),
+      builder: (context, now) => ItemFace(words, isOff: isOff, isAt: now.isOver || now.hasFocus, isCode: isCode, more: more, below: below),
     );
     return isApart ? Apart(child: line) : line;
   }
