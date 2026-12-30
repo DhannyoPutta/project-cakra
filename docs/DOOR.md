@@ -1,0 +1,169 @@
+# The door of the core
+
+The Rust core does the work. Whatever shows it is a launcher: our app, the web page, or something that you make, in any language (D64). All of them use what is written here and nothing else.
+
+The core counts, grades, reads files and finds the words. A launcher asks, draws, and says what somebody clicked. If you catch yourself working out a grade or reading a project file, look here first.
+
+**This is door 1.** It is a draft until the first release. After that, the number grows with each change that an older launcher would not get along with. New calls and new fields are no such change, so ignore what you do not know.
+
+`spikes/12-flutter-risks/other-launcher/launcher.py` is a small launcher with nothing but Python's standard library.
+
+## Start it
+
+```
+cakrawala board --launcher [--terminal] [FOLDER]
+```
+
+It prints one line of JSON and nothing else. It always has `door`, and one of these:
+
+| Line | What it means |
+|---|---|
+| `{"door": 1, "address": "http://127.0.0.1:40123", "key": "…"}` | It runs, with the project of the folder as its first tab. Without a folder, no project is open yet. |
+| `{"door": 1, "opened": "cafe is now a tab in the Cakrawala that you have open.", "is_seen": true}` | One core was running already and took the project in. This one ended. It is also how a launcher opens a folder that the user chose: start it once more. `is_seen` is false if the other one has nothing open that shows it. Then say the sentence. |
+| `{"door": 1, "problem": "…"}` | It did not start. |
+
+Keep its input open. When that closes, the core stops all runs and ends, also if the launcher crashed. Ctrl-C does the same.
+
+`--terminal` lets the launcher open shells. Without it, the calls for that refuse.
+
+## Ask it
+
+Everything is HTTP on this computer, with JSON in both directions.
+
+- A body is JSON with the header `Content-Type: application/json`, or it is refused. Only pictures and pages are sent as they are.
+- Each request needs the header `Cakrawala-Key` with the key. Keep the key out of addresses, logs and saved files. Whoever has it can run the projects of the user.
+- Send no `Origin`, or the address of the core itself.
+- Each answer to a request with the right key has a header `Cakrawala-Proof`, also a refusal. It stays the same as long as the core runs. If you had one and it is missing or different, another program has taken over the address: stop, and send the key no more.
+- A refusal has a status from 400 on and `{"error": "a_word", "message": "A sentence for the user."}`. Show the message as it is. `no_key`, `wrong_host` and `wrong_origin` come without a proof and do not get better with another try.
+- Names, texts and values come from projects, and those can be from strangers. Show them as plain text. Never as HTML, never as something to run.
+- Unknown fields in a question are refused. Unknown fields in an answer are news from a newer core.
+
+## Hear what changes
+
+`GET /api/changes?at=1&beside=2` stays open and sends events, as server-sent events do. `at` is the tab that you show and `beside` a second one. Both can be missing.
+
+| Event | Data |
+|---|---|
+| `tabs` | The row of all tabs, as `GET /api/tabs` gives it. |
+| `state` | Everything about the project `at`, whenever something other than progress changed. |
+| `run` | `run` and the `steps` of the run with how each stands, several times a second while one goes on. Put them over the last state. |
+| `state beside`, `run beside` | The same for the second one. |
+
+Lines that begin with `:` say nothing. Whoever is slow gets only the newest. After a break, connect again and forget what you had.
+
+## For all projects
+
+| Call | What it does |
+|---|---|
+| `GET /api/tabs` | `tabs` (each with `at`, its number in all calls), `wanted` (the tab that somebody just asked for), `arrangement`, `has_terminal`. |
+| `GET /api/changes` | See above. |
+| `GET /api/known` | Projects that were open before: `id`, `name`, `folder`. |
+| `POST /api/open` | `{id}` of a known one. Gives `{at}`. No call takes a path. For another folder, start the core once more. |
+| `POST /api/close` | `{at}`. What runs there goes on. |
+| `GET /api/parts` | Every ready-made part for cards, with its settings. |
+| `POST /api/areas` | Remembers where the areas of the launcher are. |
+| `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, or `#rrggbb`. A post has only what changed. |
+| `POST /api/page` | Only for launchers in a browser: gives a one-time place for a page that a step made. |
+
+## For one project
+
+All of these begin with `/api/at/{at}`. The names of the shapes are those in the source, which says every field.
+
+**The state and runs**
+
+| Call | What it does |
+|---|---|
+| `GET /state` | The same as the event `state`. `mistakes` means there are no steps to show. `question` has to be answered with `/allow` before anything of the project runs. |
+| `POST /allow` | `{id}` of the question that the user saw. |
+| `POST /look` | `{}`. Looks at the project again. |
+| `POST /run` | `{step?, heavy?}`: one step and what it needs, or everything. Gives `started`, or `asks` about heavy steps, which `heavy` then answers with its `id`. |
+| `POST /dismiss` | `{id}`. The question about heavy steps gets no answer. |
+| `POST /stop` | `{}`. Ends the run. |
+| `POST /light` | `{on}`. Whether light SQL runs by itself. |
+
+**Changing it**
+
+| Call | What it does |
+|---|---|
+| `POST /change` | `{change, place?}`: `Change` in `edit/steps.rs`, told apart by `do`. Gives `undo`, a number, after a delete. |
+| `POST /undo` | `{id}` with that number. |
+| `POST /places` | `{cards: {name: {after?, before?, by: [x, y]} or null}}`. Where cards stand. |
+| `POST /cards` | `{open: [names]}`. The cards that show their settings. |
+| `POST /views` | `Change` in `views/change.rs`. Gives `view`, the name of its file. |
+| `POST /charts` | `{change, place?}`: `Change` in `views/charts.rs`. Gives `chart`. |
+| `GET /data` | Files of the project that can be data. |
+
+**Reading a step**
+
+`past` in any of these is the number of an earlier run, and then the answer is from there. `result` can be left out if there is only one.
+
+| Call | What it does |
+|---|---|
+| `GET /steps/{step}/rows` | `?result=&from=&most=&past=`: some rows of a table. |
+| `POST /steps/{step}/rows` | `Sifting`: the same, sorted or only some of them. If that means reading a lot, it says so first and wants `knows: true`. |
+| `POST /steps/{step}/values` | `Column`: which values a column has. |
+| `GET /steps/{step}/drawn` | `Layer`: one layer of a chart from a table. |
+| `GET /steps/{step}/text` | `?result=&past=`. A text. |
+| `GET /steps/{step}/image` | `?result=&name=&past=`. The bytes of a picture. |
+| `GET /steps/{step}/file` | `?result=&past=`. A result as a file. |
+| `GET /steps/{step}/style` | How a chart looks, if a step says it. |
+| `GET /steps/{step}/section` | What the project file says about it: `file`, `line`, `text`. Also while it has mistakes. |
+| `GET /steps/{step}/log` | What it printed in its last run. |
+| `GET /steps/{step}/why` | Why it stands as it does. |
+| `GET /steps/{step}/code`, `POST` | The code, or `{text, before, other?}` to save it. `before` is the `version` that was changed. If the file has something else by now, nothing is written and `now` has it. |
+| `GET /steps/{step}/story`, `POST` | The same for the text that explains a step. |
+| `POST /steps/{step}/story/pictures` | The bytes of a picture for it. Gives `path`. |
+| `GET /stories/pictures/{name}` | One of these. |
+| `POST /stories/cards` | `{texts, past?}`: what is on the cards with these texts. |
+| `POST /stories/card` | `{text, shows}`: the text of a card that shows something else. |
+| `POST /figure` | `{show, past?}`: what a ready-made part shows, counted by the core. |
+| `POST /figure/row` | `{show, at: [x, y], past?}`: the whole row behind one point. |
+
+**Earlier runs**
+
+| Call | What it does |
+|---|---|
+| `GET /history` | `?before=`: the runs, the newest first. |
+| `GET /history/{id}` | The state as it was in that run. |
+| `GET /history/compare` | `?one=&other=`: two runs, or one and now. |
+| `POST /history/{id}/star` | `{on}`. Keeps it for good. |
+| `GET /history/{id}/back`, `POST` | What bringing it back would change, and then `{id}` of that answer to do it. |
+| `POST /history/limit` | `{limit}`, such as `"10 GB"`. |
+
+**What agents propose**
+
+| Call | What it does |
+|---|---|
+| `GET /proposals/{name}` | `?take=`: what it changes, and what taking only these steps would do. |
+| `POST /proposals/{name}/take` | `{steps, id}`. |
+| `POST /proposals/{name}/refuse` | `{id, why?}`. |
+
+**The scratchpad**
+
+| Call | What it does |
+|---|---|
+| `POST /tries` | `{language}`. A new one. Its results are in the state. |
+| `POST /tries/{id}` | `{language, text}`. |
+| `POST /tries/{id}/run` | `{allow?}`. |
+| `POST /tries/{id}/stop`, `/tries/{id}/allow`, `/tries/{id}/delete` | |
+| `POST /tries/{id}/step` | `{name}`. Makes a step of it. |
+| `GET /tries/{id}/rows` | `?from=&most=`. |
+| `GET /tries/{id}/picture` | `?number=`, counted from 1. |
+
+**The terminal**, only with `--terminal`
+
+| Call | What it does |
+|---|---|
+| `POST /terminal` | `{columns, rows}`. Starts the shell of the project or goes on with it. Gives `shell`, its number. |
+| `GET /terminal` | `?shell=&from=&beside=&beside_shell=&beside_from=`. Stays open and sends events `said`, and `said beside` about the project `beside`. Each has `shell`, `from`, `text`, `is_start`, `is_past` and `is_over`. See below. |
+| `POST /terminal/keys` | `{shell, text}`. |
+| `POST /terminal/size` | `{shell, columns, rows}`. |
+
+In `text`, each letter stands for one byte, because a piece can end inside of a letter. After a break, ask again with the last `shell` and `from`. With `is_start`, clear the screen first: it is another shell, or you were too slow and something in between is lost. `is_past` is what was said before you listened, so do not answer what a program asks in it. After `is_over`, the shell has ended.
+
+## Good to know
+
+- The state from before a click can come once more after it. Go by the `id` of a question, not by the order.
+- How a step stands is in `standing.is`: `data`, `asks_first`, `unknown`, `inside`, `up_to_date`, `would_run`, `may_run`, `waiting`, `running`, `elsewhere`, `failed`, `stopped`, `skipped`, `not_run`, `cannot_run`. `word` and `more` say it for a person.
+- A result can come a moment after the state that says a step is done. `looks` in the state counts up when what is shown of a step can be different.
+- What a chart has to draw comes as numbers, at most 20,000 points. The launcher puts them on the screen.

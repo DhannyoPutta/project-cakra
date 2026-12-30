@@ -1,13 +1,16 @@
 //! `cakrawala board`: the server behind the board, and what it says and does.
 
+use std::io::{BufRead, Read, Write};
+use std::process::Stdio;
+
 use serde_json::{Value, json};
 
 mod common;
 
 #[cfg(unix)]
 use common::assert_no_process;
-use common::board::{Board, step};
-use common::{Demo, ENDLESS, FREE, cakrawala, endless};
+use common::board::{Board, LONG, step};
+use common::{Demo, ENDLESS, FREE, cakrawala, command, endless};
 
 /// Numbers that need no package, so nothing comes from the internet.
 const PYPROJECT: &str = "[project]\nname = \"p\"\nversion = \"0\"\nrequires-python = \">=3.10\"\n";
@@ -1316,6 +1319,8 @@ fn the_look_is_remembered_for_all_projects_and_comes_with_the_page() {
     assert!(board.get("/").text().contains(first));
     let look = json!({ "theme": "light", "dark": "Navy", "light": "#c3ccd8" });
     assert_eq!(board.post("/api/look", &look).status, 200);
+    // What is no page asks for it.
+    assert_eq!(board.get("/api/look").json(), look);
     for (field, value) in [
         ("theme", json!("pink")),
         ("light", json!("\"><script>")),
@@ -2928,4 +2933,73 @@ fn code_is_changed_while_the_project_has_mistakes() {
     board.until("no mistake", |state| {
         state["mistakes"].is_null() && step(state, "a")["mistake"].is_null()
     });
+}
+
+/// Starts it as a program that shows the board itself, and gives the first line that it gets.
+fn launched(demo: &Demo, more: &[&str]) -> (std::process::Child, Value) {
+    let mut command = command(demo, &[&["board", "--launcher"], more].concat(), false);
+    let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
+    let mut line = String::new();
+    let mut said = std::io::BufReader::new(child.stdout.take().expect("output"));
+    said.read_line(&mut line).expect("a line");
+    (child, serde_json::from_str(&line).expect("JSON"))
+}
+
+#[test]
+fn another_launcher_gets_one_line_and_the_core_ends_with_it() {
+    let demo = small();
+    // It can start without a project, so that the user chooses one.
+    let (mut child, said) = launched(&demo, &[]);
+    assert_eq!(said["door"], 1);
+    let host = said["address"].as_str().expect("an address");
+    let host = host.strip_prefix("http://").expect("http");
+    let ask = |key: &str| {
+        let mut stream = std::net::TcpStream::connect(host).expect("connect");
+        let request = format!(
+            "GET /api/tabs HTTP/1.1\r\nConnection: close\r\nHost: {host}\r\nCakrawala-Key: {key}\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).expect("ask");
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).expect("an answer");
+        answer
+    };
+    let key = said["key"].as_str().expect("a key");
+    assert!(ask(key).contains(r#""tabs":[]"#), "{}", ask(key));
+    assert!(ask("wrong").contains("no_key"));
+
+    // Another start brings its project to the one that is there.
+    let folder = demo.folder.path().to_str().expect("text");
+    let (mut second, said) = launched(&demo, &[folder]);
+    assert!(
+        said["opened"]
+            .as_str()
+            .is_some_and(|how| how.contains("is now a tab")),
+        "{said}"
+    );
+    assert!(second.wait().expect("an end").success());
+    assert!(ask(key).contains(r#""at":1"#), "{}", ask(key));
+    let (mut third, said) = launched(&demo, &[]);
+    assert!(
+        said["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("open already")),
+        "{said}"
+    );
+    assert!(!third.wait().expect("an end").success());
+    let (mut wrong, said) = launched(&demo, &["nowhere"]);
+    assert!(
+        said["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("no project")),
+        "{said}"
+    );
+    assert!(!wrong.wait().expect("an end").success());
+
+    // A launcher that is gone closes this too, however it ended.
+    drop(child.stdin.take());
+    let since = std::time::Instant::now();
+    while child.try_wait().expect("a look").is_none() {
+        assert!(since.elapsed() < LONG, "it is still there");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

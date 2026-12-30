@@ -1,0 +1,8 @@
+/windows/
+/build/
+/.dart_tool/
+/third/
+.flutter-plugins*
+.metadata
+*.iml
+.idea/

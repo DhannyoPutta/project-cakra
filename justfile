@@ -85,6 +85,95 @@ check-mac branch="main":
     gh workflow run ci.yml --ref "{{ branch }}"
     @echo "Look at it with: gh run list --workflow ci.yml"
 
+# Build the app and start it, with the core of this folder: `just app examples/cafe`.
+[positional-arguments]
+app *folder: app-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    place="$PWD/app/build/linux/x64/release/bundle"
+    if [ "$(uname)" = Darwin ]; then place="$PWD/app/build/macos/Build/Products/Release/cakrawala-app.app/Contents/MacOS"; fi
+    cd "{{ invocation_directory() }}"
+    exec "$place/cakrawala-app" "$@"
+
+# Look for mistakes in the app, test it, and check the licence of everything in it.
+app-check: app-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd app
+    flutter pub get --enforce-lockfile > /dev/null
+    dart analyze --fatal-infos lib test tool
+    dart run tool/licences.dart
+    flutter test --no-pub
+
+# The finished folder: the app, and next to it the core and its DuckDB.
+[private]
+app-build: app-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "$(uname)" in
+        Darwin) system=macos place=app/build/macos/Build/Products/Release/cakrawala-app.app/Contents/MacOS library=libduckdb.dylib here=@loader_path ;;
+        *) system=linux place=app/build/linux/x64/release/bundle library=libduckdb.so here='$ORIGIN' ;;
+    esac
+    # Only here, the core also looks next to itself for DuckDB.
+    said=$(cargo rustc -p cakrawala --bin cakrawala --message-format json-render-diagnostics -- -C link-arg=-Wl,-rpath,"$here")
+    core=$(sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' <<< "$said" | tail -1)
+    duckdb=$(sed -n 's/.*"build-script-executed".*#libduckdb-sys@.*"out_dir":"\([^"]*\)".*/\1/p' <<< "$said" | tail -1)
+    (cd app && flutter pub get --enforce-lockfile > /dev/null && flutter build $system --release --no-pub)
+    cp "$core" "$duckdb/$library" "$place/"
+    if [ "$system" = macos ]; then codesign --force --deep --sign - "${place%/Contents/MacOS}"; fi
+    echo "the finished app is in $place"
+
+# The same Flutter for everybody. The version is in app/pubspec.yaml and nowhere else.
+[private]
+app-tools:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    wanted=$(sed -n 's/^  flutter: \([0-9.]*\)$/\1/p' app/pubspec.yaml)
+    place=$(dirname "$(readlink -f "$(command -v flutter || echo /none/flutter)")")
+    # It is read and not asked, because in WSL it can be the one of Windows, which would change its own files.
+    found=$(sed -n 's/.*"frameworkVersion": "\([^"]*\)".*/\1/p' "$place/cache/flutter.version.json" 2>/dev/null || true)
+    if [ "$found" != "$wanted" ] || [[ "$place" == /mnt/* ]]; then
+        echo "the app needs Flutter $wanted for this system, and in PATH there is ${found:-none}${found:+ in $place}" >&2
+        exit 1
+    fi
+
+# Build the app on Windows, from WSL. Needs Rust as `check-windows` does, and Flutter in `cakra-win\flutter-app\flutter`.
+app-windows:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    data=$(cd /mnt/c && powershell.exe -NoProfile -Command '$env:LOCALAPPDATA' | tr -d '\r')
+    place=$(wslpath "$data")/cakra-win/flutter-app
+    wanted=$(sed -n 's/^  flutter: \([0-9.]*\)$/\1/p' app/pubspec.yaml)
+    found=$(sed -n 's/.*"frameworkVersion": "\([^"]*\)".*/\1/p' "$place/flutter/bin/cache/flutter.version.json" 2>/dev/null || true)
+    if [ "$found" != "$wanted" ]; then
+        echo "the app needs Flutter $wanted in $place/flutter, and there is ${found:-none}" >&2
+        exit 1
+    fi
+    # A copy, because Windows is slow with files inside WSL.
+    mkdir -p "$place/src"
+    rsync -rc --delete --exclude /target --exclude /.git --exclude /spikes --exclude node_modules \
+        --exclude /app/build --exclude .dart_tool --exclude ephemeral --exclude 'generated_plugin*' ./ "$place/src/"
+    cd "$place/src"
+    powershell.exe -NoProfile -Command '
+        # Everything that it starts gets this too, so that the computer stays usable.
+        [Diagnostics.Process]::GetCurrentProcess().PriorityClass = "BelowNormal"
+        $place = "$env:LOCALAPPDATA\cakra-win"
+        $env:RUSTUP_HOME = "$place\rustup"
+        $env:CARGO_HOME = "$place\cargo"
+        $env:PUB_CACHE = "$place\flutter-app\pub"
+        $env:PATH = "$place\cargo\bin;$place\flutter-app\flutter\bin;$env:PATH"
+        cargo build -p cakrawala --bin cakrawala
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        cd app
+        flutter pub get --enforce-lockfile | Out-Null
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        flutter build windows --release --no-pub
+        exit $LASTEXITCODE'
+    finished=app/build/windows/x64/runner/Release
+    duckdb=$(find target/debug/build -name duckdb.dll -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+    cp target/debug/cakrawala.exe "$duckdb" "$finished/"
+    echo "the finished app is in $data\\cakra-win\\flutter-app\\src\\app\\build\\windows\\x64\\runner\\Release"
+
 # Compare DuckDB's byte counter with bytes a local server really sent.
 smoke-bytes:
     python3 spikes/00-bytes-smoke/run.py

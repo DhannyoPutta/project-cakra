@@ -27,7 +27,8 @@ class Act {
 /// Stands anywhere near its button, and has no size. With a `child` and `isOpen`, it can also
 /// stand around it.
 class Menu extends StatelessWidget {
-  const Menu({super.key, required this.words, required this.opener, required this.items, required this.onClose, this.isOpen = true, this.child = const SizedBox.shrink()});
+  const Menu({super.key, required this.words, required this.opener, required this.items, required this.onClose, this.isOpen = true,
+    this.child = const SizedBox.shrink()});
 
   /// For screen readers, such as "More about the card Next week".
   final String words;
@@ -136,7 +137,7 @@ class _MenuLinesState extends State<_MenuLines> {
     child: Focus(
       canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
       onFocusChange: (hasFocus) {
-        if (!hasFocus && isElsewhere(widget.opener)) widget.onClose();
+        if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose());
       },
       child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
@@ -161,6 +162,19 @@ bool isElsewhere(FocusNode opener, {bool isOpenerPart = true}) {
   return now != null && now is! FocusScopeNode && !(isOpenerPart && now == opener);
 }
 
+/// Closes what belongs to `state` if the keyboard went to something else. A click closes it as well,
+/// and brings the keyboard there. So this looks once that is drawn, and `close` is only called once.
+void closeElsewhere(State state, FocusNode opener, VoidCallback close, {bool isOpenerPart = true}) {
+  WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (!state.mounted || !isElsewhere(opener, isOpenerPart: isOpenerPart)) return;
+      var isBack = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((one) => !(isBack = one == state.context));
+      if (!isBack) close();
+    })
+    ..ensureVisualUpdate();
+}
+
 /// Scrolls only itself. What is around it in the tree, such as the page, is not above it on the
 /// screen and must not move.
 class OwnScroll extends StatelessWidget {
@@ -174,7 +188,8 @@ class OwnScroll extends StatelessWidget {
 
 /// One line of a menu, also in a small window with others.
 class Item extends StatelessWidget {
-  const Item(this.words, {super.key, required this.onPress, this.isOff = false, this.isApart = false, this.isCode = false, this.more, this.below, this.focus, this.isInMenu = false});
+  const Item(this.words, {super.key, required this.onPress, this.isOff = false, this.isApart = false, this.isCode = false, this.more, this.below, this.focus,
+    this.isInMenu = false});
   final String words;
   final VoidCallback onPress;
   final bool isOff, isApart, isCode;
@@ -193,7 +208,7 @@ class Item extends StatelessWidget {
   Widget build(BuildContext context) {
     final line = Press(
       about: [words, ?more, ?below].join(' '), onPress: onPress, isOff: isOff, focus: focus, round: Shapes.roundItem, ring: isInMenu ? null : -Shapes.focus,
-      builder: (context, now) => ItemFace(words, isOff: isOff, isAt: now.isOver || Focus.of(context).hasPrimaryFocus, isCode: isCode, more: more, below: below),
+      builder: (context, now) => ItemFace(words, isOff: isOff, isAt: now.isOver || now.hasFocus, isCode: isCode, more: more, below: below),
     );
     return isApart ? Apart(child: line) : line;
   }

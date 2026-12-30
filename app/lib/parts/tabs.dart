@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import 'line.dart';
 import 'press.dart';
 
 class Bar extends StatelessWidget {
@@ -62,7 +63,8 @@ class Name extends StatelessWidget {
     return Semantics(header: true, child: Container(
       // One more below, because of the edge of the row.
       margin: isQuiet ? const EdgeInsets.fromLTRB(0, 9, 0, 10) : const EdgeInsets.fromLTRB(0, 7, 0, 8),
-      padding: isQuiet ? null : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      // Half a pixel up, so that these letters stand on one line with the smaller ones.
+      padding: isQuiet ? null : const EdgeInsets.fromLTRB(6, 0.5, 6, 1.5),
       decoration: isQuiet ? null : BoxDecoration(
         color: colours.title, border: Border.all(color: colours.titleEdge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundTag),
       ),
@@ -125,7 +127,7 @@ class TabsState extends State<Tabs> {
     return Semantics(container: true, explicitChildNodes: true, child: Focus(
       canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
       child: widget.isTop
-          ? Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [for (final one in all) Flexible(child: one)])
+          ? ShrinkingLine(gap: 2, children: all)
           : Wrap(spacing: Gaps.l, children: all),
     ));
   }
@@ -187,7 +189,8 @@ class _TabState extends State<Tab> {
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
-    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed);
+    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10
+      && HardwareKeyboard.instance.isShiftPressed);
     if (!isMenu || event is! KeyDownEvent || widget.onMenu == null) return KeyEventResult.ignored;
     widget.onMenu!(_focus, null);
     return KeyEventResult.handled;
@@ -205,13 +208,15 @@ class _TabState extends State<Tab> {
         // At the top, the row says which colour they have.
         final colour = isTop ? DefaultTextStyle.of(context).style.color : isOn || now.isOver ? colours.text : colours.soft;
         final face = DefaultTextStyle(
-          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false, overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
+          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false,
+          overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
           child: child ?? Text(words),
         );
         if (isTop) return Align(alignment: Alignment.centerLeft, widthFactor: 1, child: face);
         return DecoratedBox(
           decoration: BoxDecoration(border: isOn ? Border(bottom: BorderSide(color: colours.main, width: Shapes.lineChosen)) : null),
-          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen), child: Center(widthFactor: 1, child: face)),
+          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line),
+            child: Center(widthFactor: 1, child: face)),
         );
       },
     );

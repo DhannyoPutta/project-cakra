@@ -52,7 +52,8 @@ class Button extends StatelessWidget {
         // Else as the words around it.
         final own = DefaultTextStyle.of(context).style.color ?? colours.text;
         final colour = isStill ? colours.onOff : isMain ? colours.onMain : !isText ? own : now.isOver ? colours.linkHover : colours.medium;
-        final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover : colours.card;
+        final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover
+          : colours.card;
         final isOnPlain = kind == 'plain' && (isOn ?? false);
         final line = isStill || kind != 'plain' ? null : isOnPlain ? colours.main : colours.tagEdge;
         return Container(
@@ -114,7 +115,8 @@ class SignButton extends StatelessWidget {
       return Container(
         width: size, height: size, alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundButton),
+          color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null,
+          borderRadius: BorderRadius.circular(Shapes.roundButton),
         ),
         child: Shape(sign, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
       );

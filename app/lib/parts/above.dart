@@ -90,7 +90,8 @@ class _AboveState extends State<Above> with WidgetsBindingObserver {
     // What opened it can be built in the same moment.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_hears || !Above.isThere(widget.opener)) return;
-      for (var one = widget.opener.context?.findAncestorStateOfType<ScrollableState>(); one != null; one = one.context.findAncestorStateOfType<ScrollableState>()) {
+      ScrollableState? around(BuildContext? context) => context?.findAncestorStateOfType<ScrollableState>();
+      for (var one = around(widget.opener.context); one != null; one = around(one.context)) {
         _scrolls.add(one.position..addListener(_onScroll));
       }
     });
@@ -180,7 +181,8 @@ class Raised extends StatelessWidget {
     final look = Look.of(context), colours = look.colours;
     return Container(
       decoration: BoxDecoration(
-        color: colours.card, border: Border.all(color: colours.tagEdge, width: Shapes.line), borderRadius: BorderRadius.circular(round), boxShadow: [shadowOf(colours)],
+        color: colours.card, border: Border.all(color: colours.tagEdge, width: Shapes.line), borderRadius: BorderRadius.circular(round),
+        boxShadow: [shadowOf(colours)],
       ),
       child: DefaultTextStyle(
         style: look.words(size: Fonts.calm, line: Fonts.line),

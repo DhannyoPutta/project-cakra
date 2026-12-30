@@ -60,7 +60,8 @@ class _EdgePainter extends CustomPainter {
     final all = Offset.zero & size, outer = RRect.fromRectAndRadius(all, const Radius.circular(Shapes.roundButton));
     final hole = const EdgeInsets.fromLTRB(Shapes.lineMessage, Shapes.line, Shapes.line, Shapes.line).deflateRect(all);
     // What is inside of an edge is rounder by its thickness, as in CSS.
-    const left = Radius.elliptical(Shapes.roundButton - Shapes.lineMessage, Shapes.roundButton - Shapes.line), right = Radius.circular(Shapes.roundButton - Shapes.line);
+    const left = Radius.elliptical(Shapes.roundButton - Shapes.lineMessage, Shapes.roundButton - Shapes.line),
+      right = Radius.circular(Shapes.roundButton - Shapes.line);
     final inner = RRect.fromRectAndCorners(hole, topLeft: left, bottomLeft: left, topRight: right, bottomRight: right);
     final around = Path()
       ..fillType = PathFillType.evenOdd
@@ -117,7 +118,8 @@ class _RenderWithActs extends RenderBox with ContainerRenderObjectMixin<RenderBo
   Size computeDryLayout(BoxConstraints constraints) => _layout(constraints, ChildLayoutHelper.dryLayoutChild, null);
 
   @override
-  void performLayout() => size = constraints.constrain(_layout(constraints, ChildLayoutHelper.layoutChild, (child, at) => (child.parentData! as _Place).offset = at));
+  void performLayout() => size = constraints.constrain(_layout(constraints, ChildLayoutHelper.layoutChild,
+    (child, at) => (child.parentData! as _Place).offset = at));
 
   Size _layout(BoxConstraints constraints, Size Function(RenderBox child, BoxConstraints limits) lay, void Function(RenderBox child, Offset at)? put) {
     final wide = constraints.maxWidth, words = firstChild!, acts = childCount > 1 ? lastChild! : null;
@@ -165,9 +167,11 @@ class Empty extends StatelessWidget {
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
     return Container(
-      constraints: const BoxConstraints(minWidth: 216, maxWidth: 420, minHeight: 116), padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.m),
+      constraints: const BoxConstraints(minWidth: 216, maxWidth: 420, minHeight: 116),
+      padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.m),
       decoration: BoxDecoration(
-        color: colours.card, border: Border.all(color: isFailed ? colours.extreme : colours.edge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundPanel),
+        color: colours.card, border: Border.all(color: isFailed ? colours.extreme : colours.edge, width: Shapes.line),
+        borderRadius: BorderRadius.circular(Shapes.roundPanel),
       ),
       child: DefaultTextStyle(
         style: look.words(size: Fonts.calm, line: Fonts.line, colour: colours.soft), textAlign: TextAlign.center,
@@ -194,7 +198,8 @@ class Far extends StatelessWidget {
     return Semantics(
       container: true, role: SemanticsRole.progressBar, label: 'How far it is', value: '${(100 * share).floor()}', minValue: '0', maxValue: '100',
       child: Container(
-        width: 140, height: 4, alignment: Alignment.centerLeft, decoration: BoxDecoration(color: colours.track, borderRadius: BorderRadius.circular(Shapes.roundBar)),
+        width: 140, height: 4, alignment: Alignment.centerLeft, decoration: BoxDecoration(color: colours.track,
+          borderRadius: BorderRadius.circular(Shapes.roundBar)),
         child: FractionallySizedBox(widthFactor: share, heightFactor: 1, child: DecoratedBox(
           decoration: BoxDecoration(color: colours.main, borderRadius: BorderRadius.circular(Shapes.roundBar)),
         )),

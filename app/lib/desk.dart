@@ -1,0 +1,505 @@
+// One project that is open: what the core says about it, what somebody does with it, and what
+// shows. The widgets of the board draw it (`board.dart`).
+
+import 'dart:async';
+
+import 'package:flutter/painting.dart' show Offset;
+import 'package:flutter/foundation.dart';
+
+import 'canvas/cards.dart';
+import 'canvas/layout.dart' show saidOf;
+import 'canvas/pictures.dart';
+import 'canvas/pull.dart' show Start;
+import 'change.dart';
+import 'charts/charting.dart';
+import 'charts/charts.dart';
+import 'code/edits.dart';
+import 'core/door.dart';
+import 'core/server.dart';
+import 'core/teller.dart';
+import 'deleted.dart';
+import 'history/history.dart';
+import 'history/looking.dart';
+import 'knobs/opened.dart';
+import 'knobs/turns.dart';
+import 'panel/areas.dart';
+import 'panel/arranging.dart';
+import 'panel/setup.dart' show isChoice;
+import 'parts/toast.dart';
+import 'places.dart';
+import 'proposals/proposals.dart';
+import 'proposals/proposing.dart';
+import 'runs.dart';
+import 'scratch/tries.dart';
+import 'scratch/trying.dart';
+import 'state.dart';
+import 'story/on_board.dart';
+import 'tabs/closing.dart';
+import 'views/viewing.dart';
+import 'views/views.dart';
+
+/// Saves what was typed for these steps. Gives why that is not possible, or nothing.
+Future<String?> saveAll(List<Edits> all, bool Function(String step) isOne) async {
+  final open = await Future.wait([for (final edits in all) edits.flush().then((steps) => (what: edits.what, steps: steps.where(isOne).toList()))]);
+  final first = open.where((one) => one.steps.isNotEmpty).firstOrNull;
+  return first == null ? null : 'The ${first.what} of ${first.steps.join(', ')} is not saved yet. Its ${first.what == 'code' ? 'Code' : 'Story'} tab says why.';
+}
+
+/// What is open on the board: `step` or `chart` for a new one, `data`, or `when` for which answer
+/// of a choice lets the step `to` run. `from` is the card where a wire was pulled.
+typedef BoardMenu = ({String is_, Start? from, Offset? at, String? to});
+
+/// The cards of a state, by their steps too.
+typedef Cards = ({List<Step> steps, Map<String, Step> byName, List<Card> cards, List<Wire> wires});
+
+const Cards _none = (steps: [], byName: {}, cards: [], wires: []);
+
+class Desk extends Teller {
+  Desk(this.server, this._state, {required this.hasTerminal, required this.arranging, required this.isTelling}) {
+    _hearAll([opened, runs, history, proposing, changes, turns, charting, placing, trying, viewing, pictures, _picturesThen]);
+    _put(_state);
+  }
+
+  final Server server;
+  final bool hasTerminal;
+
+  /// The same in all projects.
+  final Arranging arranging;
+  final Telling isTelling;
+
+  /// What the core says now, also when it is only that there are mistakes.
+  Project get state => _state;
+  Project _state;
+
+  /// The last one without mistakes, as it is after what runs elsewhere. Whoever saves half a sentence in an editor should
+  /// not lose the board for that moment.
+  Project? get good => _good;
+  Project? _good;
+
+  /// Two places for sentences: one for the project, and one above its cards.
+  final toasts = Toasts();
+
+  late final edits = Edits(server, 'code'), telling = Edits(server, 'story');
+  late final opened = Opened(server, _state.openCards);
+  late final runs = Runs(server, _state, save: _saveForRun);
+  late final history = History(server, say: say, save: _saveTyped);
+  late final proposing = Proposing(server, Proposals(_state.proposals), say: say, save: _saveTyped);
+  late final changes = Changes(
+    server, save: (step) => saveAll([edits, telling], (name) => name == step), onGone: _offer,
+    forget: (step) {
+      edits.forget(step);
+      telling.forget(step);
+    },
+  );
+  late final turns = Turns(send: (step, name, value) => changes.send(Change.turn(step, name, value)), say: say);
+  late final Charting charting = Charting(server, _viewsOf(_state.charts), say: say, onGone: (chart, id) {
+    final title = titleOfChart(chart, charting.parts);
+    _offerBack(id, [_plain('Deleted the chart '), _name(title), _plain('.')], [_name(title), _plain(' is back.')], idOf(chart.name));
+  });
+  late final placing = Placing(server);
+  late final trying = Trying(server, _triesOf(_state), say: say);
+  late final viewing = Viewing(server, _viewsOf(_state.views), say: say);
+  late final pictures = CardPictures(), _picturesThen = CardPictures();
+
+  final _heard = <ChangeNotifier>[];
+  void _hearAll(List<ChangeNotifier> all) {
+    for (final one in all) {
+      _heard.add(one);
+      one.addListener(_again);
+    }
+  }
+
+  static List<View> _viewsOf(List<Json> all) => [for (final one in all) View(one)];
+  static List<Try> _triesOf(Project state) => [for (final one in state.tries) Try(one)];
+  static Word _plain(String text) => (text: text, isName: false);
+  static Word _name(String text) => (text: text, isName: true);
+
+  void say(String? words) => isGone ? null : toasts.say(words);
+
+  /// Code of a step that is gone holds up nothing. It is still there if the step comes back.
+  bool _isHere(String step) => _good?.steps?.any((one) => one.name == step) ?? false;
+
+  Future<String?> _saveTyped() => saveAll([edits, telling], _isHere);
+
+  /// Waits until the project file has all changes. Gives why one was refused, or nothing.
+  Future<String?> settled() async {
+    final refused = await turns.settled();
+    return await changes.settled() ?? refused;
+  }
+
+  Future<List<String>> _saveForRun() async {
+    if (await settled() case final why?) throw Refusal('trouble', 'A change was refused, so nothing ran. ${large(why)}.');
+    return [for (final step in await edits.flush()) if (_isHere(step)) step];
+  }
+
+  // What shows.
+
+  /// The step that shows as it is on the cards, with the values as they will be.
+  Project get shown => _shown!;
+  Project? _shown;
+  Cards _now = _none, _then = _none;
+  Then? get then => history.then;
+
+  /// What the cards and the tabs of a step show.
+  Cards get cards => then == null ? _now : _then;
+  Map<String, Offset> get places => then == null ? placing.places : _placesThen;
+  Map<String, Offset> _placesThen = const {};
+  Map<String, String> get stories => _stories;
+  Map<String, String> _stories = const {};
+
+  /// Whether the project has mistakes since the cards were like this.
+  bool get isOld => _state.steps == null;
+
+  /// Nobody knows its cards, only that there is a mistake.
+  bool get isBare => isOld && then == null && shown.steps == null;
+
+  final _heights = <String, double>{};
+
+  /// A chart was drawn, and this is how high it wants to be.
+  void setHeight(String id, double pixels) {
+    final height = heightFor(pixels);
+    // Nothing on a board that does not show has a size.
+    if (height <= 0 || _heights[id] == height) return;
+    _heights[id] = height;
+    _again();
+  }
+
+  /// What the core says now.
+  set state(Project next) {
+    _put(next);
+    tell();
+  }
+
+  void _put(Project next) {
+    _isPutting = true;
+    _state = next;
+    if (next.steps != null) _good = withElsewhere(next);
+    runs.state = next;
+    proposing.proposals = Proposals(next.proposals);
+    charting.charts = _viewsOf(next.charts);
+    trying.tries = _triesOf(next);
+    viewing.views = _viewsOf(next.views);
+    turns.show(_good?.steps ?? const [], next.looks);
+    _isPutting = false;
+    _look();
+  }
+
+  /// While all of them get the new state, only the last one has to be heard.
+  bool _isPutting = false;
+
+  void _again() {
+    if (_isPutting || isGone) return;
+    _look();
+    tell();
+  }
+
+  /// Works out what shows. Cards and wires that say the same stay the same, so the canvas draws
+  /// only what changed.
+  void _look() {
+    _isPutting = true;
+    final seen = _good ?? _state, steps = seen.steps ?? const <Step>[], turned = turns.apply(steps);
+    _shown = identical(turned, steps) ? seen : Project({...seen.json, 'steps': [for (final step in turned) step.json]});
+    _now = _cardsOf(_shown!, charting.charts, pictures, _now, marks: marksOf(proposing.all));
+    pictures.show(_now.steps, server);
+    placing.show(_shown!, _now.cards, _now.wires);
+    final then = this.then;
+    if (then != null) {
+      _then = _cardsOf(then, _viewsOf(then.charts), _picturesThen, _then, isThen: true);
+      _picturesThen.show(_then.steps, history.server);
+      _placesThen = placesOf(then, _then.cards, _then.wires);
+    } else if (_then != _none) {
+      _then = _none;
+      _picturesThen.show(const [], server);
+    }
+    // While there are mistakes, the stories are newer than the steps.
+    _stories = beginningsOf(then ?? Project({..._shown!.json, 'stories': _state.json['stories']}));
+    _settle();
+    _isPutting = false;
+  }
+
+  Cards _cardsOf(Project state, List<View> charts, CardPictures pictures, Cards before, {bool isThen = false, Map<String, String> marks = const {}}) {
+    final steps = state.steps ?? const <Step>[], byName = {for (final step in steps) step.name: step}, heaviest = state.overall?.heaviest?.step;
+    Card card(Step step) {
+      final drawn = cardOf(step, byName, heaviest, pictures.nameOf), card = opened.names.contains(step.name) && drawn.knobs.isNotEmpty ? drawn.copy(isOpen: true) : drawn;
+      // Nobody weighs what does not run any more.
+      return isThen ? card.copy(hasGrade: false) : card.copy(mark: marks[step.name]);
+    }
+
+    return (
+      steps: steps, byName: byName,
+      cards: _sameOf(before.cards, [for (final step in steps) card(step), ...cardsOfCharts(charts, charting.parts, _heights)]),
+      wires: _sameOf(before.wires, [...wiresOf(state), ...wiresOfCharts(charts, steps)]),
+    );
+  }
+
+  static List<T> _sameOf<T>(List<T> before, List<T> next) {
+    final known = {for (final one in before) one: one}, all = [for (final one in next) known[one] ?? one];
+    return all.length == before.length && all.indexed.every((one) => identical(one.$2, before[one.$1])) ? before : all;
+  }
+
+  // Which step it is about.
+
+  String? _clicked;
+
+  /// A step that is on its way: a new one, or one that gets another name.
+  ({String name, String? tab})? _next;
+
+  /// The panel is about the step that feeds a chart. After the chart is gone, it stays with that.
+  String? _fed;
+  String? _seenOf;
+  OpenTabs _seen = (picked: const [], before: const []);
+
+  List<View> get _chartsNow => then == null ? charting.charts : _viewsOf(then!.charts);
+  View? _chartNamed(String? id) => id == null ? null : _chartsNow.where((chart) => idOf(chart.name) == id).firstOrNull;
+  bool get _isNextThere => _next != null && (cards.byName.containsKey(_next!.name) || _chartNamed(_next!.name) != null);
+  String? get _wanted => _isNextThere ? _next!.name : _clicked;
+
+  /// The chart that is chosen, or nothing.
+  View? get chart => _chartNamed(_wanted);
+
+  /// What is chosen on the canvas.
+  String? get chosen => chart != null ? _wanted : step?.name;
+
+  /// The step that the panel is about.
+  Step? get step => cards.byName[_fed] ?? cards.byName[firstOf(shown)] ?? cards.byName[firstOf(then ?? shown)];
+
+  void _settle() {
+    final wanted = _wanted, chart = this.chart, own = cards.byName.containsKey(wanted) ? wanted : null;
+    _fed = (chart != null ? stepOfChart(chart, cards.steps) : own) ?? _fed;
+    final name = step?.name;
+    if (_seenOf == name) return;
+    _seen = _seenOf == null ? _seen : nextStep(_seen, _isNextThere ? _next!.tab : null);
+    _seenOf = name;
+  }
+
+  /// Which tabs come first in an area.
+  List<String> get order => [...orderOf(_seen, isFailed: step?.standing.is_ == 'failed'), if (isBare) 'History'];
+
+  void pick(String tab, List<String> tabs) {
+    _seen = picking(_seen, tab, tabs);
+    tell();
+  }
+
+  void _unhide() => arranging.isHidden = false;
+
+  /// Opens a tab of the project, also if the panel is hidden.
+  void showOfProject(String tab) {
+    _unhide();
+    pick(tab, tabsWith(arranging.areas, tab));
+  }
+
+  /// Shows a tab of a step. In the panel, a hidden one stays hidden.
+  void open(String name, String tab) {
+    if (name == step?.name) return pick(tab, [tab]);
+    goTo(name, tab);
+  }
+
+  void showTab(String name, String tab) {
+    _unhide();
+    open(name, tab);
+  }
+
+  /// Goes to a step or a chart as soon as it is there.
+  void goTo(String name, [String? tab]) {
+    _next = (name: name, tab: tab);
+    _settle();
+    tell();
+  }
+
+  /// Somebody clicked a card.
+  void choose(String name) {
+    if (charting.draft != null && charting.draft!.chart == null) charting.drop();
+    // Going somewhere else is no answer, so nothing runs.
+    if (runs.open != null) runs.close();
+    _seen = onlyOfStep(_seen);
+    _next = null;
+    _clicked = name;
+    _settle();
+    tell();
+  }
+
+  // What one can do.
+
+  /// The run button of the step. Nothing if it cannot run now.
+  ({String words, bool isOff, void Function() start})? get runThis {
+    final step = this.step, run = _state.run, isFree = then == null && !isOld && !_state.isRunningElsewhere && (run == null || run.isLight);
+    final words = step == null || !isFree ? null : runWords(shown, step.name);
+    return words == null ? null : (words: words, isOff: runs.isSending, start: () => unawaited(runs.start(step!.name)));
+  }
+
+  /// Sends a change. Gives why it was refused, or nothing.
+  Future<String?> send(Change change, {String? from, Offset? at}) async {
+    final before = shown, why = await changes.send(change, from == null || at == null ? null : saidOf(placing.beside(from, at)));
+    if (why == null && change.does == 'rename') {
+      final to = change.name!;
+      opened.rename(change.step, to);
+      goTo(to, 'Setup');
+      say(leftOf(before.wires, before.steps, change.step));
+    }
+    return why;
+  }
+
+  Future<void> tellOf(Change change) async => say(await send(change));
+
+  void _offer(Change change, int id) {
+    final isData = change.does == 'delete' && cards.byName[change.step]?.kind == 'data';
+    _offerWords(id, goneOf(change, isData: isData), backOf(change), change.does == 'delete' ? change.step : null);
+  }
+
+  /// The way back after a delete. `card` is what is chosen when it is there again.
+  void _offerWords(int id, String? words, String back, String? card, {bool hasOffer = true}) {
+    if (isGone) return;
+    toasts.say(words, offer: !hasOffer ? null : (words: 'Undo', act: () => unawaited(_back(id, card, () => toasts.say(back), (why) => _offerWords(id, why, back, card)))));
+  }
+
+  void _offerBack(int id, List<Word> words, List<Word> back, String card) {
+    if (isGone) return;
+    toasts.sayOf(words, offer: (words: 'Undo', act: () => unawaited(_back(id, card, () => toasts.sayOf(back), (why) => _offerBack(id, [_plain(why)], back, card)))));
+  }
+
+  Future<void> _back(int id, String? card, void Function() done, void Function(String why) again) async {
+    final no = await changes.undo(id);
+    if (isGone) return;
+    if (no != null) return no.isOver ? say(sentence(no.why)) : again(sentence(no.why));
+    if (card != null) goTo(card);
+    done();
+  }
+
+  // The small windows on the board.
+
+  BoardMenu? _menu;
+  BoardMenu? get menu => _menu;
+  set menu(BoardMenu? next) {
+    _menu = next;
+    tell();
+  }
+
+  /// What a chart can draw of the result where a wire was pulled.
+  Drawable? drawableAt(Start from) {
+    final many = cards.byName[from.step]?.results.length ?? 0, name = many == 1 ? from.step : '${from.step}.${from.result}';
+    return drawable(cards.steps).where((source) => source.name == name).firstOrNull;
+  }
+
+  bool isChoiceAt(Start? from) => from != null && cards.byName[from.step] != null && isChoice(cards.byName[from.step]!);
+
+  /// A wire was let go on a card.
+  void connect(Start from, String to, Offset at) => isChoiceAt(from)
+      ? menu = (is_: 'when', from: from, to: to, at: at) : unawaited(tellOf(Change.connect(to, (step: from.step, result: from.result))));
+
+  /// On an empty place. What is there can be looked at. Of a step that did not run, nobody knows
+  /// the columns.
+  void pull(Start from, Offset at) {
+    final source = drawableAt(from), own = source == null ? null : sourceOf(source.name, cards.steps);
+    menu = (is_: own != null && isThere(own) ? 'chart' : 'step', from: from, to: null, at: at);
+  }
+
+  void cut(Wire wire) => unawaited(tellOf(Change.disconnect(wire.to, input: wire.input, from: (step: wire.from, result: wire.input == null ? wire.label : wire.result))));
+
+  /// A new step or new data from the menu, which goes away when it is done.
+  Future<String?> add(Change change, String tab) async {
+    final menu = _menu, why = await send(change, from: menu?.from?.step, at: menu?.at);
+    if (why != null || isGone) return why;
+    _menu = null;
+    goTo(change.step, tab);
+    return null;
+  }
+
+  /// Where a new chart goes, if a wire was pulled for it.
+  Json? get _placeOfChart => switch (_menu) { (:final from?, :final at?, is_: _, to: _) => saidOf(placing.beside(from.step, at, isChart: true)), _ => null };
+
+  Future<String?> addChart(Shows shows) async {
+    final (:id, :why) = await charting.add(shows, _placeOfChart);
+    if (why != null || isGone) return why;
+    _menu = null;
+    goTo(id!);
+    return null;
+  }
+
+  /// One that needs something before it can be drawn. The panel asks for it.
+  void beginChart(Json show) {
+    charting.begin({'show': show}, _placeOfChart);
+    menu = null;
+  }
+
+  void changeChart(View chart) {
+    charting.change(chart);
+    goTo(idOf(chart.name));
+  }
+
+  /// Whether the form for the chart takes the place of the largest area.
+  bool get isDrafting => switch (charting.draft) { null => false, final draft => then == null && (draft.chart == null || _wanted == idOf(draft.chart!)) };
+
+  Future<String?> saveChart() async {
+    final (:id, :why) = await charting.save();
+    if (why == null && id != null) goTo(id);
+    return why;
+  }
+
+  // Before its tab closes.
+
+  ({Undecided open, Completer<bool> answer})? _undecided;
+  Undecided? get undecided => _undecided?.open;
+  void decide({required bool isKept}) => _undecided?.answer.isCompleted ?? true ? null : _undecided!.answer.complete(isKept);
+
+  /// Both versions are in a tab of the step as it is now.
+  void compareUndecided() {
+    final open = undecided;
+    decide(isKept: false);
+    if (open == null) return;
+    if (then != null) history.leave();
+    if (runs.open != null) runs.close();
+    trying.close();
+    showTab(open.step, open.tab);
+  }
+
+  /// What the user knows that is lost with the tab.
+  String? _warned;
+
+  /// Saves what was typed, and asks about what needs an answer after `show`. Gives whether the tab
+  /// can close.
+  Future<bool> leave(void Function() show) async {
+    while (true) {
+      if (await settled() != null) {
+        // Its reason is on the page of the project.
+        show();
+        return false;
+      }
+      await Future.wait([edits.flush(), telling.flush()]);
+      if (isGone) return true;
+      final open = [
+        for (final one in [edits, telling]) for (final MapEntry(:key, :value) in one.undecided().entries) (step: key, tab: one.what == 'code' ? 'Code' : 'Story', edit: value),
+      ].where((one) => _isHere(one.step)).firstOrNull;
+      if (open == null) break;
+      show();
+      final answer = Completer<bool>();
+      _undecided = (open: open, answer: answer);
+      tell();
+      final isKept = await answer.future;
+      _undecided = null;
+      tell();
+      if (!isKept) return false;
+    }
+    final lost = await _saveTyped() ?? await trying.flush(), isKnown = lost == null || lost == _warned;
+    _warned = isKnown ? null : lost;
+    if (isKnown) return true;
+    show();
+    say('$lost To close the tab without it, click × again.');
+    return false;
+  }
+
+  @override
+  void dispose() {
+    // Another window can close the tab too, and then nobody answers any more.
+    decide(isKept: false);
+    for (final one in _heard) {
+      one.removeListener(_again);
+    }
+    super.dispose();
+    for (final one in _heard.reversed) {
+      one.dispose();
+    }
+    edits.dispose();
+    telling.dispose();
+    toasts.dispose();
+  }
+}

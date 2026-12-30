@@ -24,14 +24,14 @@ use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::images::LARGEST;
 use cakrawala_engine::views;
-use futures_util::{StreamExt, stream, Stream};
+use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
-use super::look::Choice;
+use super::look::{Choice, Look};
 use super::parts;
 use super::past;
 use super::places::Place;
@@ -199,7 +199,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/api/open", post(open))
         .route("/api/close", post(close))
         .route("/api/areas", post(areas))
-        .route("/api/look", post(keep_look))
+        .route("/api/look", get(look_kept).post(keep_look))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
@@ -657,6 +657,11 @@ async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonReject
     let tabs = Arc::clone(&board.tabs);
     work(move || tabs.put_areas(arrangement)).await?;
     Ok(Json(json!({ "put": true })))
+}
+
+/// For what shows the board itself. The page has it in its first tag already.
+async fn look_kept(State(board): Shared) -> Json<Look> {
+    Json(board.tabs.look())
 }
 
 async fn keep_look(State(board): Shared, given: Result<Json<Choice>, JsonRejection>) -> Answer {
@@ -1345,5 +1350,66 @@ fn media(kind: &Type) -> &'static str {
         "svg" => "image/svg+xml",
         "txt" | "md" | "json" | "csv" | "log" => "text/plain; charset=utf-8",
         _ => UNKNOWN,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::super::DOOR;
+
+    /// Launchers are made from `docs/DOOR.md`, so a call that is not in there does not exist
+    /// for them, and one that is gone breaks them.
+    #[test]
+    fn the_door_is_written_down() {
+        let written = include_str!("../../../../docs/DOOR.md");
+        assert!(written.contains(&format!("**This is door {DOOR}.**")));
+        let (routes, _) = include_str!("calls.rs")
+            .split_once("struct Here")
+            .expect("code");
+        let mut calls = BTreeSet::new();
+        for route in routes.split(".route(").skip(1) {
+            let (_, route) = route.split_once('"').expect("a path");
+            let (path, does) = route.split_once('"').expect("a path");
+            // The page of our own, and the one place of a page that a step made.
+            if path == "/" || path.contains("{{") {
+                continue;
+            }
+            for (method, how) in [("GET", "get("), ("POST", "post(")] {
+                if does.contains(how) {
+                    calls.insert(format!("{method} {path}"));
+                }
+            }
+        }
+        assert!(calls.len() > 60, "{calls:?}");
+        // The first cell of a row in a table. Two calls of the same path share one.
+        let rows = written.lines().filter_map(|line| line.strip_prefix("| `"));
+        let mut said = BTreeSet::new();
+        for row in rows.filter(|row| row.starts_with("GET") || row.starts_with("POST")) {
+            let cell = row.split(" |").next().expect("a cell");
+            let words = format!("`{cell}");
+            let mut last = String::new();
+            for call in words.split('`').skip(1).step_by(2) {
+                let call = call.split('?').next().expect("a call");
+                let (method, path) = call.split_once(' ').unwrap_or((call, ""));
+                let method = if path.is_empty() && method.starts_with('/') {
+                    said.insert(format!("POST {method}"));
+                    continue;
+                } else {
+                    method
+                };
+                if !path.is_empty() {
+                    path.clone_into(&mut last);
+                }
+                said.insert(format!("{method} {last}"));
+            }
+        }
+        let missing: Vec<_> = calls.difference(&said).collect();
+        let gone: Vec<_> = said.difference(&calls).collect();
+        assert!(
+            missing.is_empty() && gone.is_empty(),
+            "missing {missing:?}, gone {gone:?}"
+        );
     }
 }

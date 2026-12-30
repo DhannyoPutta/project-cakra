@@ -99,7 +99,8 @@ class _DaysState extends State<Days> {
       children: [
         SizedBox(height: Heights.low, child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           SignButton(isLow: true, words: 'The month before', sign: Signs.back, onPress: () => setState(() => _at = _turned(-1))),
-          Semantics(container: true, liveRegion: true, child: Text(monthWords(month), style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong))),
+          Semantics(container: true, liveRegion: true, child: Text(monthWords(month),
+            style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong))),
           SignButton(isLow: true, words: 'The next month', sign: Signs.forward, onPress: () => setState(() => _at = _turned(1))),
         ])),
         Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey, child: Column(mainAxisSize: MainAxisSize.min, spacing: 2, children: [

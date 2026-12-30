@@ -43,6 +43,8 @@ fn yes() -> bool {
 /// How a project was opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Said {
+    /// In a program that shows the board itself.
+    App,
     /// In the page that is open.
     Tab,
     /// No page was open, so the browser was started.

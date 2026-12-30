@@ -1,8 +1,10 @@
-// Starts the core and waits until it says its address.
+// Starts the core and waits until it says where it is (`docs/DOOR.md`).
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'door.dart';
 
 /// Next to the app when it is installed. While we work on it, `CAKRAWALA` names another one.
 String program() {
@@ -11,34 +13,70 @@ String program() {
   return beside.existsSync() ? beside.path : 'cakrawala';
 }
 
+/// The door that this app knows.
+const _known = 1;
+
+/// Another core was running already and has the project now.
+class Elsewhere implements Exception {
+  const Elsewhere(this.words);
+  final String words;
+
+  @override
+  String toString() => words;
+}
+
 class Core {
-  Core._(this._process, this.address);
+  Core._(this._process, this.door);
 
   final Process _process;
-
-  /// With the key, so it is never shown.
-  final String address;
+  final Door door;
 
   /// When it ends, for whatever reason.
   late final Future<int> end = _process.exitCode;
 
-  static const _before = 'The board is at ';
-
-  static Future<Core> start(List<String> folders) async {
-    final process = await Process.start(program(), ['board', '--no-open', ...folders]);
-    final address = Completer<String>(), said = StringBuffer();
-    process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-      final at = line.indexOf(_before);
-      if (at >= 0 && !address.isCompleted) address.complete(line.substring(at + _before.length).trim());
-    });
-    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((text) => address.isCompleted ? stderr.write(text) : said.write(text));
-    unawaited(process.exitCode.then((_) => address.isCompleted ? null : address.completeError(StateError(said.isEmpty ? 'Cakrawala did not start' : '$said'.trim()))));
-    return Core._(process, await address.future);
+  /// Without a folder, no project is open yet. A second start brings its folder to the core that is
+  /// there. Throws `Elsewhere` then, or a `Refusal` if it does not start.
+  static Future<Core> start({String? folder, bool hasTerminal = false, String? from}) async {
+    final Process process;
+    try {
+      process = await Process.start(from ?? program(), ['board', '--launcher', if (hasTerminal) '--terminal', ?folder]);
+    } on ProcessException catch (error) {
+      throw Refusal('no_core', 'Cakrawala could not be started: ${error.message}');
+    }
+    // Nobody reads it, but a full pipe would stop the core.
+    unawaited(process.stderr.drain<void>());
+    final lines = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).asBroadcastStream();
+    final line = await lines.firstWhere((_) => true, orElse: () => '');
+    lines.listen((_) {});
+    Json said = const {};
+    try {
+      said = jsonDecode(line) as Json;
+    } on Object {
+      // An older one does not know how to start for a launcher.
+    }
+    if (said case {'door': _known, 'address': final String address, 'key': final String key}) return Core._(process, Door('$address/#key=$key'));
+    if (said case {'opened': final String words}) throw Elsewhere(words);
+    if (said case {'problem': final String words}) throw Refusal('no_start', words);
+    process.kill();
+    throw const Refusal('other_core', 'This app and the Cakrawala next to it do not fit together. Install both again');
   }
 
-  /// On Linux and the Mac it ends what runs first. Windows ends it at once, with all that it started.
+  /// Brings another folder to the core that is there. It opens as a tab.
+  static Future<void> bring(String folder, {String? from}) async {
+    try {
+      final other = await start(folder: folder, from: from);
+      // There was none any more.
+      await other.stop();
+    } on Elsewhere {
+      return;
+    }
+    throw const Refusal('trouble', 'Cakrawala does not answer. It may have ended; then start it again.');
+  }
+
+  /// It first ends what runs.
   Future<void> stop() async {
-    _process.kill();
+    door.close();
+    await _process.stdin.close();
     await end.timeout(const Duration(seconds: 5), onTimeout: () {
       _process.kill(ProcessSignal.sigkill);
       return end;

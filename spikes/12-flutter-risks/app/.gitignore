@@ -1,0 +1,13 @@
+# `flutter create --platforms=windows,linux,web .` makes these again.
+/windows/
+/linux/
+/web/
+/build/
+/.dart_tool/
+/.idea/
+/.metadata
+/.flutter-plugins-dependencies
+*.iml
+/test/
+/analysis_options.yaml
+/third/

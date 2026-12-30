@@ -27,6 +27,7 @@ mod tabs;
 mod terminal;
 mod tries;
 
+use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -36,6 +37,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cakrawala_engine::approval::visible;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use crate::ask;
@@ -46,9 +48,8 @@ use tabs::Tabs;
 
 #[derive(clap::Args)]
 pub struct Options {
-    /// The folder that contains cakrawala.toml
-    #[arg(default_value = ".")]
-    folder: PathBuf,
+    /// The folder that contains cakrawala.toml [default: .]
+    folder: Option<PathBuf>,
     /// Only print the address, and open no browser
     #[arg(long)]
     no_open: bool,
@@ -56,13 +57,39 @@ pub struct Options {
     /// computer that you can
     #[arg(long)]
     terminal: bool,
+    /// For a program that shows the board itself (`docs/DOOR.md`). It gets one line of JSON,
+    /// needs no project, and the core ends when that program closes its input
+    #[arg(long, hide = true)]
+    launcher: bool,
 }
 
+/// What `docs/DOOR.md` describes. It grows with each change that an older launcher would not
+/// get along with. New calls and new fields are no such change.
+const DOOR: u32 = 1;
+
 pub fn main(options: &Options) -> ExitCode {
-    if show::no_project(&options.folder) {
+    if options.launcher {
+        return launch(options);
+    }
+    let folder = options.folder.as_deref().unwrap_or(Path::new("."));
+    if show::no_project(folder) {
         return ExitCode::FAILURE;
     }
-    match serve(&options.folder, !options.no_open, options.terminal) {
+    let opens = !options.no_open;
+    let started = |address: &str| {
+        show::say(&format!(
+            "The board is at {address}\nCtrl-C ends it and everything that it runs."
+        ));
+        if opens && !browser::open(address) {
+            show::say("No browser could be opened. Open the address yourself.");
+        }
+    };
+    let done = match serve(options, Some(folder), started) {
+        Ok(Some(said)) => tell(folder, said, options.terminal),
+        Ok(None) => Ok(()),
+        Err(message) => Err(message),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{}", plain(&message));
@@ -71,13 +98,57 @@ pub fn main(options: &Options) -> ExitCode {
     }
 }
 
+/// The same for another program. What a person would read is one line of JSON.
+fn launch(options: &Options) -> ExitCode {
+    let say = |mut said: Value| {
+        said["door"] = DOOR.into();
+        show::say(&said.to_string());
+    };
+    let folder = options.folder.as_deref();
+    let started = |address: &str| {
+        let (address, key) = address.split_once("/#key=").unwrap_or((address, ""));
+        say(json!({ "address": address, "key": key }));
+    };
+    if let Some(folder) = folder.filter(|folder| !show::has_project(folder)) {
+        let folder = folder.display();
+        say(json!({ "problem": plain(&format!("there is no project in {folder}")) }));
+        return ExitCode::FAILURE;
+    }
+    match serve(options, folder, started) {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(Said::Problem(message))) | Err(message) => {
+            say(json!({ "problem": plain(&message) }));
+            ExitCode::FAILURE
+        }
+        Ok(Some(said)) => {
+            let is_seen = said != Said::Unseen;
+            let how = how(folder.unwrap_or(Path::new(".")), &said);
+            say(json!({ "opened": how, "is_seen": is_seen }));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
 /// Boards that start and end at the same moment can miss each other a few times.
 const TRIES: usize = 10;
 
-fn serve(folder: &Path, opens: bool, has_terminal: bool) -> Result<(), String> {
-    let problem = |error: std::io::Error| format!("could not start the board: {error}");
+/// Whoever closes the app and opens it again at once should not be told that it is open.
+const ABOUT_TO_END: Duration = Duration::from_secs(3);
+
+/// Starts the server and stays until the end. If another one is running, that one gets the
+/// project, and this gives back what it said. `started` is told the address with the key.
+fn serve(
+    options: &Options,
+    folder: Option<&Path>,
+    started: impl FnOnce(&str),
+) -> Result<Option<Said>, String> {
+    let has_launcher = options.launcher;
+    // A launcher is the browser of its own core, and not of another one.
+    let opens = !options.no_open;
+    let problem = |error: io::Error| format!("could not start the board: {error}");
     let home = ask::home().ok();
     let mut tries = 0;
+    let since = Instant::now();
     let mailbox = loop {
         // Without the user's own folder or a lock there, each board is alone.
         let taken = home
@@ -88,8 +159,16 @@ fn serve(folder: &Path, opens: bool, has_terminal: bool) -> Result<(), String> {
             .flatten();
         match (taken, &home) {
             (Some(None), Some(home)) => {
+                let Some(folder) = folder else {
+                    // One that is about to end keeps its lock until its runs have stopped.
+                    if since.elapsed() < ABOUT_TO_END {
+                        thread::sleep(ABOUT_TO_END / 30);
+                        continue;
+                    }
+                    return Err("Cakrawala is open already".to_owned());
+                };
                 if let Some(said) = mailbox::ask(home, folder, opens)? {
-                    return tell(folder, said, has_terminal);
+                    return Ok(Some(said));
                 }
                 tries += 1;
                 if tries == TRIES {
@@ -99,9 +178,11 @@ fn serve(folder: &Path, opens: bool, has_terminal: bool) -> Result<(), String> {
             (taken, _) => break taken.flatten(),
         }
     };
-    let tabs = Arc::new(Tabs::new(has_terminal));
-    end_with_the_program(&tabs)?;
-    tabs.open(folder)?;
+    let tabs = Arc::new(Tabs::new(options.terminal));
+    end_with(&tabs, has_launcher)?;
+    if let Some(folder) = folder {
+        tabs.open(folder)?;
+    }
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -115,23 +196,24 @@ fn serve(folder: &Path, opens: bool, has_terminal: bool) -> Result<(), String> {
         let (door, key) = Door::new(port)?;
         // Browsers do not send what is after the `#`, so it gets into no log.
         let address = format!("http://127.0.0.1:{port}/#key={key}");
-        show::say(&format!(
-            "The board is at {address}\nCtrl-C ends it and everything that it runs."
-        ));
-        if opens && !browser::open(&address) {
-            show::say("No browser could be opened. Open the address yourself.");
-        }
+        started(&address);
         if let Some(mailbox) = mailbox {
             let tabs = Arc::clone(&tabs);
             thread::spawn(move || {
                 let is_over = || tabs.is_over();
                 mailbox.serve(is_over, |folder, may_open| {
-                    take_in(&tabs, folder, (opens && may_open).then_some(&address[..]))
+                    let opens = opens && may_open && !has_launcher;
+                    let said = take_in(&tabs, folder, opens.then_some(&address[..]));
+                    match said {
+                        Said::Tab | Said::Unseen if has_launcher => Said::App,
+                        said => said,
+                    }
                 });
             });
         }
         let calls = calls::all(tabs, door);
-        axum::serve(listener, calls).await.map_err(problem)
+        axum::serve(listener, calls).await.map_err(problem)?;
+        Ok(None)
     })
 }
 
@@ -159,45 +241,86 @@ fn take_in(tabs: &Tabs, folder: &Path, address: Option<&str>) -> Said {
 
 /// What the second terminal says.
 fn tell(folder: &Path, said: Said, has_terminal: bool) -> Result<(), String> {
-    let folder = std::path::absolute(folder).map_err(|error| error.to_string())?;
-    let name = folder.file_name().unwrap_or(folder.as_os_str());
-    let name = visible(&name.to_string_lossy());
-    let how = match said {
-        Said::Tab => format!("{name} is now a tab in the board that you have open."),
-        Said::Browser => format!("{name} is open in your browser. The board was running already."),
-        Said::Unseen => format!(
-            "{name} is now a tab in the board that is running already. Its address is in the terminal where you started it."
-        ),
-        Said::Problem(message) => return Err(message),
-    };
+    if let Said::Problem(message) = said {
+        return Err(message);
+    }
+    if said == Said::App {
+        show::say(&how(folder, &said));
+        return Ok(());
+    }
     if has_terminal {
         show::say(
             "Whether the board has a terminal was decided when it was started. To change that, end it and start it again with `--terminal`.",
         );
     }
     show::say(&format!(
-        "{how}\nTo end the board, press Ctrl-C in the terminal where you started it."
+        "{}\nTo end the board, press Ctrl-C in the terminal where you started it.",
+        how(folder, &said)
     ));
     Ok(())
 }
 
-/// Ctrl-C ends the runs first. The second one does not wait for that.
-fn end_with_the_program(tabs: &Arc<Tabs>) -> Result<(), String> {
-    let is_leaving = AtomicBool::new(false);
-    let end = || {
-        browser::forget();
-        std::process::exit(0)
-    };
-    let tabs = Arc::clone(tabs);
-    ctrlc::set_handler(move || {
-        if is_leaving.swap(true, Ordering::SeqCst) {
-            end();
+/// Where a project shows that another board took in.
+fn how(folder: &Path, said: &Said) -> String {
+    let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+    let name = folder.file_name().unwrap_or(folder.as_os_str());
+    let name = visible(&name.to_string_lossy());
+    match said {
+        Said::App => format!("{name} is now a tab in the Cakrawala that you have open."),
+        Said::Tab => format!("{name} is now a tab in the board that you have open."),
+        Said::Browser => format!("{name} is open in your browser. The board was running already."),
+        Said::Unseen => format!(
+            "{name} is now a tab in the board that is running already. Its address is in the terminal where you started it."
+        ),
+        Said::Problem(message) => message.clone(),
+    }
+}
+
+/// Ends the runs first, and then the program.
+struct Leaving {
+    tabs: Arc<Tabs>,
+    has_begun: AtomicBool,
+}
+
+impl Leaving {
+    /// Gives whether it was the first to say so.
+    fn leave(self: &Arc<Self>) -> bool {
+        if self.has_begun.swap(true, Ordering::SeqCst) {
+            return false;
         }
-        let tabs = Arc::clone(&tabs);
+        let leaving = Arc::clone(self);
         thread::spawn(move || {
-            tabs.leave();
+            leaving.tabs.leave();
             end();
         });
-    })
-    .map_err(|error| format!("could not listen for Ctrl-C: {error}"))
+        true
+    }
+}
+
+fn end() -> ! {
+    browser::forget();
+    std::process::exit(0)
+}
+
+/// Ctrl-C ends it, and the second one does not wait for the runs. With a launcher, it also ends
+/// when that closes its input or crashes. Otherwise the runs would go on, and nobody could see or
+/// stop them. In a terminal, one Ctrl-C reaches both, so the end of the input is no second one.
+fn end_with(tabs: &Arc<Tabs>, has_launcher: bool) -> Result<(), String> {
+    let leaving = Arc::new(Leaving {
+        tabs: Arc::clone(tabs),
+        has_begun: AtomicBool::new(false),
+    });
+    if has_launcher {
+        let leaving = Arc::clone(&leaving);
+        thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            leaving.leave();
+        });
+    }
+    let hear = move || {
+        if !leaving.leave() {
+            end();
+        }
+    };
+    ctrlc::set_handler(hear).map_err(|error| format!("could not listen for Ctrl-C: {error}"))
 }

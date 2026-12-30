@@ -446,14 +446,19 @@ pub fn say(text: &str) {
     let _ = writeln!(io::stdout(), "{text}");
 }
 
-/// Says it if a folder has no project, and what to do then.
-pub fn no_project(folder: &Path) -> bool {
+/// Whether there is a file for one. It can still be wrong or not readable.
+pub fn has_project(folder: &Path) -> bool {
     let file = folder.join("cakrawala.toml");
     let is_gone = |error: io::Error| {
         use io::ErrorKind::{NotADirectory, NotFound};
         matches!(error.kind(), NotFound | NotADirectory)
     };
-    if !std::fs::symlink_metadata(file).is_err_and(is_gone) {
+    !std::fs::symlink_metadata(file).is_err_and(is_gone)
+}
+
+/// Says it if a folder has no project, and what to do then.
+pub fn no_project(folder: &Path) -> bool {
+    if has_project(folder) {
         return false;
     }
     if folder == Path::new(".") {

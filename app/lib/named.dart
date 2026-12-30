@@ -18,14 +18,14 @@ class Named extends StatelessWidget {
   );
 }
 
-/// The same as a part of a longer text.
-TextSpan namedSpan(String text) {
+/// The same as a part of a longer text. `colour` is for the names.
+TextSpan namedSpan(String text, {Color? colour}) {
   final parts = text.split('`');
   return TextSpan(children: [
     for (final (i, part) in parts.indexed)
       // Without a second one, it is no name.
       i.isOdd && i < parts.length - 1
-          ? TextSpan(text: uncoded(part), style: const TextStyle(fontFamily: Fonts.code, fontFamilyFallback: Fonts.otherCode))
+          ? TextSpan(text: uncoded(part), style: TextStyle(fontFamily: Fonts.code, fontFamilyFallback: Fonts.otherCode, color: colour))
           : TextSpan(text: i.isOdd ? '`$part' : part),
   ]);
 }
