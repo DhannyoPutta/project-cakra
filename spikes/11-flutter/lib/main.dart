@@ -7,6 +7,8 @@ import 'dart:developer' show Timeline;
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -47,6 +49,26 @@ Future<void> main(List<String> words) async {
   if (Platform.environment['APP_SCREEN'] case final file?) {
     Timer.periodic(const Duration(milliseconds: 700), (_) => File(file).writeAsStringSync(Shell.last?.terminal.buffer.getText() ?? ''));
   }
+  // Clicks of a test, where no mouse is to be used: a line with x and y for each.
+  if (Platform.environment['APP_CLICKS'] case final file?) {
+    var done = 0;
+    Timer.periodic(const Duration(milliseconds: 50), (_) {
+      final lines = File(file).existsSync() ? File(file).readAsLinesSync() : const <String>[];
+      for (; done < lines.length; done++) {
+        final [x, y] = lines[done].split(' ').map(double.parse).toList();
+        GestureBinding.instance
+          ..handlePointerEvent(PointerDownEvent(pointer: 900 + done, position: Offset(x, y)))
+          ..handlePointerEvent(PointerUpEvent(pointer: 900 + done, position: Offset(x, y)));
+      }
+    });
+  }
+  if (Platform.environment['APP_PICTURE'] case final file?) {
+    Timer.periodic(const Duration(seconds: 1), (_) async {
+      final image = await (_whole.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+      File(file).writeAsBytesSync((await image.toByteData(format: ImageByteFormat.png))!.buffer.asUint8List());
+      image.dispose();
+    });
+  }
   ShellView.onlyKeys = Platform.environment['APP_ONLY_KEYS'] != null;
   final (board, address) = await serve(words);
   say('server after ${_clock.elapsedMilliseconds} ms');
@@ -79,10 +101,12 @@ void _watchKeys() {
   });
 }
 
+final _whole = GlobalKey();
+
 void _show(Widget what) => runApp(
   WidgetsApp(
     color: const Color(0xff282828), title: 'Cakrawala', debugShowCheckedModeBanner: false,
     pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(settings: settings, pageBuilder: (context, _, _) => builder(context)),
-    home: what,
+    home: RepaintBoundary(key: _whole, child: what),
   ),
 );
