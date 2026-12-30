@@ -73,8 +73,8 @@ class Board extends StatefulWidget {
 class _BoardState extends State<Board> {
   late final desk = Desk(widget.server, widget.state, hasTerminal: widget.hasTerminal, arranging: widget.arranging, isTelling: widget.isTelling);
 
-  /// Around the cards, and around the tabs of a project without cards.
-  final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _bare = FocusNode(skipTraversal: true, canRequestFocus: false);
+  /// Around the canvas, and around that and all tabs.
+  final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _inside = FocusNode(skipTraversal: true, canRequestFocus: false);
 
   late final _onlyProject = BarOf.ofProjectOnly();
 
@@ -95,14 +95,22 @@ class _BoardState extends State<Board> {
     widget.leaving.remove(widget.at);
     desk.dispose();
     _cards.dispose();
-    _bare.dispose();
+    _inside.dispose();
     super.dispose();
   }
 
-  /// The keyboard goes on where most of the work is, after what had it is gone.
+  /// After somebody left an earlier run, the keyboard goes to the canvas, and not to a card, which the arrow keys would
+  /// move. Without cards, it goes to the open tab. What is around the others comes last in the list.
   void _toCards() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) (desk.isBare ? _bare : _cards).traversalDescendants.firstOrNull?.requestFocus();
+    if (mounted) (desk.isBare ? _inside.traversalDescendants.firstOrNull : _cards.traversalDescendants.lastOrNull)?.requestFocus();
   });
+
+  /// After a question whose button is gone, the keyboard goes to what the open tab shows. A hidden panel has only a row.
+  void _toPanel() {
+    final all = [for (final one in _inside.traversalDescendants) if (one.context?.findAncestorWidgetOfExactType<StepPanel>() != null) one];
+    final body = all.map((one) => Scrolled.maybeOf(one.context!)).nonNulls.firstOrNull;
+    body != null ? body.focus() : all.firstOrNull?.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) => Here(server: widget.server, child: Stack(children: [
@@ -155,20 +163,19 @@ class _BoardState extends State<Board> {
     ];
   }
 
-  Widget _flow() {
-    if (desk.isBare) return Focus(focusNode: _bare, child: _question() ?? _panel(_onlyProject));
-    return Areas(
-      arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
-      cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
-    );
-  }
+  Widget _flow() => Focus(focusNode: _inside, child: desk.isBare ? _question() ?? _panel(_onlyProject) : _areas());
+
+  Widget _areas() => Areas(
+    arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
+    cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
+  );
 
   /// What has to be answered first, in place of the largest area.
   Widget? _question() {
     final Desk(:history, :runs, :trying) = desk;
-    if (history.asked != null) return AskBack(history: history, onNowhere: _toCards);
-    if (runs.open != null) return Asking.ofRun(runs, onNowhere: _toCards);
-    if (trying.open != null) return Asking.ofTry(trying, onNowhere: _toCards);
+    if (history.asked != null) return AskBack(history: history, onNowhere: _toPanel);
+    if (runs.open != null) return Asking.ofRun(runs, onNowhere: _toPanel);
+    if (trying.open != null) return Asking.ofTry(trying, onNowhere: _toPanel);
     return desk.isDrafting ? _form() : null;
   }
 
