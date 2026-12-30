@@ -54,7 +54,7 @@ bool _isOnNothing() {
 class _QuestionState extends State<Question> {
   final _focus = FocusNode(skipTraversal: true), _asked = FocusNode(), _scroll = ScrollController();
   FocusNode? _before;
-  bool _isRinged = false;
+  bool _isRinged = false, _hasFocus = false;
 
   @override
   void initState() {
@@ -132,8 +132,9 @@ class _QuestionState extends State<Question> {
         ...widget.children,
       ],
     ));
-    return Semantics(container: true, explicitChildNodes: true, label: widget.about, child: Focus(
-      focusNode: _focus, onKeyEvent: _onKey,
+    // The name is on what has the keyboard, so it is said when the question opens.
+    return Semantics(container: true, explicitChildNodes: true, label: widget.about, focusable: true, focused: _hasFocus, child: Focus(
+      focusNode: _focus, onKeyEvent: _onKey, includeSemantics: false, onFocusChange: (_) => setState(() => _hasFocus = _focus.hasPrimaryFocus),
       child: Container(
         padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.l, Gaps.l),
         decoration: BoxDecoration(color: look.colours.panel, borderRadius: BorderRadius.circular(Shapes.roundPanel)),

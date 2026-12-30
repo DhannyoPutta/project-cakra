@@ -5,6 +5,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/choice.dart';
+import 'package:cakrawala_app/parts/question.dart';
 import 'package:cakrawala_app/parts/tabs.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
@@ -57,4 +58,13 @@ void main() {
     expect(said('Board').tooltip, contains('Tab goes to the next card'));
     hears.dispose();
   }, variant: _onWindows);
+
+  testWidgets('a question says its name when it opens', (tester) async {
+    final hears = tester.ensureSemantics();
+    await show(tester, Question(about: 'A question before it runs', onLeave: nothing, acts: [Button('Allow', onPress: nothing)], children: const [Text('It wants to start python.')]));
+    await tester.pump();
+    final has = find.semantics.byPredicate((node) => node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue).evaluate();
+    expect([for (final node in has) node.label], ['A question before it runs']);
+    hears.dispose();
+  });
 }
