@@ -199,7 +199,7 @@ class _One extends StatelessWidget {
           if (shown.why.isNotEmpty) Container(
             // The words of somebody else, apart from ours.
             decoration: BoxDecoration(border: Border(left: BorderSide(color: colours.tagEdge, width: Shapes.lineChosen))),
-            padding: const EdgeInsets.only(left: Gaps.m + Shapes.lineChosen),
+            padding: const EdgeInsets.only(left: Gaps.m),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Text.rich(TextSpan(children: [const TextSpan(text: '“'), apartSpan(shown.why), const TextSpan(text: '”')])),
               Text('Only this sentence is from the agent. Cakrawala found out the rest.', style: TextStyle(color: colours.soft, fontSize: Fonts.point)),

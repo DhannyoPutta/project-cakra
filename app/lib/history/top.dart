@@ -79,7 +79,7 @@ class AskBack extends StatelessWidget {
       ],
       children: [Padding(padding: const EdgeInsets.only(right: Gaps.m), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m,
         children: [
-        for (final line in words) Named(line),
+        for (final line in words) Text.rich(namedSpan(line, size: Fonts.point)),
         if (!isEmpty) Text('Your version of now is kept in the history.', style: TextStyle(color: look.colours.soft)),
       ]))],
     );
