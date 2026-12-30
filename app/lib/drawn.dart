@@ -9,12 +9,10 @@ import 'core/here.dart';
 import 'panel/seen.dart' show Seen;
 import 'panel/sift.dart' show Rows;
 import 'panel/table.dart';
-import 'parts/chart/figure.dart';
-import 'parts/chart/figure_view.dart';
-import 'parts/chart/look.dart';
+import 'parts/chart/for_cards.dart' as charts;
 import 'parts/saving/save.dart' show Files;
 import 'parts/scrolled.dart' show Note;
-import 'state.dart' hide Said, cardOf;
+import 'state.dart' hide cardOf;
 import 'system/system.dart';
 import 'viewer/shown_page.dart';
 import 'views/card_parts.dart';
@@ -29,19 +27,9 @@ class _Chosen implements Files {
   Future<void> give(String name, Uint8List bytes) async => await system.saveFile('Save', name: name, bytes: () => bytes);
 }
 
-Figure _styled(Charted charted) => switch (charted.look) {
-  null => Figure(charted.figure),
-  final look => styled(Figure(charted.figure), ChartLook(look), isShared: charted.isShared),
-};
-
 final cardParts = CardParts(
-  figure: (context, charted) => FigureView(
-    figure: Figure(charted.figure), title: charted.title, hasNote: charted.hasNote, look: charted.look == null ? null : ChartLook(charted.look!), isShared: charted.isShared,
-    isSmall: charted.isSmall, isFar: charted.isFar, askImage: charted.askImage,
-    ask: switch (charted.ask) { null => null, final ask => (row, signal) async => [for (final said in await ask([row.$1, row.$2], signal)) Said(said)] },
-  ),
-  table: (context, rows) => TableGrid(Rows(rows)), page: (context, page) => ShownPage(page.bytes, name: '${page.result} of ${page.step}'), files: const _Chosen(),
-  styled: (charted) => _styled(charted).json, drawing: (card) async => '',
+  figure: charts.figure, styled: charts.styled, drawing: charts.drawing, files: const _Chosen(), table: (context, rows) => TableGrid(Rows(rows)),
+  page: (context, page) => ShownPage(page.bytes, name: '${page.result} of ${page.step}'),
 );
 
 Widget cardOf(BuildContext context, Shown card, {required Project state, required Set<String> coming}) => ViewCard(shows: card, state: state, coming: coming, parts: cardParts);
