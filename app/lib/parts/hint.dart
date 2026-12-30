@@ -6,9 +6,12 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 
 class Hint extends StatelessWidget {
-  const Hint({super.key, required this.words, required this.child});
+  const Hint({super.key, required this.words, required this.child, this.tip});
   final String words;
   final Widget child;
+
+  /// Shows it (`ensureTooltipVisible`) for something that is no widget, such as a word of a text.
+  final GlobalKey<RawTooltipState>? tip;
 
   /// So much of the window always stays free around it, and so far below the pointer it is.
   static const _free = 4.0, _below = 20.0;
@@ -25,6 +28,7 @@ class Hint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => RawTooltip(
+    key: tip,
     semanticsTooltip: null, hoverDelay: const Duration(milliseconds: 500), dismissDelay: Duration.zero, ignorePointer: true, positionDelegate: _place,
     tooltipBuilder: (context, animation) {
       final look = Look.of(context), colours = look.colours;

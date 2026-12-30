@@ -67,7 +67,8 @@ class _SiftBarState extends State<SiftBar> {
           words: 'Search all columns', hint: 'Search all columns', isSearch: true, width: double.infinity, value: sift.search, focus: _search,
           onType: (search) => sifter.change(sift.copy(search: search), isTyped: true),
         )),
-        if (filters.isNotEmpty) LayoutId(id: 'chips', child: Semantics(container: true, explicitChildNodes: true, label: 'Filters', child: SingleChildScrollView(
+        if (filters.isNotEmpty) LayoutId(id: 'chips',
+            child: Semantics(container: true, explicitChildNodes: true, label: 'Filters', child: SingleChildScrollView(
           scrollDirection: Axis.horizontal, primary: false,
           child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
             for (final filter in filters)
@@ -79,7 +80,8 @@ class _SiftBarState extends State<SiftBar> {
           ]),
         ))),
         LayoutId(id: 'many', child: Semantics(liveRegion: true, child: Text(
-          sifter.isSlow ? 'Reading all rows…' : sizeWords(sift, table), maxLines: 1, softWrap: false, style: look.words(size: Fonts.small, line: 22, colour: colours.soft),
+          sifter.isSlow ? 'Reading all rows…' : sizeWords(sift, table), maxLines: 1, softWrap: false,
+          style: look.words(size: Fonts.small, line: 22, colour: colours.soft),
         ))),
         if (sifter.isSlow) LayoutId(id: 'stop', child: Button('Stop', isLow: true, onPress: sifter.stop)),
       ]),
@@ -198,7 +200,8 @@ class SiftTrouble extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     width: double.infinity, color: Look.of(context).colours.panel, padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.s),
     child: Message(
-      kind: 'note', acts: [if (!sifter.sift.isNothing) Button('Show the table as it is', isLow: true, onPress: () => sifter.change(const Sift()))], child: Text(sentence(problem)),
+      kind: 'note', acts: [if (!sifter.sift.isNothing) Button('Show the table as it is', isLow: true, onPress: () => sifter.change(const Sift()))],
+      child: Text(sentence(problem)),
     ),
   );
 }
@@ -206,7 +209,8 @@ class SiftTrouble extends StatelessWidget {
 /// What one column has to be. `onAsk` comes instead of its values, if it is heavy to find them.
 class FilterOf extends StatefulWidget {
   const FilterOf({
-    super.key, required this.column, required this.near, required this.opener, required this.sifter, required this.step, required this.result, required this.version,
+    super.key, required this.column, required this.near, required this.opener, required this.sifter, required this.step, required this.result,
+    required this.version,
     required this.onAsk, required this.onClose,
   });
 
@@ -240,17 +244,19 @@ class _FilterOfState extends State<FilterOf> {
     return Popup(title: 'Filter ${column.name}', opener: opener, onClose: onClose, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
-        child: way == 'values' ? _values(own) : Wrap(spacing: Gaps.l, runSpacing: Gaps.s, children: [
-          _Ends([
+        child: way == 'values' ? _values(own) : Wrap(runSpacing: Gaps.s, children: [
+          // The gap is part of the first, because a `Wrap` leaves its own gaps out of its natural width.
+          Padding(padding: EdgeInsets.only(right: way == 'day' ? Gaps.l : 0), child: _Ends([
             ('From', TextField(
-              words: 'From', isFirst: true, isWrong: own.from.trim().isNotEmpty && endOf(own.from, way) == null, hint: way == 'day' ? 'such as 2026-03-31' : 'any',
+              words: 'From', isFirst: true, isWrong: own.from.trim().isNotEmpty && endOf(own.from, way) == null,
+              hint: way == 'day' ? 'such as 2026-03-31' : 'any',
               width: double.infinity, value: own.from, onType: (text) => _change(own.copy(from: text), isTyped: true),
             )),
             ('Up to', TextField(
               words: 'Up to', isWrong: own.to.trim().isNotEmpty && endOf(own.to, way) == null, hint: way == 'day' ? 'such as 2026-03-31' : 'any',
               width: double.infinity, value: own.to, onType: (text) => _change(own.copy(to: text), isTyped: true),
             )),
-          ]),
+          ])),
           if (way == 'day') Days(from: dayIn(own.from), to: dayIn(own.to), near: near, onPick: (days) => _change(withDays(own, days))),
         ]),
       ),
@@ -311,7 +317,8 @@ class _OfValues extends StatelessWidget {
     final all = found.all;
     if (all == null) {
       return _Ends([('Has', TextField(
-        words: 'Text that it has', hint: 'part of the text', width: double.infinity, value: own.has, onType: (has) => onChange(own.copy(has: has), isTyped: true),
+        words: 'Text that it has', hint: 'part of the text', width: double.infinity, value: own.has,
+        onType: (has) => onChange(own.copy(has: has), isTyped: true),
       ))]);
     }
     final values = [for (final one in all) one.value];
@@ -326,7 +333,8 @@ class _OfValues extends StatelessWidget {
           '${seenAs(value)}, ${inGroups(many)}', isWide: true, isOn: among == null || among.contains(value), onTurn: (_) => keep(toggled(values, among, value)),
           child: Row(spacing: Gaps.s, children: [
             Expanded(child: Text(
-              seenAs(value), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: value == null || value.trim().isEmpty ? TextStyle(color: colours.soft) : null,
+              seenAs(value), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+              style: value == null || value.trim().isEmpty ? TextStyle(color: colours.soft) : null,
             )),
             Text(inGroups(many), style: TextStyle(color: colours.soft)),
           ]),

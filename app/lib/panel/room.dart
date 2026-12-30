@@ -221,7 +221,8 @@ class _AreasState extends State<Areas> {
             onPress: () => _setMenu(_menu?.tab == open ? null : (tab: open, tabs: tabs, opener: more, at: null)),
           ),
           if (!isHidden && isAlone) SignButton(
-            words: 'Move to the $other', sign: other == 'right' ? Signs.toRight : Signs.toBottom, isLow: true, onPress: () => _move(tabs, open, (at: 'cards', side: other)),
+            words: 'Move to the $other', sign: other == 'right' ? Signs.toRight : Signs.toBottom, isLow: true,
+            onPress: () => _move(tabs, open, (at: 'cards', side: other)),
           ),
           if (isHidden || isLast)
             SignButton(words: isHidden ? 'Show (P)' : 'Hide (P)', sign: isHidden ? Signs.show : Signs.hide, isLow: true, focus: _hide, onPress: _toggle),
@@ -231,7 +232,8 @@ class _AreasState extends State<Areas> {
   }
 
   Widget _areaOf(int id, List<String> tabs, {required bool isLast}) {
-    final areas = widget.arranging.areas, of = (tabs.join(' '), isLast, _isHidden, areas.isSplit ? areas.way : '', tabs.contains(_menu?.tab) ? _menu!.tab : null);
+    final areas = widget.arranging.areas, of = (tabs.join(' '), isLast, _isHidden, areas.isSplit ? areas.way : '',
+        tabs.contains(_menu?.tab) ? _menu!.tab : null);
     final old = _built[id];
     if (old != null && old.of == of) return old.area;
     final area = widget.area(_barOf(id, tabs, isLast: isLast));
@@ -288,7 +290,8 @@ class _AreasState extends State<Areas> {
             ])))),
       if (menu != null && !isHidden)
         Positioned(left: 0, top: 0, child: MoveMenu(
-          tab: menu.tab, tabs: menu.tabs, opener: menu.opener, at: menu.at, others: [for (final tabs in all) if (!tabs.contains(menu.tab)) tabs], isUsual: isUsual(areas),
+          tab: menu.tab, tabs: menu.tabs, opener: menu.opener, at: menu.at, others: [for (final tabs in all) if (!tabs.contains(menu.tab)) tabs],
+          isUsual: isUsual(areas),
           onMove: (goal) => _move([menu.tab], menu.tab, goal), onClose: () => _setMenu(null),
           onReset: () {
             _setMenu(null);
@@ -366,7 +369,8 @@ class _LineState extends State<_Line> {
       increasedValue: said(min(edge.most, edge.size + _perKey)), decreasedValue: said(max(edge.least, edge.size - _perKey)),
       onIncrease: () => _by(_perKey), onDecrease: () => _by(-_perKey),
       child: Focus(
-        focusNode: _focus, onKeyEvent: _onKey, onFocusChange: (isFocused) => setState(() => _isFocused = isFocused && HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
+        focusNode: _focus, onKeyEvent: _onKey,
+        onFocusChange: (isFocused) => setState(() => _isFocused = isFocused && HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
         child: MouseRegion(
           cursor: _isRow ? SystemMouseCursors.resizeLeftRight : SystemMouseCursors.resizeUpDown,
           onEnter: (_) => setState(() => _isOver = true), onExit: (_) => setState(() => _isOver = false),
@@ -376,7 +380,8 @@ class _LineState extends State<_Line> {
               foregroundPainter: _isFocused ? RingPainter(colours.main, round: Shapes.roundWell, away: 0) : null,
               child: Container(
                 width: _isRow ? _thick : _long, height: _isRow ? _long : _thick,
-                decoration: BoxDecoration(color: _isOver || _isFocused || _isHeld ? colours.main : colours.tagEdge, borderRadius: BorderRadius.circular(Shapes.roundWell)),
+                decoration: BoxDecoration(color: _isOver || _isFocused || _isHeld ? colours.main : colours.tagEdge,
+                    borderRadius: BorderRadius.circular(Shapes.roundWell)),
               ),
             )),
           )),

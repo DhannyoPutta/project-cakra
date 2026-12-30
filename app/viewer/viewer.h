@@ -17,7 +17,7 @@ constexpr bool kScripts = false;
 // To `inside`, after the length of the page (8 bytes) and the page itself. One letter each.
 enum class Ask : char { Forward = 'f', Back = 'b', Zoom = 'z', Show = 's', Hide = 'h', Tool = 't' };
 // From `inside`. `Window` brings 8 bytes, `Problem` 5, and `Answer` (for tests) its length and text.
-enum class Say : char { Window = 'W', Loaded = 'L', Forward = 'F', Back = 'B', Escape = 'E', Focus = 'G', Problem = 'P', Answer = 'A' };
+enum class Say : char { Window = 'W', Loaded = 'L', Forward = 'F', Back = 'B', Escape = 'E', Focus = 'G', Lost = 'O', Moved = 'M', Problem = 'P', Answer = 'A' };
 
 // The walls beside the box. All of them stand, unless a test takes some away.
 struct Walls {

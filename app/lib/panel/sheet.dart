@@ -47,7 +47,8 @@ class SheetShape {
 
 /// The words of a table. Rows that come later go below, and those that are known are not read again.
 class SheetWords {
-  SheetWords._(this.columns) : kinds = [for (final one in columns) kindOf(one.type)], _words = [for (final one in columns) cellWordsOf(name: one.name, type: one.type)];
+  SheetWords._(this.columns) : kinds = [for (final one in columns) kindOf(one.type)],
+      _words = [for (final one in columns) cellWordsOf(name: one.name, type: one.type)];
 
   /// With what `before` knows, if this is the same table with more rows.
   factory SheetWords.of(Rows table, [SheetWords? before]) {
@@ -106,7 +107,8 @@ class SheetWords {
 const _empty = 'empty';
 
 TextPainter _painter(String words, TextStyle style, TextScaler scaler, double most) =>
-    TextPainter(text: TextSpan(text: words, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1, ellipsis: '…')..layout(maxWidth: max(0, most));
+    TextPainter(text: TextSpan(text: words, style: style), textDirection: TextDirection.ltr, textScaler: scaler, maxLines: 1,
+        ellipsis: '…')..layout(maxWidth: max(0, most));
 
 /// On whole pixels, so that nothing is cut for a part of one.
 double _wideOf(String words, TextStyle style, TextScaler scaler) {
@@ -149,7 +151,9 @@ typedef Marked = ({int row, int column, int toRow, int toColumn});
 
 class Sheet extends MultiChildRenderObjectWidget {
   Sheet({
-    super.key, required this.words, required this.length, required this.shape, required this.widths, required this.look, required this.scaler, required List<Widget> heads,
+    super.key, required this.words, required this.length, required this.shape, required this.widths, required this.look, required this.scaler,
+    required List<Widget> heads,
+    this.times = 0,
     Widget? bar, Widget? below, Widget? before, Widget? after, this.down, this.side, this.onEnd, this.onTake, this.marked,
   }) : super(children: [bar ?? _nothing, below ?? _nothing, before ?? _nothing, after ?? _nothing, ...heads]);
 
@@ -167,8 +171,9 @@ class Sheet extends MultiChildRenderObjectWidget {
   /// What it scrolls with, down and to the side.
   final ScrollPosition? down, side;
 
-  /// Somebody comes near to the end.
+  /// Somebody comes near to the end, once for each of `times`: whoever has other rows counts it up.
   final VoidCallback? onEnd;
+  final int times;
 
   /// The pointer goes down on the rows.
   final PointerDownEventListener? onTake;
@@ -192,7 +197,7 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
   Sheet _of;
   RenderSideways? _side;
   final _drawn = <int, List<TextPainter?>>{};
-  bool _isTelling = false;
+  bool _isTelling = false, _isNear = false;
 
   set of(Sheet next) {
     final old = _of;
@@ -210,6 +215,7 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
       markNeedsLayout();
     }
     if (old.length != next.length) markNeedsLayout();
+    if (old.times != next.times || old.onEnd == null) _isNear = false;
     markNeedsPaint();
   }
 
@@ -382,7 +388,8 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
   void paint(PaintingContext context, Offset offset) {
     final Sheet(:shape, :look, :length) = _of;
     final seen = _seen, colours = look.colours, headTop = _headAt(seen.top), headEnd = headTop + shape.head;
-    final first = max(0, ((max(seen.top, headEnd) - _rowsTop) / SheetShape.row).floor()), last = min(length, ((seen.bottom - _rowsTop) / SheetShape.row).ceil());
+    final first = max(0, ((max(seen.top, headEnd) - _rowsTop) / SheetShape.row).floor()),
+        last = min(length, ((seen.bottom - _rowsTop) / SheetShape.row).ceil());
     if (last > first) {
       final canvas = context.canvas
         ..save()
@@ -396,7 +403,9 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
       if (at.dx > size.width + Gaps.l || at.dx + child.size.width < -Gaps.l || child.size.isEmpty) continue;
       context.paintChild(child, offset + at);
     }
-    if (_of.onEnd != null && size.height - seen.bottom < _early) _tellEnd();
+    final isNear = size.height - seen.bottom < _early;
+    if (isNear && !_isNear) _tellEnd();
+    _isNear = isNear;
     if (_drawn.length > 4 * (last - first) + 50) {
       _drawn.removeWhere((row, all) {
         final isGone = row < first - 20 || row > last + 20;

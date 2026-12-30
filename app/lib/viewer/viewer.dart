@@ -12,7 +12,7 @@ typedef Placed = ({Place frame, Place page, int zoom});
 
 /// Shows one page and ends with it.
 abstract interface class Viewer {
-  /// One word or two for each thing that happens: `shown`, `focus`, `leave forward`, `leave back`,
+  /// One word or two for each thing that happens: `shown`, `focus`, `lost`, `leave forward`, `leave back`,
   /// `leave escape`, `problem …`. It ends when the program does.
   Stream<String> get said;
   void place(Placed placed);
