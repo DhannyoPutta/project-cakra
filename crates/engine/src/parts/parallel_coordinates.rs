@@ -68,6 +68,12 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
     if there.is_empty() {
         return Ok(Figure::nothing(NOTHING));
     }
+    if let [only] = there[..] {
+        return Ok(Figure::nothing(format!(
+            "There is nothing to compare yet, because only `{}` has numbers in it.",
+            visible(&only.name)
+        )));
+    }
     let (shown, more) = there.split_at(there.len().min(MOST));
     let more: Vec<&str> = more.iter().chain(&empty).map(|one| &one.name[..]).collect();
     let mut left_out = Vec::new();
@@ -195,6 +201,16 @@ fn most_apart(columns: &[&Numbers], groups: &[Threads], names: &[String]) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_filled_column_has_nothing_to_go_on_to() {
+        let sql = "SELECT i AS a, NULL::DOUBLE AS b FROM range(5) AS r(i)";
+        let got = figure(sql, "parallel_coordinates").expect("nothing to draw");
+        assert_eq!(
+            why_nothing(&got),
+            "There is nothing to compare yet, because only `a` has numbers in it."
+        );
+    }
+
     use super::*;
     use crate::parts::Kind;
     use crate::parts::testing::{chart, close, expected, figure, numbers, why_nothing};
