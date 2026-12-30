@@ -6,6 +6,7 @@ import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/panel/sheet.dart';
 import 'package:cakrawala_app/panel/sifting.dart';
 import 'package:cakrawala_app/panel/table.dart';
+import 'package:cakrawala_app/parts/calendar.dart';
 import 'package:cakrawala_app/parts/field.dart';
 import 'package:cakrawala_app/parts/press.dart';
 import 'package:cakrawala_app/parts/scrolled.dart';
@@ -160,6 +161,8 @@ void main() {
     await tap(tester, press('Filter day'));
     // It opens where the days of the column are.
     expect(find.text('January 2026'), findsOne);
+    // The calendar stands beside the fields.
+    expect(tester.getTopLeft(find.byType(Days)).dx, greaterThan(tester.getTopRight(field('From')).dx));
     await tap(tester, press('12 January 2026'));
     expect(find.text('day: from 2026-01-12'), findsOne);
     await tap(tester, press('14 January 2026'));
