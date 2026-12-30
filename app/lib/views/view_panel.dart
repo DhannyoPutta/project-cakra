@@ -22,7 +22,8 @@ class WrongInView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), line = wrong.line, message = sentence(wrong.message);
-    return Named(line == null || line == 0 ? large(message) : 'Line $line: $message', style: look.words(size: Fonts.calm, line: Fonts.line, colour: look.colours.extreme));
+    return Named(line == null || line == 0 ? large(message) : 'Line $line: $message',
+        style: look.words(size: Fonts.calm, line: Fonts.line, colour: look.colours.extreme));
   }
 }
 
@@ -48,7 +49,8 @@ class ViewPanel extends StatelessWidget {
       constraints: BoxConstraints(maxWidth: _most, minHeight: room.minHeight),
       child: Semantics(container: true, explicitChildNodes: true, label: about, child: Container(
         width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.m),
-        decoration: BoxDecoration(color: isWell ? colours.well : colours.card, borderRadius: BorderRadius.circular(isWell ? Shapes.roundWell : Shapes.roundPanel)),
+        decoration: BoxDecoration(color: isWell ? colours.well : colours.card,
+          borderRadius: BorderRadius.circular(isWell ? Shapes.roundWell : Shapes.roundPanel)),
         child: DefaultTextStyle(
           style: look.words(size: Fonts.calm, line: Fonts.line),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: children),

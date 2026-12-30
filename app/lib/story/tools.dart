@@ -17,8 +17,8 @@ class Tools extends StatefulWidget {
   final ValueChanged<write.Way> onChange;
   final VoidCallback onChart;
 
-  /// Lets somebody choose pictures. Without it, there is no button for that.
-  final VoidCallback? onPicture;
+  /// Lets somebody choose pictures.
+  final VoidCallback onPicture;
 
   @override
   State<Tools> createState() => _ToolsState();
@@ -71,7 +71,7 @@ class _ToolsState extends State<Tools> {
             child: Button('Value', isLow: true, hint: 'The newest value of a result', isOpen: _isOpen, focus: _value, onPress: () => _open(!_isOpen)),
           ),
           button('Chart', 'A chart, a table or a picture of your results', onChart),
-          if (onPicture != null) button('Picture', 'A picture from this computer. You can also paste one', onPicture),
+          button('Picture', 'A picture from this computer. You can also paste one', onPicture),
         ]),
       ),
     );

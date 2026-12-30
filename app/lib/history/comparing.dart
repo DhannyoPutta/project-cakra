@@ -51,10 +51,12 @@ class Compare extends StatelessWidget {
           Button('All runs', kind: 'text', onPress: () => history.compare(null)),
         ]),
         Load<Compared>(
-          what: (pair, version), load: (server, signal) async => Compared(await server.get('/history/compare', about: {'one': one, 'other': other}, signal: signal) as Json),
+          what: (pair, version),
+          load: (server, signal) async => Compared(await server.get('/history/compare', about: {'one': one, 'other': other}, signal: signal) as Json),
           builder: (context, compared, problem) => switch ((compared, problem)) {
             (_, final problem?) => Text(sentence(problem), style: TextStyle(color: look.colours.soft)),
-            (final compared?, _) => _Both(compared, version: version, pair: pair, names: (before: nameOfRun(one, all), now: nameOfRun(other, all)), pictureOf: pictureOf),
+            (final compared?, _) => _Both(compared, version: version, pair: pair,
+                names: (before: nameOfRun(one, all), now: nameOfRun(other, all)), pictureOf: pictureOf),
             _ => const SizedBox(),
           },
         ),
@@ -86,7 +88,8 @@ class _Both extends StatelessWidget {
       for (final file in files) Box(titled: name(file.file), children: [if (file.lines case final lines?) FileLines(lines) else soft(file.why)]),
     ]);
     final came = hasMistakes ? null : FitGrid(least: 230, gap: Gaps.m, isEven: false, children: [
-      for (final other in results) Box(titled: name(other.name), children: differentOf(context, other, names, pictures: other.arePictures ? _pictures(look, other) : null)),
+      for (final other in results) Box(titled: name(other.name),
+        children: differentOf(context, other, names, pictures: other.arePictures ? _pictures(look, other) : null)),
       if (values.isNotEmpty) Box(title: 'Values', children: [ValuesTable(values, names)]),
       if (results.isEmpty && values.isEmpty) Box(title: 'Results', children: [soft('No result is different.')]),
     ]);
@@ -108,7 +111,8 @@ class _Both extends StatelessWidget {
         Text(name, style: TextStyle(color: look.colours.soft)),
         Here(server: run == null ? server : server.asOf(run), child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 260),
-          child: Builder(builder: (context) => pictureOf(context, (step: other.step, result: other.result, what: '$run $version', about: '${other.step}, $name'))),
+          child: Builder(builder: (context) => pictureOf(context,
+            (step: other.step, result: other.result, what: '$run $version', about: '${other.step}, $name'))),
         )),
       ]);
     });

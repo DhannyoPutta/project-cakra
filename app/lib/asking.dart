@@ -24,7 +24,8 @@ class Asking extends StatelessWidget {
 
   /// About a try in the scratchpad. Only while `trying.open` is something.
   Asking.ofTry(Trying trying, {super.key, this.onNowhere})
-    : open = _openOf(trying.open!), isSending = trying.isSending, onAllow = trying.allow, onAnswer = ((withIt) => trying.answer(withIt: withIt)), onLeave = trying.close;
+    : open = _openOf(trying.open!), isSending = trying.isSending, onAllow = trying.allow,
+          onAnswer = ((withIt) => trying.answer(withIt: withIt)), onLeave = trying.close;
 
   final Open open;
 
@@ -104,7 +105,8 @@ class _Wants extends StatelessWidget {
           Wrap(spacing: Gaps.l, runSpacing: Gaps.xs, children: [
             for (final (:kind, :word, :means) in meanings)
               Text.rich(TextSpan(style: small, children: [
-                TextSpan(text: word, style: code.copyWith(color: colourOf(kind), fontWeight: kind == 'command' ? Fonts.strong : null)), TextSpan(text: ' $means'),
+                TextSpan(text: word, style: code.copyWith(color: colourOf(kind), fontWeight: kind == 'command' ? Fonts.strong : null)),
+                TextSpan(text: ' $means'),
               ])),
           ]),
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final line in question.rest) Pieces(line)]),
