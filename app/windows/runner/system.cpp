@@ -80,15 +80,17 @@ bool Browse(const std::wstring& address) {
 std::vector<uint8_t> PngOf(HBITMAP picture) {
   ComPtr<IWICImagingFactory> factory;
   ComPtr<IWICBitmap> bitmap;
+  ComPtr<IWICBitmapSource> plain;
   ComPtr<IStream> stream;
   ComPtr<IWICBitmapEncoder> encoder;
   ComPtr<IWICBitmapFrameEncode> frame;
   if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
       // Most programs leave the part for transparency empty, and then nothing would show.
       FAILED(factory->CreateBitmapFromHBITMAP(picture, nullptr, WICBitmapIgnoreAlpha, &bitmap)) ||
+      FAILED(WICConvertBitmapSource(GUID_WICPixelFormat24bppBGR, bitmap.Get(), &plain)) ||
       FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) || FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
       FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(&frame, nullptr)) ||
-      FAILED(frame->Initialize(nullptr)) || FAILED(frame->WriteSource(bitmap.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
+      FAILED(frame->Initialize(nullptr)) || FAILED(frame->WriteSource(plain.Get(), nullptr)) || FAILED(frame->Commit()) || FAILED(encoder->Commit())) {
     return {};
   }
   STATSTG about = {};
