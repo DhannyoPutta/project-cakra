@@ -253,12 +253,23 @@ void main() {
   });
 
   testWidgets('one that never comes is given up, and words of a stranger change nothing', (tester) async {
-    await show(tester, ShownPage(page, name: 'report', open: open));
+    await show(tester, ShownPage(page, name: 'report', open: open, onBrowser: () {}), size: const Size(420, 220));
     await say(tester, 'hello <b>there</b>');
     expect(find.byType(Working), findsOneWidget);
     await tester.pump(const Duration(seconds: 26));
-    expect(find.text('The page could not be shown here.'), findsOneWidget);
+    expect(find.text('This page took too long to open, so it was stopped. It may be too large.'), findsOneWidget);
+    expect(find.byType(Working), findsNothing);
+    expect(find.text('Open in the browser'), findsOneWidget);
+    await see(tester, 'page-late');
     expect(all.single.heard, ['close']);
+    await leave(tester);
+  });
+
+  testWidgets('a problem that the viewer names is said at once', (tester) async {
+    await show(tester, ShownPage(page, name: 'report', open: open));
+    await say(tester, 'problem browser 3 80004005');
+    expect(find.text('The page could not be shown here.'), findsOneWidget);
+    expect(find.text('Show it again'), findsOneWidget);
     await leave(tester);
   });
 
