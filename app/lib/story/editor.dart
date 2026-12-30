@@ -37,7 +37,7 @@ typedef Writing = ({
 
 class StoryEditor extends StatefulWidget {
   const StoryEditor({
-    super.key, required this.label, required this.text, required this.isValue, required this.names, required this.stand, required this.spansOf, required this.onInsets,
+    super.key, required this.label, required this.text, required this.isValue, required this.names, required this.stand, required this.standsFor, required this.spansOf, required this.onInsets,
     required this.onOpen, this.writing, this.memory, this.isHeld = false,
   });
 
@@ -50,7 +50,10 @@ class StoryEditor extends StatefulWidget {
 
   /// All that `isValue` knows. With others, the braces around a name can be a value now.
   final String names;
+  /// What stands for an inset. It is asked again when `standsFor` is another one, and not for each letter,
+  /// so where the inset is now comes from `insetOf`.
   final Widget Function(BuildContext context, String key, pieces.Inset inset, {required bool isBlock}) stand;
+  final Object standsFor;
   final List<InlineSpan>? Function(BuildContext context, EquationInset inset) spansOf;
 
   /// Which insets there are now, after the frame.
@@ -246,6 +249,9 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     if ((before.text.isEmpty) != now.text.isEmpty) setState(() {});
   }
 
+  /// As it is now. Its place in the text changes with the letters before it.
+  pieces.Inset? insetOf(String key) => _text.drawing.insets[key];
+
   Map<String, pieces.Inset> _told = const {};
 
   void _tellInsets() {
@@ -390,7 +396,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
       ),
     );
     return LayoutBuilder(builder: (context, room) {
-      final all = ConstrainedBox(
+      final all = StandsFor(what: widget.standsFor, child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: room.maxHeight.isFinite ? room.maxHeight : 0, minWidth: room.maxWidth),
         child: Focus(
           canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
@@ -420,7 +426,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
             )),
           ))),
         ),
-      );
+      ));
       // The keyboard scrolls what one can only read, and else it goes on with the cursor.
       final sized = NotificationListener<SizeChangedLayoutNotification>(
         onNotification: (_) {

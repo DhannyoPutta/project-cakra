@@ -458,6 +458,21 @@ void main() {
     expect(await come(), closeTo(atEnd, 1));
   });
 
+  testWidgets('the cursor alone does not set all of the text again, and another inset in the same place shows', (tester) async {
+    final hold = tester.ensureSemantics(), tab = Tab('First line.\n\n**{total}** and `code`.\n\n\$\$a\$\$\n\n---\n\nLast line.');
+    await tab.show_(tester);
+    await at(tester, 'First');
+    final before = field(tester).text!;
+    await at(tester, 'Last');
+    expect(field(tester).text!.compareTo(before).index, lessThan(RenderComparison.layout.index));
+    expect(wordsIn(tester), contains('4918'));
+    tab.text = tab.text!.replaceFirst('{total}', '{daily}');
+    tab.version++;
+    await tab.show_(tester);
+    expect(wordsIn(tester), allOf(isNot(contains('4918')), contains('daily is a table')));
+    hold.dispose();
+  });
+
   testWidgets('a story that wants to harm shows only its letters', (tester) async {
     const hostile = '<img src="x" onerror="alert(1)">';
     final hold = tester.ensureSemantics(), tab = Tab('# $hostile\n\n![$hostile](https://example.org/a.png) ![](../daily.sql) {no_step} [\u202Eevil](https://example.org)\n\n\$\$\\nonsense x\$\$\n\nHere \$\\frac{a\$ too.');
