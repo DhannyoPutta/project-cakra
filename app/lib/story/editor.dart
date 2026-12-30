@@ -12,6 +12,7 @@ import '../look/theme.dart';
 import '../look/wear.dart' hide Looks;
 import '../parts/hint.dart';
 import '../parts/menu.dart';
+import '../parts/scrolled.dart';
 import 'draw.dart';
 import 'read.dart' show EquationInset, Range;
 import 'read.dart' as pieces show Inset;
@@ -380,9 +381,8 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
         maxLines: null, rendererIgnoresPointer: true, mouseCursor: SystemMouseCursors.text, autocorrect: false, enableSuggestions: false, keyboardType: TextInputType.multiline,
       ),
     );
-    return LayoutBuilder(builder: (context, room) => SingleChildScrollView(
-      controller: _scroll,
-      child: ConstrainedBox(
+    return LayoutBuilder(builder: (context, room) {
+      final all = ConstrainedBox(
         constraints: BoxConstraints(minHeight: room.maxHeight.isFinite ? room.maxHeight : 0, minWidth: room.maxWidth),
         child: Focus(
           canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
@@ -412,8 +412,10 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
             )),
           ))),
         ),
-      ),
-    ));
+      );
+      // The keyboard scrolls what one can only read, and else it goes on with the cursor.
+      return isRead ? Scrolled.one(all, padding: EdgeInsets.zero) : Barred(_scroll, child: SingleChildScrollView(controller: _scroll, child: all));
+    });
   }
 }
 

@@ -17,6 +17,7 @@ import '../core/server.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
+import '../parts/scrolled.dart';
 import '../state.dart' hide Standing;
 import '../system/system.dart';
 import '../views/card_form.dart';
@@ -55,7 +56,7 @@ class Story extends StatelessWidget {
       builder: (context, value, problem) => ListenableBuilder(listenable: edit, builder: (context, _) {
         // What was typed stays also when the file cannot be read any more.
         final isHere = edit.isUnsaved || (value != null && edit.last != null), standing = edit.standing, theirs = standing.theirs;
-        if (!isHere) return problem == null ? const SizedBox.shrink() : _Note(sentence(problem));
+        if (!isHere) return problem == null ? const SizedBox.shrink() : Scrolled.one(Note(sentence(problem)));
         const around = EdgeInsets.symmetric(horizontal: Gaps.l);
         final isChanged = standing.is_ == 'changed' && theirs != null, hasTrouble = standing.why?.isNotEmpty ?? false;
         return Padding(padding: const EdgeInsets.only(top: Gaps.m), child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.s, children: [
@@ -82,26 +83,13 @@ class ToldStory extends StatelessWidget {
   Widget build(BuildContext context) => Load<CodeRead>(
     what: 'story', load: (server, signal) async => CodeRead(await server.read(step, 'story', signal: signal)),
     builder: (context, value, problem) {
-      if (problem != null) return _Note(sentence(problem));
+      if (problem != null) return Scrolled.one(Note(sentence(problem)));
       if (value == null) return const SizedBox.shrink();
       final text = value.text ?? '';
-      if (text.isEmpty) return const _Note('This step had no story in this run.');
+      if (text.isEmpty) return Scrolled.one(const Note('This step had no story in this run.'));
       return Padding(padding: const EdgeInsets.only(top: Gaps.m), child: _Drawn(step: step, state: state, parts: parts, text: text));
     },
   );
-}
-
-class _Note extends StatelessWidget {
-  const _Note(this.words);
-  final String words;
-
-  @override
-  Widget build(BuildContext context) {
-    final look = Look.of(context);
-    return Align(alignment: Alignment.topLeft, child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.m), child: Named(words, style: look.words(colour: look.colours.soft)),
-    ));
-  }
 }
 
 /// How long nobody has to write before a card is read.
