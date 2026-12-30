@@ -2,6 +2,7 @@
 // shows. The widgets of the board draw it (`board.dart`).
 
 import 'dart:async';
+import 'dart:ui' as ui show Image;
 
 import 'package:flutter/painting.dart' show Offset;
 import 'package:flutter/foundation.dart';
@@ -57,6 +58,7 @@ const Cards _none = (steps: [], byName: {}, cards: [], wires: []);
 class Desk extends Teller {
   Desk(this.server, this._state, {required this.hasTerminal, required this.arranging, required this.isTelling}) {
     _hearAll([opened, runs, history, proposing, changes, turns, charting, placing, trying, viewing, pictures, _picturesThen]);
+    isTelling.addListener(_again);
     _put(_state);
   }
 
@@ -142,6 +144,7 @@ class Desk extends Teller {
 
   /// What the cards and the tabs of a step show.
   Cards get cards => then == null ? _now : _then;
+  Map<String, ui.Image> get picturesNow => then == null ? pictures.images : _picturesThen.images;
   Map<String, Offset> get places => then == null ? placing.places : _placesThen;
   Map<String, Offset> _placesThen = const {};
   Map<String, String> get stories => _stories;
@@ -491,6 +494,7 @@ class Desk extends Teller {
   void dispose() {
     // Another window can close the tab too, and then nobody answers any more.
     decide(isKept: false);
+    isTelling.removeListener(_again);
     for (final one in _heard) {
       one.removeListener(_again);
     }
