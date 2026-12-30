@@ -11,7 +11,7 @@ import 'dart:io';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/launch.dart';
 import 'package:cakrawala_app/look/wear.dart';
-import 'package:cakrawala_app/main.dart';
+import 'package:cakrawala_app/frame.dart';
 import 'package:cakrawala_app/system/licences.dart';
 import 'package:cakrawala_app/system/system.dart';
 import 'package:flutter/widgets.dart';

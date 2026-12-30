@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(capture CXX)
+add_executable(capture capture.cpp)
+target_compile_features(capture PRIVATE cxx_std_20)
+target_link_libraries(capture PRIVATE windowsapp d3d11 dxgi gdiplus)
