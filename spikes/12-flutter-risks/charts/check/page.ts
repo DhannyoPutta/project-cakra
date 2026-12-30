@@ -31,7 +31,7 @@ for (let i = 0; i < 200 && !isDone(); i += 1) {
 }
 console.log(state.steps.map((step: any) => `${step.name} ${step.standing.is}`).join(", "));
 const browser = await browsers[0]!.start();
-await browser.open(address, 1440, 1000);
+await browser.open(address, 1440, 1700);
 await until(browser, `document.querySelector("[data-card]")`);
 const tab = `[...document.querySelectorAll('[role="tab"]')].find((one) => one.textContent === "Views")`;
 await until(browser, tab);
@@ -43,6 +43,7 @@ const seen = await browser.js(`(() => {
   const root = document.querySelector(".views .cards").getBoundingClientRect();
   const place = ({ x, y, width, height }) => [x - root.x, y - root.y, width, height].map((one) => Math.round(one * 10) / 10);
   return {
+    title: document.querySelector(".views .bar h2").textContent,
     place: [root.x, root.y, root.width, root.height],
     cards: [...document.querySelectorAll(".view-card")].map((card) => {
       const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);

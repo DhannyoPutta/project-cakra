@@ -93,13 +93,13 @@ String valueWords(Object? value, [String Function(num) own = numberWords]) => sw
 
 double _exactly(double value) => double.parse(value.toStringAsPrecision(14));
 List<double> _steps(int from, int to, double unit) => [for (var i = from; i <= to; i++) _exactly(i * unit)];
-Iterable<double> _units(double least) => [1, 2, 2.5, 5, 10, 20].map((one) => one * pow(10, (log(least) / ln10 + 1e-12).floor()));
+Iterable<double> _units(double least) => [1, 2, 2.5, 5, 10, 20].map((one) => one * pow(10, (log(least) / ln10 + 1e-12).floor()).toDouble());
 
 /// Three or four round numbers around these two.
 List<double> ticksOf(double low, double high, [int most = 3]) {
   if (high - low <= max(low.abs(), high.abs()) * 1e-10) {
     if (low == 0) return [0, 1];
-    (low, high) = low > 0 ? (0, high) : (low, 0);
+    (low, high) = low > 0 ? (0.0, high) : (low, 0.0);
   }
   final span = high - low;
   if (!span.isFinite || span < 1e-300) return [low, high];
