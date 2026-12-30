@@ -16,9 +16,9 @@ String _short(String words) => words.length > _longest ? '${words.substring(0, _
 List<Fact> _rowsOf(Tagged mark, List<Series> series, String kind) =>
     [if (kind != '') fact(kind, series[mark.series].name, inkOf(series[mark.series].colour)), ...factsOf(mark.said)];
 
-List<Key> keysOfText(MarkedText text) => [for (final (i, piece) in text.pieces.indexed) if (piece.mark != null) keyOf(i)];
+List<String> keysOfText(MarkedText text) => [for (final (i, piece) in text.pieces.indexed) if (piece.mark != null) keyOf(i)];
 
-Told? tellText(MarkedText text, Key key) {
+Told? tellText(MarkedText text, String key) {
   final at = int.parse(key), pieces = text.pieces;
   if (at >= pieces.length) return null;
   final (text: words, :mark) = pieces[at];
@@ -26,13 +26,13 @@ Told? tellText(MarkedText text, Key key) {
 }
 
 /// An image says what it is, unless its marks do.
-List<Key> keysOfImages(Photos all) => [
+List<String> keysOfImages(Photos all) => [
   for (final (i, image) in all.images.indexed)
     if ((image.lines?.length ?? 0, image.places.length) case (final lines, final places))
       if (lines + places == 0) keyOf(i) else for (var at = 0; at < (lines > 0 ? lines : places); at++) keyOf(i, at),
 ];
 
-Told? tellImages(Photos all, Key key) {
+Told? tellImages(Photos all, String key) {
   final [index, ...rest] = key.split('-').map(int.parse).toList();
   final images = all.images;
   if (index >= images.length) return null;
