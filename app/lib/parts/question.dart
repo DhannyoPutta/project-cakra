@@ -12,8 +12,8 @@ import 'button.dart';
 import 'press.dart';
 
 class Question extends StatefulWidget {
-  const Question({super.key, required this.about, required this.children, required this.acts, required this.onLeave, this.title, this.titled,
-    this.isLong = false, this.what, this.onNowhere});
+  const Question({super.key, required this.about, required this.children, required this.acts, required this.onLeave,
+    this.title, this.titled, this.isLong = false, this.what, this.onNowhere});
 
   /// For screen readers.
   final String about;
@@ -116,7 +116,8 @@ class _QuestionState extends State<Question> {
 
   /// Shows how much there still is to read. Nobody should allow what they could not see is there.
   Widget _isMore(Look look, Widget asked) => RawScrollbar(
-    controller: _scroll, thumbVisibility: true, thumbColor: look.colours.tagEdge, thickness: Shapes.roundTrack, radius: const Radius.circular(Shapes.roundTrack),
+    controller: _scroll, thumbVisibility: true,
+    thumbColor: look.colours.tagEdge, thickness: Shapes.roundTrack, radius: const Radius.circular(Shapes.roundTrack),
     child: Padding(padding: const EdgeInsets.only(right: Gaps.m), child: asked),
   );
 
@@ -142,7 +143,8 @@ class _QuestionState extends State<Question> {
             // It takes the room that is there, so that the buttons stay in sight.
             Flexible(fit: widget.isLong && room.hasTightHeight ? FlexFit.tight : FlexFit.loose, child: !widget.isLong ? asked : Focus(
               focusNode: _asked, onKeyEvent: _onScrollKey, onFocusChange: (hasFocus) => setState(() => _isRinged = hasFocus),
-              child: CustomPaint(foregroundPainter: _isRinged ? RingPainter(look.colours.main, round: 0, away: -Shapes.focus) : null, child: _isMore(look, asked)),
+              child: CustomPaint(foregroundPainter: _isRinged ? RingPainter(look.colours.main, round: 0, away: -Shapes.focus) : null,
+                child: _isMore(look, asked)),
             )),
             Buttons(children: widget.acts),
           ],

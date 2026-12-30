@@ -69,12 +69,14 @@ class AskBack extends StatelessWidget {
     if (back == null) return const SizedBox();
     final isEmpty = back.isEmpty, words = backWords(back), look = Look.of(context);
     return Question(
-      about: 'Bring back an earlier run', title: 'Bring back the project of ${whenOf(back.run.at).whole}?', isLong: true, what: back.id, onLeave: history.close, onNowhere: onNowhere,
+      about: 'Bring back an earlier run', title: 'Bring back the project of ${whenOf(back.run.at).whole}?', isLong: true, what: back.id,
+      onLeave: history.close, onNowhere: onNowhere,
       acts: [
         if (!isEmpty) Button('Bring it back', kind: 'main', isOff: history.isSending, onPress: history.bringBack),
         Button(isEmpty ? 'Close' : 'Cancel', onPress: history.close),
       ],
-      children: [Padding(padding: const EdgeInsets.only(right: Gaps.m), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m, children: [
+      children: [Padding(padding: const EdgeInsets.only(right: Gaps.m), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m,
+        children: [
         for (final line in words) Named(line),
         if (!isEmpty) Text('Your version of now is kept in the history.', style: TextStyle(color: look.colours.soft)),
       ]))],

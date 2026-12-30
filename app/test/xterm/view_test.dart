@@ -6,10 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../see.dart';
 
-const _size = Size(500, 300);
+const _size = Size(516, 308);
 
-/// Where a cell is. The font is 7 wide and 15 high, and the window has an edge of 8.
-Offset at(num x, num y) => Offset(8 + x * 7, 8 + y * 15 + 7);
+/// Where a cell is. The font is 7 wide and 15 high, and the window has an edge of 16, and of 8 above.
+Offset at(num x, num y) => Offset(16 + x * 7, 8 + y * 15 + 7);
 
 Future<void> drag(WidgetTester tester, Offset from, Offset to) async {
   final mouse = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
@@ -51,8 +51,8 @@ void main() {
     terminal.onResize = (width, height) => sizes.add((width, height));
     await show(tester, TerminalView(terminal), size: _size);
     expect(sizes, [(67, 18)]);
-    for (final width in [450.0, 400.0]) {
-      tester.view.physicalSize = Size(width, 200);
+    for (final width in [466.0, 416.0]) {
+      tester.view.physicalSize = Size(width, 208);
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(sizes.length, 1);

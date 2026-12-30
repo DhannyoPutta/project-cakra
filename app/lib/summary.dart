@@ -14,11 +14,12 @@ import 'scale.dart';
 import 'state.dart';
 
 class Summary extends StatelessWidget {
-  const Summary({super.key, required this.state, this.side});
+  const Summary({super.key, required this.state, this.side, this.isUnderTab = false});
   final Project state;
 
   /// Stands at the right of the grade.
   final Widget? side;
+  final bool isUnderTab;
 
   @override
   Widget build(BuildContext context) {
@@ -27,6 +28,7 @@ class Summary extends StatelessWidget {
     return Semantics(
       container: true, explicitChildNodes: true, label: 'The whole project',
       child: Panel(
+        isUnderTab: isUnderTab,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.l, children: [
             // The tab shows its name.

@@ -45,7 +45,8 @@ class _ViewsThenState extends State<ViewsThen> {
     return InThen(state: state, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
       if (views.length > 1)
         Align(alignment: Alignment.centerLeft, child: PickList(
-          words: 'View', value: name, all: [for (final view in views) Choice(view.name, words: view.title ?? view.name)], onPick: (name) => setState(() => _picked = name),
+          words: 'View', value: name,
+          all: [for (final view in views) Choice(view.name, words: view.title ?? view.name)], onPick: (name) => setState(() => _picked = name),
         ))
       else
         Semantics(header: true, child: Text.rich(apartSpan(shown.title ?? name), style: look.words(line: Fonts.line, weight: Fonts.strong))),
