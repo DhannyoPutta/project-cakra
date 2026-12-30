@@ -1,5 +1,6 @@
 // Reads an equation as LaTeX writes it: a sensible part, without own commands, links or pictures.
 
+import '../pictures/colours.dart';
 import 'signs.dart';
 import 'tree.dart';
 

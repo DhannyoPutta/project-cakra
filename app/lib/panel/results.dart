@@ -56,7 +56,8 @@ class Results extends StatelessWidget {
         slivers.addAll([for (final one in said) _box(one)]);
       } else if (said.isNotEmpty || act != null) {
         slivers.add(_box(shown.isEmpty
-            ? Align(alignment: Alignment.centerLeft, child: Empty(part: is_ == 'running' ? step.standing.progress?.part : null, isFailed: is_ == 'failed', act: act, children: said))
+            ? Align(alignment: Alignment.centerLeft,
+                child: Empty(part: is_ == 'running' ? step.standing.progress?.part : null, isFailed: is_ == 'failed', act: act, children: said))
             : Message(kind: is_ == 'failed' ? 'wrong' : 'note', acts: [?act], child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: said,
               ))));

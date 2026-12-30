@@ -20,6 +20,7 @@ import '../knobs/knobs.dart';
 import '../look/theme.dart' as sizes show arrow;
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../parts/above.dart' show Over;
 import '../parts/button.dart';
 import 'cards.dart';
 import 'chart_card.dart';
@@ -711,14 +712,14 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   child: Focus(
                     focusNode: _corner, includeSemantics: false,
                     child: Row(crossAxisAlignment: CrossAxisAlignment.end, spacing: Gaps.s, children: [
-                      ...?editing?.buttons,
-                      Expanded(child: Wrap(alignment: WrapAlignment.end, spacing: Gaps.s, runSpacing: Gaps.s, children: _buttons)),
+                      for (final one in editing?.buttons ?? const <Widget>[]) Over(child: one),
+                      Expanded(child: Wrap(alignment: WrapAlignment.end, spacing: Gaps.s, runSpacing: Gaps.s, children: [for (final one in _buttons) Over(child: one)])),
                     ]),
                   ),
                 ),
                 Positioned(left: 0, top: 0, width: 1, height: 1, child: Semantics(container: true, liveRegion: true, label: _said, child: const SizedBox.expand())),
                 if (editing != null && scene.picked != null && !scene.isHolding)
-                  AtWire(scene: scene, child: Button('Remove wire', isLow: true, onPress: () => editing.onCut(scene.picked!))),
+                  AtWire(scene: scene, child: Over(child: Button('Remove wire', isLow: true, onPress: () => editing.onCut(scene.picked!)))),
                 if (menu != null)
                   OnBoard(
                     scene: scene, at: menu.at, isWide: menu.isWide, focus: _menu, child: menu.content,

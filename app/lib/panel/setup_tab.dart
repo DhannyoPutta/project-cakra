@@ -168,7 +168,8 @@ class _Gives extends StatefulWidget {
 class _GivesState extends State<_Gives> {
   var _kind = 'csv';
 
-  static List<Choice> _typesFor({required bool isSql, String? now}) => [for (final (type, words) in typesFor(isSql: isSql, now: now)) Choice(type, words: words)];
+  static List<Choice> _typesFor({required bool isSql, String? now}) =>
+      [for (final (type, words) in typesFor(isSql: isSql, now: now)) Choice(type, words: words)];
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +275,8 @@ class _WholeState extends State<_Whole> {
   Widget build(BuildContext context) {
     final _Whole(:step, :state, :isData, :act, :show) = widget;
     final what = isData ? 'data' : 'step', name = step.name, file = step.file;
-    Button toggle(String one, String words) => Button(words, kind: 'text', isNamed: one == 'file', isOpen: _open == one, onPress: () => _show(_open == one ? null : one));
+    Button toggle(String one, String words) =>
+        Button(words, kind: 'text', isNamed: one == 'file', isOpen: _open == one, onPress: () => _show(_open == one ? null : one));
     final readers = readersOf(state.wires, name), first = toOpen(state, readers);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.s, children: [
       NamedRow(words: '', children: [toggle('rename', 'Rename'), toggle('delete', 'Delete $what'), toggle('file', 'Show in `cakrawala.toml`')]),

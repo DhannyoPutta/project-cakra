@@ -19,6 +19,7 @@ import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/row.dart' show Wearing;
 import 'terminal/ears.dart';
+import 'viewer/viewer.dart';
 
 /// `cakrawala-app [--terminal] [FOLDER]`
 void main(List<String> words) {
@@ -26,6 +27,7 @@ void main(List<String> words) {
   addLicences();
   // A part that breaks says so in its place, and the rest goes on.
   ErrorWidget.builder = (_) => const _Broken();
+  unawaited(clearOldPages());
   runApp(Main(folder: words.where((word) => !word.startsWith('--')).firstOrNull, hasTerminal: words.contains('--terminal')));
 }
 
@@ -67,7 +69,11 @@ class _MainState extends State<Main> {
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
-      unawaited(core.end.then((_) => mounted && !_isOver ? setState(() => _problem = 'Cakrawala has ended.') : null));
+      unawaited(core.end.then((_) {
+        // Another program can get its address now, and must not hear the key.
+        core.door.close();
+        if (mounted && !_isOver) setState(() => _problem = 'Cakrawala has ended.');
+      }));
       _again();
     } on Object catch (error) {
       if (mounted) setState(() => _problem = wordsOf(error));

@@ -4,8 +4,6 @@
 // All drawings are from `src/svgGeometry.ts` of KaTeX 0.19.4 (MIT, see fonts/KaTeX-LICENSE.txt), in
 // the letters of an SVG path and in thousandths of the size of the letters.
 
-import 'dart:ui';
-
 const Map<String, String> shapes = {
   'vec':
       'M377 20c0-5.333 1.833-10 5.5-14S391 0 397 0c4.667 0 8.667 1.667 12 5 3.333 2.667 6.667 9 10 19 6.667 24.667 20.333 43.667 41 57 7.333 4.667 11 '
@@ -192,48 +190,3 @@ String tallRoot(double height, double width) =>
     'M702 0H${width}V40H742v${height - 54}l-4 4-4 4c-.667 .7-2 1.5-4 2.5s-4.167 1.833-6.5 2.5-5.5 1-9.5 1h-12l-28-84'
     'c-16.667-52-96.667-294.333-240-727l-212-643-85 170'
     'c-4-3.333-8.333-7.667-13-13l-13-13l77-155 77-156c66 199.333 139 419.667 219 661l218 661z';
-
-final _tokens = RegExp(r'[MmLlHhVvCcSsZz]|-?(?:\d+\.?\d*|\.\d+)');
-
-/// Reads the part of SVG's paths that the drawings above use. Every place is changed on the way, because
-/// some drawings are so long that a small place in them would be lost.
-Path pathOf(String text, {double across = 1, double down = 1, Offset at = Offset.zero}) {
-  final tokens = _tokens.allMatches(text).map((match) => match[0]!).toList(), path = Path();
-  var i = 0, x = 0.0, y = 0.0, startX = 0.0, startY = 0.0, bendX = 0.0, bendY = 0.0, command = 'M';
-  double number() => double.parse(tokens[i].startsWith('-.') ? '-0${tokens[i++].substring(1)}' : tokens[i].startsWith('.') ? '0${tokens[i++]}' : tokens[i++]);
-  double px(double x) => at.dx + x * across;
-  double py(double y) => at.dy + y * down;
-  void line() => path.lineTo(px(x), py(y));
-  while (i < tokens.length) {
-    if (RegExp('[a-zA-Z]').hasMatch(tokens[i])) command = tokens[i++];
-    final isOwn = command == command.toLowerCase(), fromX = isOwn ? x : 0.0, fromY = isOwn ? y : 0.0;
-    switch (command.toLowerCase()) {
-      case 'm':
-        (x, y) = (fromX + number(), fromY + number());
-        (startX, startY) = (x, y);
-        path.moveTo(px(x), py(y));
-        command = isOwn ? 'l' : 'L';
-      case 'l':
-        (x, y) = (fromX + number(), fromY + number());
-        line();
-      case 'h':
-        x = fromX + number();
-        line();
-      case 'v':
-        y = fromY + number();
-        line();
-      case 'c' || 's':
-        final isSmooth = command.toLowerCase() == 's';
-        final firstX = isSmooth ? 2 * x - bendX : fromX + number(), firstY = isSmooth ? 2 * y - bendY : fromY + number();
-        (bendX, bendY) = (fromX + number(), fromY + number());
-        (x, y) = (fromX + number(), fromY + number());
-        path.cubicTo(px(firstX), py(firstY), px(bendX), py(bendY), px(x), py(y));
-        continue;
-      case 'z':
-        path.close();
-        (x, y) = (startX, startY);
-    }
-    (bendX, bendY) = (x, y);
-  }
-  return path;
-}

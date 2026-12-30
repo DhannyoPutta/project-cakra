@@ -7,7 +7,7 @@
 #include <shellapi.h>
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-  // Libraries only come from Windows itself, never from the folder that the app was started in.
+  // What loads later also comes only from Windows itself. For the rest, `CMakeLists.txt` says it.
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   int count = 0;
   wchar_t** words = CommandLineToArgvW(GetCommandLineW(), &count);

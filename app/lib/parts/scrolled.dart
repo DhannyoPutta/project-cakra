@@ -13,10 +13,19 @@ import 'above.dart';
 import 'menu.dart';
 import 'press.dart';
 
-/// Whether what has the keyboard is typed into. Then its letters are not for the app.
+/// Whether what has the keyboard is typed into, such as a field, the code or the terminal. Then its
+/// letters are not for the app.
 bool isTyping() {
   final at = FocusManager.instance.primaryFocus?.context;
-  return at != null && (at.widget is EditableText || at.findAncestorWidgetOfExactType<EditableText>() != null);
+  if (at == null || !at.mounted) return false;
+  bool isIt(Element one) =>
+      one is StatefulElement && one.state is TextInputClient && !(one.widget is EditableText && (one.widget as EditableText).readOnly);
+  bool isFound = isIt(at as Element);
+  at.visitAncestorElements((one) {
+    isFound = isFound || isIt(one);
+    return !isFound;
+  });
+  return isFound;
 }
 
 class Scrolled extends StatefulWidget {
@@ -48,7 +57,7 @@ class Scrolled extends StatefulWidget {
 }
 
 class ScrolledState extends State<Scrolled> {
-  static const _perKey = 40.0, _bar = 8.0;
+  static const _perKey = 40.0;
 
   final _down = ScrollController(), _across = ScrollController(), _focus = FocusNode();
   final _isRinged = ValueNotifier(false);
@@ -125,20 +134,11 @@ class ScrolledState extends State<Scrolled> {
     return KeyEventResult.handled;
   }
 
-  Widget _barred(ScrollController way, Axis axis, Widget child) {
-    final colours = Look.of(context).colours;
-    return RawScrollbar(
-      controller: way, thumbVisibility: true, interactive: true, thickness: _bar, radius: const Radius.circular(_bar / 2), minThumbLength: 24,
-      crossAxisMargin: 2, mainAxisMargin: 2, thumbColor: colours.boxEdge, scrollbarOrientation: axis == Axis.horizontal ? ScrollbarOrientation.bottom : ScrollbarOrientation.right,
-      notificationPredicate: (news) => news.depth == 0 && news.metrics.axis == axis, child: child,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final Scrolled(:slivers, :about, :padding, :isText) = widget;
     final main = Look.of(context).colours.main;
-    Widget all = _barred(_across, Axis.horizontal, _barred(_down, Axis.vertical, Sideways(
+    Widget all = Barred(_across, axis: Axis.horizontal, child: Barred(_down, child: Sideways(
       controller: _across,
       child: CustomScrollView(controller: _down, primary: false, slivers: [
         for (final (i, one) in slivers.indexed)
@@ -150,7 +150,8 @@ class ScrolledState extends State<Scrolled> {
     all = isText
         ? DefaultSelectionStyle(
             selectionColor: main.withValues(alpha: 0.4), mouseCursor: SystemMouseCursors.text,
-            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region), child: all),
+            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region),
+                child: all),
           )
         : Focus(focusNode: _focus, child: GestureDetector(excludeFromSemantics: true, onTap: _focus.requestFocus, child: all));
     all = Semantics(
@@ -163,6 +164,25 @@ class ScrolledState extends State<Scrolled> {
     // Only what asks for the height is built again while an edge of the area moves.
     return LayoutBuilder(builder: (_, room) => _High(high: room.maxHeight - padding.vertical, child: all));
   }
+}
+
+/// The bar at the side of what scrolls, always there if there is more than what shows.
+class Barred extends StatelessWidget {
+  const Barred(this.way, {super.key, this.axis = Axis.vertical, required this.child});
+  final ScrollController way;
+  final Axis axis;
+  final Widget child;
+
+  static const _thick = 8.0;
+
+  @override
+  Widget build(BuildContext context) => RawScrollbar(
+    controller: way, thumbVisibility: true, interactive: true, thickness: _thick, radius: const Radius.circular(_thick / 2), minThumbLength: 24,
+    crossAxisMargin: 2, mainAxisMargin: 2, thumbColor: Look.of(context).colours.boxEdge,
+    scrollbarOrientation: axis == Axis.horizontal ? ScrollbarOrientation.bottom : ScrollbarOrientation.right,
+    notificationPredicate: (news) => news.depth == 0 && news.metrics.axis == axis,
+    child: ScrollConfiguration(behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false), child: child),
+  );
 }
 
 class _High extends InheritedWidget {
@@ -298,7 +318,8 @@ class Printed extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: SizedBox(width: double.infinity, child: Text(asPrinted(text), style: _printed(context, colour))));
+      Padding(padding: const EdgeInsets.only(bottom: Gaps.s),
+          child: SizedBox(width: double.infinity, child: Text(asPrinted(text), style: _printed(context, colour))));
 }
 
 /// The same for many lines. Only those that show are drawn.
@@ -388,7 +409,8 @@ class _PartState extends State<_Part> {
   }
 
   @override
-  Widget build(BuildContext context) => SelectionContainer(delegate: _marked, child: SizedBox(width: double.infinity, child: Text(widget.part.text, style: widget.style)));
+  Widget build(BuildContext context) => SelectionContainer(delegate: _marked,
+      child: SizedBox(width: double.infinity, child: Text(widget.part.text, style: widget.style)));
 }
 
 /// Between two parts is the end of a line, which is in neither of them.

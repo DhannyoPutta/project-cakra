@@ -61,3 +61,13 @@ b.onclick = () => {
 </script>`);
 export const leaving = page(`<button id="b" ${big}>go</button><script>b.onclick = () => { location.href = "${A}/go-location"; };</script>`);
 export const plain = page(`<h1>Cups per day</h1><p style="color:#c40">A page without any trick.</p><a href="#below" ${big}>below</a><a href="#x">two</a><div style="height:3000px"></div><p id="below">below</p>`);
+// These want something from the computer or the keyboard and not from the network.
+export const greedy = {
+  autofocus: page(`<input autofocus style="width:200px;height:40px"><dialog open><button autofocus>x</button></dialog><div contenteditable autofocus>x</div>`),
+  "refresh-itself": page("x", `<meta http-equiv="refresh" content="0;url=http://page.invalid/">`),
+  "large-pictures": page(Array.from({ length: 200 }, (_, i) => `<svg width="4000" height="4000" style="filter:blur(${i + 1}px)"><filter id="f${i}"><feTurbulence baseFrequency="0.0${i + 1}" numOctaves="9"/></filter><rect width="4000" height="4000" filter="url(#f${i})"/></svg>`).join("")),
+  "deep": page("<div>".repeat(200000) + "x"),
+  "many": page("<table>" + "<tr><td>x".repeat(1500000)),
+  "nothing": "",
+  "no-html": Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 7919) % 256)),
+};

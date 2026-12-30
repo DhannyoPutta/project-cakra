@@ -23,6 +23,10 @@ void main() {
     expect(await core.end, 7);
   });
 
+  test('without a core next to the app, nothing else is started', () {
+    expect(program, throwsA(isA<Refusal>().having((no) => no.error, 'error', 'no_core')));
+  });
+
   test('why there is no core is said in its words', () async {
     Future<Object> said(String script) async {
       try {

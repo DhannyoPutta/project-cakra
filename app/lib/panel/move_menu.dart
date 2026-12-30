@@ -54,7 +54,8 @@ class _NextTo extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: Heights.item), padding: const EdgeInsets.only(left: Gaps.s),
       child: Row(spacing: Gaps.xs, children: [
         Expanded(child: Padding(
-          padding: const EdgeInsets.only(right: Gaps.m), child: ExcludeSemantics(child: Text(words, style: Look.of(context).words(size: Fonts.calm, line: Fonts.line))),
+          padding: const EdgeInsets.only(right: Gaps.m),
+          child: ExcludeSemantics(child: Text(words, style: Look.of(context).words(size: Fonts.calm, line: Fonts.line))),
         )),
         for (final side in sides) SignButton(words: sideWords(side), sign: _signs[side]!, isLow: true, onPress: () => onPick(side)),
       ]),
