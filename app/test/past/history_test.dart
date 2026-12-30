@@ -207,7 +207,16 @@ void main() {
 
     await tester.tap(find.text('Bring it back'));
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of: find.byType(AskBack), matching: find.text('Bring it back')));
+    final yes = find.descendant(of: find.byType(AskBack), matching: find.text('Bring it back'));
+    // A second click does not answer what nobody has read.
+    await tester.tap(yes);
+    await tester.pump();
+    expect(posts(bed), isEmpty);
+    await tester.pump(pause);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(posts(bed), isEmpty);
+    await tester.tap(yes);
     await tester.pumpAndSettle();
     expect(posts(bed).single.path, '/history/1/back');
     expect(posts(bed).single.body, {'id': (allSaid()['back'] as Json)['id']});

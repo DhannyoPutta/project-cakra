@@ -72,8 +72,10 @@ class AskBack extends StatelessWidget {
       about: 'Bring back an earlier run', title: 'Bring back the project of ${whenOf(back.run.at).whole}?', isLong: true, what: back.id,
       onLeave: history.close, onNowhere: onNowhere,
       acts: [
-        if (!isEmpty) Button('Bring it back', kind: 'main', isOff: history.isSending, onPress: history.bringBack),
-        Button(isEmpty ? 'Close' : 'Cancel', onPress: history.close),
+        Ready(key: ValueKey(back.id), what: back.id, builder: (context, isReady) => Buttons(children: [
+          if (!isEmpty) Button('Bring it back', kind: 'main', isOff: history.isSending || !isReady, onPress: history.bringBack),
+          Button(isEmpty ? 'Close' : 'Cancel', onPress: history.close),
+        ])),
       ],
       children: [Padding(padding: const EdgeInsets.only(right: Gaps.m), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m,
         children: [
