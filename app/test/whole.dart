@@ -27,12 +27,14 @@ import 'see.dart';
 final onePoint = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 
 const _rows = {
-  'columns': [{'name': 'day', 'type': 'date'}, {'name': 'cups', 'type': 'int'}], 'more_columns': 0, 'rows': [['2026-12-01', '12'], ['2026-12-02', '14']], 'has_more': false,
+  'columns': [{'name': 'day', 'type': 'date'}, {'name': 'cups', 'type': 'int'}], 'more_columns': 0,
+  'rows': [['2026-12-01', '12'], ['2026-12-02', '14']], 'has_more': false,
   'all_rows': 2, 'fits': null, 'weight': null,
 };
 
 const _figure = {
-  'is': 'chart', 'about': 'cups by product', 'answers': 'place', 'bars': 'beside', 'left_out': <Object>[], 'now': <Object>[], 'series': [{'colour': 'blue', 'name': 'cups'}],
+  'is': 'chart', 'about': 'cups by product', 'answers': 'place', 'bars': 'beside', 'left_out': <Object>[], 'now': <Object>[],
+  'series': [{'colour': 'blue', 'name': 'cups'}],
   'across': {'is': 'words', 'name': null, 'words': ['coffee', 'tea']}, 'up': {'is': 'number', 'is_whole': false, 'name': null, 'from': null, 'to': null},
   'marks': [{'is': 'bars', 'series': 0, 'points': [[0.0, 2975.0], [1.0, 1195.0]]}],
 };

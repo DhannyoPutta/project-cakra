@@ -49,7 +49,8 @@ void main() {
 
   testWidgets('the limit is about all points, and larger ones are kept smaller', (tester) async {
     await tester.runAsync(() async {
-      Future<Object> why(int width, int height) => readPhoto(png(width, height, isEmpty: true), longest: 4096).then<Object>((_) => 'it was read', onError: (Object error) => error);
+      Future<Object> why(int width, int height) =>
+          readPhoto(png(width, height, isEmpty: true), longest: 4096).then<Object>((_) => 'it was read', onError: (Object error) => error);
       expect(await why(1000000, 61), isA<TooLarge>());
       expect(await why(10000, 6001), isA<TooLarge>());
       // That one is read, and then there is nothing in it.
@@ -67,7 +68,8 @@ void main() {
       String image(Uint8List bytes) => '<image width="10" height="10" xlink:href="data:image/png;base64,${base64.encode(bytes)}"/>';
       Future<List<String>> missing(List<Uint8List> all) async {
         final (:drawing, :wrong) = await readSvg(utf8.encode(
-          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="20"><rect width="9" height="9"/>${all.map(image).join()}</svg>',
+          '<svg xmlns="http://www.w3.org/2000/svg" '
+          'xmlns:xlink="http://www.w3.org/1999/xlink" width="20" height="20"><rect width="9" height="9"/>${all.map(image).join()}</svg>',
         ));
         expect(wrong, null);
         drawing!.dispose();
