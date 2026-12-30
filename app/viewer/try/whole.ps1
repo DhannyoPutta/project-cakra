@@ -1,7 +1,8 @@
-# whole.ps1 APP PROJECT [-Hand] : a page in the real app, off screen. APP is the folder with the finished app. With
+# whole.ps1 APP PROJECT [-Hand] [-One] : a page in the real app, off screen. APP is the folder with the finished app. With
 # -Hand it is the one of `whole.dart`, and says where it tapped. Without it, it is the program that people get, and
-# the same places are clicked with messages to its window. `bash app.sh page [-Hand]` starts it.
-param($App, $Project, [switch] $Hand)
+# the same places are clicked with messages to its window. With -One it only
+# opens one page and closes it, for the first try after a change. `bash app.sh page [-Hand] [-One]` starts it.
+param($App, $Project, [switch] $Hand, [switch] $One)
 . "$PSScriptRoot\look.ps1"
 $here = "$env:LOCALAPPDATA\cakra-win\flutter-viewer"; $out = "$here\out\whole"; $null = New-Item -ItemType Directory -Force $out
 $env:APP_AWAY = '1'; $env:CAKRAWALA_HOME = "$here\home"; $env:APP_DO = "$out\do.txt"; $env:APP_SAYS = "$out\says.txt"
@@ -23,6 +24,7 @@ function Boxes { @(Get-ChildItem "$env:LOCALAPPDATA\Packages" -Filter 'cakrawala
 function Names { @(Get-ChildItem 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings' -ErrorAction SilentlyContinue | ? { "$($_.GetValue('Moniker'))" -like 'cakrawala.page.*' }).Count }
 function Close-App { $null = [V]::PostMessage($top, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); $run.WaitForExit(15000) }
 if ((Left) -ne '0 processes, 0 boxes') { "somebody else's page is open: $(Left)"; exit 1 }
+if ($One) { Start-App; Until-Page; Start-Sleep 4; Say 'one page'; "open: $(Left)"; "closed: $(Close-App); $(Until-Left)"; "times our window was in front: $front"; Judge $since; exit }
 if ($Hand) { Remove-Item $taps -ErrorAction SilentlyContinue }
 
 Start-App; Until-Page; Start-Sleep -Milliseconds 1500; Say 'as it opens'

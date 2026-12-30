@@ -1,4 +1,4 @@
-# bash app.sh build [app|whole] | bash app.sh try [-Kill] | bash app.sh copy FOLDER | bash app.sh page [-Hand] : the app of `app.dart` on the Windows side of this computer.
+# bash app.sh build [app|whole] | bash app.sh try [-Kill] | bash app.sh copy FOLDER | bash app.sh page [-Hand] [-One] : the app of `app.dart` on the Windows side of this computer.
 # `copy FOLDER` takes a copy of a finished app, because other people build into their own. `page` tries the page of the project
 # `paged` in the real app: the one of `whole.dart` (-Hand, first), or that copy.
 A=$(cd "$(dirname "$0")/../.." && pwd); W=/mnt/c/Users/Xerostra/AppData/Local/cakra-win/flutter-viewer
@@ -9,7 +9,7 @@ elif [ "$1" = copy ]; then
   mkdir -p $W/real; rsync -r --delete "$2/" $W/real/; ls -la --time-style=long-iso $W/real/*.exe; sha256sum $W/real/data/app.so | cut -c1-16
 elif [ "$1" = page ]; then
   cp "$A"/viewer/try/*.ps1 $W/viewer/try/; F=real; [ "$2" = -Hand ] && F='whole\build\windows\x64\runner\Release'
-  cd /mnt/c; set -o pipefail; timeout 170 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$h=\"\$env:LOCALAPPDATA\\cakra-win\\flutter-viewer\"; \$env:CAKRAWALA=\"\$h\\real\\cakrawala.exe\"; & \"\$h\\viewer\\try\\whole.ps1\" \"\$h\\$F\" \"\$h\\paged\" $2" < /dev/null | tr -d '\r'
+  cd /mnt/c; set -o pipefail; timeout 170 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "\$h=\"\$env:LOCALAPPDATA\\cakra-win\\flutter-viewer\"; \$env:CAKRAWALA=\"\$h\\real\\cakrawala.exe\"; & \"\$h\\viewer\\try\\whole.ps1\" \"\$h\\$F\" \"\$h\\paged\" $2 $3" < /dev/null | tr -d '\r'
 else
   cp "$A"/viewer/try/*.{ps1,mjs} $W/viewer/try/ 2>/dev/null; cd /mnt/c; timeout 100 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& \"\$env:LOCALAPPDATA\\cakra-win\\flutter-viewer\\viewer\\try\\window.ps1\" $2" | tr -d '\r'
 fi
