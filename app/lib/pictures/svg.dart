@@ -39,6 +39,28 @@ class Drawing {
       ..restore();
   }
 
+  /// The same picture, read again. Only what was read has smaller versions of itself on the graphics
+  /// card. Without them a small card shows only some of the points, and edges are jagged.
+  static Future<ui.Image> _layered(ui.Image drawn) async {
+    try {
+      final points = await ui.ImmutableBuffer.fromUint8List((await drawn.toByteData())!.buffer.asUint8List());
+      final raw = ui.ImageDescriptor.raw(points, width: drawn.width, height: drawn.height, pixelFormat: ui.PixelFormat.rgba8888);
+      try {
+        final codec = await raw.instantiateCodec();
+        try {
+          return (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        raw.dispose();
+        points.dispose();
+      }
+    } finally {
+      drawn.dispose();
+    }
+  }
+
   /// With `maxSide` as its longer side. Who asks for it has to dispose it.
   Future<ui.Image> toImage(int maxSide) async {
     final scale = maxSide / size.longestSide, width = max(1, (size.width * scale).round()), height = max(1, (size.height * scale).round());
@@ -46,7 +68,7 @@ class Drawing {
     paint(Canvas(recorder), Size(width.toDouble(), height.toDouble()));
     final picture = recorder.endRecording();
     try {
-      return await picture.toImage(width, height);
+      return await _layered(await picture.toImage(width, height));
     } finally {
       picture.dispose();
     }
