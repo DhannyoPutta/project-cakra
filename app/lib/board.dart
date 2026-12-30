@@ -43,6 +43,7 @@ import 'scratch/scratchpad.dart';
 import 'state.dart' hide cardOf;
 import 'story/on_board.dart' as told;
 import 'story/story.dart';
+import 'story/story_then.dart';
 import 'summary.dart';
 import 'tabs/closing.dart';
 import 'terminal/terminal.dart';
@@ -239,7 +240,7 @@ class _BoardState extends State<Board> {
 
   Widget _story(Seen step) {
     final Desk(:then, :shown, :state, :telling) = desk;
-    if (then != null) return Scrolled.one(const Note('Story'));
+    if (then != null) return StoryThen(step: step.name, state: then, parts: cardParts);
     final story = state.stories[step.name];
     // Another one as soon as the file is, or what the project says about it.
     return Story(step: step.name, state: shown, edits: telling, version: '${step.timesOfCode} ${story?.version} ${story?.trouble}', parts: cardParts);
