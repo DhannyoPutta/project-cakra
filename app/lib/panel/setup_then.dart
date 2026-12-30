@@ -25,7 +25,8 @@ class SetupThen extends StatelessWidget {
       for (final (i, (text, :isName)) in words.indexed) TextSpan(text: i == 0 ? text : ' $text', style: isName ? code : null),
     ]));
     final gets = [
-      for (final Input(:name, :from, :result) in step.inputs) one([(name, isName: true), ('from', isName: false), (result == 'output' ? from : '$from.$result', isName: true)]),
+      for (final Input(:name, :from, :result) in step.inputs) one([(name, isName: true), ('from', isName: false),
+          (result == 'output' ? from : '$from.$result', isName: true)]),
       for (final (:from, :answer) in waitsOf(state, step.name))
         one([(answer == null ? 'after' : 'when', isName: false), (from, isName: true), if (answer != null) ('says $answer', isName: false)]),
     ];

@@ -101,8 +101,10 @@ class _ResultTableState extends State<ResultTable> {
         ),
       ),
       if (open != null) FilterOf(
-        key: ValueKey(open.name), column: open, near: dayNear(table, open.name), opener: _signs[open.name]!, sifter: sifter, step: widget.step.name, result: widget.result,
-        version: widget.step.version, onClose: () => _openFilter(null), onAsk: (asks) => sifter.askFirst(asks, filtering(open.name), () => _openFilter(open.name)),
+        key: ValueKey(open.name), column: open, near: dayNear(table, open.name), opener: _signs[open.name]!, sifter: sifter, step: widget.step.name,
+        result: widget.result,
+        version: widget.step.version, onClose: () => _openFilter(null),
+        onAsk: (asks) => sifter.askFirst(asks, filtering(open.name), () => _openFilter(open.name)),
       ),
     ]);
   }
@@ -194,12 +196,14 @@ class _TableGridState extends State<TableGrid> {
 
   Widget _sheetOf(BuildContext context, ScrollPosition? side) {
     final TableGrid(:table, :isBand, :bar, :below, :after, :head, :onEnd) = widget;
-    final look = Look.of(context), scaler = MediaQuery.textScalerOf(context), shape = SheetShape(isBand: isBand, canSift: head != null), columns = _words.columns;
+    final look = Look.of(context), scaler = MediaQuery.textScalerOf(context), shape = SheetShape(isBand: isBand, canSift: head != null),
+        columns = _words.columns;
     final more = table.moreColumns;
     EdgeInsets around(double above, double under) => EdgeInsets.fromLTRB(isBand ? Gaps.l : 0, above, isBand ? Gaps.l : 0, under);
     return Sheet(
       key: _sheet, words: _words, length: _words.rows.length, shape: shape, widths: _words.widths(shape, look, scaler), look: look, scaler: scaler,
-      down: Scrollable.maybeOf(context, axis: Axis.vertical)?.position, side: side, onEnd: onEnd, times: _times, onTake: _take, marked: _marked, bar: bar, below: below,
+      down: Scrollable.maybeOf(context, axis: Axis.vertical)?.position, side: side, onEnd: onEnd, times: _times, onTake: _take, marked: _marked, bar: bar,
+      below: below,
       before: more == 0 ? null : Padding(padding: around(isBand ? Gaps.s : 0, 0), child: Note('${count(more, 'more column')} not shown.')),
       after: after == null ? null : Padding(padding: around(isBand ? Gaps.s : 0, 0), child: Note(after)),
       heads: [
@@ -257,13 +261,15 @@ class _Head extends StatelessWidget {
     final look = Look.of(context), isSorted = sort?.column == column, isDown = sort?.isDown ?? false;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Press(
-        about: 'Sort by $column', hint: 'Sort by $column', value: isSorted ? (isDown ? 'largest first' : 'smallest first') : null, round: Shapes.roundWell, onPress: onSort,
+        about: 'Sort by $column', hint: 'Sort by $column', value: isSorted ? (isDown ? 'largest first' : 'smallest first') : null, round: Shapes.roundWell,
+        onPress: onSort,
         builder: (context, now) => Container(
           height: Heights.low, decoration: BoxDecoration(color: now.isOver ? look.colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundWell)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Text(column, maxLines: 1, softWrap: false, style: look.words(size: Fonts.name, line: Heights.low, weight: Fonts.strong)),
             SizedBox(width: Gaps.l, child: isSorted
-                ? Text(isDown ? '↓' : '↑', textAlign: TextAlign.center, style: look.words(size: Fonts.name, line: Heights.low, weight: Fonts.strong, colour: look.colours.medium)) : null),
+                ? Text(isDown ? '↓' : '↑', textAlign: TextAlign.center,
+                    style: look.words(size: Fonts.name, line: Heights.low, weight: Fonts.strong, colour: look.colours.medium)) : null),
           ]),
         ),
       ),

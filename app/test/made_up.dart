@@ -31,6 +31,9 @@ class MadeUp extends Door {
   Future<dynamic> get(String path, {Signal? signal}) => _hear(path, null, signal);
 
   @override
+  Future<Uint8List> bytes(String path, {Signal? signal}) async => await _hear(path, null, signal) as Uint8List;
+
+  @override
   Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) => _hear(path, body, signal);
 }
 
