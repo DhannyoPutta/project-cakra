@@ -13,6 +13,7 @@ import 'package:flutter/painting.dart';
 
 import '../look/path.dart';
 import '../look/theme.dart';
+import '../parts/photo.dart' show mostPoints;
 import 'style.dart';
 import 'xml.dart';
 
@@ -88,7 +89,7 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
 const _inItself = Unreadable('a part of it is in itself');
 /// How often the whole view may be covered by what lets others through.
 const _mostCover = 300;
-const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200, _mostPixels = 40000000;
+const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
 
 /// What a part has that does not go on to the parts in it.
 const _own = {
@@ -175,6 +176,7 @@ class _Reader {
   static final _data = RegExp(r'^\s*data:image/(png|jpe?g)\s*(?:;[^,;]*)*;\s*base64\s*,', caseSensitive: false);
 
   Future<void> decode() async {
+    var points = 0;
     for (final part in _pictures) {
       final address = part.values['href'];
       if (address == null || images.containsKey(address)) continue;
@@ -192,10 +194,13 @@ class _Reader {
       try {
         final buffer = await ui.ImmutableBuffer.fromUint8List(base64.decode(base64.normalize(address.substring(start.end).replaceAll(RegExp(r'\s'), ''))));
         descriptor = await ui.ImageDescriptor.encoded(buffer);
-        if (descriptor.width * descriptor.height > _mostPixels) {
+        // All of them are there at the same time.
+        final all = points + descriptor.width * descriptor.height;
+        if (all > mostPoints) {
           _missing.add('a picture that is too large');
           continue;
         }
+        points = all;
         codec = await descriptor.instantiateCodec();
         images[address] = (await codec.getNextFrame()).image;
       } on Object {
