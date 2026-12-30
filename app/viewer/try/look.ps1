@@ -31,5 +31,18 @@ function Crashes($since) {
   $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $since } -ErrorAction SilentlyContinue) + @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Application Popup'; StartTime = $since } -ErrorAction SilentlyContinue)
   @($all | ? { "$(($_.Properties | % Value) -join ' ')" -match 'msedgewebview2|viewer|cakrawala|probe' } | Sort-Object TimeCreated | % { "$($_.TimeCreated.ToString('HH:mm:ss')) event $($_.Id) $((($_.Properties | Select-Object -First 7 | % Value) -join ' ') -replace '\s+', ' ')" })
 }
-# The last line of each test.
-function Judge($since) { $all = @(Crashes $since); $all; if ($all.Count) { "FAILED: $($all.Count) crashes in the event log"; exit 1 }; 'crashes in the event log: 0' }
+# In the real app nobody counts in the box, and Windows says nothing about a crash there. So this holds on to the programs of
+# the page and reads later how they ended. The crash reporter is gone before that, and is not seen here.
+$held = @{}
+function Hold { foreach ($one in & $mine) { $key = "$($one.ProcessId) $($one.CreationDate.Ticks)"; if ($held[$key]) { continue }
+  $type = if ($one.CommandLine -match '--type=([\w-]+)') { $matches[1] } else { $one.Name }
+  try { $process = [Diagnostics.Process]::GetProcessById($one.ProcessId); $null = $process.Handle; $held[$key] = @{ Type = $type; Process = $process } } catch { $held[$key] = @{ Type = $type } } } }
+# All codes of a crash begin with 8 or C. One that somebody ended has a small number or FFFFFFFF.
+function Ended { foreach ($one in $held.Values) { if (-not $one.Process) { "$($one.Type), which nobody watched"; continue }
+  if ($one.Process.HasExited) { $code = '{0:x8}' -f $one.Process.ExitCode; if ($code -match '^[89a-e]') { "$($one.Type) $code" } } } }
+# The last line of each test. No event is no proof that nothing crashed: the viewer keeps Windows quiet about what is in the box.
+function Judge($since, $bad = 0) {
+  $all = @(Crashes $since); $all; $ended = @(Ended); $ended | % { "FAILED: crashed in the box: $_" }
+  if ($held.Count) { "watched from outside: $($held.Count) programs, $($ended.Count) crashed (the crash reporter is not among them)" }
+  if ($all.Count) { "FAILED: $($all.Count) crashes in the event log, so the user saw them" } else { 'crashes in the event log: 0' }
+  if ($all.Count -or $ended.Count -or $bad) { exit 1 } }

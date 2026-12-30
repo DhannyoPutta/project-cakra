@@ -1,7 +1,7 @@
 // node walls.mjs FOLDER NAME WALLS [still|scripted|greedy|keys|click|probe|speed] : shows pages that try to get out, next to a server that hears
 // everything, also connections that say nothing. WALLS is `none`, or some of rules,requests,script,switches,box,scripts.
 import { spawn } from "node:child_process"; import dgram from "node:dgram"; import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs"; import net from "node:net"; import { join } from "node:path";
-import { greedy, leaving, plain, scripted, still } from "./pages.mjs";
+import { Crashes } from "./crashes.mjs"; import { greedy, leaving, plain, scripted, still } from "./pages.mjs";
 const [folder, name, walls, which = "still"] = process.argv.slice(2);
 const packages = join(process.env.LOCALAPPDATA, "Packages"), wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const boxes = () => readdirSync(packages).filter((one) => one.startsWith("cakrawala.page."));
@@ -16,17 +16,13 @@ for (let port = 48140; port <= 48145; port++) {
   const udp = dgram.createSocket("udp4").on("message", (bytes) => said(`${port} udp ${bytes.length}`)); await new Promise((done) => udp.bind(port, "127.0.0.1", done));
   ears.push(tcp, udp);
 }
-// What crashed in the boxes, as the viewer counts it. This one always does, see `Inside` in `inside.cpp`. All others are a fault.
-const crashed = new Map(), KNOWN = "crashpad-handler 80000003";
-process.on("exit", () => {
-  for (const [what, many] of crashed) console.log(`crashed in the box: ${what}, ${many} times${what === KNOWN ? " (known, the user sees nothing of it)" : " NEW"}`);
-  if (!crashed.size) console.log("crashed in the box: nothing");
-});
+const crashes = new Crashes();
+process.on("exit", () => { console.log(crashes.words(walls.split(",").includes("box")).join("\n")); if (crashes.faults.length) process.exitCode = 1; });
 const out = join(folder, "out", name); rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
 
 class Viewer {
   constructor(page, walls) {
-    this.lines = []; this.wanted = []; this.begun = performance.now();
+    this.lines = []; this.wanted = []; this.begun = performance.now(); crashes.pages++;
     this.child = spawn(join(folder, "viewer-build/Release/viewer_try.exe"), ["show", "0", walls], { stdio: ["pipe", "pipe", "ignore"] });
     this.ended = new Promise((done) => this.child.on("exit", done));
     this.child.stdin.on("error", () => {});
@@ -34,7 +30,7 @@ class Viewer {
     const bytes = Buffer.from(page), length = Buffer.alloc(8); length.writeBigUInt64LE(BigInt(bytes.length)); this.child.stdin.write(Buffer.concat([length, bytes])); this.say("place 24 40 1076 676 24 40 1076 676 1000");
   }
   say(line) { this.child.stdin.write(line + "\n"); }
-  hear(line) { if (line.startsWith("answer ")) this.wanted.shift()?.(line.slice(7)); else if (/^(crashed|unwatched) /.test(line)) { const what = line.replace("crashed ", ""); crashed.set(what, (crashed.get(what) ?? 0) + 1); } else { this.lines.push(line); this.told?.(line); } }
+  hear(line) { if (line.startsWith("answer ")) this.wanted.shift()?.(line.slice(7)); else if (!crashes.hear(line)) { this.lines.push(line); this.told?.(line); } }
   shown() { return new Promise((done) => { const seen = () => this.lines.find((one) => /^(shown|problem|ended)/.test(one)); if (seen()) return done(seen()); this.told = () => seen() && done(seen()); setTimeout(() => done("nothing after 15 s"), 15000); }); }
   tool(method, words) { return new Promise((done) => { this.wanted.push(done); this.say(`tool ${method} ${JSON.stringify(words)}`); setTimeout(() => done("no answer"), 6000); }); }
   async ask(code) { const said = await this.tool("Runtime.evaluate", { expression: code, returnByValue: true, awaitPromise: true }); try { return JSON.parse(said).result.value; } catch { return said; } }

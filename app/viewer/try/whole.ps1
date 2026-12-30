@@ -15,7 +15,7 @@ function Tap($words) {
   if ($Hand) { $said = Ask "tap $words"; if ($said -match 'at (-?\d+) (-?\d+)$') { Add-Content $taps "$words=$($matches[1]) $($matches[2])" }; return $said }
   $x, $y = ((Get-Content $taps | ? { $_ -like "$words=*" } | Select-Object -First 1) -split '=')[1] -split ' '; $to = [V]::FindWindowEx($top, [IntPtr]::Zero, 'FLUTTERVIEW', [NullString]::Value)
   foreach ($m in 0x200, 0x201, 0x202) { $null = [V]::PostMessage($to, $m, [IntPtr][int]($m -eq 0x201), [IntPtr]([int]$y * 65536 + [int]$x)); Start-Sleep -Milliseconds 40 }; "clicked $words at $x $y" }
-function Until-Page { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 25000) { if ([V]::Say($top) -match '^frame -?\d') { return "the page shows after $($t.ElapsedMilliseconds) ms" }; Start-Sleep -Milliseconds 50 }; "THE PAGE NEVER SHOWS: $([V]::Say($top))" }
+function Until-Page { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 25000) { if ([V]::Say($top) -match '^frame -?\d') { Hold; return "the page shows after $($t.ElapsedMilliseconds) ms" }; Start-Sleep -Milliseconds 50 }; "THE PAGE NEVER SHOWS: $([V]::Say($top))" }
 function Say($what) { if ([V]::GetForegroundWindow() -eq $top) { $script:front++ }; "$("$what".PadRight(26)) $([V]::Say($top))" }
 function Resize($wide, $tall) { $null = [V]::SetWindowPos($top, [IntPtr]::Zero, 0, 0, $wide, $tall, 0x16); Start-Sleep -Milliseconds 900 }
 function Until-Left { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.ElapsedMilliseconds -lt 15000 -and (Left) -ne '0 processes, 0 boxes') { Start-Sleep -Milliseconds 100 }; "$(Left) after $($t.ElapsedMilliseconds) ms" }

@@ -16,9 +16,9 @@ Step 'scroll'; Step 'hide'; Step 'back'; Step 'into' 900
 'Tab two times:'; 1..2 | % { Key 9; Start-Sleep -Milliseconds 300 }; Step 'tabbed' 900
 'Escape:'; Key 27; Start-Sleep -Milliseconds 400; Step 'escaped' 300
 'a click into the page:'; Press; Start-Sleep -Milliseconds 500; Step 'pressed'
-$all = & $mine; "memory: app $([int]((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB)) MB, page $([int](($all | % { (Get-Process -Id $_.ProcessId).PrivateMemorySize64 } | Measure-Object -Sum).Sum / 1MB)) MB in $($all.Count) processes"
+Hold; $all = & $mine; "memory: app $([int]((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB)) MB, page $([int](($all | % { (Get-Process -Id $_.ProcessId).PrivateMemorySize64 } | Measure-Object -Sum).Sum / 1MB)) MB in $($all.Count) processes"
 Step 'click'; Step 'gone' 1500; "left while the app goes on: $(Left)"
-$null = New-Item -ItemType File "$out\again"; Until '(?s)STEP again.*said shown'; Step ''
+$null = New-Item -ItemType File "$out\again"; Until '(?s)STEP again.*said shown'; Hold; Step ''
 if ($Kill) { $viewer = @(& $mine | ? { $_.Name -eq 'viewer.exe' }); Stop-Process -Id $app.Id -Force; Start-Sleep 3; "app killed: $(Left)" }
 else { $null = New-Item -ItemType File "$out\end"; Start-Sleep 3; "app ended: $(Left)" }
 Get-Content "$out\said.txt"
