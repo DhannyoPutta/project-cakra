@@ -21,6 +21,7 @@ import 'history/history_tab.dart';
 import 'history/then.dart';
 import 'history/top.dart';
 import 'look/theme.dart';
+import 'look/wear.dart' show Look;
 import 'mistakes.dart';
 import 'panel/areas.dart' show leastOf, lowest;
 import 'panel/arranging.dart';
@@ -137,7 +138,8 @@ class _BoardState extends State<Board> {
     // With a mistake there is no grade to show.
     final hasSummary = state.steps != null || state.run != null || state.trouble != null || mistakes == null;
     final named = state.name != null ? state : Project({...state.json, 'name': desk.good?.name});
-    var isUnderTab = widget.isUnderTab;
+    // Only what is highest stands under the tab.
+    var isUnderTab = widget.isUnderTab && undecided == null;
     bool first() {
       final was = isUnderTab;
       isUnderTab = false;
@@ -146,11 +148,11 @@ class _BoardState extends State<Board> {
 
     return [
       if (undecided != null)
-        Closing(
-          key: ValueKey('${undecided.tab} ${undecided.step}'), open: undecided, onKept: () => desk.decide(isKept: true), onStay: () => desk.decide(isKept: false),
-          onCompare: desk.compareUndecided,
-        ),
-      if (then != null) PastLine(key: const ValueKey('past'), history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards)
+        _underTab(ValueKey('${undecided.tab} ${undecided.step}'), widget.isUnderTab, Closing(
+          open: undecided, onKept: () => desk.decide(isKept: true), onStay: () => desk.decide(isKept: false), onCompare: desk.compareUndecided,
+        )),
+      if (then != null)
+        _underTab(const ValueKey('past'), first(), PastLine(history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards))
       else ...[
         if (hasSummary)
           Summary(key: const ValueKey('summary'), state: named, isUnderTab: first(), side: state.steps == null && state.run == null ? null : RunButton(state: state, runs: desk.runs)),
@@ -162,6 +164,12 @@ class _BoardState extends State<Board> {
         Message(key: const ValueKey('places'), kind: 'note', isSaid: true, child: Text('The places of the cards could not be saved: $trouble')),
     ];
   }
+
+  /// Fills the round corner on which the tab stands.
+  Widget _underTab(Key key, bool isUnder, Widget child) => Stack(key: key, children: [
+    if (isUnder) Positioned(left: 0, top: 0, width: Shapes.roundPanel, height: Shapes.roundPanel, child: ColoredBox(color: Look.of(context).colours.panel)),
+    child,
+  ]);
 
   Widget _flow() => Focus(focusNode: _inside, child: desk.isBare ? _question() ?? _panel(_onlyProject) : _areas());
 

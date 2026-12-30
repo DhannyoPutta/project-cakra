@@ -9,10 +9,14 @@ import 'package:cakrawala_app/code/edits.dart' show CodeRead;
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/launch.dart';
 import 'package:cakrawala_app/desk.dart';
+import 'package:cakrawala_app/history/history_tab.dart' show HistoryTab;
+import 'package:cakrawala_app/history/top.dart' show PastLine;
 import 'package:cakrawala_app/main.dart';
 import 'package:cakrawala_app/panel/areas.dart' show Arrangement, usual;
 import 'package:cakrawala_app/parts/tabs.dart' show Tab;
 import 'package:cakrawala_app/tabs/closing.dart';
+import 'package:cakrawala_app/summary.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
 import 'package:flutter_test/flutter_test.dart';
@@ -116,6 +120,18 @@ class _App {
   }
 }
 
+/// Only the first of these has a square corner, on which the tab stands.
+Future<void> cornersOf(List<Finder> all, WidgetTester tester) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first);
+  final places = [for (final one in all) tester.getTopLeft(one)];
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(), points = (await image.toByteData())!;
+    int at(Offset place) => points.getUint32((place.dy.round() * image.width + place.dx.round()) * 4);
+    expect([for (final place in places) at(place) == at(place + const Offset(20, 6))], [for (final (i, _) in places.indexed) i == 0]);
+    image.dispose();
+  });
+}
+
 void main() {
   testWidgets('it says that it starts, and then shows the project', (tester) async {
     final app = _App(tester), waiting = Completer<Core>();
@@ -194,6 +210,7 @@ void main() {
     expect(app.fake.title, 'cafe · Cakrawala');
     expect(find.byType(Closing).hitTestable(), findsOneWidget);
     await see(tester, 'main closing');
+    await cornersOf([find.byType(Closing), find.byType(Summary).hitTestable()], tester);
     expect(await app.exit(), AppExitResponse.cancel, reason: 'it asks already');
     expect(app.core.before, isNull);
     await tester.hitWords('Do not close');
@@ -262,6 +279,12 @@ void main() {
     expect(app.core.door.looked, everyElement(startsWith('/api/at/2/')));
     await app.chooseTab('cafe');
     expect(app.deskOf(1), same(desk));
+    // The line of an earlier run stands under the tab too.
+    await tester.hit(tab('History'));
+    await tester.hit(find.descendant(of: find.byType(HistoryTab), matching: find.byKey(const ValueKey(2))).hitTestable());
+    await cornersOf([find.byType(PastLine)], tester);
+    await tester.hitWords('Back to now');
+    await tester.hit(tab('Setup'));
     expect(desk.chosen, 'forecast');
     expect(tester.widget<Tab>(tab('Setup').hitTestable()).isOn, isTrue);
     await app.close();
