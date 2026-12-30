@@ -103,7 +103,13 @@ class Door {
 
   /// Messages until the stream ends or nobody listens any more.
   Stream<Event> events(String path, {Signal? signal}) async* {
-    final answer = await _ask(path, signal: signal);
+    yield* await line(path, signal: signal);
+  }
+
+  /// The same, once the core has answered.
+  Future<Stream<Event>> line(String path, {Signal? signal}) async => _eventsIn(await _ask(path, signal: signal));
+
+  Stream<Event> _eventsIn(HttpClientResponse answer) async* {
     var name = '';
     final data = StringBuffer();
     await for (final line in answer.transform(utf8.decoder).transform(const LineSplitter())) {
