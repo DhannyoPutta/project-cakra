@@ -194,6 +194,8 @@ class CodeLineEditingController extends ChangeNotifier {
 
   /// The file was changed somewhere else. What is the same stays with the cursor, and Ctrl-Z does not take it back.
   void meet(String text) {
+    // It comes back after each letter that is typed, and is long.
+    if (identical(text, _text)) return;
     text = text.replaceAll(_end, '\n');
     final now = this.text;
     if (now == text) return;
