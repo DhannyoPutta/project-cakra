@@ -18,7 +18,7 @@ class Button extends StatelessWidget {
     this.words, {
     super.key, required this.onPress, this.kind = 'plain', this.isLow = false, this.isOff = false, this.isWorking = false, this.isOpen, this.isOn,
     this.isFirst = false, this.sign, this.about, this.hint, this.focus, this.isWide = false,
-    this.isNamed = false,
+    this.isNamed = false, this.style,
   });
 
   final String words;
@@ -46,6 +46,9 @@ class Button extends StatelessWidget {
 
   /// As wide as there is room, and not as its words.
   final bool isWide;
+
+  /// Of its words, if that says what it does, such as bold.
+  final TextStyle? style;
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +83,7 @@ class Button extends StatelessWidget {
                   style: look.words(
                     size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, weight: isMain && !isStill ? Fonts.strong : Fonts.plain,
                     decoration: isText && now.isOver ? TextDecoration.underline : null,
-                  ),
+                  ).merge(style),
                 ),
               ),
             ],
