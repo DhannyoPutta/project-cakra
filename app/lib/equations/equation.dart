@@ -7,11 +7,11 @@ import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 
+import '../look/path.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'read.dart';
 import 'set.dart';
-import 'shapes.dart';
 
 /// The letters of KaTeX look small next to those of the app.
 const _larger = 1.21;
@@ -206,7 +206,7 @@ class _RenderDrawn extends RenderBox {
         strokes.add((canvas, offset) => canvas.drawRect(isJoined ? rect.shift(offset) : _sharp(rect.shift(offset)), paint));
       case Shape(:final colour, :final from, :final to):
         final paint = Paint()..color = _in(colour), left = x * _em, top = (y - box.height) * _em;
-        final path = pathOf(box.path, across: box.across * _em, down: box.down * _em, at: Offset(left + box.moved * _em, top));
+        final path = readPath(box.path, across: box.across * _em, down: box.down * _em, at: Offset(left + box.moved * _em, top));
         // As wide as the place, but what is drawn may be a bit lower or higher than it.
         final clip = from == null ? null : Rect.fromLTRB(left + from * _em, top - _em, left + to! * _em, y * _em + _em);
         strokes.add((canvas, offset) {

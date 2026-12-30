@@ -1,0 +1,996 @@
+// Reads an SVG and draws it, as Matplotlib, Graphviz, Illustrator or Inkscape write it.
+//
+// The file may be from anybody: nothing outside of it is ever loaded, it runs no scripts and has no
+// links. What is not known here is left out and named in `missing`.
+
+import 'dart:convert';
+import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/painting.dart';
+
+import '../look/path.dart';
+import '../look/theme.dart';
+import 'style.dart';
+import 'xml.dart';
+
+class Drawing {
+  Drawing._(this.size, this.missing, this._box, this._fit, this._picture);
+
+  /// As the file says it, in pixels.
+  final Size size;
+
+  /// What it has and does not show here, such as `filters`.
+  final List<String> missing;
+  final Rect _box;
+  final String? _fit;
+  final ui.Picture _picture;
+
+  void paint(Canvas canvas, Size size) {
+    final (turn, _) = _into(_box, size, _fit);
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..transform(turn.matrix)
+      ..drawPicture(_picture)
+      ..restore();
+  }
+
+  /// With `maxSide` as its longer side. Who asks for it has to dispose it.
+  Future<ui.Image> toImage(int maxSide) async {
+    final scale = maxSide / size.longestSide, width = max(1, (size.width * scale).round()), height = max(1, (size.height * scale).round());
+    final recorder = ui.PictureRecorder();
+    paint(Canvas(recorder), Size(width.toDouble(), height.toDouble()));
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  void dispose() => _picture.dispose();
+}
+
+/// Either the drawing or why there is none, as the end of "It cannot be shown: …".
+Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
+  final images = <String, ui.Image>{};
+  try {
+    // A large text would hold up the window.
+    final root = bytes.length > 512 * 1024 && bytes.length <= mostBytes ? await Isolate.run(() => readXml(textOf(bytes))) : readXml(textOf(bytes));
+    final reader = _Reader(root, images);
+    await reader.decode();
+    return (drawing: reader.read(), wrong: null);
+  } on Unreadable catch (wrong) {
+    return (drawing: null, wrong: wrong.why);
+  } finally {
+    // The drawing keeps what it needs of them.
+    for (final image in images.values) {
+      image.dispose();
+    }
+  }
+}
+
+/// Where a box goes in a place of this size, by `preserveAspectRatio`, and whether it can be larger than the place.
+(Turn, bool) _into(Rect box, Size place, String? how) {
+  final across = place.width / box.width, down = place.height / box.height;
+  final words = (how ?? '').split(' ').where((word) => word.isNotEmpty && word != 'defer').toList(), align = words.firstOrNull ?? 'xMidYMid';
+  if (align == 'none') return (Turn(across, 0, 0, down, -box.left * across, -box.top * down), false);
+  final isSlice = words.contains('slice'), scale = isSlice ? max(across, down) : min(across, down);
+  final left = place.width - box.width * scale, top = place.height - box.height * scale;
+  final x = align.contains('xMin') ? 0.0 : align.contains('xMax') ? left : left / 2;
+  final y = align.contains('YMin') ? 0.0 : align.contains('YMax') ? top : top / 2;
+  return (Turn(scale, 0, 0, scale, x - box.left * scale, y - box.top * scale), isSlice);
+}
+
+const _inItself = Unreadable('a part of it is in itself');
+/// How often the whole view may be covered by what lets others through.
+const _mostCover = 300;
+const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200, _mostPixels = 40000000;
+
+/// What a part has that does not go on to the parts in it.
+const _own = {
+  'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
+  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode',
+};
+
+/// These are for other parts, or for nobody who looks.
+const _silent = {
+  'defs', 'symbol', 'clipPath', 'linearGradient', 'radialGradient', 'pattern', 'marker', 'mask', 'filter', 'style', 'title', 'desc', 'metadata',
+  'view', 'cursor',
+};
+const _shapes = {'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon'};
+
+typedef _Look = ({Wearing wear, Map<String, String> own});
+typedef _Fade = ({String kind, Map<String, String> values, List<Color> colours, List<double> stops});
+
+class _Reader {
+  _Reader(this.root, this.images) {
+    // Not by itself again for each part, because a file can be deep.
+    final waiting = [root];
+    while (waiting.isNotEmpty) {
+      final part = waiting.removeLast();
+      if (part.values['id'] case final id?) _ids.putIfAbsent(id, () => part);
+      if (part.name == 'style') _rules.read(part.words);
+      if (part.name == 'image') _pictures.add(part);
+      waiting.addAll(part.parts.toList().reversed);
+    }
+    if (_rules.hasOthers) _missing.add('some rules of its styles');
+  }
+
+  final Part root;
+  final Map<String, ui.Image> images;
+  final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
+  final _open = <Part>{}, _clips = <String, Path>{}, _fades = <String, _Fade?>{};
+  final _pieces = <ui.Picture>[];
+  late Canvas _canvas;
+  bool _isDrawing = false;
+  late Size _view;
+  int _work = 0, _layers = 0, _dashes = 0, _tiles = 0, _painted = 0, _uses = 0;
+
+  void _step([int count = 1]) {
+    if ((_work += count) > _mostWork) throw const Unreadable('it has too many parts');
+  }
+
+  /// The size of what is painted on now, and how much of it was, in its own units.
+  Size _place = Size.zero;
+  double _covered = 0, _allowed = 0;
+
+  static double _sizeOf(Canvas canvas) {
+    final now = canvas.getTransform();
+    return Turn(now[0], now[1], now[4], now[5], 0, 0).size;
+  }
+
+  /// Counts what is painted, because a small file can cover the view many thousand times.
+  /// `line` is the thickness of a line along `path`, which covers less than its bounds.
+  void _cover(Rect bounds, double weight, {double? line, Path? path}) {
+    final now = _canvas.getTransform(), across = sqrt(now[0] * now[0] + now[1] * now[1]), down = sqrt(now[4] * now[4] + now[5] * now[5]);
+    final around = bounds.inflate(line ?? 0);
+    var area = min(_place.width, around.width * across) * min(_place.height, around.height * down);
+    if (area.isNaN) area = _place.width * _place.height;
+    if (path != null && line != null && area > _allowed / _mostCover / 20) {
+      final long = path.computeMetrics().fold(0.0, (sum, one) => sum + one.length) * line * across * down / max(1e-9, min(across, down));
+      // A line that goes up and down takes a few times longer than an area of that size.
+      if (long.isFinite) area = min(area, long * 4);
+    }
+    if ((_covered += area * weight) > _allowed) throw const Unreadable('too much of it lies on each other');
+  }
+
+  static double _weightOf(Paint paint) => paint.shader != null ? 2 : paint.color.a < 1 ? 1 : 0.1;
+
+  /// How long the paths were that were read, and those of each clip.
+  int _letters = 0;
+  final _read = <Part>{}, _lettersOf = <String, int>{}, _paths = <Part, Path>{};
+
+  /// A long one counts more when it is shown again.
+  void _stepAlong(Part part, String text) {
+    _letters += text.length;
+    _step(text.length ~/ (_read.add(part) ? 200 : 20));
+  }
+
+  // ---- The pictures in it.
+
+  static final _data = RegExp(r'^\s*data:image/(png|jpe?g)\s*(?:;[^,;]*)*;\s*base64\s*,', caseSensitive: false);
+
+  Future<void> decode() async {
+    for (final part in _pictures) {
+      final address = part.values['href'];
+      if (address == null || images.containsKey(address)) continue;
+      final start = _data.matchAsPrefix(address.length > 200 ? address.substring(0, 200) : address);
+      if (start == null) {
+        _missing.add(address.trimLeft().startsWith('data:') ? 'a picture of a kind that is not known' : 'pictures from outside');
+        continue;
+      }
+      if (images.length >= _mostImages) {
+        _missing.add('some of its many pictures');
+        break;
+      }
+      ui.ImageDescriptor? descriptor;
+      ui.Codec? codec;
+      try {
+        final buffer = await ui.ImmutableBuffer.fromUint8List(base64.decode(base64.normalize(address.substring(start.end).replaceAll(RegExp(r'\s'), ''))));
+        descriptor = await ui.ImageDescriptor.encoded(buffer);
+        if (descriptor.width * descriptor.height > _mostPixels) {
+          _missing.add('a picture that is too large');
+          continue;
+        }
+        codec = await descriptor.instantiateCodec();
+        images[address] = (await codec.getNextFrame()).image;
+      } on Object {
+        _missing.add('a picture that is broken');
+      } finally {
+        codec?.dispose();
+        descriptor?.dispose();
+      }
+    }
+  }
+
+  // ---- The whole.
+
+  static Rect? _boxOf(Part part) {
+    final box = part.values['viewBox'];
+    if (box == null) return null;
+    final numbers = numbersIn(box);
+    return numbers.length < 4 || numbers[2] <= 0 || numbers[3] <= 0 ? null : Rect.fromLTWH(numbers[0], numbers[1], numbers[2], numbers[3]);
+  }
+
+  Drawing read() {
+    double? side(String name) {
+      final text = root.values[name], length = text == null || text.trim().endsWith('%') ? null : lengthOf(text);
+      if (length != null && length <= 0) throw const Unreadable('it has no size');
+      return length;
+    }
+
+    final box = _boxOf(root), wide = side('width'), high = side('height');
+    final size = box == null ? Size(wide ?? 300, high ?? 150) : Size(
+      wide ?? (high == null ? box.width : high * box.width / box.height),
+      high ?? (wide == null ? box.height : wide * box.height / box.width),
+    );
+    final whole = box ?? Offset.zero & size;
+    if (!size.isFinite || size.aspectRatio < 1e-4 || size.aspectRatio > 1e4 || whole.width < 1e-6 || whole.height < 1e-6) {
+      throw const Unreadable('it has no size that can be shown');
+    }
+    _view = _place = whole.size;
+    _allowed = _mostCover * whole.width * whole.height;
+    try {
+      final picture = _record(() => _around(root, Wearing(), (look) {
+        for (final part in root.parts) {
+          _draw(part, look.wear);
+        }
+      }));
+      if (_painted == 0) {
+        picture.dispose();
+        throw Unreadable(_missing.isEmpty ? 'there is nothing in it' : 'there is nothing in it but ${_missing.join(', ')}');
+      }
+      return Drawing._(size, _missing.toList()..sort(), whole, root.values['preserveAspectRatio'], picture);
+    } finally {
+      for (final piece in _pieces) {
+        piece.dispose();
+      }
+    }
+  }
+
+  ui.Picture _record(void Function() draw) {
+    final before = _isDrawing ? _canvas : null, recorder = ui.PictureRecorder();
+    _canvas = Canvas(recorder);
+    _isDrawing = true;
+    try {
+      draw();
+    } catch (_) {
+      recorder.endRecording().dispose();
+      rethrow;
+    } finally {
+      if (before != null) _canvas = before;
+    }
+    return recorder.endRecording();
+  }
+
+  // ---- How a part looks.
+
+  _Look _lookOf(Part part, Wearing around) {
+    final Part(:name, :values) = part;
+    final all = <String, String>{
+      for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
+      for (final (key, value) in _rules.about(name, values['id'], values['class'], _step)) key: value,
+      if (values['style'] case final style?) for (final (key, value) in Rules.valuesIn(style)) key: value,
+    };
+    final space = values['space'];
+    if (all.isEmpty && space == null) return (wear: around, own: const {});
+    final wear = Wearing.of(around), own = <String, String>{};
+    if (space != null) wear.keepsSpaces = space == 'preserve';
+    // Other values can depend on these.
+    for (final first in const ['color', 'font', 'font-size']) {
+      if (all.remove(first) case final value?) wear.put(first, value);
+    }
+    all.forEach((key, value) => _own.contains(key) ? own[key] = value : wear.put(key, value));
+    return (wear: wear, own: own);
+  }
+
+  /// Does `draw` with the place, the clip and the opacity of a part. `boundsOf` is there when it has a
+  /// size of its own, and `isOne` when it paints only once, so that it needs no layer for its opacity.
+  void _around(Part part, Wearing around, void Function(_Look look) draw, {Rect Function(_Look look)? boundsOf, bool Function(_Look look)? isOne}) {
+    _step();
+    final look = _lookOf(part, around), own = look.own;
+    if (own['display'] == 'none') return;
+    final alpha = own['opacity'] == null ? 1.0 : (lengthOf(own['opacity'], whole: 1) ?? 1).clamp(0.0, 1.0);
+    if (alpha == 0) return;
+    final turn = own['transform'] == null ? null : Turn.read(own['transform']);
+    if (turn != null && turn.isFlat) return;
+    final clip = own['clip-path'];
+    bool has(String name) => own[name] != null && own[name] != 'none';
+    if (has('mask')) _missing.add('masks');
+    if (has('filter')) _missing.add('filters');
+    if (has('marker') || has('marker-start') || has('marker-mid') || has('marker-end')) _missing.add('signs at the ends of lines');
+    if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
+    final needsSave = turn != null || clip != null, needsLayer = alpha < 1 && !(isOne?.call(look) ?? false);
+    if (needsSave) _canvas.save();
+    if (turn != null) _canvas.transform(turn.matrix);
+    if (clip != null && clip != 'none') {
+      final id = idIn(clip), path = id == null ? null : _clipOf(id, boundsOf == null ? null : () => boundsOf(look));
+      if (path != null) _canvas.clipPath(path);
+      if (id == null) _missing.add('a clip of a kind that is not known');
+    }
+    final isLayer = needsLayer && _layers < _mostLayers;
+    if (needsLayer && !isLayer) _missing.add('some parts that let others through');
+    if (isLayer) {
+      final size = boundsOf == null ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
+      if (size == null) _layers++;
+      _cover(size ?? Offset.zero & const Size(1e9, 1e9), 0.25);
+      _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+    }
+    _alpha = needsLayer ? 1 : alpha;
+    draw(look);
+    if (isLayer) _canvas.restore();
+    if (needsSave) _canvas.restore();
+  }
+
+  /// The opacity of the one thing that is painted now.
+  double _alpha = 1;
+
+  // ---- One part.
+
+  void _draw(Part part, Wearing around) {
+    final name = part.name;
+    if (_shapes.contains(name)) return _drawShape(part, around);
+    if (_silent.contains(name)) return;
+    if (!_open.add(part)) throw _inItself;
+    switch (name) {
+      case 'g' || 'a':
+        _around(part, around, (look) {
+          for (final one in part.parts) {
+            _draw(one, look.wear);
+          }
+        });
+      case 'svg':
+        _around(part, around, (look) => _drawInner(part, look, null));
+      case 'use':
+        _around(part, around, (look) => _drawUse(part, look.wear));
+      case 'switch':
+        _around(part, around, (look) {
+          final one = part.parts.where((one) => !_silent.contains(one.name) && one.name != 'foreignObject' && one.values['requiredExtensions'] == null)
+              .firstOrNull;
+          if (one != null) _draw(one, look.wear);
+        });
+      case 'text':
+        _drawText(part, around);
+      case 'image':
+        _drawImage(part, around);
+      case 'script':
+        _missing.add('scripts');
+      case 'foreignObject':
+        _missing.add('parts of a web page');
+      case 'animate' || 'animateTransform' || 'animateMotion' || 'animateColor' || 'set':
+        _missing.add('movement');
+      default:
+        _missing.add('"${name.length > 40 ? name.substring(0, 40) : name}"');
+    }
+    _open.remove(part);
+  }
+
+  double? _across(Part part, String name, Wearing wear) => lengthOf(part.values[name], whole: _view.width, letter: wear.letter);
+  double? _down(Part part, String name, Wearing wear) => lengthOf(part.values[name], whole: _view.height, letter: wear.letter);
+  double get _slope => sqrt((_view.width * _view.width + _view.height * _view.height) / 2);
+
+  /// An `svg` in another one, or a `symbol` that a `use` shows, which can give it another size.
+  void _drawInner(Part part, _Look look, Part? by) {
+    final wear = look.wear, box = _boxOf(part);
+    final place = Size(
+      (by == null ? null : _across(by, 'width', wear)) ?? _across(part, 'width', wear) ?? _view.width,
+      (by == null ? null : _down(by, 'height', wear)) ?? _down(part, 'height', wear) ?? _view.height,
+    );
+    if (place.width <= 0 || place.height <= 0) return;
+    final before = _view;
+    _canvas
+      ..save()
+      ..translate(_across(part, 'x', wear) ?? 0, _down(part, 'y', wear) ?? 0);
+    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _canvas.clipRect(Offset.zero & place);
+    if (box != null) _canvas.transform(_into(box, place, part.values['preserveAspectRatio']).$1.matrix);
+    _view = box?.size ?? place;
+    for (final one in part.parts) {
+      _draw(one, wear);
+    }
+    _view = before;
+    _canvas.restore();
+  }
+
+  /// What a `use` shows. `null` when it is not in this file.
+  Part? _shownBy(Part use) {
+    final address = use.values['href']?.trim() ?? '';
+    if (!address.startsWith('#')) {
+      if (address.isNotEmpty) _missing.add('parts of other files');
+      return null;
+    }
+    return _ids[address.substring(1)];
+  }
+
+  void _drawUse(Part use, Wearing wear) {
+    final shown = _shownBy(use);
+    if (shown == null) return;
+    // One in another one grows fast.
+    _uses++;
+    _step(_uses < 3 ? 1 : _uses * _uses * _uses);
+    _canvas
+      ..save()
+      ..translate(_across(use, 'x', wear) ?? 0, _down(use, 'y', wear) ?? 0);
+    if (shown.name == 'symbol' || shown.name == 'svg') {
+      if (!_open.add(shown)) throw _inItself;
+      _around(shown, wear, (look) => _drawInner(shown, look, use));
+      _open.remove(shown);
+    } else {
+      _draw(shown, wear);
+    }
+    _canvas.restore();
+    _uses--;
+  }
+
+  // ---- Shapes.
+
+  Path? _pathOf(Part part, Wearing wear) {
+    double x(String name) => _across(part, name, wear) ?? 0;
+    double y(String name) => _down(part, name, wear) ?? 0;
+    switch (part.name) {
+      case 'path':
+        final drawing = part.values['d'] ?? '';
+        _stepAlong(part, drawing);
+        return drawing.trim().isEmpty ? null : _paths[part] ??= readPath(drawing);
+      case 'rect':
+        final width = x('width'), height = y('height');
+        if (width <= 0 || height <= 0) return null;
+        final rect = Rect.fromLTWH(x('x'), y('y'), width, height);
+        final ownX = _across(part, 'rx', wear), ownY = _down(part, 'ry', wear), rx = min(ownX ?? ownY ?? 0, width / 2), ry = min(ownY ?? ownX ?? 0, height / 2);
+        if (rx <= 0 || ry <= 0) return Path()..addRect(rect);
+        // Dashes start after the corner at the top left.
+        final path = Path()..moveTo(rect.left + rx, rect.top), radius = Radius.elliptical(rx, ry);
+        for (final (line, corner) in [
+          (Offset(rect.right - rx, rect.top), Offset(rect.right, rect.top + ry)), (Offset(rect.right, rect.bottom - ry), Offset(rect.right - rx, rect.bottom)),
+          (Offset(rect.left + rx, rect.bottom), Offset(rect.left, rect.bottom - ry)), (Offset(rect.left, rect.top + ry), Offset(rect.left + rx, rect.top)),
+        ]) {
+          path
+            ..lineTo(line.dx, line.dy)
+            ..arcToPoint(corner, radius: radius);
+        }
+        return path..close();
+      case 'circle' || 'ellipse':
+        final isCircle = part.name == 'circle', r = lengthOf(part.values['r'], whole: _slope, letter: wear.letter);
+        final rx = isCircle ? r : _across(part, 'rx', wear) ?? _down(part, 'ry', wear), ry = isCircle ? r : _down(part, 'ry', wear) ?? rx;
+        if (rx == null || ry == null || rx <= 0 || ry <= 0) return null;
+        return Path()..addOval(Rect.fromCenter(center: Offset(x('cx'), y('cy')), width: 2 * rx, height: 2 * ry));
+      case 'line':
+        return Path()
+          ..moveTo(x('x1'), y('y1'))
+          ..lineTo(x('x2'), y('y2'));
+      case 'polyline' || 'polygon':
+        final text = part.values['points'] ?? '';
+        _stepAlong(part, text);
+        final numbers = numbersIn(text);
+        if (numbers.length < 4) return null;
+        return Path()..addPolygon([for (var i = 0; i + 1 < numbers.length; i += 2) Offset(numbers[i], numbers[i + 1])], part.name == 'polygon');
+    }
+    return null;
+  }
+
+  static bool _isInk(Ink ink, double alpha) => alpha > 0 && (ink.id != null || (ink.colour?.a ?? 0) > 0);
+
+  void _drawShape(Part part, Wearing around) {
+    Path? path;
+    Path pathOf(_Look look) => path ??= _pathOf(part, look.wear) ?? Path();
+    _around(
+      part, around, boundsOf: (look) => pathOf(look).getBounds(),
+      isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)),
+      (look) {
+        final wear = look.wear;
+        if (!wear.isVisible) return;
+        final shape = pathOf(look), bounds = shape.getBounds();
+        if (!bounds.isFinite) return;
+        _fill(shape, bounds, wear);
+        _stroke(shape, bounds, wear, isEven: look.own['vector-effect'] == 'non-scaling-stroke');
+      },
+    );
+  }
+
+  void _fill(Path shape, Rect bounds, Wearing wear) {
+    final alpha = wear.fillAlpha * _alpha;
+    if (!_isInk(wear.fill, alpha) || bounds.isEmpty) return;
+    shape.fillType = wear.isEvenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
+    if (_patternOf(wear.fill) case final pattern?) return _tile(pattern, shape, bounds, alpha);
+    final paint = _paintOf(wear.fill, alpha, bounds);
+    if (paint == null) return;
+    _painted++;
+    _cover(bounds, _weightOf(paint));
+    _canvas.drawPath(shape, paint);
+  }
+
+  void _stroke(Path shape, Rect bounds, Wearing wear, {bool isEven = false}) {
+    final alpha = wear.strokeAlpha * _alpha;
+    if (!_isInk(wear.stroke, alpha)) return;
+    final paint = _strokeOf(wear, alpha, bounds);
+    if (paint == null) return;
+    if (isEven) {
+      // As thick as in the drawing itself, however large its place is.
+      paint.strokeWidth /= max(1e-6, _sizeOf(_canvas));
+    }
+    _painted++;
+    _cover(bounds, max(1, _weightOf(paint)), line: paint.strokeWidth, path: shape);
+    _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint);
+  }
+
+  double _thicknessOf(Wearing wear) => lengthOf(wear.width, whole: _slope, letter: wear.letter) ?? 1;
+
+  Paint? _strokeOf(Wearing wear, double alpha, Rect bounds) {
+    final width = _thicknessOf(wear);
+    if (width <= 0) return null;
+    if (_patternOf(wear.stroke) != null) _missing.add('patterns on lines');
+    return _paintOf(wear.stroke, alpha, bounds)
+      ?..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = wear.cap
+      ..strokeJoin = wear.join
+      ..strokeMiterLimit = wear.miter;
+  }
+
+  Path _dashedLike(Path shape, Wearing wear, double thick) {
+    if (wear.dashes == null) return shape;
+    final sides = [for (final one in wear.dashes!.split(RegExp(r'[\s,]+'))) if (one.isNotEmpty) lengthOf(one, whole: _slope, letter: wear.letter) ?? -1.0];
+    final round = sides.fold(0.0, (sum, one) => sum + one);
+    if (sides.isEmpty || sides.any((one) => one < 0) || round <= 0) return shape;
+    final long = shape.computeMetrics().fold(0.0, (sum, one) => sum + one.length), pieces = long / round * sides.length;
+    // Pieces of a thick line that lie side by side are slow to paint.
+    final count = pieces * (1 + 50 * thick * _sizeOf(_canvas) / _place.longestSide);
+    if (!count.isFinite || _dashes + count > _mostDashes) {
+      _missing.add('some very fine dashes');
+      return shape;
+    }
+    _dashes += count.ceil();
+    return dashed(shape, sides.length.isOdd ? [...sides, ...sides] : sides, start: lengthOf(wear.dashStart, whole: _slope, letter: wear.letter) ?? 0);
+  }
+
+  // ---- What it is painted with.
+
+  Paint? _paintOf(Ink ink, double alpha, Rect bounds) {
+    final paint = Paint();
+    if (ink.id case final id?) {
+      if (_fadeOf(id) case final fade?) {
+        if (fade.colours.isEmpty) return null;
+        final shader = fade.colours.length == 1 ? null : _shaderOf(fade, bounds);
+        if (shader == null) return paint..color = fade.colours.last.withValues(alpha: fade.colours.last.a * alpha);
+        return paint
+          ..shader = shader
+          ..color = Color.fromRGBO(0, 0, 0, alpha);
+      }
+      if (_ids[id] case final other? when other.name != 'pattern') _missing.add('a colour of a kind that is not known');
+    }
+    final colour = ink.colour;
+    return colour == null ? null : (paint..color = colour.withValues(alpha: colour.a * alpha));
+  }
+
+  /// The values of a part and of those that it takes the rest from.
+  (Map<String, String>, Part) _joined(Part part, bool Function(Part) hasInside) {
+    final values = <String, String>{}, seen = <Part>{};
+    Part? holder;
+    for (Part? one = part; one != null; one = _shownBy(one)) {
+      _step();
+      if (!seen.add(one)) throw _inItself;
+      one.values.forEach((key, value) => values.putIfAbsent(key, () => value));
+      if (holder == null && hasInside(one)) holder = one;
+    }
+    return (values, holder ?? part);
+  }
+
+  _Fade? _fadeOf(String id) => _fades.putIfAbsent(id, () {
+    final part = _ids[id];
+    if (part == null || part.name != 'linearGradient' && part.name != 'radialGradient') return null;
+    final (values, holder) = _joined(part, (one) => one.parts.any((stop) => stop.name == 'stop'));
+    final colours = <Color>[], stops = <double>[];
+    for (final stop in holder.parts) {
+      if (stop.name != 'stop') continue;
+      _step();
+      final look = _lookOf(stop, Wearing()), said = look.own['stop-color'] ?? '#000';
+      final colour = (Wearing.of(look.wear)..put('fill', said)).fill.colour ?? const Color(0xff000000);
+      final alpha = (lengthOf(look.own['stop-opacity'], whole: 1) ?? 1).clamp(0.0, 1.0);
+      final at = max(stops.lastOrNull ?? 0.0, (lengthOf(stop.values['offset'], whole: 1) ?? 0).clamp(0.0, 1.0));
+      final own = colour.withValues(alpha: colour.a * alpha);
+      // Between two colours that let through more and less, it goes on as the web does it: each by itself.
+      if (colours.isNotEmpty && colours.last.a != own.a && at > stops.last) {
+        final from = colours.last, start = stops.last;
+        for (var i = 1; i < 12; i++) {
+          double part(double a, double b) => a + (b - a) * i / 12;
+          colours.add(Color.from(alpha: part(from.a, own.a), red: part(from.r, own.r), green: part(from.g, own.g), blue: part(from.b, own.b)));
+          stops.add(part(start, at));
+        }
+      }
+      colours.add(own);
+      stops.add(at);
+    }
+    return (kind: part.name, values: values, colours: colours, stops: stops);
+  });
+
+  ui.Gradient? _shaderOf(_Fade fade, Rect bounds) {
+    final values = fade.values, isOwn = values['gradientUnits'] == 'userSpaceOnUse';
+    if (!isOwn && bounds.isEmpty) return null;
+    final whole = isOwn ? _view : const Size(1, 1);
+    double x(String name, String other) => lengthOf(values[name] ?? other, whole: whole.width) ?? 0;
+    double y(String name, String other) => lengthOf(values[name] ?? other, whole: whole.height) ?? 0;
+    var turn = Turn.read(values['gradientTransform']);
+    if (!isOwn) turn = Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).after(turn);
+    if (turn.isFlat) return null;
+    final tile = switch (values['spreadMethod']) { 'reflect' => TileMode.mirror, 'repeat' => TileMode.repeated, _ => TileMode.clamp };
+    if (fade.kind == 'linearGradient') {
+      final from = Offset(x('x1', '0%'), y('y1', '0%')), to = Offset(x('x2', '100%'), y('y2', '0%'));
+      return from == to ? null : ui.Gradient.linear(from, to, fade.colours, fade.stops, tile, turn.matrix);
+    }
+    final slope = isOwn ? _slope : 1.0, radius = lengthOf(values['r'] ?? '50%', whole: slope) ?? 0, middle = Offset(x('cx', '50%'), y('cy', '50%'));
+    if (radius <= 0) return null;
+    var focus = Offset(values['fx'] == null ? middle.dx : x('fx', '0'), values['fy'] == null ? middle.dy : y('fy', '0'));
+    final away = focus - middle;
+    // It has to be in the circle.
+    if (away.distance > 0.99 * radius) focus = middle + away * (0.99 * radius / away.distance);
+    return ui.Gradient.radial(middle, radius, fade.colours, fade.stops, tile, turn.matrix, focus == middle ? null : focus);
+  }
+
+  Part? _patternOf(Ink ink) {
+    final part = ink.id == null ? null : _ids[ink.id];
+    return part?.name == 'pattern' ? part : null;
+  }
+
+  /// Fills a shape with one small drawing again and again, as Matplotlib does for its hatches.
+  void _tile(Part part, Path shape, Rect bounds, double alpha) {
+    if (!_open.add(part)) throw _inItself;
+    final (values, holder) = _joined(part, (one) => one.parts.isNotEmpty);
+    final isOwn = values['patternUnits'] == 'userSpaceOnUse', whole = isOwn ? _view : const Size(1, 1);
+    double x(String name) => (lengthOf(values[name], whole: whole.width) ?? 0) * (isOwn ? 1 : bounds.width);
+    double y(String name) => (lengthOf(values[name], whole: whole.height) ?? 0) * (isOwn ? 1 : bounds.height);
+    final width = x('width'), height = y('height'), left = x('x') + (isOwn ? 0 : bounds.left), top = y('y') + (isOwn ? 0 : bounds.top);
+    final turn = Turn.read(values['patternTransform']);
+    if (width > 0 && height > 0 && !turn.isFlat) {
+      // Which tiles are needed: where the corners of the shape are in the pattern.
+      final size = turn.a * turn.d - turn.b * turn.c;
+      final back = Turn(turn.d / size, -turn.b / size, -turn.c / size, turn.a / size, 0, 0).after(Turn.move(-turn.e, -turn.f));
+      final corners = [
+        for (final one in [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight])
+          Offset(back.a * one.dx + back.c * one.dy + back.e, back.b * one.dx + back.d * one.dy + back.f),
+      ];
+      int at(double value) => value.isFinite ? value.floor().clamp(-1000000000, 1000000000) : 0;
+      final fromX = at((corners.map((one) => one.dx).reduce(min) - left) / width), toX = at((corners.map((one) => one.dx).reduce(max) - left) / width);
+      final fromY = at((corners.map((one) => one.dy).reduce(min) - top) / height), toY = at((corners.map((one) => one.dy).reduce(max) - top) / height);
+      final count = (toX - fromX + 1) * (toY - fromY + 1);
+      if (count > 5000 || _tiles + count > _mostTiles) {
+        _missing.add('a very fine pattern');
+      } else {
+        _tiles += count;
+        final before = _view, box = _boxOf(holder), alphaNow = _alpha, placeNow = _place, coveredNow = _covered;
+        _place = Size(width, height);
+        final tile = _record(() {
+          _canvas.clipRect(Offset.zero & Size(width, height));
+          if (box != null) {
+            _canvas.transform(_into(box, Size(width, height), values['preserveAspectRatio']).$1.matrix);
+          } else if (values['patternContentUnits'] == 'objectBoundingBox') {
+            _canvas.scale(bounds.width, bounds.height);
+          } else {
+            // What is in it counts from where everything counts from.
+            _canvas.translate(-left, -top);
+          }
+          final wear = _lookOf(holder, Wearing()).wear;
+          for (final one in holder.parts) {
+            _draw(one, wear);
+          }
+        });
+        _view = before;
+        _alpha = alphaNow;
+        _place = placeNow;
+        final size = _sizeOf(_canvas) * turn.size;
+        _covered = coveredNow + (_covered - coveredNow) * count * size * size;
+        _cover(bounds, 0.25);
+        _pieces.add(tile);
+        _canvas
+          ..save()
+          ..clipPath(shape);
+        if (alpha < 1) _canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+        _canvas.transform(turn.matrix);
+        for (var row = fromY; row <= toY; row++) {
+          for (var column = fromX; column <= toX; column++) {
+            _canvas
+              ..save()
+              ..translate(left + column * width, top + row * height)
+              ..drawPicture(tile)
+              ..restore();
+          }
+        }
+        if (alpha < 1) _canvas.restore();
+        _canvas.restore();
+        _painted++;
+      }
+    }
+    _open.remove(part);
+  }
+
+  // ---- Clips.
+
+  /// `null` when there is none with this name. Nothing shows in an empty one.
+  Path? _clipOf(String id, Rect Function()? boundsOf) {
+    final part = _ids[id];
+    if (part == null || part.name != 'clipPath') return null;
+    if (_clips[id] case final known?) {
+      _step(_lettersOf[id]! ~/ 20);
+      return known;
+    }
+    if (!_open.add(part)) throw _inItself;
+    final look = _lookOf(part, Wearing()), isBySize = part.values['clipPathUnits'] == 'objectBoundingBox';
+    final lettersNow = _letters;
+    var whole = Path(), isFirst = true;
+    void add(Part one, Wearing around, Turn turn) {
+      _step();
+      final Part shape;
+      if (one.name == 'use') {
+        final shown = _shownBy(one);
+        if (shown == null) return;
+        final (:wear, :own) = _lookOf(one, around);
+        turn = turn.after(Turn.read(own['transform'])).after(Turn.move(_across(one, 'x', wear) ?? 0, _down(one, 'y', wear) ?? 0));
+        (shape, around) = (shown, wear);
+      } else {
+        shape = one;
+      }
+      if (!_shapes.contains(shape.name)) {
+        if (!_silent.contains(shape.name)) _missing.add('a clip of a kind that is not known');
+        return;
+      }
+      final (:wear, :own) = _lookOf(shape, around);
+      if (own['display'] == 'none' || !wear.isVisible) return;
+      final path = _pathOf(shape, wear), ownTurn = turn.after(Turn.read(own['transform']));
+      if (path == null || ownTurn.isFlat) return;
+      path.fillType = wear.isClipEvenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
+      var placed = identical(ownTurn, Turn.none) ? path : path.transform(ownTurn.matrix);
+      if (idIn(own['clip-path']) case final inner?) {
+        if (_clipOf(inner, path.getBounds) case final clip?) placed = Path.combine(PathOperation.intersect, placed, clip.transform(ownTurn.matrix));
+      }
+      whole = isFirst ? placed : Path.combine(PathOperation.union, whole, placed);
+      isFirst = false;
+      _step(10);
+    }
+
+    var turn = Turn.read(look.own['transform']);
+    if (isBySize) {
+      final bounds = boundsOf?.call();
+      if (bounds == null) {
+        _missing.add('a clip by the size of a group');
+        _open.remove(part);
+        return null;
+      }
+      turn = turn.after(Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top));
+    }
+    for (final one in part.parts) {
+      add(one, look.wear, turn);
+    }
+    if (idIn(look.own['clip-path']) case final outer?) {
+      if (_clipOf(outer, boundsOf) case final clip?) whole = Path.combine(PathOperation.intersect, whole, clip);
+    }
+    _open.remove(part);
+    if (!isBySize) {
+      _clips[id] = whole;
+      _lettersOf[id] = _letters - lettersNow;
+    }
+    return whole;
+  }
+
+  // ---- Pictures.
+
+  void _drawImage(Part part, Wearing around) => _around(part, around, isOne: (_) => true, (look) {
+    final image = images[part.values['href']], wear = look.wear;
+    if (image == null || !wear.isVisible) return;
+    final own = Size(image.width.toDouble(), image.height.toDouble()), wide = _across(part, 'width', wear), high = _down(part, 'height', wear);
+    final place = Offset(_across(part, 'x', wear) ?? 0, _down(part, 'y', wear) ?? 0) &
+        Size(wide ?? (high == null ? own.width : high * own.aspectRatio), high ?? (wide == null ? own.height : wide / own.aspectRatio));
+    if (place.isEmpty) return;
+    final (turn, isSlice) = _into(Offset.zero & own, place.size, part.values['preserveAspectRatio']);
+    final size = _sizeOf(_canvas) * turn.size;
+    _cover(place, 1);
+    _canvas.save();
+    if (isSlice) _canvas.clipRect(place);
+    _canvas
+      ..translate(place.left, place.top)
+      ..transform(turn.matrix)
+      ..drawImage(image, Offset.zero, Paint()
+        ..color = Color.fromRGBO(0, 0, 0, _alpha)
+        ..filterQuality = wear.isSharp ? FilterQuality.none : size < 0.7 ? FilterQuality.medium : FilterQuality.low)
+      ..restore();
+    _painted++;
+  });
+
+  // ---- Words.
+
+  void _drawText(Part part, Wearing around) => _around(
+    part, around,
+    isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)),
+    (look) {
+      final runs = <_Run>[];
+      _collect(part, look.wear, runs, _Pen());
+      // A space at the end is not there.
+      for (var i = runs.length - 1; i >= 0 && !runs[i].wear.keepsSpaces; i--) {
+        runs[i].text = runs[i].text.trimRight();
+        if (runs[i].text.isNotEmpty) break;
+      }
+      var x = 0.0, y = 0.0;
+      for (var from = 0; from < runs.length;) {
+        // What belongs together goes until the next that has its own place.
+        var to = from + 1;
+        while (to < runs.length && runs[to].x == null && runs[to].y == null) {
+          to++;
+        }
+        x = runs[from].x ?? x;
+        y = runs[from].y ?? y;
+        final group = runs.sublist(from, to), words = [for (final run in group) _Words(run)];
+        final width = [for (final (i, one) in words.indexed) one.width + group[i].dx].fold(0.0, (sum, one) => sum + one);
+        x -= switch (group.first.wear.anchor) { 'middle' => width / 2, 'end' => width, _ => 0 };
+        for (final (i, one) in words.indexed) {
+          x += group[i].dx;
+          y += group[i].dy;
+          _paintWords(one, Offset(x, y));
+          x += one.width;
+        }
+        from = to;
+      }
+    },
+  );
+
+  void _paintWords(_Words words, Offset at) {
+    final wear = words.run.wear;
+    if (!wear.isVisible || words.run.text.trim().isEmpty) return;
+    final bounds = Rect.fromLTWH(at.dx, at.dy - words.up, words.width, words.height);
+    for (final isLine in [false, true]) {
+      final ink = isLine ? wear.stroke : wear.fill, alpha = (isLine ? wear.strokeAlpha : wear.fillAlpha) * _alpha;
+      if (!_isInk(ink, alpha)) continue;
+      if (_patternOf(ink) != null) _missing.add('patterns on words');
+      final paint = isLine ? _strokeOf(wear, alpha, bounds) : _paintOf(ink, alpha, bounds);
+      if (paint == null) continue;
+      _painted++;
+      _cover(Offset.zero & Size(wear.letter * 0.6, wear.letter), _weightOf(paint) * words.run.text.length, line: isLine ? paint.strokeWidth : null);
+      words.paint(_canvas, at, paint);
+    }
+  }
+
+  static final _spaces = RegExp(r'[ \t\r\n]+');
+
+  void _collect(Part part, Wearing wear, List<_Run> runs, _Pen pen) {
+    List<double> places(String name, double whole) => [
+      for (final one in (part.values[name] ?? '').split(RegExp(r'[\s,]+')).take(2000)) ?lengthOf(one, whole: whole, letter: wear.letter),
+    ];
+    final x = places('x', _view.width), y = places('y', _view.height), dx = places('dx', _view.width), dy = places('dy', _view.height);
+    if (part.values['rotate'] != null) _missing.add('letters that are turned one by one');
+    pen.x = x.firstOrNull ?? pen.x;
+    pen.y = y.firstOrNull ?? pen.y;
+    pen.dx += dx.firstOrNull ?? 0;
+    pen.dy += dy.firstOrNull ?? 0;
+    final each = [x, y, dx, dy].map((one) => one.length).reduce(max);
+    var place = 0;
+    void add(String text) {
+      if (text.isEmpty) return;
+      _step(20 + text.length ~/ 4);
+      runs.add(_Run(text, wear, pen.x, pen.y, pen.dx, pen.dy));
+      pen
+        ..x = null
+        ..y = null
+        ..dx = 0
+        ..dy = 0;
+    }
+
+    for (final one in part.inside) {
+      switch (one) {
+        case String():
+          var text = one.replaceAll(wear.keepsSpaces ? RegExp(r'[\t\r\n]') : _spaces, ' ');
+          if (!wear.keepsSpaces && pen.isAfterSpace) text = text.trimLeft();
+          if (text.isEmpty) continue;
+          pen.isAfterSpace = text.endsWith(' ');
+          if (each <= 1) {
+            add(text);
+            continue;
+          }
+          // Each letter has a place of its own, as far as there are places.
+          final letters = text.runes.toList();
+          for (var i = 0; i < letters.length; i++, place++) {
+            if (place > 0) {
+              if (place < x.length) pen.x = x[place];
+              if (place < y.length) pen.y = y[place];
+              if (place < dx.length) pen.dx += dx[place];
+              if (place < dy.length) pen.dy += dy[place];
+            }
+            if (place >= each - 1) {
+              add(String.fromCharCodes(letters.skip(i)));
+              place += letters.length - i;
+              break;
+            }
+            add(String.fromCharCode(letters[i]));
+          }
+        case Part(name: 'tspan' || 'a'):
+          _step();
+          final look = _lookOf(one, wear);
+          if (look.own['display'] != 'none') _collect(one, look.wear, runs, pen);
+        case Part(name: 'textPath'):
+          _missing.add('words along a line');
+        case Part(name: 'title' || 'desc' || 'metadata'):
+          break;
+        case Part():
+          _missing.add('some words');
+      }
+    }
+  }
+}
+
+/// Where the next words go, if a part said so before there were any.
+class _Pen {
+  double? x, y;
+  double dx = 0, dy = 0;
+  bool isAfterSpace = true;
+}
+
+class _Run {
+  _Run(this.text, this.wear, this.x, this.y, this.dx, this.dy);
+  String text;
+  final Wearing wear;
+  final double? x, y;
+  final double dx, dy;
+}
+
+/// The words of a run in their letters.
+class _Words {
+  _Words(this.run) {
+    final painter = _painterOf(null, _scale);
+    width = painter.width / _scale;
+    height = painter.height / _scale;
+    final base = painter.computeDistanceToActualBaseline(TextBaseline.alphabetic) / _scale, letter = run.wear.letter;
+    up = switch (run.wear.line) {
+      'middle' => base - letter * 0.27,
+      'central' => height / 2,
+      'hanging' => base - letter * 0.75,
+      'text-before-edge' || 'text-top' || 'before-edge' => 0,
+      'text-after-edge' || 'text-bottom' || 'after-edge' || 'ideographic' => height,
+      _ => base,
+    };
+    painter.dispose();
+  }
+
+  final _Run run;
+  late final double width, height;
+
+  /// From the line at `y` to the top.
+  late final double up;
+
+  /// Small letters are set larger and painted smaller. Their places would be rounded otherwise.
+  double get _scale => run.wear.letter < 16 ? 16 / max(run.wear.letter, 0.001) : 1;
+
+  static const _usual = {
+    'serif': ['Times New Roman', 'Times', 'Liberation Serif', 'Noto Serif', 'DejaVu Serif'],
+    'sans-serif': ['Arial', 'Helvetica', 'Liberation Sans', 'Noto Sans', 'DejaVu Sans', Fonts.text],
+    'monospace': [Fonts.code, ...Fonts.otherCode],
+    'system-ui': [Fonts.text],
+  };
+
+  TextPainter _painterOf(Paint? paint, double scale) {
+    final wear = run.wear, families = [for (final one in wear.families) ...(_usual[one.toLowerCase()] ?? [one]), Fonts.text, ...Fonts.others];
+    return TextPainter(
+      textDirection: TextDirection.ltr, maxLines: 1,
+      text: TextSpan(text: run.text, style: TextStyle(
+        fontFamily: families.first, fontFamilyFallback: families.sublist(1), fontSize: min(wear.letter * scale, 100000), foreground: paint,
+        fontWeight: FontWeight(wear.weight), fontStyle: wear.isSlanted ? FontStyle.italic : FontStyle.normal,
+        letterSpacing: wear.between * scale, wordSpacing: wear.betweenWords * scale,
+        decoration: wear.isUnderlined ? TextDecoration.underline : TextDecoration.none,
+      )),
+    )..layout();
+  }
+
+  void paint(Canvas canvas, Offset at, Paint paint) {
+    // A colour that changes keeps to the places of the drawing.
+    if (paint.shader != null) {
+      final painter = _painterOf(paint, 1)..paint(canvas, at - Offset(0, up));
+      return painter.dispose();
+    }
+    final painter = _painterOf(paint..strokeWidth *= _scale, _scale);
+    canvas
+      ..save()
+      ..translate(at.dx, at.dy - up)
+      ..scale(1 / _scale);
+    painter.paint(canvas, Offset.zero);
+    canvas.restore();
+    painter.dispose();
+  }
+}
