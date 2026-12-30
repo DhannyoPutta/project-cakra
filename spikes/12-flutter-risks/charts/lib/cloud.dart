@@ -155,6 +155,12 @@ class CloudView extends StatelessWidget {
   Told tell(int i) => (head: cloud.points.names[i], rows: [(name: 'minutes', words: numberWords(cloud.points.xs[i]), colour: null), (name: 'cups', words: numberWords(cloud.points.ys[i]), colour: null)]);
 }
 
+List<({double y, double tick})> _ups(Cloud cloud) {
+  final Cloud(:zoom, :at, :points) = cloud;
+  double yAt(double y) => points.low + (_bottom - 20 - (y - at.dy) / zoom) * points.perY;
+  return [for (final tick in ticksIn(yAt(_bottom), yAt(0), 6)) (y: at.dy + zoom * (_bottom - 20 - (tick - points.low) / points.perY), tick: tick)];
+}
+
 class _Dots extends CustomPainter {
   _Dots(this.cloud) : zoom = cloud.zoom, at = cloud.at;
   final Cloud cloud;
@@ -164,6 +170,11 @@ class _Dots extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(const Rect.fromLTRB(0, 0, _right, _bottom));
+    // The lines lie behind the dots, as on the page.
+    final grid = Paint()..color = look.gridStrong;
+    for (final (:y, tick: _) in _ups(cloud)) {
+      canvas.drawLine(Offset(0, y), Offset(_right, y), grid);
+    }
     canvas.translate(at.dx, at.dy);
     canvas.scale(zoom);
     canvas.drawRawPoints(ui.PointMode.points, cloud.points.flat, Paint()..color = look.mainBlue.withValues(alpha: 0.3)..strokeWidth = 3.6 / zoom..strokeCap = StrokeCap.round);
@@ -182,15 +193,11 @@ class _Axes extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final Cloud(:zoom, :at, :points) = cloud;
     double xAt(double x) => points.left + ((x - at.dx) / zoom - 20) * points.perX;
-    double yAt(double y) => points.low + (_bottom - 20 - (y - at.dy) / zoom) * points.perY;
-    final grid = Paint()..color = look.gridStrong;
     if (_known.length > 500) _known.clear();
     TextPainter painted(String words) => _known[words] ??= TextPainter(text: TextSpan(text: words, style: tag), textDirection: TextDirection.ltr)..layout();
-    final ups = ticksIn(yAt(_bottom), yAt(0), 6), acrosses = ticksIn(xAt(0), xAt(_right), 8);
-    final up = tickWords(ups), across = tickWords(acrosses);
-    for (final (i, tick) in ups.indexed) {
-      final y = at.dy + zoom * (_bottom - 20 - (tick - points.low) / points.perY);
-      canvas.drawLine(Offset(0, y), Offset(_right, y), grid);
+    final ups = _ups(cloud), acrosses = ticksIn(xAt(0), xAt(_right), 8);
+    final up = tickWords([for (final one in ups) one.tick]), across = tickWords(acrosses);
+    for (final (i, (:y, tick: _)) in ups.indexed) {
       final words = painted(up[i]);
       words.paint(canvas, Offset(wide - 4 - words.width, y - 8));
     }
