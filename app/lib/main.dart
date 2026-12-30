@@ -19,6 +19,7 @@ import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/row.dart' show Wearing;
 import 'terminal/ears.dart';
+import 'viewer/viewer.dart';
 
 /// `cakrawala-app [--terminal] [FOLDER]`
 void main(List<String> words) {
@@ -26,6 +27,7 @@ void main(List<String> words) {
   addLicences();
   // A part that breaks says so in its place, and the rest goes on.
   ErrorWidget.builder = (_) => const _Broken();
+  unawaited(clearOldPages());
   runApp(Main(folder: words.where((word) => !word.startsWith('--')).firstOrNull, hasTerminal: words.contains('--terminal')));
 }
 
