@@ -6,6 +6,7 @@ Cakrawala in a window of its own, in Flutter, for Linux, Windows and the Mac. It
 just app examples/cafe    # build it and open a project
 just app-check            # look for mistakes, run its tests, check all licences
 just app-windows          # build it on Windows, from WSL
+bash app/tool/speed/windows.sh    # measure how fast it is on Windows, off the screen
 ```
 
 It needs the Flutter version that stands in `pubspec.yaml`, and no other.
@@ -23,6 +24,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
 | `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. |
 | `viewer/` | The closed viewer, which shows pages that a step made on Windows. |
+| `tool/speed/` | A program of its own that types, moves and drags in our real board and measures it in a release build. It is never part of the app. |
 
 What knows nothing of widgets stays that way: figures and words in one file, widgets in another.
 
