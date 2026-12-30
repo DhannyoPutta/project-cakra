@@ -1174,3 +1174,13 @@ Decided by the owner after three trials: a window with the web view of the syste
 - **Licences:** only MIT, BSD, Apache-2.0 and those like them come into the app, and a check looks at Dart packages as it does at Rust ones. Nothing under the GPL. LGPL and MPL only with a yes of the owner. Letters that we ship are under the OFL. Those of Windows are never shipped, and WebView2 is used where it is installed.
 - **First a test of what could still go wrong** (`spikes/12-flutter-risks`). If a part of it fails, the owner decides again before the board is written anew.
 - **Known limits:** at most 60 pictures a second on Linux until Flutter changes that. About 24,700 lines of the page have to be written again.
+
+### D65. The top of a project is one row (31 December 2026)
+Agreed to by the owner from a drawing, because the top took too much room (170 pixels, now 42). Only for the app. The web page stays as it is.
+
+- **The grade is a button in its colour** with four small bars, so that it can be told without the colour too. Beside it stands in one sentence what makes the project so heavy.
+- **The line of weights opens with a click on the grade**, together with a list of all steps, the heaviest first. What nobody knows is in it with its whole reason.
+- **"Run light SQL automatically" is now "Auto-run".** The whole sentence shows under the pointer, and screen readers say it.
+- **Mistakes and warnings have lines of their own below**, only while there are any, and are never cut.
+- **In a narrow window** the words about the last run go first. That a run failed is always shown.
+- **Tried and dropped:** the same buttons on the canvas took no room at all, but they covered cards.
