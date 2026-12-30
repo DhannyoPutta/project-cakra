@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../look/wear.dart';
+import '../parts/edit_menu.dart';
+import '../parts/menu.dart';
 import 'code_line.dart';
 import 'controller.dart';
 import 'field.dart';
@@ -341,9 +343,14 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (_menu.currentState!.onKey(event)) return KeyEventResult.handled;
     // Enter and the arrows belong to the signs that are put together.
     if (_code.composing.isValid) return KeyEventResult.skipRemainingHandlers;
     final keys = HardwareKeyboard.instance, command = commandOf(event.logicalKey, keys, isMac: _isMac);
+    if (event.logicalKey == LogicalKeyboardKey.contextMenu || event.logicalKey == LogicalKeyboardKey.f10 && keys.isShiftPressed) {
+      _menu.currentState!.open(MatrixUtils.transformPoint(_field.getTransformTo(null), _field.caretAt(_code.selection.extent).bottomLeft));
+      return KeyEventResult.handled;
+    }
     if (command == null) {
       final letter = event.character, isShortcut = keys.isControlPressed != keys.isAltPressed && !_isMac && keys.isControlPressed || keys.isMetaPressed;
       // A letter is for the text and never for the board.
@@ -398,6 +405,28 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
     _code.replace(start, start, text, select: CodeLineSelection.collapsed(index: cursor.index + '\n'.allMatches(text).length, offset: cursor.offset));
   }
 
+  // The menu of the right button.
+
+  final _menu = GlobalKey<EditMenuState>();
+
+  List<Act> get _acts {
+    final hasNone = _code.selection.isCollapsed;
+    return [
+      if (!widget.isReadOnly) Act('Cut', isOff: hasNone, onPick: () => _copy(isCut: true)),
+      Act('Copy', isOff: hasNone, onPick: _copy),
+      if (!widget.isReadOnly) Act('Paste', onPick: _paste),
+      Act('Select all', isApart: true, onPick: () => _code.run('all')),
+    ];
+  }
+
+  /// What is marked stays so if the pointer is on it.
+  void _openMenu(Offset point, Offset inWindow) {
+    _focus.requestFocus();
+    final at = _field.placeAt(point), marked = _code.selection;
+    if (marked.isCollapsed || at.compareTo(marked.start) < 0 || at.compareTo(marked.end) > 0) _code.select(CodeLineSelection.at(at));
+    _menu.currentState!.open(inWindow);
+  }
+
   // The mouse.
 
   int _clicks = 0;
@@ -424,6 +453,7 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
     if (_isOnBar(point)) return;
     // What is around it takes neither the keyboard nor its words meanwhile.
     GestureBinding.instance.gestureArena.add(event.pointer, _Alone()).resolve(GestureDisposition.accepted);
+    if (event.buttons == kSecondaryButton) return _openMenu(point, event.position);
     if (_field.isOnNumbers(point) || event.buttons != kPrimaryButton) return;
     _focus.requestFocus();
     if (event.kind == PointerDeviceKind.touch) return _code.select(CodeLineSelection.at(_field.placeAt(point)));
@@ -482,6 +512,8 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
         ),
       ),
     );
-    return Focus(focusNode: _focus, autofocus: widget.autofocus, onKeyEvent: _onKey, includeSemantics: false, child: MouseRegion(cursor: SystemMouseCursors.text, child: code));
+    return EditMenu(key: _menu, opener: _focus, acts: () => _acts, child: Focus(
+      focusNode: _focus, autofocus: widget.autofocus, onKeyEvent: _onKey, includeSemantics: false, child: MouseRegion(cursor: SystemMouseCursors.text, child: code),
+    ));
   }
 }
