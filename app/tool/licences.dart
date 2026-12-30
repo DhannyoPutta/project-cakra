@@ -102,9 +102,13 @@ Found look(String folder) {
   ];
   for (final file in own) {
     final path = file.path.substring(folder.length + 1).replaceAll(r'\', '/');
-    if (!RegExp(r'/LICENSE$|-OFL\.txt$').hasMatch(path)) continue;
+    if (!RegExp(r'/LICENSE$|-(OFL|LICENSE)\.txt$').hasMatch(path)) continue;
     see(path, file.readAsStringSync(), isFont: path.startsWith('fonts/'));
     if (!RegExp('^    - ${RegExp.escape(path)}\\s*\$', multiLine: true).hasMatch(listed)) problems.add('$path: it is not among the assets in pubspec.yaml, so the app can not show it');
+  }
+  // The letters of `KaTeX_Main` belong to `KaTeX`.
+  for (final family in RegExp(r'^    - family: ([^_\n]+)', multiLine: true).allMatches(listed).map((one) => one[1]!.trim().replaceAll(' ', '')).toSet()) {
+    if (!['OFL', 'LICENSE'].any((kind) => File('$folder/fonts/$family-$kind.txt').existsSync())) problems.add('$family: there is no file with the licence of these letters');
   }
   return (kinds: kinds, problems: problems);
 }
