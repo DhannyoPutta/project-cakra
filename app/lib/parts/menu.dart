@@ -136,7 +136,7 @@ class _MenuLinesState extends State<_MenuLines> {
     child: Focus(
       canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
       onFocusChange: (hasFocus) {
-        if (!hasFocus && isElsewhere(widget.opener)) widget.onClose();
+        if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose());
       },
       child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
@@ -159,6 +159,19 @@ class _MenuLinesState extends State<_MenuLines> {
 bool isElsewhere(FocusNode opener, {bool isOpenerPart = true}) {
   final now = FocusManager.instance.primaryFocus;
   return now != null && now is! FocusScopeNode && !(isOpenerPart && now == opener);
+}
+
+/// Closes what belongs to `state` if the keyboard went to something else. A click closes it as well,
+/// and brings the keyboard there. So this looks once that is drawn, and `close` is only called once.
+void closeElsewhere(State state, FocusNode opener, VoidCallback close, {bool isOpenerPart = true}) {
+  WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (!state.mounted || !isElsewhere(opener, isOpenerPart: isOpenerPart)) return;
+      var isBack = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((one) => !(isBack = one == state.context));
+      if (!isBack) close();
+    })
+    ..ensureVisualUpdate();
 }
 
 /// Scrolls only itself. What is around it in the tree, such as the page, is not above it on the

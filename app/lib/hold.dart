@@ -30,7 +30,11 @@ class Hold {
     });
   }
 
-  void dispose() => _now?.over(isLeft: true);
+  void dispose() {
+    final now = _now;
+    _now = null;
+    now?.over(isLeft: true);
+  }
 }
 
 class _Held extends GestureArenaMember {

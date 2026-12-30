@@ -113,7 +113,7 @@ class _PopupBodyState extends State<_PopupBody> {
     child: FocusTraversalGroup(child: Focus(
       focusNode: _focus, skipTraversal: true, onKeyEvent: _onKey,
       onFocusChange: (hasFocus) {
-        if (!hasFocus && isElsewhere(widget.opener, isOpenerPart: widget.at == null)) widget.onClose();
+        if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose(), isOpenerPart: widget.at == null);
       },
       child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [PopupTitle(widget.title), ...widget.children],
