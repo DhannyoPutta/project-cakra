@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 
 typedef Licence = ({List<String> of, String text});
 
-/// `fonts/Selawik-OFL.txt` or `lib/xterm/LICENSE`.
-final _file = RegExp(r'(?:^|/)([^/]+)(?:-OFL\.txt|/LICENSE)$');
+/// `fonts/Selawik-OFL.txt`, `fonts/KaTeX-LICENSE.txt` or `lib/xterm/LICENSE`.
+final _file = RegExp(r'(?:^|/)([^/]+)(?:-(?:OFL|LICENSE)\.txt|/LICENSE)$');
 
 /// Once, at the start.
 void addLicences({AssetBundle? assets}) => LicenseRegistry.addLicense(() async* {
