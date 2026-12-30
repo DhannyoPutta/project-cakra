@@ -240,7 +240,8 @@ class _BoardState extends State<Board> {
         words: 'What it leads to', isLow: true, all: const [('chart', 'Chart'), ('step', 'Step')], value: is_,
         onPick: (is_) => desk.menu = (is_: is_, from: from, at: menu.at, to: null),
       ),
-      child,
+      // What is long in it scrolls by itself. The other one scrolls as a whole.
+      is_ == 'chart' ? Flexible(child: child) : child,
     ]);
     return switch (is_) {
       'step' => orChart(source != null, NewStep(
