@@ -47,15 +47,16 @@ class _RunButtonState extends State<RunButton> {
       ),
       const SizedBox(width: Gaps.l),
       Buttons(children: [
-        // Not where the other one is, or a second click would stop what the first began.
+        // Not where the other one is, or a second click would stop what the first began. The keys are for the
+        // keyboard: without them, it would go from one to the other.
         if (seen != null)
-          Button(seen.isStopping ? 'Stopping' : 'Stop', isOff: seen.isStopping, onPress: () {
+          Button(seen.isStopping ? 'Stopping' : 'Stop', key: const ValueKey('stop'), isOff: seen.isStopping, onPress: () {
             // This button goes away, and whoever uses the keyboard should not get lost.
             _main.requestFocus();
             runs.stop();
           }),
         Button(
-          words, focus: _main, kind: 'main', sign: isOff ? null : Signs.play, isSolid: true, isOff: isOff || runs.isSending, isWorking: isWorking,
+          words, key: const ValueKey('run'), focus: _main, kind: 'main', sign: isOff ? null : Signs.play, isSolid: true, isOff: isOff || runs.isSending, isWorking: isWorking,
           onPress: runs.start,
         ),
       ]),

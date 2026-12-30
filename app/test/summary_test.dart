@@ -2,6 +2,7 @@ import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/look/theme.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/mistakes.dart';
+import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/run_button.dart';
 import 'package:cakrawala_app/runs.dart';
 import 'package:cakrawala_app/state.dart';
@@ -135,6 +136,27 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text(title), findsNothing);
+  });
+
+  testWidgets('the keyboard stays on the run button while a run comes and goes', (tester) async {
+    final still = cafeState({'question': null, 'overall': {...cafe.overall!.json, 'would_run': 3}}), runs = runsOf(still);
+    final runsNow = cafeState({'question': null, 'run': {'step': null, 'seconds': 1, 'has_started': true, 'is_stopping': false, 'is_light': false}});
+    Future<void> put(Project state) async {
+      runs.state = state;
+      await show(tester, RunButton(state: state, runs: runs), size: const Size(600, 200));
+      await tester.pump();
+    }
+    String? here() => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<Button>()?.words;
+    await put(still);
+    // Past Auto-run, which must not get the keyboard back.
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    }
+    expect(here(), 'Run 3 steps');
+    await put(runsNow);
+    expect((find.text('Stop').evaluate().length, here()), (1, 'Running'));
+    await put(still);
+    expect((find.text('Stop').evaluate().length, here()), (0, 'Run 3 steps'));
   });
 
   testWidgets('a screen reader hears the whole words of what is short on the screen', (tester) async {
