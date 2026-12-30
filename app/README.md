@@ -1,13 +1,30 @@
-# Porting the page to the app
+# The app
 
-The page of today (`crates/cli/page`) is the drawing for every screen (D64). The app looks, reads and behaves the same, with the same words. Where it can not, or should not, say so in your report. This file goes away when the port is done.
+Cakrawala in a window of its own, in Flutter, for Linux, Windows and the Mac. It is one launcher of the core (`../docs/DOOR.md`). The core counts, grades and reads files, and gives all figures and words. The app asks, draws, and says what somebody clicked.
+
+```
+just app examples/cafe    # build it and open a project
+just app-check            # look for mistakes, run its tests, check all licences
+just app-windows          # build it on Windows, from WSL
+```
+
+It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 
 ## Where things go
 
-- `crates/cli/page/src/panel/areas.ts` becomes `app/lib/panel/areas.dart`: the same folder, the name in snake_case. Two files that belong together may become one.
-- What knows nothing of widgets stays that way: figures and words in one file, widgets in another. The core gives all figures. A launcher asks and draws.
-- Unit tests of the page (`tests/x.test.ts`) come along with what they test (`test/x_test.dart`, or in the folder of the part). Keep every case. Browser tests become widget tests: port what they check, and leave what only a browser can get wrong.
-- Before you write a helper, look whether the base has it. Something that two parts need goes into the more basic one.
+| Folder | What |
+|---|---|
+| `lib/main.dart`, `board.dart`, `desk.dart`, `drawn.dart` | The window, the screen of one project, what its parts know about each other, and what a step has drawn. |
+| `lib/core/` | The door: starting the core, asking it, hearing what changes. |
+| `lib/look/`, `lib/parts/`, `lib/knobs/`, `lib/equations/` | Colours and sizes, controls, settings, equations. They know nothing about projects. |
+| `lib/parts/chart/`, `lib/charts/`, `lib/views/` | Ready-made charts, chart cards on the canvas, and the cards of views. |
+| `lib/canvas/`, `lib/panel/`, `lib/code/`, `lib/story/`, `lib/history/`, `lib/proposals/`, `lib/scratch/`, `lib/terminal/` | One part of the board each. |
+| `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
+| `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
+| `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. |
+| `viewer/` | The closed viewer, which shows pages that a step made on Windows. |
+
+What knows nothing of widgets stays that way: figures and words in one file, widgets in another.
 
 ## The base
 
@@ -16,18 +33,18 @@ The page of today (`crates/cli/page`) is the drawing for every screen (D64). The
 | `lib/look/theme.dart` | `Fonts`, `Gaps`, `Heights`, `Shapes`, `Signs`. No sizes of your own where one of these fits. |
 | `lib/look/wear.dart` | `Look.of(context)`: `.colours`, `.canvas`, `.tone('heavy')`, `.words(size:, weight:, colour:, isCode:, line:)`. Every text gets its style from `words`. No colours of your own. |
 | `lib/look/mixing.dart`, `path.dart` | `mix`, `contrast`, `readColour`. `pathOf` reads an SVG `d`, `dashed` cuts a path. |
-| `lib/core/door.dart` | `Json`, `Refusal`, `wordsOf(error)`, `Signal` (what `AbortSignal` was). |
-| `lib/core/server.dart`, `here.dart` | `Server`: every call about the project of one tab. A widget gets it with `Here.of(context)`. `Load<T>` is `useLoad`. |
-| `lib/state.dart` | What the core says, as types, and the words for it. `Project` is `State` in the page. |
+| `lib/core/door.dart` | `Json`, `Refusal`, `wordsOf(error)`, `Signal`. |
+| `lib/core/server.dart`, `here.dart` | `Server`: every call about the project of one tab. A widget gets it with `Here.of(context)`. `Load<T>` shows what comes from there. |
+| `lib/state.dart` | What the core says, as types, and the words for it. |
 | `lib/names.dart`, `lib/named.dart` | `coded`, `listed`. `Named('… `x` …')` shows names as names. |
 | `lib/canvas/grid.dart`, `cards.dart` | The grid and the sizes of cards. |
 | `lib/parts/` | All controls: `Popup`, `Menu`, `Tabs`, `Bar`, `Message`, `Question`, `Toasts`, fields, `Tag`, `Section`, `Swatches`. `Panel` (`panel.dart`) is only the ground with round corners. |
-| `lib/core/teller.dart` | `Teller`: what a React hook with state was. |
+| `lib/core/teller.dart` | `Teller`: state that several widgets share, and that tells them when it changed. |
 | `lib/parts/press.dart`, `button.dart`, `hint.dart` | `Press` is under everything that is pressed: pointer, keyboard, ring, screen reader. `Button`, `SignButton`, `Shape`, `Working`, `Buttons`, `Hint`. |
 
 ## Rules
 
-- Only `flutter` and `flutter_test`. No `material` or `cupertino`, no other package. If something needs one, stop and report.
+- Only `flutter` and `flutter_test`. No `material` or `cupertino`, no other package. A new one needs the yes of the owner.
 - What comes from the core as JSON is an extension type over the map: `extension type Step(Json json)`. Fields in snake_case become getters in camelCase. A changed copy is `Step({...step.json, 'old': null})`. A list getter makes its list each time, so take it once into a variable.
 - A small value without a life of its own is a record with a `typedef`. It is equal by its fields. Anything with many optional fields is a class.
 - A union of words (`"open" | "folded"`) stays a `String`, with the words in its comment.
@@ -38,12 +55,7 @@ The page of today (`crates/cli/page`) is the drawing for every screen (D64). The
 - Clean up: every controller, node, timer, signal and subscription ends in `dispose`. After an `await` in a widget, check `mounted`.
 - Speed: a frame has 7 ms. What moves often paints itself (`CustomPainter` with a `repaint` listenable) and does not build widgets. Long lists build only what shows.
 - Write as the rest of the code: short names in plain words, booleans as `isOpen`, comments only for what the code does not say, in short simple sentences. Lines up to 160 letters. Do not run `dart format`.
-- Flutter's `State` and `Card` are not in the way: nobody imports `material`, and the state of the project is `Project`.
 
 ## Trying it
 
-`AT=/your/worktree/app bash /tmp/s31/flutter/tools/fl.sh COMMAND`, for example `dart analyze lib test` (no issues, no warnings) or `bash -c 'SEE=/tmp/s31/see/you flutter test test/parts'`. `SEE` is where pictures go. In a test, `show(tester, widget, size:, theme:)` puts a widget into a window with the real letters, and `see(tester, 'name')` saves a picture of it (`test/see.dart`). `test/cafe.dart` has the café example.
-
-Look at your pictures, in the dark and in the light theme, next to the page. `node tests/browser/gallery.ts` and the browser tests show how the page can be opened with Chrome (`/opt/google/chrome/chrome`). Its `node_modules` is in `/tmp/s31/board/crates/cli/page`; link it, do not install.
-
-Test only what you touched while you work, and all of it at the end. The computer is shared: at most one heavy command of yours at a time, each under two minutes.
+`show(tester, widget, size:, theme:)` in a test puts a widget into a window with the real letters. `see(tester, 'name')` saves a picture of it into the folder that `SEE` names (`test/see.dart`). `test/cafe.dart` has the café example, and `test/whole.dart` a whole board with a made-up core. Look at the pictures, dark and light.
