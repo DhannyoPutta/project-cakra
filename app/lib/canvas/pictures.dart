@@ -79,12 +79,34 @@ class CardPictures extends ChangeNotifier {
       final (:drawing, :wrong) = await readSvg(file);
       if (drawing == null) throw Unreadable(wrong!);
       try {
-        return await drawing.toImage(_most);
+        return await _layered(await drawing.toImage(_most));
       } finally {
         drawing.dispose();
       }
     }
     return (await readPhoto(file, longest: _most)).image;
+  }
+
+  /// The same picture, read again. Only what was read has smaller versions of itself on the graphics
+  /// card. Without them a small card shows only some of the points, and edges are jagged.
+  static Future<ui.Image> _layered(ui.Image drawn) async {
+    try {
+      final points = await ui.ImmutableBuffer.fromUint8List((await drawn.toByteData())!.buffer.asUint8List());
+      final raw = ui.ImageDescriptor.raw(points, width: drawn.width, height: drawn.height, pixelFormat: ui.PixelFormat.rgba8888);
+      try {
+        final codec = await raw.instantiateCodec();
+        try {
+          return (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        raw.dispose();
+        points.dispose();
+      }
+    } finally {
+      drawn.dispose();
+    }
   }
 
   void _put(_Key key, ui.Image? image) {
