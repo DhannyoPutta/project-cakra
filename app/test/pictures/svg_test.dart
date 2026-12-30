@@ -264,7 +264,7 @@ void main() {
     for (final start in ['<svg ', '\ufeff<?xml version="1.0"?><!-- a remark --><svg>', '<!DOCTYPE svg PUBLIC "a">', '<svg:svg xmlns:svg="a">', '\n <svg/>']) {
       expect(isSvg(bytesOf(start)), true, reason: start);
     }
-    for (final start in ['', 'svg', '\x89PNG', '<html><p>', '{"a": "<svg>"}']) {
+    for (final start in ['', 'svg', '\x89PNG', '<html><p>', '<!DOCTYPE html><html><svg></svg>', '<!-- <svg> --><html>', '<?xml version="1.0"?><html><svg/>', '{"a": "<svg>"}']) {
       expect(isSvg(bytesOf(start)), false, reason: start);
     }
   });
