@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import 'line.dart';
 import 'press.dart';
 
 class Bar extends StatelessWidget {
@@ -125,7 +126,7 @@ class TabsState extends State<Tabs> {
     return Semantics(container: true, explicitChildNodes: true, child: Focus(
       canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
       child: widget.isTop
-          ? Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [for (final one in all) Flexible(child: one)])
+          ? ShrinkingLine(gap: 2, children: all)
           : Wrap(spacing: Gaps.l, children: all),
     ));
   }
