@@ -64,6 +64,15 @@ impl Kept {
         }
     }
 
+    /// Lets a file that is gone go along with a change to the others of its kind, such as a new
+    /// name of a step. Nothing is different without a new text.
+    pub fn follow(&mut self, change: impl FnOnce(&str) -> Option<String>) {
+        let text = std::str::from_utf8(&self.before).ok();
+        if let (None, Some(new)) = (&self.after, text.and_then(change)) {
+            self.before = new.into_bytes();
+        }
+    }
+
     /// Whether it is directly in this folder of the project.
     pub fn is_in(&self, folder: &str) -> bool {
         let parts = self.name.rsplit_once('/');

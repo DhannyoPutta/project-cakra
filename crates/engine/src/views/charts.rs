@@ -178,6 +178,12 @@ pub fn rename(project: &Path, old: &str, new: &str) -> Result<(), String> {
     trouble
 }
 
+/// The text of one chart with the new name of a step, if it draws that step.
+pub fn renamed(text: &str, old: &str, new: &str) -> Option<String> {
+    let renamed = super::rename_card(text, old, new)?;
+    Some(with_ends_of(text, renamed))
+}
+
 fn path_of(project: &Path, chart: &str) -> std::path::PathBuf {
     project.join(FOLDER).join(format!("{chart}{ENDING}"))
 }

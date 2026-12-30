@@ -2382,6 +2382,41 @@ fn a_chart_comes_back_only_if_there_is_room_for_it() {
     assert!(folder.join("c00.toml").exists());
 }
 
+/// A step can get another name in a second window, while the chart is gone.
+#[test]
+fn a_chart_that_comes_back_knows_the_new_name_of_its_step() {
+    let demo = only_sql(
+        "[nodes.daily]\ncode = \"daily.sql\"\n",
+        &[
+            ("daily.sql", "SELECT 1 AS n"),
+            ("charts/rows.toml", "# Mine\r\ntable = \"daily\"\r\n"),
+        ],
+    );
+    let board = Board::start(&demo, false);
+    let state = until_seen(&board, "the chart", |state| {
+        state["order"].is_array() && state["charts"].as_array().map(Vec::len) == Some(1)
+    });
+    let place = json!({ "cards": { "chart-rows": { "after": "daily", "by": [4, 0] } } });
+    assert_eq!(board.post("/api/at/1/places", &place).status, 200);
+    let version = &state["charts"][0]["version"];
+    let delete = json!({ "change": { "do": "delete", "chart": "rows", "version": version } });
+    let gone = board.post("/api/at/1/charts", &delete).json();
+    let rename = json!({ "change": { "do": "rename", "step": "daily", "name": "days" } });
+    assert_eq!(board.post("/api/at/1/change", &rename).status, 200);
+    let undone = board.post("/api/at/1/undo", &json!({ "id": gone["undo"] }));
+    assert_eq!(undone.status, 200, "{}", undone.json());
+    let text = |file: &str| std::fs::read_to_string(demo.folder.path().join(file)).expect(file);
+    assert_eq!(text("charts/rows.toml"), "# Mine\r\ntable = \"days\"\r\n");
+    assert_eq!(
+        text("layout/chart-rows.toml"),
+        "after = \"days\"\nby = [4, 0]\n"
+    );
+    let state = until_seen(&board, "the chart again", |state| {
+        state["charts"].as_array().map(Vec::len) == Some(1)
+    });
+    assert_eq!(state["charts"][0]["mistake"], Value::Null);
+}
+
 /// What comes back is what was there, also its line ends, and nobody has said yes to it.
 #[test]
 fn a_step_that_comes_back_still_needs_its_yes() {

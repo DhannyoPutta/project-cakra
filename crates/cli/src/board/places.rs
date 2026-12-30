@@ -264,6 +264,15 @@ pub fn rename<'a>(
     write(project, &changes)
 }
 
+/// The text of one place with the new name of its neighbour, if that is the one next to it.
+pub fn renamed(text: &str, old: &str, new: &str) -> Option<String> {
+    let mut place = Place::read(text).ok()?;
+    let names = [&mut place.after, &mut place.before].into_iter().flatten();
+    let name = names.into_iter().find(|name| **name == *old)?;
+    new.clone_into(name);
+    Some(place.text())
+}
+
 /// Nobody ever sees half of the text.
 pub fn replace(folder: &Path, path: &Path, text: &str) -> io::Result<()> {
     #[cfg(unix)]

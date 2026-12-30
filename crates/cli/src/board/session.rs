@@ -905,6 +905,18 @@ impl Session {
                         eprintln!("{}", plain(&message));
                     }
                 }
+                // A chart that is gone can still come back.
+                for file in &mut lock(&self.deleted).files {
+                    match file {
+                        file if file.is_in(charts::FOLDER) => {
+                            file.follow(|text| charts::renamed(text, step, name));
+                        }
+                        file if file.is_in(places::FOLDER) => {
+                            file.follow(|text| places::renamed(text, step, name));
+                        }
+                        _ => {}
+                    }
+                }
                 let cards = cards(step);
                 places::rename(
                     &self.folder,
