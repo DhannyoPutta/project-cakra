@@ -11,20 +11,19 @@ import 'scaled.dart' show rangeWords;
 import 'words.dart';
 
 /// Which cell, and in it which bar of a small histogram: `2-0-5`.
-typedef Key = String;
-Key keyOf(int one, [int? two, int? three]) => [one, ?two, ?three].join('-');
+String keyOf(int one, [int? two, int? three]) => [one, ?two, ?three].join('-');
 
 Written sheetWritten(Sheet sheet) => sheet.format == null ? numberWords : numberFormat(sheet.format!);
 
 /// All that says more than what stands there, from left to right and then down.
-List<Key> keysOf(Sheet sheet) => [
+List<String> keysOf(Sheet sheet) => [
   for (final (row, one) in sheet.rows.indexed)
     for (final (at, cell) in one.cells.indexed)
       if (cell.is_ == 'bins') for (var i = 0; i < cell.bins.length; i++) keyOf(row, at, i)
       else if (cell.said != null) keyOf(row, at),
 ];
 
-Told? tellOf(Sheet sheet, Key key) {
+Told? tellOf(Sheet sheet, String key) {
   final [row, at, ...rest] = key.split('-').map(int.parse).toList();
   final rows = sheet.rows;
   if (row >= rows.length || at >= rows[row].cells.length) return null;
