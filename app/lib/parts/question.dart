@@ -12,7 +12,8 @@ import 'button.dart';
 import 'press.dart';
 
 class Question extends StatefulWidget {
-  const Question({super.key, required this.about, required this.children, required this.acts, required this.onLeave, this.title, this.titled, this.isLong = false, this.onNowhere});
+  const Question({super.key, required this.about, required this.children, required this.acts, required this.onLeave, this.title, this.titled,
+    this.isLong = false, this.onNowhere});
 
   /// For screen readers.
   final String about;

@@ -133,7 +133,8 @@ void main() {
     await show(tester, Center(child: Kept('one', builder: (now, set) => TextField(words: 'Name', value: now, onType: set))));
     await tap(tester, typed, buttons: kSecondaryButton);
     Finder line(String words) => find.widgetWithText(ItemFace, words);
-    expect([for (final one in tester.widgetList<ItemFace>(find.byType(ItemFace))) (one.words, one.isOff)], [('Cut', true), ('Copy', true), ('Paste', false), ('Select all', false)]);
+    expect([for (final one in tester.widgetList<ItemFace>(find.byType(ItemFace))) (one.words, one.isOff)],
+      [('Cut', true), ('Copy', true), ('Paste', false), ('Select all', false)]);
     // One that is off does nothing, and the menu stays.
     await tap(tester, line('Copy'));
     expect((copied, line('Copy').evaluate().length), (null, 1));
@@ -162,9 +163,11 @@ void main() {
 
   testWidgets('keys belong to the signs that are put together, until they are', (tester) async {
     var entered = 0, escaped = 0;
-    await show(tester, Kept('', builder: (now, set) => TextField(words: 'Name', value: now, onType: set, onEnter: () => entered += 1, onEscape: () => escaped += 1)));
+    await show(tester, Kept('', builder: (now, set) => TextField(words: 'Name', value: now, onType: set, onEnter: () => entered += 1,
+      onEscape: () => escaped += 1)));
     await tap(tester, typed);
-    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'ni', selection: TextSelection.collapsed(offset: 2), composing: TextRange(start: 0, end: 2)));
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'ni', selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 0, end: 2)));
     await tester.pump();
     await key(tester, LogicalKeyboardKey.enter);
     await key(tester, LogicalKeyboardKey.escape);
@@ -266,7 +269,8 @@ void main() {
 
   testWidgets('only the keyboard shows a ring, and the first one gets the keyboard also from something else', (tester) async {
     Widget page({required bool isMore}) => Column(children: [
-      TextField(words: 'Name', value: '', isFirst: true, onType: (_) {}), Press(about: 'One', builder: (_, now) => Text('ring ${now.isFocused}'), onPress: () {}),
+      TextField(words: 'Name', value: '', isFirst: true, onType: (_) {}),
+      Press(about: 'One', builder: (_, now) => Text('ring ${now.isFocused}'), onPress: () {}),
       if (isMore) Press(isFirst: true, builder: (_, now) => Text('first ${now.hasFocus}'), onPress: () {}),
     ]);
     await show(tester, page(isMore: false));

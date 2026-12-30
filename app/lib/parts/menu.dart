@@ -27,7 +27,8 @@ class Act {
 /// Stands anywhere near its button, and has no size. With a `child` and `isOpen`, it can also
 /// stand around it.
 class Menu extends StatelessWidget {
-  const Menu({super.key, required this.words, required this.opener, required this.items, required this.onClose, this.isOpen = true, this.child = const SizedBox.shrink()});
+  const Menu({super.key, required this.words, required this.opener, required this.items, required this.onClose, this.isOpen = true,
+    this.child = const SizedBox.shrink()});
 
   /// For screen readers, such as "More about the card Next week".
   final String words;
@@ -187,7 +188,8 @@ class OwnScroll extends StatelessWidget {
 
 /// One line of a menu, also in a small window with others.
 class Item extends StatelessWidget {
-  const Item(this.words, {super.key, required this.onPress, this.isOff = false, this.isApart = false, this.isCode = false, this.more, this.below, this.focus, this.isInMenu = false});
+  const Item(this.words, {super.key, required this.onPress, this.isOff = false, this.isApart = false, this.isCode = false, this.more, this.below, this.focus,
+    this.isInMenu = false});
   final String words;
   final VoidCallback onPress;
   final bool isOff, isApart, isCode;

@@ -16,7 +16,8 @@ typedef Pressed = ({bool isOver, bool isFocused, bool hasFocus, bool isHeld});
 class Press extends StatefulWidget {
   const Press({
     super.key, required this.builder, required this.onPress, this.about, this.hint, this.isOff = false, this.isOpen, this.isOn, this.isFirst = false,
-    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey, this.kind = 'button', this.isSome = false,
+    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey, this.kind = 'button',
+    this.isSome = false,
     this.value,
   });
 
@@ -84,7 +85,8 @@ class _PressState extends State<Press> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final said = widget.onKey?.call(node, event);
     if (said == KeyEventResult.handled) return said!;
-    final isPress = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter || event.logicalKey == LogicalKeyboardKey.space;
+    final isPress = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter
+      || event.logicalKey == LogicalKeyboardKey.space;
     if (!isPress || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed || HardwareKeyboard.instance.isMetaPressed) {
       return KeyEventResult.ignored;
     }
@@ -109,7 +111,8 @@ class _PressState extends State<Press> {
     final main = Look.of(context).colours.main;
     final pressed = Semantics(
       container: true, button: kind == 'button' && !widget.isLink ? true : null, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen,
-      toggled: kind == 'button' || kind == 'switch' ? isOn : null, checked: kind == 'tick' || kind == 'one' ? isOn ?? false : null, mixed: widget.isSome ? true : null,
+      toggled: kind == 'button' || kind == 'switch' ? isOn : null, checked: kind == 'tick' || kind == 'one' ? isOn ?? false : null,
+      mixed: widget.isSome ? true : null,
       selected: kind == 'tab' ? isOn : null, inMutuallyExclusiveGroup: kind == 'one' || kind == 'tab' ? true : null, label: about, value: widget.value,
       tooltip: hint == about ? null : hint, onTap: isOff ? null : _press,
       child: Focus(
@@ -130,7 +133,8 @@ class _PressState extends State<Press> {
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: _press,
             child: CustomPaint(
               foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring) : null,
-              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
+              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context,
+                (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
             ),
           ),
         ),

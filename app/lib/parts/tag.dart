@@ -17,7 +17,8 @@ class Tag extends StatelessWidget {
     final look = Look.of(context), colours = look.colours;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: Gaps.xs), padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: BoxDecoration(color: colours.tag, border: Border.all(color: colours.tagEdge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundTag)),
+      decoration: BoxDecoration(color: colours.tag, border: Border.all(color: colours.tagEdge, width: Shapes.line),
+        borderRadius: BorderRadius.circular(Shapes.roundTag)),
       child: Text(words, maxLines: 1, softWrap: false, style: look.words(size: Fonts.tag, line: 18, isCode: true)),
     );
   }
@@ -39,7 +40,8 @@ class Chip extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 340),
       child: Container(
         height: Heights.item, padding: const EdgeInsets.only(left: Gaps.s, right: 1),
-        decoration: BoxDecoration(color: colours.target, border: Border.all(color: colours.main, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundButton)),
+        decoration: BoxDecoration(color: colours.target, border: Border.all(color: colours.main, width: Shapes.line),
+          borderRadius: BorderRadius.circular(Shapes.roundButton)),
         child: Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: [
           Flexible(child: Hint(words: words, child: Text(
             words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.calm, line: Fonts.line),

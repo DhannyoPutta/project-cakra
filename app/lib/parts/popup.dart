@@ -36,7 +36,8 @@ class Popup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Above(
-    isOpen: isOpen, opener: opener, onAway: onClose, isFirm: true, isOpenerPart: at == null, place: (around) => _At(at ?? around.bottomLeft + const Offset(0, Gaps.xs)), child: child,
+    isOpen: isOpen, opener: opener, onAway: onClose, isFirm: true, isOpenerPart: at == null,
+    place: (around) => _At(at ?? around.bottomLeft + const Offset(0, Gaps.xs)), child: child,
     above: (_) => _PopupBody(title: title, opener: opener, at: at, onClose: onClose, children: children),
   );
 }

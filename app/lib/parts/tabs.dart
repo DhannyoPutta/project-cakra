@@ -188,7 +188,8 @@ class _TabState extends State<Tab> {
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
-    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed);
+    final isMenu = event.logicalKey == LogicalKeyboardKey.contextMenu || (event.logicalKey == LogicalKeyboardKey.f10
+      && HardwareKeyboard.instance.isShiftPressed);
     if (!isMenu || event is! KeyDownEvent || widget.onMenu == null) return KeyEventResult.ignored;
     widget.onMenu!(_focus, null);
     return KeyEventResult.handled;
@@ -206,13 +207,15 @@ class _TabState extends State<Tab> {
         // At the top, the row says which colour they have.
         final colour = isTop ? DefaultTextStyle.of(context).style.color : isOn || now.isOver ? colours.text : colours.soft;
         final face = DefaultTextStyle(
-          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false, overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
+          style: look.words(size: Fonts.calm, line: 19, colour: colour), maxLines: 1, softWrap: false,
+          overflow: isTop ? TextOverflow.ellipsis : TextOverflow.visible,
           child: child ?? Text(words),
         );
         if (isTop) return Align(alignment: Alignment.centerLeft, widthFactor: 1, child: face);
         return DecoratedBox(
           decoration: BoxDecoration(border: isOn ? Border(bottom: BorderSide(color: colours.main, width: Shapes.lineChosen)) : null),
-          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line), child: Center(widthFactor: 1, child: face)),
+          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line),
+            child: Center(widthFactor: 1, child: face)),
         );
       },
     );

@@ -44,7 +44,8 @@ void main() {
         child: StatefulBuilder(builder: (context, set) => Stack(children: [
           Align(alignment: where, child: Popup(
             title: 'Looks', opener: opener, at: at, isOpen: isOpen, onClose: () => set(() => (isOpen, closed) = (false, closed + 1)),
-            children: [PickList(words: 'City', value: city, all: const [Choice('Milan'), Choice('Rome')], onPick: (now) => set(() => city = now)), Item('A line', onPress: () {})],
+            children: [PickList(words: 'City', value: city, all: const [Choice('Milan'), Choice('Rome')], onPick: (now) => set(() => city = now)),
+              Item('A line', onPress: () {})],
             child: Button('Open', focus: opener, isOpen: isOpen, onPress: () => set(() => isOpen = !isOpen)),
           )),
           Align(alignment: Alignment.bottomLeft, child: Button('Elsewhere', onPress: () {})),
@@ -234,7 +235,8 @@ void main() {
   testWidgets('a question says so if the keyboard has nowhere to go back to', (tester) async {
     var nowhere = 0;
     Widget page({required bool isAsking}) => isAsking
-        ? Question(about: 'Before it goes', title: 'Remove it?', onLeave: () {}, onNowhere: () => nowhere += 1, acts: [Button('Remove', onPress: () {})], children: const [])
+        ? Question(about: 'Before it goes', title: 'Remove it?', onLeave: () {}, onNowhere: () => nowhere += 1, acts: [Button('Remove', onPress: () {})],
+          children: const [])
         : const Text('nothing');
     await show(tester, page(isAsking: true));
     await tester.pump();
@@ -245,7 +247,8 @@ void main() {
 
   testWidgets('a long question scrolls with the keys, and its buttons stay in sight', (tester) async {
     await show(tester, size: const Size(416, 316), Question(
-      about: 'What it does', title: 'Trust it?', isLong: true, onLeave: () {}, acts: [Button('Trust', onPress: () {})], children: [for (var i = 0; i < 40; i++) Text('line $i')],
+      about: 'What it does', title: 'Trust it?', isLong: true, onLeave: () {}, acts: [Button('Trust', onPress: () {})],
+      children: [for (var i = 0; i < 40; i++) Text('line $i')],
     ));
     expect(tester.takeException(), null);
     expect(tester.getRect(find.widgetWithText(Button, 'Trust')).bottom, lessThanOrEqualTo(316));

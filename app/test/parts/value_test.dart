@@ -117,7 +117,8 @@ void main() {
   testWidgets('colours go with the pointer and the keys, and an own one can be typed or picked', (tester) async {
     var colour = 'Coal';
     await show(tester, StatefulBuilder(builder: (context, set) => Align(alignment: Alignment.topLeft, child: Swatches(
-      words: 'Background', all: const [('Coal', Color(0xff181818)), ('Night', Color(0xff0c0c0c)), ('Slate', Color(0xff303030))], value: colour, onPick: (now) => set(() => colour = now),
+      words: 'Background', all: const [('Coal', Color(0xff181818)), ('Night', Color(0xff0c0c0c)), ('Slate', Color(0xff303030))], value: colour,
+      onPick: (now) => set(() => colour = now),
     ))));
     final squares = find.byType(CustomPaint).hitTestable();
     expect(squares, findsWidgets);

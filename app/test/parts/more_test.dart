@@ -30,7 +30,8 @@ void main() {
       addTearDown(opener.dispose);
       toasts.sayOf([(text: 'Removed ', isName: false), (text: 'visits', isName: true), (text: '.', isName: false)], offer: (words: 'Undo', act: () {}));
       final canvases = [for (final MapEntry(:key, :value) in themes[theme]!.canvases.entries) (key, value.back)];
-      Widget column(double width, Widget Function(Knob knob) draw) => SizedBox(width: width, child: Column(spacing: 4, children: [for (final one in knobs) draw(one)]));
+      Widget column(double width, Widget Function(Knob knob) draw) => SizedBox(width: width,
+        child: Column(spacing: 4, children: [for (final one in knobs) draw(one)]));
       Widget page(String colour) => Builder(builder: (context) => ColoredBox(color: Look.of(context).colours.panel, child: Stack(children: [
         Padding(padding: const EdgeInsets.all(24), child: Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 24, children: [
           column(230, (knob) => KnobLine(knob: knob, width: 110, turn: (_) {})), column(230, (knob) => KnobLine(knob: knob, width: 110)),
