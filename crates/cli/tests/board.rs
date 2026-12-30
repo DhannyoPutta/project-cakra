@@ -3003,3 +3003,40 @@ fn another_launcher_gets_one_line_and_the_core_ends_with_it() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
+/// The input can be closed from the beginning. Then it still says how it went, each time.
+#[test]
+fn the_one_line_is_there_also_if_the_launcher_is_gone_at_once() {
+    let demo = small();
+    let folder = demo.folder.path().to_str().expect("text");
+    for _ in 0..5 {
+        let mut command = command(&demo, &["board", "--launcher", folder], false);
+        let ended = command.stdin(Stdio::null()).output().expect("start");
+        let said: Value = serde_json::from_slice(&ended.stdout).expect("one line of JSON");
+        assert!(said["address"].is_string(), "{said}");
+        assert!(ended.status.success());
+    }
+}
+
+/// Neither of them can be ended with Ctrl-C by the one who reads this.
+#[test]
+fn who_is_told_that_one_is_open_hears_what_to_do() {
+    let demo = small();
+    let _board = Board::start(&demo, false);
+    let (mut app, said) = launched(&demo, &[]);
+    let why = said["problem"].as_str().expect("a problem");
+    assert!(why.contains("or in a browser"), "{why}");
+    assert!(!app.wait().expect("an end").success());
+}
+
+#[test]
+fn a_board_in_a_terminal_goes_to_the_app_that_is_open() {
+    let demo = small();
+    let (_app, said) = launched(&demo, &[]);
+    assert!(said["address"].is_string(), "{said}");
+    let told = cakrawala(&demo, &["board", "--no-open", "--terminal"], "", false);
+    let output = told.output;
+    assert!(output.contains("now a tab in the Cakrawala"), "{output}");
+    assert!(output.contains("terminal was decided"), "{output}");
+    assert!(!output.contains("Ctrl-C"), "{output}");
+}
