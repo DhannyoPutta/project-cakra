@@ -62,7 +62,8 @@ class Name extends StatelessWidget {
     return Semantics(header: true, child: Container(
       // One more below, because of the edge of the row.
       margin: isQuiet ? const EdgeInsets.fromLTRB(0, 9, 0, 10) : const EdgeInsets.fromLTRB(0, 7, 0, 8),
-      padding: isQuiet ? null : const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      // Half a pixel up, so that these letters stand on one line with the smaller ones.
+      padding: isQuiet ? null : const EdgeInsets.fromLTRB(6, 0.5, 6, 1.5),
       decoration: isQuiet ? null : BoxDecoration(
         color: colours.title, border: Border.all(color: colours.titleEdge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundTag),
       ),
@@ -211,7 +212,7 @@ class _TabState extends State<Tab> {
         if (isTop) return Align(alignment: Alignment.centerLeft, widthFactor: 1, child: face);
         return DecoratedBox(
           decoration: BoxDecoration(border: isOn ? Border(bottom: BorderSide(color: colours.main, width: Shapes.lineChosen)) : null),
-          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen), child: Center(widthFactor: 1, child: face)),
+          child: Container(height: Heights.bar, padding: const EdgeInsets.only(top: Shapes.line, bottom: Shapes.lineChosen + Shapes.line), child: Center(widthFactor: 1, child: face)),
         );
       },
     );
