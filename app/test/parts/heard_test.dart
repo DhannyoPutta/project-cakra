@@ -10,6 +10,8 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../canvas/bed.dart';
+import '../canvas/made_up.dart';
 import '../see.dart';
 
 const _onWindows = TargetPlatformVariant({TargetPlatform.windows}), _onOthers = TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.macOS});
@@ -46,4 +48,13 @@ void main() {
     expect((said('Result').flagsCollection.isButton, said('Result').flagsCollection.isSelected), (false, Tristate.isTrue));
     hears.dispose();
   }, variant: _onOthers);
+
+  testWidgets('the card that is chosen says so, and the board says its keys', (tester) async {
+    final hears = tester.ensureSemantics(), flow = madeUp(6), name = flow.cards[1].name;
+    await tester.open(Bed(flow: flow, chosen: name));
+    final chosen = find.semantics.byPredicate((node) => node.label.contains(', chosen'));
+    expect(chosen.evaluate().single.label, contains(name));
+    expect(said('Board').tooltip, contains('Tab goes to the next card'));
+    hears.dispose();
+  }, variant: _onWindows);
 }

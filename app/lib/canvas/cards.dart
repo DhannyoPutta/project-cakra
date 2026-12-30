@@ -99,8 +99,8 @@ class Card {
 }
 
 /// All words of a card, for whoever hears them. How long it runs is not in there, or it would be read again and again.
-String wordsOfCard(Card card) => [
-  card.mark, card.name, card.grade?.word, card.kind, card.growth, for (final port in [...card.inputs, ...card.results]) port.name,
+String wordsOfCard(Card card, {bool isChosen = false}) => [
+  card.mark, card.name, if (isChosen) 'chosen', card.grade?.word, card.kind, card.growth, for (final port in [...card.inputs, ...card.results]) port.name,
   if (card.knobs.isNotEmpty) ...[foldWords(card.knobs), changedWords(card.knobs.where((knob) => knob.isSet).length)],
   if (card.isOpen) for (final knob in shownOf(card.knobs).shown) '${knob.name} ${knob.value ?? noValue}',
   card.look?.value, '${card.foot.mark} ${card.foot.text}'.trim(), if (hasRoom(card)) card.work?.text,
