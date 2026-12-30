@@ -363,9 +363,11 @@ fn every(places: &[f64], kind: &Kind) -> Result<Every, Uneven> {
                 let next = months[i] + least;
                 let (year, month) = (next.div_euclid(12), next.rem_euclid(12));
                 // The last day of a month is in each month another one.
-                let day = match is_last(places[i]) {
-                    true => days_before(next + 1) - days_before(next),
-                    false => day,
+                let days = days_before(next + 1) - days_before(next);
+                let day = if is_last(places[i]) {
+                    days
+                } else {
+                    day.min(days)
                 };
                 Err(Uneven::Missing(format!(
                     "{day} {} {year}",
@@ -483,10 +485,17 @@ pub(super) fn time_in_words(time: f64, is_day: bool) -> String {
     }
 }
 
-/// `13:00`
+/// `13:00`, and `13:00:07` or `13:00:07.250` if it is not a whole minute.
 fn clock(time: f64) -> String {
-    let minutes = (time.rem_euclid(DAY) / MINUTE) as u32;
-    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+    let all = time.rem_euclid(DAY) as u32;
+    let (seconds, rest) = (all / 1000, all % 1000);
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    let minutes = format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    match (seconds, rest) {
+        (0, 0) => minutes,
+        (_, 0) => format!("{minutes}:{seconds:02}"),
+        _ => format!("{minutes}:{seconds:02}.{rest:03}"),
+    }
 }
 
 /// The year, the month from 0 and the day from 1 of a time in milliseconds since 1970.
@@ -561,6 +570,29 @@ mod tests {
             "SELECT DATE '2026-01-05' + i::INTEGER AS x, {number} AS n FROM range({count}) AS r(i)
              WHERE {only}"
         )
+    }
+
+    #[test]
+    fn a_missing_row_is_called_by_a_time_that_is_right() {
+        let every = |sql: &str| {
+            figure(
+                sql,
+                "seasonal_decomposition, across = \"at\", of = \"n\", period = 2",
+            )
+            .expect_err("a gap")
+        };
+        let seconds = "SELECT TIMESTAMP '2026-01-25 13:00:00' + to_seconds(i) AS at, i AS n FROM range(20) AS r(i) WHERE i <> 7";
+        let why = every(seconds);
+        assert!(why.contains("25 January 2026, 13:00:07"), "{why}");
+        let uneven = "SELECT TIMESTAMP '2026-01-25 13:00:00' + to_milliseconds(i * 100 + CASE WHEN i > 7 THEN 30 ELSE 0 END) AS at, i AS n FROM range(20) AS r(i)";
+        let why = every(uneven);
+        assert!(
+            why.contains("13:00:00.700 to 25 January 2026, 13:00:00.830"),
+            "{why}"
+        );
+        let months = "SELECT unnest([DATE '2026-01-30', DATE '2026-03-30', DATE '2026-04-30', DATE '2026-05-30', DATE '2026-06-30']) AS at, 1 AS n";
+        let why = every(months);
+        assert!(why.contains("28 February 2026"), "{why}");
     }
 
     #[test]

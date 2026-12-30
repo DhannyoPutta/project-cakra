@@ -524,7 +524,7 @@ mod tests {
         let why = figure(gap, SHOW).expect_err("a gap");
         assert!(
             why.starts_with(
-                "`second` in `t` is not evenly apart, such as at 1 January 2026, 00:00, and"
+                "`second` in `t` is not evenly apart, such as at 1 January 2026, 00:00:00.012, and"
             ),
             "{why}"
         );
