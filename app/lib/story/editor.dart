@@ -197,6 +197,15 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     focus();
   }
 
+  /// Puts the cursor at this place of the window. Gives false if something else is there, or in front.
+  bool goUnder(Offset at) {
+    final hit = HitTestResult(), own = context.findRenderObject();
+    WidgetsBinding.instance.hitTestInView(hit, at, View.of(context).viewId);
+    if (_writing == null || !hit.path.any((one) => one.target == own)) return false;
+    goTo(_editable.renderEditable.getPositionForPoint(at).offset);
+    return true;
+  }
+
   /// After something else stood in its place.
   void comeBack() {
     focus();

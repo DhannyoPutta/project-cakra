@@ -13,17 +13,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../see.dart';
+import '../system/fake.dart';
 import 'around.dart';
 import 'told.dart';
-
-class _Pictures implements PicturesIn {
-  List<Uint8List> files = [];
-  Uint8List? own;
-  @override
-  Future<List<Uint8List>> choose() async => files;
-  @override
-  Future<Uint8List?> copied() async => own;
-}
 
 /// The tab, with a core that keeps what it gets.
 class Tab {
@@ -35,7 +27,7 @@ class Tab {
       _ => null,
     };
   }
-  final core = Told(), pictures = _Pictures(), opened = <String>[], saved = <String>[];
+  final core = Told(), system = useFakeSystem(), saved = <String>[];
   String? text;
   int version = 1;
   late final edits = Edits(core.server, 'story');
@@ -50,7 +42,7 @@ class Tab {
   }
 
   Future<void> show_(WidgetTester tester, {Size size = const Size(760, 900), String theme = 'dark'}) => put(
-    tester, core, Story(step: 'daily', state: state, edits: edits, version: '$version', parts: (card: parts, pictures: pictures, onOpen: opened.add)),
+    tester, core, Story(step: 'daily', state: state, edits: edits, version: '$version', parts: parts),
     size: size, theme: theme, scrolls: false,
   );
 }
@@ -273,14 +265,57 @@ void main() {
     await tester.tapAt(on('the page'));
     await settle(tester);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    expect(tab.opened, ['https://example.org/a']);
+    expect(tab.system.asked, ['address https://example.org/a']);
     // The cursor stayed where it was.
     expect(shown(tester), isNot(contains('(https')));
     await tester.pump(const Duration(seconds: 1));
     await tester.tapAt(on('the page'));
     await settle(tester);
-    expect(tab.opened.length, 1);
+    expect(tab.system.asked.length, 1);
     expect(shown(tester), contains('(https'));
+    hold.dispose();
+  });
+
+  testWidgets('a link that the system does not open says why, until the text changes', (tester) async {
+    final hold = tester.ensureSemantics(), tab = Tab('First.\n\nSee [the page](http://example.org/a).')..system.problem = const Refusal('bad_address', 'Only addresses that begin with https:// can be opened');
+    await tab.show_(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tapAt(middleOf(tester, 'the page'));
+    await settle(tester);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(wordsIn(tester), contains('Only addresses that begin with https:// can be opened.'));
+    await tester.pump(const Duration(seconds: 1));
+    await focus(tester);
+    await key(tester, LogicalKeyboardKey.keyB, isCtrl: true);
+    expect(wordsIn(tester), isNot(contains('Only addresses')));
+    await tester.pump(quiet);
+    hold.dispose();
+  });
+
+  testWidgets('a picture that somebody drags here goes where it was let go', (tester) async {
+    final hold = tester.ensureSemantics(), tab = Tab('One.\n\nTwo.');
+    await tab.show_(tester);
+    void drop(Offset at, List<Uint8List> Function() files) => tab.system.drops.add((at: at, pictures: () async => files()));
+    drop(middleOf(tester, 'One'), () => [picture]);
+    await settle(tester);
+    expect(textOf(tester).text.indexOf('![](pictures/daily-1.png)'), lessThan(textOf(tester).text.indexOf('Two.')));
+    drop(middleOf(tester, 'Two'), () => throw const Refusal('no_picture', 'notes.txt is no picture. It can be a PNG, JPEG, GIF or WebP file'));
+    await settle(tester);
+    expect(wordsIn(tester), contains('notes.txt is no picture. It can be a PNG, JPEG, GIF or WebP file.'));
+    // Next to the text, it is for somebody else.
+    var isRead = false;
+    drop(tester.getCenter(press('Heading')), () {
+      isRead = true;
+      return [picture];
+    });
+    await tap(tester, press('Chart'));
+    drop(const Offset(300, 400), () {
+      isRead = true;
+      return [picture];
+    });
+    await settle(tester);
+    expect(isRead, false);
+    await tester.pump(quiet);
     hold.dispose();
   });
 
@@ -307,17 +342,16 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async => call.method == 'Clipboard.hasStrings' ? {'value': false} : null);
     await tab.show_(tester);
     await focus(tester);
-    tab.pictures.own = picture;
+    tab.system.picture = picture;
     await key(tester, LogicalKeyboardKey.keyV, isCtrl: true);
     expect(textOf(tester).text, contains('![](pictures/daily-1.png)'));
-    tab.pictures.files = [Uint8List.fromList(utf8.encode('<script>'))];
+    tab.system.pictures = [Uint8List.fromList(utf8.encode('<script>'))];
     await tap(tester, press('Picture'));
     expect(wordsIn(tester), contains('Only pictures can go into a story.'));
     await see(tester, 'story-refused');
     // One that is saved while another tab shows goes to the end.
     await tester.pump(quiet);
-    final state = tester.state<StoryWritingState>(find.byType(StoryWriting));
-    final saving = state.takePictures([picture]);
+    final state = tester.state<StoryWritingState>(find.byType(StoryWriting)), saving = state.takePictures([picture]);
     await put(tester, tab.core, const SizedBox());
     await saving;
     await tester.pump(quiet);
@@ -380,7 +414,7 @@ void main() {
 
   testWidgets('an earlier run has the story that it had, and one can only read it', (tester) async {
     final hold = tester.ensureSemantics(), tab = Tab('As it *was*.');
-    Future<void> told() => put(tester, tab.core, ToldStory(key: UniqueKey(), step: 'daily', state: tab.state, parts: (card: parts, pictures: null, onOpen: tab.opened.add)), size: const Size(760, 300), scrolls: false);
+    Future<void> told() => put(tester, tab.core, ToldStory(key: UniqueKey(), step: 'daily', state: tab.state, parts: parts), size: const Size(760, 300), scrolls: false);
     await told();
     await tester.tap(find.byType(EditableText));
     await settle(tester);

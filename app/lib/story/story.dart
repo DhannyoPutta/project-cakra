@@ -18,6 +18,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
 import '../state.dart' hide Standing;
+import '../system/system.dart';
 import '../views/card_form.dart';
 import '../views/card_parts.dart';
 import '../views/views.dart' hide Column;
@@ -30,26 +31,6 @@ import 'write.dart' as write;
 
 const _hint = 'What does this step do, and why? Write it here.';
 
-/// Pictures from outside of the app.
-abstract interface class PicturesIn {
-  /// Asks the user for files. Gives what is in them, or nothing if they did not want any.
-  Future<List<Uint8List>> choose();
-
-  /// The one that was copied, if it is one.
-  Future<Uint8List?> copied();
-}
-
-/// What the tab needs from the app, besides its project.
-typedef StoryParts = ({
-  CardParts card,
-
-  /// Without it, pictures can only be written as text.
-  PicturesIn? pictures,
-
-  /// Opens a page of the web in the browser. The address was read by `webAddress`.
-  ValueChanged<String> onOpen,
-});
-
 /// It takes all the room there is, and scrolls itself.
 class Story extends StatelessWidget {
   const Story({super.key, required this.step, required this.state, required this.edits, required this.version, required this.parts});
@@ -59,7 +40,7 @@ class Story extends StatelessWidget {
 
   /// Another one as soon as the file is.
   final String version;
-  final StoryParts parts;
+  final CardParts parts;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +76,7 @@ class ToldStory extends StatelessWidget {
   const ToldStory({super.key, required this.step, required this.state, required this.parts});
   final String step;
   final Project state;
-  final StoryParts parts;
+  final CardParts parts;
 
   @override
   Widget build(BuildContext context) => Load<CodeRead>(
@@ -131,7 +112,7 @@ class _Drawn extends StatefulWidget {
   const _Drawn({required this.step, required this.state, required this.parts, required this.text, this.editor, this.writing, this.acts, this.memory, this.isHeld = false});
   final String step;
   final Project state;
-  final StoryParts parts;
+  final CardParts parts;
   final String text;
   final GlobalKey<StoryEditorState>? editor;
   final Writing? writing;
@@ -154,11 +135,15 @@ class _DrawnState extends State<_Drawn> {
   Timer? _wait;
   String? _asked;
 
+  /// Why a link did not open.
+  String? _trouble;
+
   String get _names => [for (final step in widget.state.steps ?? const <Step>[]) step.name].join(' ');
 
   @override
   void didUpdateWidget(_Drawn old) {
     super.didUpdateWidget(old);
+    if (old.text != widget.text) _trouble = null;
     _readCards();
   }
 
@@ -202,16 +187,45 @@ class _DrawnState extends State<_Drawn> {
   Widget _stand(BuildContext context, String key, Inset inset, {required bool isBlock}) => KeyedSubtree(
     key: _keys[key] ??= GlobalKey(),
     child: InsetView(
-      inset: inset, isBlock: isBlock, card: inset is CardInset ? _cards[inset.text] : null, state: widget.state, parts: widget.parts.card, acts: widget.acts,
+      inset: inset, isBlock: isBlock, card: inset is CardInset ? _cards[inset.text] : null, state: widget.state, parts: widget.parts, acts: widget.acts,
       onText: () => _editor.currentState?.goTo(inset.from),
     ),
   );
 
+  Future<void> _open(String address) async {
+    String? trouble;
+    try {
+      await system.openAddress(address);
+    } on Object catch (error) {
+      trouble = sentence(wordsOf(error));
+    }
+    if (mounted) setState(() => _trouble = trouble);
+  }
+
   @override
-  Widget build(BuildContext context) => StoryEditor(
-    key: _editor, label: 'Story of ${widget.step}', text: widget.text, names: _names, isValue: (name) => (widget.state.steps ?? const <Step>[]).any((step) => step.name == name),
-    stand: _stand, spansOf: spansOfEquation, onInsets: _onInsets, onOpen: widget.parts.onOpen, writing: widget.writing, memory: widget.memory, isHeld: widget.isHeld,
-  );
+  Widget build(BuildContext context) => widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (_trouble case final trouble?) _Said(trouble, isWrong: true),
+    Expanded(child: StoryEditor(
+      key: _editor, label: 'Story of ${widget.step}', text: widget.text, names: _names, isValue: (name) => (widget.state.steps ?? const <Step>[]).any((step) => step.name == name),
+      stand: _stand, spansOf: spansOfEquation, onInsets: _onInsets, onOpen: (address) => unawaited(_open(address)), writing: widget.writing, memory: widget.memory, isHeld: widget.isHeld,
+    )),
+  ]);
+}
+
+/// A line above the text.
+class _Said extends StatelessWidget {
+  const _Said(this.words, {required this.isWrong});
+  final String words;
+  final bool isWrong;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = Look.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, 0),
+      child: Semantics(liveRegion: true, child: Named(words, style: look.words(size: Fonts.small, line: Fonts.line, colour: isWrong ? look.colours.note : look.colours.soft))),
+    );
+  }
 }
 
 /// A card that somebody works on. `inset` is the one that it is instead of.
@@ -228,7 +242,7 @@ class StoryWriting extends StatefulWidget {
   final String step;
   final Project state;
   final Edit edit;
-  final StoryParts parts;
+  final CardParts parts;
 
   @override
   State<StoryWriting> createState() => StoryWritingState();
@@ -240,10 +254,19 @@ class StoryWritingState extends State<StoryWriting> {
   // It is still there after a look at another tab.
   late _Draft? _draft = widget.edit.draft as _Draft?;
   late Server _server;
+  late final StreamSubscription<Drop> _drops;
   bool _isSending = false, _isHeld = false;
   ({String words, bool isWrong})? _said;
 
   Edit get _edit => widget.edit;
+
+  @override
+  void initState() {
+    super.initState();
+    _drops = system.dropped.listen((drop) {
+      if (_draft == null && (_editor.currentState?.goUnder(drop.at) ?? false)) unawaited(_takeFrom(drop.pictures));
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -259,6 +282,7 @@ class StoryWritingState extends State<StoryWriting> {
 
   @override
   void dispose() {
+    unawaited(_drops.cancel());
     // Whoever hears of it is not built now.
     scheduleMicrotask(_edit.flush);
     super.dispose();
@@ -294,7 +318,6 @@ class StoryWritingState extends State<StoryWriting> {
     _edit.type(write.withEdit(text, how(text, (from: text.length, to: text.length))));
   }
 
-  /// Such as from files that somebody drops here.
   Future<void> takePictures(List<Uint8List> files) async {
     final pictures = files.where(isPicture).toList();
     if (pictures.isEmpty) return _say('Only pictures can go into a story.', isWrong: true);
@@ -309,17 +332,16 @@ class StoryWritingState extends State<StoryWriting> {
     }
   }
 
-  Future<void> _choosePictures(PicturesIn from) async {
+  Future<void> _takeFrom(FutureOr<List<Uint8List>?> Function() files) async {
     try {
-      final files = await from.choose();
-      if (files.isNotEmpty) await takePictures(files);
+      if (await files() case final files? when files.isNotEmpty) await takePictures(files);
     } on Object catch (error) {
       _say(sentence(wordsOf(error)), isWrong: true);
     }
   }
 
   Future<bool> _paste() async {
-    final picture = await widget.parts.pictures?.copied();
+    final picture = await system.copiedPicture();
     if (picture == null) return false;
     unawaited(takePictures([picture]));
     return true;
@@ -352,20 +374,17 @@ class StoryWritingState extends State<StoryWriting> {
   @override
   Widget build(BuildContext context) {
     final StoryWriting(:step, :state, :edit, :parts) = widget;
-    final look = Look.of(context), draft = _draft, pictures = parts.pictures;
+    final draft = _draft;
     return Stack(children: [
       // It keeps its place and its cursor while the form stands in front of it.
       Positioned.fill(child: Offstage(offstage: draft != null, child: ExcludeFocus(excluding: draft != null, child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         TextFieldTapRegion(child: Focus(
           canRequestFocus: false, skipTraversal: true, onFocusChange: (isHeld) => setState(() => _isHeld = isHeld),
           child: Tools(
-            state: state, onChange: _change, onChart: () => _setDraft((shows: nothingShown, inset: null)), onPicture: pictures == null ? null : () => _choosePictures(pictures),
+            state: state, onChange: _change, onChart: () => _setDraft((shows: nothingShown, inset: null)), onPicture: () => _takeFrom(() => system.choosePictures('Pictures for the story')),
           ),
         )),
-        if (_said case (:final words, :final isWrong)) Padding(
-          padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, 0),
-          child: Semantics(liveRegion: true, child: Named(words, style: look.words(size: Fonts.small, line: Fonts.line, colour: isWrong ? look.colours.note : look.colours.soft))),
-        ),
+        if (_said case (:final words, :final isWrong)) _Said(words, isWrong: isWrong),
         Expanded(child: _Drawn(
           step: step, state: state, parts: parts, text: edit.text, editor: _editor, memory: _memory, isHeld: _isHeld,
           writing: (onType: edit.type, onSave: edit.flush, hint: _hint, onPaste: _paste),
@@ -380,7 +399,7 @@ class StoryWritingState extends State<StoryWriting> {
       ])))),
       if (draft != null) Positioned.fill(child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.l),
-        child: CardForm(state: state, chosen: step, parts: parts.card, form: (
+        child: CardForm(state: state, chosen: step, parts: parts, form: (
           shows: draft.shows, isNew: draft.inset == null, isSending: _isSending, save: _save, drop: () => _setDraft(null),
           write: (how) {
             if (_draft case final now?) _setDraft((shows: how(now.shows), inset: now.inset));
