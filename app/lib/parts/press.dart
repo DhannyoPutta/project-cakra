@@ -8,13 +8,14 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import 'hint.dart';
 
-/// `isHeld` is only while the pointer is down on it.
+/// `isFocused` is whether the keyboard came to it, and `isHeld` only while the pointer is down on it.
 typedef Pressed = ({bool isOver, bool isFocused, bool isHeld});
 
 class Press extends StatefulWidget {
   const Press({
     super.key, required this.builder, required this.onPress, this.about, this.hint, this.isOff = false, this.isOpen, this.isOn, this.isFirst = false,
-    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey,
+    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey, this.kind = 'button', this.isSome = false,
+    this.value,
   });
 
   final Widget Function(BuildContext context, Pressed now) builder;
@@ -40,9 +41,19 @@ class Press extends StatefulWidget {
   final FocusNode? focus;
 
   /// The corners of the ring that shows where the keyboard is, and how far it is from the edge.
-  /// Below 0 it is inside, for what is cut at its edge.
-  final double round, ring;
+  /// Below 0 it is inside, for what is cut at its edge. Without `ring`, whoever builds it shows it.
+  final double round;
+  final double? ring;
   final bool isLink;
+
+  /// What a screen reader calls it: `button`, `tick`, `switch`, `one` of several, or `tab`.
+  final String kind;
+
+  /// For a tick: some of what it stands for is on, and some is not.
+  final bool isSome;
+
+  /// What stands there now, if it is more than on or off.
+  final String? value;
   final ValueChanged<bool>? onOver;
   final FocusOnKeyEventCallback? onKey;
 
@@ -53,7 +64,14 @@ class Press extends StatefulWidget {
 class _PressState extends State<Press> {
   FocusNode? _own;
   FocusNode get _focus => widget.focus ?? (_own ??= FocusNode());
-  bool _isOver = false, _isFocused = false, _isHeld = false;
+  bool _isOver = false, _isFocused = false, _isHeld = false, _isByKey = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // `autofocus` does nothing while something else has the keyboard.
+    if (widget.isFirst) _focus.requestFocus();
+  }
 
   void _press() {
     if (!widget.isOff) widget.onPress?.call();
@@ -83,20 +101,25 @@ class _PressState extends State<Press> {
 
   @override
   Widget build(BuildContext context) {
-    final Press(:about, :isOff, :hint, :ring) = widget;
+    final Press(:about, :isOff, :hint, :ring, :kind, :isOn) = widget;
+    final isFocused = _isFocused && _isByKey;
     final main = Look.of(context).colours.main;
     final pressed = Semantics(
-      container: true, button: !widget.isLink, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen, toggled: widget.isOn, label: about,
+      container: true, button: kind == 'button' && !widget.isLink ? true : null, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen,
+      toggled: kind == 'button' || kind == 'switch' ? isOn : null, checked: kind == 'tick' || kind == 'one' ? isOn ?? false : null, mixed: widget.isSome ? true : null,
+      selected: kind == 'tab' ? isOn : null, inMutuallyExclusiveGroup: kind == 'one' || kind == 'tab' ? true : null, label: about, value: widget.value,
       tooltip: hint == about ? null : hint, onTap: isOff ? null : _press,
       child: Focus(
         canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
         child: FocusableActionDetector(
-          focusNode: _focus, autofocus: widget.isFirst, mouseCursor: isOff ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          focusNode: _focus, mouseCursor: isOff ? SystemMouseCursors.basic : SystemMouseCursors.click,
           onShowHoverHighlight: (isOver) {
             setState(() => _isOver = isOver);
             widget.onOver?.call(isOver);
           },
           onShowFocusHighlight: (isFocused) => setState(() => _isFocused = isFocused),
+          // Somebody who clicks knows where they are.
+          onFocusChange: (_) => setState(() => _isByKey = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
             onTapDown: (_) {
@@ -105,8 +128,8 @@ class _PressState extends State<Press> {
             },
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: _press,
             child: CustomPaint(
-              foregroundPainter: _isFocused ? RingPainter(main, round: widget.round, away: ring) : null,
-              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: _isFocused, isHeld: _isHeld && !isOff))),
+              foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring) : null,
+              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: isFocused, isHeld: _isHeld && !isOff))),
             ),
           ),
         ),

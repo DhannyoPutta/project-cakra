@@ -49,7 +49,9 @@ class Button extends StatelessWidget {
       onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus, about: about ?? words,
       builder: (context, now) {
         final look = Look.of(context), colours = look.colours, isMain = kind == 'main';
-        final colour = isStill ? colours.onOff : isMain ? colours.onMain : !isText ? colours.text : now.isOver ? colours.linkHover : colours.medium;
+        // Else as the words around it.
+        final own = DefaultTextStyle.of(context).style.color ?? colours.text;
+        final colour = isStill ? colours.onOff : isMain ? colours.onMain : !isText ? own : now.isOver ? colours.linkHover : colours.medium;
         final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover : colours.card;
         final isOnPlain = kind == 'plain' && (isOn ?? false);
         final line = isStill || kind != 'plain' ? null : isOnPlain ? colours.main : colours.tagEdge;
@@ -87,7 +89,7 @@ class Button extends StatelessWidget {
 class SignButton extends StatelessWidget {
   const SignButton({
     super.key, required this.words, required this.sign, required this.onPress, this.about, this.isLow = false, this.isOff = false, this.isOpen, this.isOn,
-    this.isFirst = false, this.focus,
+    this.isFirst = false, this.focus, this.isBare = false,
   });
 
   final String words, sign;
@@ -100,6 +102,9 @@ class SignButton extends StatelessWidget {
   final bool isFirst;
   final FocusNode? focus;
 
+  /// In a field, where it has nothing behind it while it is off.
+  final bool isBare;
+
   @override
   Widget build(BuildContext context) => Press(
     onPress: onPress, isOff: isOff, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: words, about: about ?? words, focus: focus,
@@ -109,7 +114,7 @@ class SignButton extends StatelessWidget {
       return Container(
         width: size, height: size, alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isOff ? colours.off : isPressed ? colours.target : isActive ? colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundButton),
+          color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundButton),
         ),
         child: Shape(sign, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
       );
@@ -128,21 +133,26 @@ class Buttons extends StatelessWidget {
 
 /// One of `Signs`. What it means is always said in words too.
 class Shape extends StatelessWidget {
-  const Shape(this.sign, {super.key, this.colour, this.size = 16, this.line = Shapes.lineSign});
+  const Shape(this.sign, {super.key, this.colour, this.size = 16, this.line = Shapes.lineSign, this.isSolid = false});
   final String sign;
   final Color? colour;
   final double size, line;
 
+  /// Filled, for a small one beside a number.
+  final bool isSolid;
+
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size.square(size), painter: _ShapePainter(sign, colour ?? DefaultTextStyle.of(context).style.color ?? Look.of(context).colours.text, line));
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.square(size), painter: _ShapePainter(sign, colour ?? DefaultTextStyle.of(context).style.color ?? Look.of(context).colours.text, line, isSolid),
+  );
 }
 
 class _ShapePainter extends CustomPainter {
-  const _ShapePainter(this.sign, this.colour, this.line);
+  const _ShapePainter(this.sign, this.colour, this.line, this.isSolid);
   final String sign;
   final Color colour;
   final double line;
+  final bool isSolid;
 
   @override
   void paint(Canvas canvas, Size size) => canvas
@@ -151,12 +161,12 @@ class _ShapePainter extends CustomPainter {
       pathOf(sign),
       Paint()
         ..color = colour
-        ..style = PaintingStyle.stroke
+        ..style = isSolid ? PaintingStyle.fill : PaintingStyle.stroke
         ..strokeWidth = line,
     );
 
   @override
-  bool shouldRepaint(_ShapePainter old) => old.sign != sign || old.colour != colour || old.line != line;
+  bool shouldRepaint(_ShapePainter old) => old.sign != sign || old.colour != colour || old.line != line || old.isSolid != isSolid;
 }
 
 /// Turns while something is still going on.
