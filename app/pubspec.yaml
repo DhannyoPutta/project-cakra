@@ -1,0 +1,31 @@
+name: cakrawala_app
+description: The app of Cakrawala. It shows what the core says and tells it what somebody clicked.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: ^3.14.0
+# Only what Flutter itself brings (D64).
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: false
+  fonts:
+    - family: Selawik
+      fonts:
+        - asset: fonts/selawk.ttf
+        - asset: fonts/selawksb.ttf
+          weight: 600
+        - asset: fonts/selawkb.ttf
+          weight: 700
+    - family: Cascadia Mono
+      fonts:
+        - asset: fonts/CascadiaMono-Regular.ttf
+        - asset: fonts/CascadiaMono-SemiBold.ttf
+          weight: 600
+  assets:
+    - fonts/Selawik-OFL.txt
+    - fonts/CascadiaMono-OFL.txt
