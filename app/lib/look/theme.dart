@@ -9,7 +9,7 @@ abstract final class Fonts {
   static const text = 'Selawik', code = 'Cascadia Mono';
 
   /// For signs that those do not have, such as Chinese or an emoji.
-  static const others = ['Segoe UI', 'Segoe UI Emoji', 'Noto Sans', 'Noto Sans CJK SC', 'Noto Color Emoji', 'DejaVu Sans'];
+  static const others = ['Segoe UI', 'Segoe UI Emoji', 'Cascadia Mono', 'Noto Sans', 'Noto Sans CJK SC', 'Noto Color Emoji', 'DejaVu Sans'];
   static const otherCode = ['Consolas', 'Menlo', 'DejaVu Sans Mono', ...others];
 
   static const size = 14.0, name = 13.5, point = 12.5, small = 12.5;
