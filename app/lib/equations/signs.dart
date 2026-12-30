@@ -185,14 +185,6 @@ const Map<String, String> delimiters = {
   r'\uparrow': '↑', r'\downarrow': '↓', r'\updownarrow': '↕', r'\Uparrow': '⇑', r'\Downarrow': '⇓', r'\Updownarrow': '⇕', '.': '',
 };
 
-/// Colours by a name that the web knows too.
-const Map<String, int> colourNames = {
-  'black': 0x000000, 'white': 0xffffff, 'gray': 0x808080, 'grey': 0x808080, 'red': 0xff0000, 'green': 0x008000, 'blue': 0x0000ff, 'orange': 0xffa500,
-  'purple': 0x800080, 'teal': 0x008080,
-  'brown': 0xa52a2a, 'pink': 0xffc0cb, 'cyan': 0x00ffff, 'magenta': 0xff00ff, 'yellow': 0xffff00, 'navy': 0x000080, 'maroon': 0x800000, 'olive': 0x808000,
-  'lime': 0x00ff00, 'violet': 0xee82ee,
-};
-
 /// Signs inside of `\text{…}`.
 const Map<String, String> wordSigns = {
   r'\$': r'$', r'\%': '%', r'\&': '&', r'\#': '#', r'\_': '_', r'\{': '{', r'\}': '}', r'\textbackslash': r'\', r'\textasciitilde': '~',
