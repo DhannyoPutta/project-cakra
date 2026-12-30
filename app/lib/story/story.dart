@@ -165,20 +165,24 @@ class _DrawnState extends State<_Drawn> {
       final cards = await Here.of(context).readCards(texts, signal: signal);
       if (signal.isOver || !mounted) return;
       setState(() => _cards = {for (final (i, card) in cards.indexed) texts[i]: Shown(card)});
-      _editor.currentState?.drawAgain();
     } on Object {
       // The app says by itself that the core does not answer. Then the next change asks again.
       if (!signal.isOver) _asked = '';
     }
   }
 
-  Widget _stand(BuildContext context, String key, Inset inset, {required bool isBlock}) => KeyedSubtree(
-    key: _keys[key] ??= GlobalKey(),
-    child: InsetView(
-      inset: inset, isBlock: isBlock, card: inset is CardInset ? _cards[inset.text] : null, state: widget.state, parts: widget.parts, acts: widget.acts,
-      onText: () => _editor.currentState?.goTo(inset.from),
-    ),
-  );
+  Widget _stand(BuildContext context, String key, Inset inset, {required bool isBlock}) {
+    final acts = widget.acts;
+    T now<T extends Inset>(T old) => switch (_editor.currentState?.insetOf(key)) { final T now => now, _ => old };
+    return KeyedSubtree(
+      key: _keys[key] ??= GlobalKey(),
+      child: InsetView(
+        inset: inset, isBlock: isBlock, card: inset is CardInset ? _cards[inset.text] : null, state: widget.state, parts: widget.parts,
+        acts: acts == null ? null : (onChange: (inset, card) => widget.acts?.onChange(now(inset), card), onDelete: (inset) => widget.acts?.onDelete(now(inset))),
+        onText: () => _editor.currentState?.goTo(now(inset).from),
+      ),
+    );
+  }
 
   Future<void> _open(String address) async {
     String? trouble;
@@ -195,7 +199,7 @@ class _DrawnState extends State<_Drawn> {
     if (_trouble case final trouble?) _Said(trouble, isWrong: true),
     Expanded(child: StoryEditor(
       key: _editor, label: 'Story of ${widget.step}', text: widget.text, names: _names, isValue: (name) => (widget.state.steps ?? const <Step>[]).any((step) => step.name == name),
-      stand: _stand, spansOf: spansOfEquation, onInsets: _onInsets, onOpen: (address) => unawaited(_open(address)), writing: widget.writing, memory: widget.memory, isHeld: widget.isHeld,
+      stand: _stand, standsFor: (widget.state, _cards, widget.parts), spansOf: spansOfEquation, onInsets: _onInsets, onOpen: (address) => unawaited(_open(address)), writing: widget.writing, memory: widget.memory, isHeld: widget.isHeld,
     )),
   ]);
 }

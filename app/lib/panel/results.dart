@@ -12,6 +12,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/button.dart';
 import '../parts/message.dart';
+import '../parts/photo.dart';
 import '../parts/scrolled.dart';
 import '../state.dart';
 import 'seen.dart';
@@ -149,10 +150,7 @@ class _Shown extends StatelessWidget {
       if (bytes == null) return _nothing;
       return _asHigh((high) => Align(alignment: Alignment.centerLeft, child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: high),
-        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Image.memory(
-          bytes, scale: 1, gaplessPlayback: true, semanticLabel: '${result.name} of ${step.name}', filterQuality: FilterQuality.medium,
-          errorBuilder: (_, _, _) => const Note('This picture is broken.'),
-        )),
+        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(bytes, words: '${result.name} of ${step.name}')),
       )));
     },
   );

@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../core/door.dart';
 import '../core/server.dart';
+import '../parts/photo.dart';
 import '../pictures/svg.dart';
 import '../pictures/xml.dart';
 import '../state.dart' show Step;
@@ -83,15 +84,7 @@ class CardPictures extends ChangeNotifier {
         drawing.dispose();
       }
     }
-    final codec = await ui.instantiateImageCodecWithSize(await ui.ImmutableBuffer.fromUint8List(file), getTargetSize: (width, height) {
-      if (width <= _most && height <= _most) return const ui.TargetImageSize();
-      return width > height ? const ui.TargetImageSize(width: _most) : const ui.TargetImageSize(height: _most);
-    });
-    try {
-      return (await codec.getNextFrame()).image;
-    } finally {
-      codec.dispose();
-    }
+    return (await readPhoto(file, longest: _most)).image;
   }
 
   void _put(_Key key, ui.Image? image) {

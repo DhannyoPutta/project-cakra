@@ -127,7 +127,11 @@ class Door {
   /// For a browser. It has no key in it.
   String addressOf(String path) => _start + path;
 
-  void close() => _client.close(force: true);
+  /// Whoever asks after that hears that the core has ended.
+  void close() {
+    _isStranger = true;
+    _client.close(force: true);
+  }
 }
 
 String queryOf(Json about) {

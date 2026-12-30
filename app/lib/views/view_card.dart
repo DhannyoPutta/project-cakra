@@ -14,6 +14,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
 import '../parts/hint.dart';
+import '../parts/photo.dart';
 import '../state.dart';
 import 'card_parts.dart';
 import 'layers.dart';
@@ -575,10 +576,7 @@ class OwnPicture extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Align(alignment: Alignment.topLeft, widthFactor: 1, heightFactor: 1, child: ConstrainedBox(
     constraints: const BoxConstraints(maxHeight: 420),
-    child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Image.memory(
-      bytes, semanticLabel: words, gaplessPlayback: true, filterQuality: FilterQuality.medium,
-      errorBuilder: (context, _, _) => const SoftWords('This picture cannot be shown. Its file may be broken.'),
-    )),
+    child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(bytes, words: words)),
   ));
 }
 

@@ -13,6 +13,7 @@ import 'package:flutter/painting.dart';
 
 import '../look/path.dart';
 import '../look/theme.dart';
+import '../parts/photo.dart' show mostPoints;
 import 'style.dart';
 import 'xml.dart';
 
@@ -62,7 +63,7 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
     final root = bytes.length > 512 * 1024 && bytes.length <= mostBytes ? await Isolate.run(() => readXml(textOf(bytes))) : readXml(textOf(bytes));
     final reader = _Reader(root, images);
     await reader.decode();
-    return (drawing: reader.read(), wrong: null);
+    return (drawing: await reader.read(), wrong: null);
   } on Unreadable catch (wrong) {
     return (drawing: null, wrong: wrong.why);
   } finally {
@@ -88,7 +89,7 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
 const _inItself = Unreadable('a part of it is in itself');
 /// How often the whole view may be covered by what lets others through.
 const _mostCover = 300;
-const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200, _mostPixels = 40000000;
+const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
 
 /// What a part has that does not go on to the parts in it.
 const _own = {
@@ -112,6 +113,7 @@ class _Reader {
     final waiting = [root];
     while (waiting.isNotEmpty) {
       final part = waiting.removeLast();
+      _many++;
       if (part.values['id'] case final id?) _ids.putIfAbsent(id, () => part);
       if (part.name == 'style') _rules.read(part.words);
       if (part.name == 'image') _pictures.add(part);
@@ -122,6 +124,7 @@ class _Reader {
 
   final Part root;
   final Map<String, ui.Image> images;
+  int _many = 0;
   final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
   final _open = <Part>{}, _clips = <String, Path>{}, _fades = <String, _Fade?>{};
   final _pieces = <ui.Picture>[];
@@ -175,6 +178,7 @@ class _Reader {
   static final _data = RegExp(r'^\s*data:image/(png|jpe?g)\s*(?:;[^,;]*)*;\s*base64\s*,', caseSensitive: false);
 
   Future<void> decode() async {
+    var points = 0;
     for (final part in _pictures) {
       final address = part.values['href'];
       if (address == null || images.containsKey(address)) continue;
@@ -192,10 +196,13 @@ class _Reader {
       try {
         final buffer = await ui.ImmutableBuffer.fromUint8List(base64.decode(base64.normalize(address.substring(start.end).replaceAll(RegExp(r'\s'), ''))));
         descriptor = await ui.ImageDescriptor.encoded(buffer);
-        if (descriptor.width * descriptor.height > _mostPixels) {
+        // All of them are there at the same time.
+        final all = points + descriptor.width * descriptor.height;
+        if (all > mostPoints) {
           _missing.add('a picture that is too large');
           continue;
         }
+        points = all;
         codec = await descriptor.instantiateCodec();
         images[address] = (await codec.getNextFrame()).image;
       } on Object {
@@ -216,7 +223,7 @@ class _Reader {
     return numbers.length < 4 || numbers[2] <= 0 || numbers[3] <= 0 ? null : Rect.fromLTWH(numbers[0], numbers[1], numbers[2], numbers[3]);
   }
 
-  Drawing read() {
+  Future<Drawing> read() async {
     double? side(String name) {
       final text = root.values[name], length = text == null || text.trim().endsWith('%') ? null : lengthOf(text);
       if (length != null && length <= 0) throw const Unreadable('it has no size');
@@ -235,11 +242,7 @@ class _Reader {
     _view = _place = whole.size;
     _allowed = _mostCover * whole.width * whole.height;
     try {
-      final picture = _record(() => _around(root, Wearing(), (look) {
-        for (final part in root.parts) {
-          _draw(part, look.wear);
-        }
-      }));
+      final picture = await _recordAll();
       if (_painted == 0) {
         picture.dispose();
         throw Unreadable(_missing.isEmpty ? 'there is nothing in it' : 'there is nothing in it but ${_missing.join(', ')}');
@@ -249,6 +252,47 @@ class _Reader {
       for (final piece in _pieces) {
         piece.dispose();
       }
+    }
+  }
+
+  /// So long nothing else in the window has to wait, if there are that many parts.
+  static const _slice = Duration(milliseconds: 6), _manyParts = 1000;
+  final _watch = Stopwatch();
+
+  Future<ui.Picture> _recordAll() async {
+    final recorder = ui.PictureRecorder();
+    _canvas = Canvas(recorder);
+    _isDrawing = true;
+    if (_many > _manyParts) _watch.start();
+    try {
+      if (_enter(root, Wearing()) case (:final look, :final leave)?) {
+        await _drawAll(root.parts, look.wear);
+        leave();
+      }
+    } catch (_) {
+      recorder.endRecording().dispose();
+      rethrow;
+    }
+    return recorder.endRecording();
+  }
+
+  /// Draws parts one after the other, also those in groups, and lets the window go on in between.
+  Future<void> _drawAll(Iterable<Part> parts, Wearing around) async {
+    for (final part in parts) {
+      if (_watch.elapsed > _slice) {
+        await Future<void>.delayed(Duration.zero);
+        _watch.reset();
+      }
+      if (part.name != 'g' || part.parts.isEmpty) {
+        _draw(part, around);
+        continue;
+      }
+      if (!_open.add(part)) throw _inItself;
+      if (_enter(part, around) case (:final look, :final leave)?) {
+        await _drawAll(part.parts, look.wear);
+        leave();
+      }
+      _open.remove(part);
     }
   }
 
@@ -291,13 +335,21 @@ class _Reader {
   /// Does `draw` with the place, the clip and the opacity of a part. `boundsOf` is there when it has a
   /// size of its own, and `isOne` when it paints only once, so that it needs no layer for its opacity.
   void _around(Part part, Wearing around, void Function(_Look look) draw, {Rect Function(_Look look)? boundsOf, bool Function(_Look look)? isOne}) {
+    if (_enter(part, around, boundsOf: boundsOf, isOne: isOne) case (:final look, :final leave)?) {
+      draw(look);
+      leave();
+    }
+  }
+
+  /// The beginning of that, with what ends it. `null` if nothing of the part shows.
+  ({_Look look, void Function() leave})? _enter(Part part, Wearing around, {Rect Function(_Look look)? boundsOf, bool Function(_Look look)? isOne}) {
     _step();
     final look = _lookOf(part, around), own = look.own;
-    if (own['display'] == 'none') return;
+    if (own['display'] == 'none') return null;
     final alpha = own['opacity'] == null ? 1.0 : (lengthOf(own['opacity'], whole: 1) ?? 1).clamp(0.0, 1.0);
-    if (alpha == 0) return;
+    if (alpha == 0) return null;
     final turn = own['transform'] == null ? null : Turn.read(own['transform']);
-    if (turn != null && turn.isFlat) return;
+    if (turn != null && turn.isFlat) return null;
     final clip = own['clip-path'];
     bool has(String name) => own[name] != null && own[name] != 'none';
     if (has('mask')) _missing.add('masks');
@@ -321,9 +373,10 @@ class _Reader {
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
     _alpha = needsLayer ? 1 : alpha;
-    draw(look);
-    if (isLayer) _canvas.restore();
-    if (needsSave) _canvas.restore();
+    return (look: look, leave: () {
+      if (isLayer) _canvas.restore();
+      if (needsSave) _canvas.restore();
+    });
   }
 
   /// The opacity of the one thing that is painted now.

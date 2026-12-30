@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cakrawala_app/code/edits.dart';
@@ -424,6 +425,51 @@ void main() {
     tab.text = '';
     await told();
     expect(wordsIn(tester), contains('This step had no story in this run.'));
+    hold.dispose();
+  });
+
+  testWidgets('what comes late above does not move the line that one reads, also after another tab', (tester) async {
+    final card = '```card\ntitle = "Cups"\n```', tab = Tab('$card\n\n${[for (var i = 1; i < 90; i++) 'Line $i.'].join('\n\n')}');
+    final old = tab.core.answer!;
+    var late_ = Completer<void>();
+    tab.core.answer = (path, body) async {
+      if (path != '/stories/cards') return old(path, body);
+      await late_.future;
+      return {'cards': [{'title': 'Cups', 'value': 'total', 'note': 'in all'}]};
+    };
+    Future<double> come() async {
+      late_.complete();
+      await settle(tester);
+      expect(find.text('Cups'), findsOneWidget);
+      return middleOf(tester, 'Line 40.').dy;
+    }
+    await tab.show_(tester);
+    final way = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView)).controller!..jumpTo(1500);
+    await settle(tester);
+    final before = middleOf(tester, 'Line 40.').dy;
+    expect(await come(), closeTo(before, 1));
+    // The end is the hardest: there is less to scroll at first.
+    way.jumpTo(way.position.maxScrollExtent);
+    await settle(tester);
+    final atEnd = middleOf(tester, 'Line 40.').dy;
+    await put(tester, tab.core, const SizedBox());
+    late_ = Completer();
+    await tab.show_(tester);
+    expect(await come(), closeTo(atEnd, 1));
+  });
+
+  testWidgets('the cursor alone does not set all of the text again, and another inset in the same place shows', (tester) async {
+    final hold = tester.ensureSemantics(), tab = Tab('First line.\n\n**{total}** and `code`.\n\n\$\$a\$\$\n\n---\n\nLast line.');
+    await tab.show_(tester);
+    await at(tester, 'First');
+    final before = field(tester).text!;
+    await at(tester, 'Last');
+    expect(field(tester).text!.compareTo(before).index, lessThan(RenderComparison.layout.index));
+    expect(wordsIn(tester), contains('4918'));
+    tab.text = tab.text!.replaceFirst('{total}', '{daily}');
+    tab.version++;
+    await tab.show_(tester);
+    expect(wordsIn(tester), allOf(isNot(contains('4918')), contains('daily is a table')));
     hold.dispose();
   });
 

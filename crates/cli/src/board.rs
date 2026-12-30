@@ -160,26 +160,29 @@ fn serve(
         match (taken, &home) {
             (Some(None), Some(home)) => {
                 let Some(folder) = folder else {
-                    // One that is about to end keeps its lock until its runs have stopped.
+                    // One that is about to end keeps its lock until it has stopped answering.
                     if since.elapsed() < ABOUT_TO_END {
                         thread::sleep(ABOUT_TO_END / 30);
                         continue;
                     }
-                    return Err("Cakrawala is open already".to_owned());
+                    return Err("Cakrawala is open already, in another window or in a browser. Go there, or close it and try again".to_owned());
                 };
                 if let Some(said) = mailbox::ask(home, folder, opens)? {
                     return Ok(Some(said));
                 }
                 tries += 1;
                 if tries == TRIES {
-                    return Err("could not reach the board that is open. End it with Ctrl-C in its terminal and try again".to_owned());
+                    return Err(
+                        "could not reach the Cakrawala that is open. Close it and try again"
+                            .to_owned(),
+                    );
                 }
             }
             (taken, _) => break taken.flatten(),
         }
     };
     let tabs = Arc::new(Tabs::new(options.terminal));
-    end_with(&tabs, has_launcher)?;
+    let leaving = end_with(&tabs)?;
     if let Some(folder) = folder {
         tabs.open(folder)?;
     }
@@ -197,6 +200,10 @@ fn serve(
         // Browsers do not send what is after the `#`, so it gets into no log.
         let address = format!("http://127.0.0.1:{port}/#key={key}");
         started(&address);
+        if has_launcher {
+            // Only now, so that it hears how it went also if it closed its input at once.
+            leaving.end_with_the_input();
+        }
         if let Some(mailbox) = mailbox {
             let tabs = Arc::clone(&tabs);
             thread::spawn(move || {
@@ -246,6 +253,9 @@ fn tell(folder: &Path, said: Said, has_terminal: bool) -> Result<(), String> {
     }
     if said == Said::App {
         show::say(&how(folder, &said));
+        if has_terminal {
+            show::say("Whether it has a terminal was decided when it was started.");
+        }
         return Ok(());
     }
     if has_terminal {
@@ -295,6 +305,15 @@ impl Leaving {
         });
         true
     }
+
+    /// For a launcher that closes the input or crashes. Otherwise the runs would go on, and
+    /// nobody could see or stop them.
+    fn end_with_the_input(self: Arc<Self>) {
+        thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            self.leave();
+        });
+    }
 }
 
 fn end() -> ! {
@@ -302,25 +321,19 @@ fn end() -> ! {
     std::process::exit(0)
 }
 
-/// Ctrl-C ends it, and the second one does not wait for the runs. With a launcher, it also ends
-/// when that closes its input or crashes. Otherwise the runs would go on, and nobody could see or
-/// stop them. In a terminal, one Ctrl-C reaches both, so the end of the input is no second one.
-fn end_with(tabs: &Arc<Tabs>, has_launcher: bool) -> Result<(), String> {
+/// Ctrl-C ends it, and the second one does not wait for the runs. In a terminal, one Ctrl-C
+/// reaches a launcher and this, so the end of the input is no second one.
+fn end_with(tabs: &Arc<Tabs>) -> Result<Arc<Leaving>, String> {
     let leaving = Arc::new(Leaving {
         tabs: Arc::clone(tabs),
         has_begun: AtomicBool::new(false),
     });
-    if has_launcher {
-        let leaving = Arc::clone(&leaving);
-        thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
-            leaving.leave();
-        });
-    }
+    let heard = Arc::clone(&leaving);
     let hear = move || {
-        if !leaving.leave() {
+        if !heard.leave() {
             end();
         }
     };
-    ctrlc::set_handler(hear).map_err(|error| format!("could not listen for Ctrl-C: {error}"))
+    ctrlc::set_handler(hear).map_err(|error| format!("could not listen for Ctrl-C: {error}"))?;
+    Ok(leaving)
 }

@@ -26,7 +26,8 @@ final _strange = RegExp('[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u
 /// So much is always free at the right of the field, for the cursor (`RenderEditable`).
 const forCursor = 2.0;
 
-const _tiny = TextStyle(fontSize: 0.0001, height: 1, letterSpacing: 0, wordSpacing: 0, color: Color(0x00000000));
+/// Each setting more costs time for each of them, and a long story has a thousand.
+const _tiny = TextStyle(fontSize: 0.0001, color: Color(0x00000000));
 
 const _headings = {'heading-1': Fonts.heading, 'heading-2': Fonts.title, 'heading-3': Fonts.size};
 
@@ -44,6 +45,10 @@ class StoryText extends TextEditingController {
 
   /// The pointer is on a link now, or on none.
   late ValueChanged<WordsPart?> onLink;
+
+  /// What stands in the text, always the same widgets as long as they are the same insets. With
+  /// other ones, all of the text would have to be set again.
+  Map<String, Widget> _standing = const {};
 
   bool _isActive = false;
   String? _of;
@@ -97,9 +102,34 @@ class StoryText extends TextEditingController {
   TextSpan buildTextSpan({required BuildContext context, TextStyle? style, required bool withComposing}) {
     final look = Look.of(context), drawn = drawing, blocks = blocksOf(text, drawn), spans = <InlineSpan>[], composing = withComposing && value.isComposingRangeValid ? value.composing : null;
     var at = 0;
+    final before = _standing, now = _standing = {};
+    Widget same(String name, Widget Function() make) => now[name] ??= before[name] ?? make();
+
+    // Fewer pieces are faster, so neighbours that look the same become one.
+    final letters = StringBuffer();
+    TextStyle? looks;
+    void end() {
+      if (letters.isNotEmpty) spans.add(TextSpan(text: '$letters', style: looks));
+      letters.clear();
+    }
+
+    void add(String some, TextStyle how) {
+      if (!identical(how, looks) && how != looks) end();
+      looks = how;
+      letters.write(some);
+    }
+
+    void addAll(List<InlineSpan> some) {
+      end();
+      spans.addAll(some);
+    }
+
+    /// Its number says where it comes, and its letters what it is.
+    String nameOf(String key) => '$key ${text.substring(drawn.insets[key]!.from, drawn.insets[key]!.to)}';
+
     void hide(int to, {TextStyle how = _tiny}) {
       // Not the ends of lines, or there would be more of them.
-      if (at < to) spans.add(TextSpan(text: text.substring(at, to).replaceAll('\n', _nothing), style: how));
+      if (at < to) add(text.substring(at, to).replaceAll('\n', _nothing), how);
       at = to > at ? to : at;
     }
 
@@ -107,16 +137,15 @@ class StoryText extends TextEditingController {
       void piece(int until, TextStyle how) {
         if (at >= until) return;
         final own = text.substring(at, until);
-        TextSpan plain(String words, TextStyle how) => TextSpan(
-          text: words, style: how, onEnter: link == null ? null : (_) => onLink(link), onExit: link == null ? null : (_) => onLink(null),
-        );
+        void plain(String words, TextStyle how) => link == null
+            ? add(words, how) : addAll([TextSpan(text: words, style: how, onEnter: (_) => onLink(link), onExit: (_) => onLink(null))]);
         var from = 0;
         for (final strange in _strange.allMatches(own)) {
-          if (strange.start > from) spans.add(plain(own.substring(from, strange.start), how));
-          spans.add(TextSpan(text: '•', style: how.copyWith(color: look.colours.extreme)));
+          if (strange.start > from) plain(own.substring(from, strange.start), how);
+          add('•', how.copyWith(color: look.colours.extreme));
           from = strange.end;
         }
-        if (from < own.length) spans.add(plain(own.substring(from), how));
+        if (from < own.length) plain(own.substring(from), how);
         at = until;
       }
 
@@ -131,17 +160,15 @@ class StoryText extends TextEditingController {
     /// `to` is where the letters end that these stand for. Each takes one letter, and no more.
     void inset(int to, List<InlineSpan> own) {
       final left = to - at - own.length;
-      spans.addAll(own);
-      if (left > 0) spans.add(TextSpan(text: _nothing * left, style: _tiny));
+      addAll(own);
+      if (left > 0) add(_nothing * left, _tiny);
       at = to;
     }
 
-    WidgetSpan block(List<String> keys, {double below = 0}) => WidgetSpan(alignment: PlaceholderAlignment.middle, child: _Narrower(child: Padding(
+    WidgetSpan block(List<String> keys, {double below = 0}) => WidgetSpan(alignment: PlaceholderAlignment.middle, child: same('$below ${keys.map(nameOf).join('\n')}', () => _Narrower(child: Padding(
       padding: EdgeInsets.only(bottom: below),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        for (final key in keys) stand(context, key, drawn.insets[key]!, isBlock: true),
-      ]),
-    )));
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [for (final key in keys) _Standing(this, key, isBlock: true)]),
+    ))));
 
     for (var i = 0; i < blocks.length; i++) {
       final Block(:from, :to, :looks, :parts, inset: key) = blocks[i];
@@ -156,26 +183,25 @@ class StoryText extends TextEditingController {
           keys.add(blocks[++i].inset!);
         }
         final isBlankNext = to + 1 < text.length && text[to + 1] == '\n';
-        spans.add(block(keys, below: isBlankNext ? storyLine * Fonts.size : 0));
+        addAll([block(keys, below: isBlankNext ? storyLine * Fonts.size : 0)]);
         at = to < text.length ? to + 1 : to;
         continue;
       } else if (looks.contains('rule')) {
         hide(from);
-        inset(to, [WidgetSpan(alignment: PlaceholderAlignment.middle, child: _Narrower(child: SizedBox(
-          height: storyLine * Fonts.size, child: Center(child: Container(height: Shapes.line, color: look.colours.edge)),
-        )))]);
+        inset(to, const [WidgetSpan(alignment: PlaceholderAlignment.middle, child: _Rule())]);
       } else {
         lineEnd = _line(blocks[i], look, hide: hide, words: words, inset: inset, sign: (to, sign) {
-          spans.add(TextSpan(text: sign.padRight(to - at, _nothing), style: lineEnd.copyWith(color: look.colours.soft)));
+          add(sign.padRight(to - at, _nothing), lineEnd.copyWith(color: look.colours.soft));
           at = to;
-        }, context: context);
+        }, context: context, same: same, nameOf: nameOf);
       }
       hide(to);
       final next = blocks.elementAtOrNull(i + 1);
       if (to >= text.length || (next != null && next.inset != null && next.from == to && next.to == to)) continue;
-      spans.add(TextSpan(text: '\n', style: lineEnd));
+      add('\n', lineEnd);
       at = to + 1;
     }
+    end();
     return TextSpan(style: style, children: spans);
   }
 
@@ -183,7 +209,7 @@ class StoryText extends TextEditingController {
   TextStyle _line(
     Block line, Look look, {
     required void Function(int to, {TextStyle how}) hide, required void Function(int to, TextStyle how, {WordsPart? link}) words, required void Function(int to, List<InlineSpan> own) inset,
-    required void Function(int to, String sign) sign, required BuildContext context,
+    required void Function(int to, String sign) sign, required BuildContext context, required Widget Function(String name, Widget Function() make) same, required String Function(String key) nameOf,
   }) {
     final Block(:from, :to, :looks, :parts) = line;
     final heading = _headings[looks.where(_headings.containsKey).firstOrNull], isCode = looks.contains('code-block'), isQuote = looks.contains('quote');
@@ -224,7 +250,7 @@ class StoryText extends TextEditingController {
         case InsetPart(:final key):
           final its = drawing.insets[key]!, spans = its is EquationInset ? spansOf(context, its) : null, many = part.to - part.from;
           inset(part.to, spans != null && spans.length <= many ? spans : [WidgetSpan(
-            alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic, child: stand(context, key, its, isBlock: false),
+            alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic, child: same(nameOf(key), () => _Standing(this, key, isBlock: false)),
           )]);
       }
       place = part.to;
@@ -232,6 +258,38 @@ class StoryText extends TextEditingController {
     if (wasCode) gap(to, isBefore: false);
     return own;
   }
+}
+
+/// Around the text: what the insets are made of, besides the text. With another `what`, they are built again.
+class StandsFor extends InheritedWidget {
+  const StandsFor({super.key, required this.what, required super.child});
+  final Object? what;
+
+  @override
+  bool updateShouldNotify(StandsFor old) => old.what != what;
+}
+
+class _Standing extends StatelessWidget {
+  const _Standing(this.text, this.name, {required this.isBlock});
+  final StoryText text;
+  final String name;
+  final bool isBlock;
+
+  @override
+  Widget build(BuildContext context) {
+    context.dependOnInheritedWidgetOfExactType<StandsFor>();
+    final inset = text.drawing.insets[name];
+    return inset == null ? const SizedBox.shrink() : text.stand(context, name, inset, isBlock: isBlock);
+  }
+}
+
+class _Rule extends StatelessWidget {
+  const _Rule();
+
+  @override
+  Widget build(BuildContext context) => _Narrower(child: SizedBox(
+    height: storyLine * Fonts.size, child: Center(child: Container(height: Shapes.line, color: Look.of(context).colours.edge)),
+  ));
 }
 
 /// As wide as the text, and a little less: the hidden letters behind a block have to stand in its

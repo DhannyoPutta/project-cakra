@@ -16,6 +16,7 @@ import '../parts/scrolled.dart';
 import 'draw.dart';
 import 'read.dart' show EquationInset, Range;
 import 'read.dart' as pieces show Inset;
+import 'staying.dart';
 import 'story_text.dart';
 import 'undoing.dart';
 import 'write.dart';
@@ -24,7 +25,7 @@ import 'write.dart';
 typedef KeyWay = Edit? Function(String text, Range chosen);
 
 /// What brings back the cursor and Ctrl-Z when the story shows again.
-typedef StoryMemory = ({TextSelection chosen, double top, Undoing undoing});
+typedef StoryMemory = ({TextSelection chosen, double top, AtTop? at, Undoing undoing});
 
 /// `onType` hears all that somebody writes, and `onSave` when they want it in the file.
 typedef Writing = ({
@@ -36,7 +37,7 @@ typedef Writing = ({
 
 class StoryEditor extends StatefulWidget {
   const StoryEditor({
-    super.key, required this.label, required this.text, required this.isValue, required this.names, required this.stand, required this.spansOf, required this.onInsets,
+    super.key, required this.label, required this.text, required this.isValue, required this.names, required this.stand, required this.standsFor, required this.spansOf, required this.onInsets,
     required this.onOpen, this.writing, this.memory, this.isHeld = false,
   });
 
@@ -49,7 +50,10 @@ class StoryEditor extends StatefulWidget {
 
   /// All that `isValue` knows. With others, the braces around a name can be a value now.
   final String names;
+  /// What stands for an inset. It is asked again when `standsFor` is another one, and not for each letter,
+  /// so where the inset is now comes from `insetOf`.
   final Widget Function(BuildContext context, String key, pieces.Inset inset, {required bool isBlock}) stand;
+  final Object standsFor;
   final List<InlineSpan>? Function(BuildContext context, EquationInset inset) spansOf;
 
   /// Which insets there are now, after the frame.
@@ -77,6 +81,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
   late final _undoing = widget.memory?.undoing ?? Undoing();
   final _focus = FocusNode(debugLabel: 'story'), _tip = GlobalKey<RawTooltipState>(), _around = GlobalKey();
   late final _hands = _Hands(this);
+  late final _staying = Staying(widget.memory?.at, render: () => _render, text: () => text, above: Gaps.m);
   late var _before = _text.value;
   bool _isOurs = false;
 
@@ -103,7 +108,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
   EditableTextState get _editable => editableTextKey.currentState!;
   RenderEditable get _render => _editable.renderEditable;
   Writing? get _writing => widget.writing;
-  StoryMemory get memory => (chosen: _text.selection, top: _scroll.hasClients ? _scroll.offset : widget.memory?.top ?? 0, undoing: _undoing);
+  StoryMemory get memory => (chosen: _text.selection, top: _scroll.hasClients ? _scroll.offset : widget.memory?.top ?? 0, at: _staying.at, undoing: _undoing);
   String get text => _text.text;
 
   @override
@@ -115,7 +120,12 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     _text.addListener(_onChange);
     _focus.addListener(_onFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellInsets());
+    _stay();
   }
+
+  void _stay() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _staying.stay(_around.currentContext!.findAncestorStateOfType<ScrollableState>()!.position);
+  });
 
   void _hear() => _text
     ..stand = _stand
@@ -141,6 +151,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
   @override
   void dispose() {
     _hover?.cancel();
+    _staying.dispose();
     _focus.dispose();
     _text.dispose();
     _scroll.dispose();
@@ -237,6 +248,9 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     _tellInsets();
     if ((before.text.isEmpty) != now.text.isEmpty) setState(() {});
   }
+
+  /// As it is now. Its place in the text changes with the letters before it.
+  pieces.Inset? insetOf(String key) => _text.drawing.insets[key];
 
   Map<String, pieces.Inset> _told = const {};
 
@@ -382,7 +396,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
       ),
     );
     return LayoutBuilder(builder: (context, room) {
-      final all = ConstrainedBox(
+      final all = StandsFor(what: widget.standsFor, child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: room.maxHeight.isFinite ? room.maxHeight : 0, minWidth: room.maxWidth),
         child: Focus(
           canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
@@ -412,9 +426,16 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
             )),
           ))),
         ),
-      );
+      ));
       // The keyboard scrolls what one can only read, and else it goes on with the cursor.
-      return isRead ? Scrolled.one(all, padding: EdgeInsets.zero) : Barred(_scroll, child: SingleChildScrollView(controller: _scroll, child: all));
+      final sized = NotificationListener<SizeChangedLayoutNotification>(
+        onNotification: (_) {
+          _stay();
+          return true;
+        },
+        child: SizeChangedLayoutNotifier(child: all),
+      );
+      return isRead ? Scrolled.one(sized, padding: EdgeInsets.zero) : Barred(_scroll, child: SingleChildScrollView(controller: _scroll, child: sized));
     });
   }
 }

@@ -9,7 +9,8 @@ namespace {
 
 // Somewhere that nobody looks at.
 constexpr int kAway = -20000;
-constexpr DWORD kStyle = WS_OVERLAPPEDWINDOW;
+// The background is painted only where Flutter does not draw.
+constexpr DWORD kStyle = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
 
 RECT Inside(HWND window) {
   RECT inside;
