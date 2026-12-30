@@ -1,8 +1,6 @@
 // Trying lines of SQL and Python in the scratchpad.
 
-import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/here.dart';

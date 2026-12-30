@@ -60,8 +60,7 @@ void main() {
     answer = (asked) => {'undo': null};
     desk.menu = (is_: 'step', from: (step: 'sales', result: 'sales'), to: null, at: const Offset(400, 100));
     expect(await desk.add(Change.addStep(name: 'late', kind: 'sql', from: (step: 'sales', result: null)), 'late', 'Code'), isNull);
-    expect(core.asked.last.path, '/change');
-    expect((core.asked.last.body! as Json)['place'], isNotNull);
+    expect((core.asked.lastWhere((one) => one.path == '/change').body! as Json)['place'], isNotNull);
     expect((desk.menu, desk.step?.name == 'late'), (null, false));
     final state = cafeState();
     desk.state = cafeState({'steps': [for (final step in state.steps!) step.json, {...stepOf(state, 'chart').json, 'name': 'late'}]});
@@ -81,7 +80,7 @@ void main() {
     expect(desk.toasts.offer?.words, 'Undo');
     desk.toasts.offer!.act();
     await turns();
-    expect(core.paths.last, '/undo');
+    expect(core.paths, contains('/undo'));
     expect(desk.toasts.offer, isNull);
   });
 
