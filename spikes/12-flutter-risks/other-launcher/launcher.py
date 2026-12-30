@@ -7,12 +7,11 @@ import json
 import os
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote
 
 # Never through a proxy of this computer, or the key would go there.
 _direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -21,16 +20,13 @@ _direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 class Core:
     def __init__(self, folder: str) -> None:
         program = os.environ.get("CAKRAWALA", "cakrawala")
-        self.process = subprocess.Popen([program, "board", "--no-open", folder], stdout=subprocess.PIPE, text=True, encoding="utf-8")
-        for line in self.process.stdout:
-            if "The board is at " in line:
-                address = urlsplit(line.split("The board is at ")[1].strip())
-                break
-        else:
-            sys.exit("the core did not start")
-        threading.Thread(target=self.process.stdout.read, daemon=True).start()
-        self.start = f"http://{address.netloc}"
-        self.key = parse_qs(address.fragment)["key"][0]
+        # Its input stays open. The core ends when that closes, also if this program crashes.
+        self.process = subprocess.Popen([program, "board", "--launcher", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        said = json.loads(self.process.stdout.readline())
+        if "address" not in said:
+            # Another core has taken the project, or something is wrong with it.
+            sys.exit(said.get("opened") or said["problem"])
+        self.start, self.key = said["address"], said["key"]
         self.proof = None
         self.at = None
 
@@ -113,7 +109,7 @@ def main() -> None:
                     Path("chart.png").write_bytes(picture)
                     print(step["name"], result["name"], len(picture), "bytes, in chart.png")
     finally:
-        core.process.terminate()
+        core.process.stdin.close()
         core.process.wait()
 
 
