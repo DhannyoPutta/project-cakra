@@ -118,9 +118,13 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
 
   void _onFocus() {
     if (_focus.hasFocus == _hasFocus) return;
-    _hasFocus = _focus.hasFocus;
-    if (_hasFocus) return;
-    if (mounted) setState(() => _menu = null);
+    if (mounted) {
+      setState(() {
+        _hasFocus = _focus.hasFocus;
+        if (!_hasFocus) _menu = null;
+      });
+    }
+    if (_focus.hasFocus) return;
     widget.onLeave?.call();
   }
 
@@ -202,7 +206,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
     }
     final typed = EditableText(
       key: editableTextKey, controller: _text, focusNode: _focus, style: style, textAlign: align,
-      cursorColor: style.color ?? colours.text, cursorWidth: Shapes.line, backgroundCursorColor: colours.soft, selectionColor: colours.main.withValues(alpha: 0.4),
+      cursorColor: style.color ?? colours.text, cursorWidth: Shapes.line, backgroundCursorColor: colours.soft, selectionColor: _hasFocus ? colours.main.withValues(alpha: 0.4) : null,
       selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true, mouseCursor: SystemMouseCursors.text,
       inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (most != null) LengthLimitingTextInputFormatter(most)],
       autocorrect: false, enableSuggestions: false, onChanged: _onType,

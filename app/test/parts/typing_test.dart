@@ -111,6 +111,8 @@ void main() {
     expect(second.hasPrimaryFocus, true);
     final marked = tester.widget<EditableText>(typed.last).controller.selection;
     expect((marked.start, marked.end), (0, 6));
+    // Only the field with the keyboard shows it.
+    expect([for (final one in tester.widgetList<EditableText>(typed)) one.selectionColor != null], [false, true]);
   }, variant: linux);
 
   testWidgets('a click marks everything only where that is asked for', (tester) async {
