@@ -25,6 +25,7 @@ import 'cards.dart';
 import 'chart_card.dart';
 import 'face.dart' show turn;
 import 'grid.dart';
+import 'knobs_on_top.dart';
 import 'on_board.dart';
 import 'pull.dart';
 import 'scene.dart';
@@ -533,7 +534,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final name = _focused;
     // What is typed into a menu, a field or a chart is not for the board.
-    if (name == null && (_menu.hasFocus || _nodes.values.any((node) => node.hasFocus))) return KeyEventResult.ignored;
+    if (name == null && (_typedIn != null || _menu.hasFocus || _nodes.values.any((node) => node.hasFocus))) return KeyEventResult.ignored;
     final key = event.logicalKey, isStep = name != null && scene.byName[name]!.chart == null;
     if (key == LogicalKeyboardKey.space && (name != null || _board.hasPrimaryFocus)) return _onSpace(event, isStep ? name : null);
     if (event is KeyUpEvent) return KeyEventResult.ignored;
@@ -616,6 +617,15 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     child: widget.face?.call(context, card, isFar: scene.isFar) ?? const SizedBox(),
   );
 
+  /// Whether this card has real fields now. What is held moves away from under them.
+  bool _hasFields(Card card) =>
+      widget.turning != null && !scene.isHolding && _turnedAt == null && card.isOpen && card.knobs.isNotEmpty && (card.name == _typedIn || (card.name == _near && !scene.isFar));
+
+  void _onTyping(String name, bool isTyping) {
+    if (!mounted || !(isTyping || _typedIn == name)) return;
+    setState(() => _typedIn = isTyping ? name : null);
+  }
+
   List<Widget> get _buttons {
     final Canvas(:onPlace, :isSnapping, :onSnap, :tidyWords, :onTidy, :telling) = widget;
     return [
@@ -646,6 +656,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       scene: scene, drawings: _drawings, look: look, pixel: MediaQuery.devicePixelRatioOf(context), focused: _usesPointer ? null : focused, secondsOf: _secondsOf,
     );
     final charts = [for (final card in widget.cards) if (card.chart != null) card];
+    final fields = [for (final card in widget.cards) if (_hasFields(card)) card];
     final cards = Listener(
       onPointerDown: _onDown, onPointerMove: _onMove, onPointerUp: _onUp, onPointerHover: _onHover,
       onPointerCancel: (event) => event.pointer == _press?.pointer ? _end() : null,
@@ -677,7 +688,20 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   child: Stack(fit: StackFit.expand, children: [
                     cards,
                     IgnorePointer(child: said),
-                    Flow(delegate: _OnWorld(scene, [for (final card in charts) (name: card.name, size: card.size, down: 0.0)]), children: [for (final card in charts) _chartOf(card)]),
+                    Flow(
+                      delegate: _OnWorld(scene, [
+                        for (final card in charts) (name: card.name, size: card.size, down: 0.0),
+                        for (final card in fields) (name: card.name, size: sizeOnTop(card), down: topOfKnobs(card)),
+                      ]),
+                      children: [
+                        for (final card in charts) _chartOf(card),
+                        for (final card in fields)
+                          KnobsOnTop(
+                            key: ValueKey((card.name, 'fields')), card: card, onTurn: widget.turning!.onTurn, onMore: widget.turning!.onMore,
+                            onTyping: (isTyping) => _onTyping(card.name, isTyping),
+                          ),
+                      ],
+                    ),
                     IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: WorldPainter(world, isHeld: true)))),
                   ]),
                 ),

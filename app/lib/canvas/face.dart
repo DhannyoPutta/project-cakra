@@ -248,7 +248,9 @@ void _drawValue(_Pen pen, Knob knob, Rect box, TextStyle style, double y) {
     case 'one_of':
       pen.right(words, style, box.right - _besideMenu, y, room: box.width - _besideMenu - 4);
     default:
-      pen.middle(words, style, box.center.dx, y, room: box.width - 2 * (knob.takes == 'text' ? _besideText : _besideArrows));
+      // A field has room for its cursor behind the number.
+      final isText = knob.takes == 'text';
+      pen.middle(words, style, box.center.dx - (isText ? 0 : 1), y, room: box.width - 2 * (isText ? _besideText : _besideArrows));
   }
 }
 
