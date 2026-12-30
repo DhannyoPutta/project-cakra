@@ -217,6 +217,14 @@ void main() {
     expect(tip, findsNothing);
   });
 
+  testWidgets('no word of a name breaks because its value is long', (tester) async {
+    await showCard(tester, PartCard(exampleOf('Line with an event')));
+    final mouse = await mouseIn(tester);
+    await mouse.moveTo(on(tester.getRect(chart), 0.5, 0.5));
+    await settle(tester);
+    expect(tester.getSize(find.descendant(of: tip, matching: find.textContaining('Event', findRichText: true)).last).height, lessThan(24));
+  });
+
   testWidgets('a double press shows all again', (tester) async {
     await showCard(tester, PartCard(exampleOf('Points with a trend')));
     final box = tester.getRect(chart), mouse = await mouseIn(tester), before = wordsOf(tester, now);
