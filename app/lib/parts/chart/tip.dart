@@ -8,7 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../look/theme.dart';
 import '../../look/wear.dart';
-import '../above.dart' show shadowOf;
+import '../above.dart' show Over, shadowOf;
 import '../button.dart';
 import 'paper.dart';
 import 'plot.dart' show Spot;
@@ -75,7 +75,7 @@ class _TellingState extends State<Telling> {
                   link: _link, showWhenUnlinked: false,
                   child: _Beside(
                     at: now.at, isBelow: now.isBelow, wide: now.wide,
-                    child: ExcludeSemantics(child: IgnorePointer(ignoring: now.onClose == null, child: RepaintBoundary(child: Tip(now.told, now.paper, onClose: now.onClose)))),
+                    child: ExcludeSemantics(child: IgnorePointer(ignoring: now.onClose == null, child: RepaintBoundary(child: Over(child: Tip(now.told, now.paper, onClose: now.onClose))))),
                   ),
                 ),
               ),

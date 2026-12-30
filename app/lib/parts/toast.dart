@@ -70,9 +70,9 @@ class Toast extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.xxl),
     child: Align(alignment: Alignment.bottomCenter, child: Semantics(container: true, liveRegion: true, child: ListenableBuilder(
       listenable: toasts,
-      builder: (context, _) => toasts.isEmpty ? const SizedBox() : Raised(round: Shapes.roundButton, child: Padding(
+      builder: (context, _) => toasts.isEmpty ? const SizedBox() : Over(child: Raised(round: Shapes.roundButton, child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s), child: toasts.offer == null ? _Said(toasts) : _Offered(toasts),
-      )),
+      ))),
     ))),
   );
 }
