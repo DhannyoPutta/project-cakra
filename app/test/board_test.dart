@@ -14,6 +14,7 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
+import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
 import 'package:cakrawala_app/parts/scrolled.dart' show Scrolled;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
@@ -403,6 +404,17 @@ void main() {
     expect((bed.Board(tester).placeOf('daily') == home, identical(face(), before), identical(around(), shell)), (false, true, true));
     await board.say(withChart('Cups in a day'));
     expect(face().title, 'Cups in a day');
+    // Something else in the project is different, and the picture of this chart is not.
+    FigureView figure() => tester.widget(find.byType(FigureView));
+    final drawn = figure();
+    await board.say({...withChart('Cups in a day'), 'name': 'other'});
+    expect(identical(figure(), drawn), isTrue);
+    final same = face();
+    await board.say({...withChart('Cups in a day'), 'name': 'another'});
+    expect(identical(face(), same), isTrue);
+    final json = withChart('Cups in a day'), daily = (json['steps'] as List).cast<Json>().firstWhere((step) => step['name'] == 'daily');
+    await board.say({...json, 'steps': [for (final step in json['steps'] as List) identical(step, daily) ? {...daily, 'old': 'yes'} : step]});
+    expect((identical(face(), same), allWords(tester).contains('Out of date')), (false, true));
     await board.close();
   });
 

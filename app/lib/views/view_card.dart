@@ -407,17 +407,21 @@ class _Drawn extends StatefulWidget {
 }
 
 class _DrawnState extends State<_Drawn> {
-  final _once = Once<Charted>();
+  final _once = Once<(Charted, Widget)>();
 
   @override
   Widget build(BuildContext context) {
     final _Drawn(:figure, :look, :about, :ask, :askImage) = widget;
     final _About(:title, :hasNote, :isShared, :isSmall, :isFar) = about;
-    final charted = _once.of((_Same(figure), _Same(look), _Same(ask), title, hasNote, isShared, isSmall, isFar), () => Charted(
-      figure: figure, title: title, hasNote: hasNote, look: look, isShared: isShared, isSmall: isSmall, isFar: isFar, ask: ask, askImage: askImage,
-    ));
+    // The project can say something new in each moment, and most of it is not about this chart.
+    final (charted, drawn) = _once.of((_Same(figure), _Same(look), _Same(ask), title, hasNote, isShared, isSmall, isFar), () {
+      final charted = Charted(
+        figure: figure, title: title, hasNote: hasNote, look: look, isShared: isShared, isSmall: isSmall, isFar: isFar, ask: ask, askImage: askImage,
+      );
+      return (charted, Builder(builder: (context) => about.parts.figure(context, charted)));
+    });
     about.card?.charted = charted;
-    return Below(charted.hasAbout ? about.gap - Gaps.s : about.gap, child: about.parts.figure(context, charted));
+    return Below(charted.hasAbout ? about.gap - Gaps.s : about.gap, child: drawn);
   }
 }
 
