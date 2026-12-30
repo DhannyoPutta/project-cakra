@@ -34,7 +34,8 @@ Object? usualAnswer(Asked asked) => asked.path.contains('/rows')
 
 /// A project that somebody looks at.
 class Screen {
-  Screen({Project? state, this.step = 'daily', FutureOr<Object?> Function(Asked asked)? answer, Arrangement? first, this.runThis}) : state = state ?? cafeState() {
+  Screen({Project? state, this.step = 'daily', FutureOr<Object?> Function(Asked asked)? answer, Arrangement? first, this.runThis})
+      : state = state ?? cafeState() {
     final (one, other) = madeUp(answer ?? usualAnswer);
     server = one;
     door = other;
@@ -102,8 +103,10 @@ class ScreenViewState extends State<ScreenView> {
       area: (bar) {
         of.built += 1;
         return StepPanel(
-          step: of.seen, state: of.state, runThis: of.runThis, bar: bar, order: of.order, pick: (tab, tabs) => again(() => of.pick(tab, tabs)), changes: of.changes,
-          turn: (step, name, value) => of.turned.add('$step $name $value'), open: (step, tab) => of.opened.add('$step $tab'), edits: of.edits, telling: of.telling,
+          step: of.seen, state: of.state, runThis: of.runThis, bar: bar, order: of.order, pick: (tab, tabs) => again(() => of.pick(tab, tabs)),
+          changes: of.changes,
+          turn: (step, name, value) => of.turned.add('$step $name $value'), open: (step, tab) => of.opened.add('$step $tab'), edits: of.edits,
+          telling: of.telling,
           others: Others(
             code: (step) => _Typed('Code of ${step.name}'), story: (step) => _said('The story of ${step.name}.'), scratchpad: (_) => _said('The scratchpad.'),
             views: (_) => _said('The views.'), history: (_) => _said('The runs.'), proposals: (_) => _said('The proposals.'),
@@ -132,7 +135,8 @@ class _TypedState extends State<_Typed> {
 }
 
 /// Shows it, as large as the room of the page is in a window of 1440 by 900.
-Future<ScreenViewState> showScreen(WidgetTester tester, Screen screen, {Size size = const Size(1408, 642), String theme = 'dark', EdgeInsets padding = EdgeInsets.zero}) async {
+Future<ScreenViewState> showScreen(WidgetTester tester, Screen screen,
+    {Size size = const Size(1408, 642), String theme = 'dark', EdgeInsets padding = EdgeInsets.zero}) async {
   addTearDown(screen.dispose);
   await show(tester, ScreenView(screen, padding: padding), size: size, theme: theme);
   await tester.pump();

@@ -92,7 +92,8 @@ void main() {
       'settings': [{'name': 'n1', 'value': '5'}, {'name': 'mine', 'value': 'x'}], 'may': null,
       'knobs': [
         for (var i = 1; i <= 13; i++)
-          {'name': 'n$i', 'takes': 'whole', 'options': null, 'value': i == 1 ? '5' : '$i', 'usual': '$i', 'is_set': i == 1, 'can_go_back': true, 'is_extra': false},
+          {'name': 'n$i', 'takes': 'whole', 'options': null, 'value': i == 1 ? '5' : '$i', 'usual': '$i', 'is_set': i == 1, 'can_go_back': true,
+              'is_extra': false},
       ],
     };
     final (_, screen, _) = await setup(tester, 'forecast', state: state);

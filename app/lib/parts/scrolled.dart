@@ -129,7 +129,8 @@ class ScrolledState extends State<Scrolled> {
     final colours = Look.of(context).colours;
     return RawScrollbar(
       controller: way, thumbVisibility: true, interactive: true, thickness: _bar, radius: const Radius.circular(_bar / 2), minThumbLength: 24,
-      crossAxisMargin: 2, mainAxisMargin: 2, thumbColor: colours.boxEdge, scrollbarOrientation: axis == Axis.horizontal ? ScrollbarOrientation.bottom : ScrollbarOrientation.right,
+      crossAxisMargin: 2, mainAxisMargin: 2, thumbColor: colours.boxEdge,
+      scrollbarOrientation: axis == Axis.horizontal ? ScrollbarOrientation.bottom : ScrollbarOrientation.right,
       notificationPredicate: (news) => news.depth == 0 && news.metrics.axis == axis, child: child,
     );
   }
@@ -150,7 +151,8 @@ class ScrolledState extends State<Scrolled> {
     all = isText
         ? DefaultSelectionStyle(
             selectionColor: main.withValues(alpha: 0.4), mouseCursor: SystemMouseCursors.text,
-            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region), child: all),
+            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region),
+                child: all),
           )
         : Focus(focusNode: _focus, child: GestureDetector(excludeFromSemantics: true, onTap: _focus.requestFocus, child: all));
     all = Semantics(
@@ -298,7 +300,8 @@ class Printed extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: SizedBox(width: double.infinity, child: Text(asPrinted(text), style: _printed(context, colour))));
+      Padding(padding: const EdgeInsets.only(bottom: Gaps.s),
+          child: SizedBox(width: double.infinity, child: Text(asPrinted(text), style: _printed(context, colour))));
 }
 
 /// The same for many lines. Only those that show are drawn.
@@ -388,7 +391,8 @@ class _PartState extends State<_Part> {
   }
 
   @override
-  Widget build(BuildContext context) => SelectionContainer(delegate: _marked, child: SizedBox(width: double.infinity, child: Text(widget.part.text, style: widget.style)));
+  Widget build(BuildContext context) => SelectionContainer(delegate: _marked,
+      child: SizedBox(width: double.infinity, child: Text(widget.part.text, style: widget.style)));
 }
 
 /// Between two parts is the end of a line, which is in neither of them.

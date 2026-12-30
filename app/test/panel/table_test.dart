@@ -43,7 +43,8 @@ Object? sifted(Asked asked, {List<(String, String)> columns = columns, required 
   int at(Object? name) => columns.indexWhere((one) => one.$1 == name);
   final search = (sift?['search'] as String? ?? '').toLowerCase();
   num? number(String? text) => num.tryParse(text ?? '');
-  bool fits(List<String?> row) => row.any((one) => (one ?? '').toLowerCase().contains(search)) && (sift?['filters'] as List? ?? const []).cast<Json>().every((filter) {
+  bool fits(List<String?> row) => row.any((one) => (one ?? '').toLowerCase().contains(search)) &&
+      (sift?['filters'] as List? ?? const []).cast<Json>().every((filter) {
     final String? value = row[at(filter['column'])], from = filter['from'], to = filter['to'], has = filter['has'];
     final List? among = filter['among'];
     int compare(String end) => number(end) != null && number(value) != null ? number(value)!.compareTo(number(end)!) : (value ?? '').compareTo(end);
@@ -69,7 +70,8 @@ List<String> column(WidgetTester tester, int at, [int most = 3]) {
 }
 
 double placeOf(WidgetTester tester) =>
-    tester.state<ScrollableState>(find.byWidgetPredicate((one) => one is Scrollable && one.axisDirection == AxisDirection.down && one.controller != null).last).position.pixels;
+    tester.state<ScrollableState>(find.byWidgetPredicate((one) =>
+        one is Scrollable && one.axisDirection == AxisDirection.down && one.controller != null).last).position.pixels;
 
 void main() {
   testWidgets('a click on the name of a column sorts the whole table', (tester) async {
@@ -358,7 +360,8 @@ void main() {
   });
 
   testWidgets('a plain grid stands where one puts it, with all of its rows', (tester) async {
-    await show(tester, Align(alignment: Alignment.topLeft, child: SizedBox(width: 300, child: TableGrid(Rows(rowsOf(columns, visits.take(30).toList(), moreColumns: 2))))));
+    await show(tester, Align(alignment: Alignment.topLeft,
+        child: SizedBox(width: 300, child: TableGrid(Rows(rowsOf(columns, visits.take(30).toList(), moreColumns: 2))))));
     expect(says('2 more columns not shown.'), findsOne);
     expect(column(tester, 1, 40).length, 30);
     // Its rows are 27 high, below the names and the sentence.

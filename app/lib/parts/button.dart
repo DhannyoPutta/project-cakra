@@ -51,7 +51,8 @@ class Button extends StatelessWidget {
   Widget build(BuildContext context) {
     final isStill = isOff || isWorking, isText = kind == 'text';
     return Press(
-      onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus, about: about ?? (isNamed ? words.replaceAll('`', '') : words),
+      onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus,
+      about: about ?? (isNamed ? words.replaceAll('`', '') : words),
       builder: (context, now) {
         final look = Look.of(context), colours = look.colours, isMain = kind == 'main';
         // Else as the words around it.

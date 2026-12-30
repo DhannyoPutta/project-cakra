@@ -27,7 +27,8 @@ void main() {
   });
 
   testWidgets('the keyboard scrolls it, and not while somebody types', (tester) async {
-    await show(tester, Scrolled(slivers: [SliverList.builder(itemCount: 100, itemBuilder: (_, i) => SizedBox(height: 30, child: Text('$i')))]), size: const Size(400, 324));
+    await show(tester, Scrolled(slivers: [SliverList.builder(itemCount: 100, itemBuilder: (_, i) => SizedBox(height: 30, child: Text('$i')))]),
+        size: const Size(400, 324));
     final down = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
     tester.state<ScrolledState>(find.byType(Scrolled)).focus();
     await tester.pump();
