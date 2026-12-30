@@ -29,7 +29,8 @@ import 'setup_then.dart';
 /// itself, mostly with a `Scrolled`. Within an earlier run, `Here` is that run for those of a step.
 class Others {
   const Others({
-    required this.code, required this.story, required this.scratchpad, required this.views, required this.history, required this.proposals, required this.terminal,
+    required this.code, required this.story, required this.scratchpad, required this.views, required this.history, required this.proposals,
+    required this.terminal,
     required this.page,
   });
 
@@ -45,7 +46,8 @@ class Others {
 
 class StepPanel extends StatefulWidget {
   const StepPanel({
-    super.key, required this.step, required this.state, required this.runThis, required this.bar, required this.order, required this.pick, required this.changes,
+    super.key, required this.step, required this.state, required this.runThis, required this.bar, required this.order, required this.pick,
+    required this.changes,
     required this.turn, required this.open, required this.edits, required this.telling, required this.others,
   });
 
@@ -171,7 +173,8 @@ class _StepPanelState extends State<StepPanel> {
       'Setup' => SetupThen(step: step, state: state),
       'Output' => Scrolled.one(
         isText: true, about: 'Output of ${step.name}',
-        message == null ? const Note('The history keeps what a step gave, and not what it printed.') : Printed(message, colour: Look.of(context).colours.extreme),
+        message == null ? const Note('The history keeps what a step gave, and not what it printed.')
+            : Printed(message, colour: Look.of(context).colours.extreme),
       ),
       'Why' => Scrolled.one(isText: true, about: 'Why of ${step.name}', Text(howItWent(step.standing), style: Look.of(context).words())),
       _ => others.story(step),
@@ -201,7 +204,8 @@ class _About extends StatelessWidget {
     return DefaultTextStyle(
       style: look.words(size: Fonts.point, colour: look.colours.soft), maxLines: 1, softWrap: false,
       child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
-        work == null ? Text('weight unknown', style: note) : Text(work), if (growth != null) Tag(growth), if (by != null) Text(by, style: isGuess ? note : null),
+        work == null ? Text('weight unknown', style: note) : Text(work), if (growth != null) Tag(growth),
+        if (by != null) Text(by, style: isGuess ? note : null),
       ]),
     );
   }

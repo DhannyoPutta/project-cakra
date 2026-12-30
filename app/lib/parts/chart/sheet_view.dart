@@ -104,7 +104,8 @@ class _Table extends StatelessWidget {
       padding: EdgeInsets.only(top: isTinted ? _gap : 0),
       child: Table(
         columnWidths: {for (final (i, one) in wide.indexed) i: FixedColumnWidth(one + (isTinted ? _gap : 0))},
-        defaultVerticalAlignment: isTinted ? TableCellVerticalAlignment.intrinsicHeight : TableCellVerticalAlignment.middle,
+        // All of a cell answers the pointer, and not only its words.
+        defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
         children: [
           if (hasHeads)
             TableRow(

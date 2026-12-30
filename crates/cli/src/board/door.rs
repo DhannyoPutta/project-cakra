@@ -85,7 +85,8 @@ impl Door {
         }
         let key = only(headers, &HeaderName::from_static(KEY));
         if key.is_none_or(|key| blake3::hash(key) != self.key) {
-            let why = "open the address that `cakrawala board` printed";
+            let why =
+                "the key of the board is missing or wrong. Open it again from where you started it";
             return Some(refusal(StatusCode::UNAUTHORIZED, "no_key", why));
         }
         None

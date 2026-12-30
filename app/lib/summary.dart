@@ -65,7 +65,7 @@ class _Words extends StatelessWidget {
     final name = look.words(size: Fonts.calm, isCode: true), strong = TextStyle(color: colours.text, fontWeight: Fonts.medium);
     TextSpan text(String text, [TextStyle? style]) => TextSpan(text: text, style: style);
     return Text.rich(TextSpan(style: look.words(size: Fonts.calm, colour: colours.soft), children: [
-      if (isLeast) text(_least, isOdd ? strong.copyWith(color: colours.note) : strong),
+      if (isLeast) text(_least, strong.copyWith(color: isOdd ? colours.note : colours.soft)),
       text(isLeast ? words.substring(_least.length) : words, strong.copyWith(color: look.tone(overall.grade ?? 'note'))),
       text(' '),
       WidgetSpan(alignment: PlaceholderAlignment.middle, child: Tag(growth ?? 'growth unknown')),

@@ -1,0 +1,293 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:cakrawala_app/pictures/svg.dart';
+import 'package:cakrawala_app/pictures/picture_of.dart';
+import 'package:cakrawala_app/pictures/xml.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../see.dart';
+
+Uint8List bytesOf(String text) => utf8.encode(text);
+
+/// With the usual start, around these parts.
+String svg(String inside, {String more = ''}) => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" $more>$inside</svg>';
+
+Future<List<String>> missingIn(String inside) async {
+  final (:drawing, :wrong) = await readSvg(bytesOf(svg('<rect width="9" height="9"/>$inside')));
+  expect(wrong, null);
+  addTearDown(drawing!.dispose);
+  return drawing.missing;
+}
+
+/// On white, as RGBA.
+Future<Uint8List> pixelsOf(ui.Image image) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder)
+    ..drawColor(const Color(0xffffffff), BlendMode.src)
+    ..drawImage(image, Offset.zero, Paint());
+  final whole = await recorder.endRecording().toImage(image.width, image.height);
+  return (await whole.toByteData())!.buffer.asUint8List();
+}
+
+/// The colour at a place from 0 to 100 of a square drawing.
+Future<Color> at(String inside, double x, double y, {String more = ''}) async {
+  final (:drawing, :wrong) = await readSvg(bytesOf(svg(inside, more: more)));
+  expect(wrong, null, reason: inside);
+  final image = await drawing!.toImage(200), pixels = await pixelsOf(image), i = ((y * 2).floor() * image.width + (x * 2).floor()) * 4;
+  drawing.dispose();
+  return Color.fromARGB(pixels[i + 3], pixels[i], pixels[i + 1], pixels[i + 2]);
+}
+
+void main() {
+  group('like in Chrome', () {
+    // How far the colours are apart, from 0 to 255 over the whole picture. The edges of letters and
+    // lines are never quite the same.
+    const apart = {
+      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5,
+    };
+    for (final MapEntry(key: name, value: most) in apart.entries) {
+      testWidgets(name, (tester) async {
+        await tester.runAsync(() async {
+          await letters();
+          final (:drawing, :wrong) = await readSvg(await File('test/pictures/files/$name.svg').readAsBytes());
+          expect([wrong, drawing?.missing], [null, isEmpty]);
+          final own = await drawing!.toImage(480), codec = await ui.instantiateImageCodec(await File('test/pictures/files/$name.png').readAsBytes());
+          final other = (await codec.getNextFrame()).image, a = await pixelsOf(own), b = await pixelsOf(other);
+          if (Platform.environment['SEE'] case final folder?) {
+            File('$folder/svg-$name.png')
+              ..createSync(recursive: true)
+              ..writeAsBytesSync((await own.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
+          }
+          expect([own.width, own.height], [other.width, other.height]);
+          var sum = 0;
+          for (var i = 0; i < a.length; i++) {
+            sum += (a[i] - b[i]).abs();
+          }
+          final mean = sum / (a.length * 3 / 4);
+          printOnFailure('$name: $mean');
+          if (Platform.environment['SEE'] != null) debugPrint('$name: $mean');
+          expect(mean, lessThan(most));
+        });
+      });
+    }
+  });
+
+  const red = Color(0xffff0000), green = Color(0xff008000), blue = Color(0xff0000ff), white = Color(0xffffffff);
+
+  testWidgets('what stands closer to a part counts more', (tester) async {
+    await tester.runAsync(() async {
+      const rules = '<style>rect{fill:green} .a{fill:blue} #b{fill:red} g rect{fill:pink} @media print{rect{fill:black}}</style>';
+      expect(await at('<rect width="100" height="100" fill="red"/>', 50, 50), red);
+      expect(await at('$rules<rect width="100" height="100" fill="red"/>', 50, 50), green);
+      expect(await at('$rules<rect class="x a" width="100" height="100"/>', 50, 50), blue);
+      expect(await at('$rules<rect class="a" id="b" width="100" height="100"/>', 50, 50), red);
+      expect(await at('$rules<rect class="a" id="b" style="fill: #008000 !important" width="100" height="100"/>', 50, 50), green);
+      expect(await at('<g fill="blue" color="red"><rect width="50" height="100"/><rect x="50" width="50" height="100" fill="currentColor"/></g>', 75, 50), red);
+      expect(await missingIn(rules), ['some rules of its styles']);
+    });
+  });
+
+  testWidgets('places, sizes and turns', (tester) async {
+    await tester.runAsync(() async {
+      const square = '<rect width="10" height="10" fill="red"';
+      expect(await at('$square transform="translate(40,40) scale(2)"/>', 55, 55), red);
+      expect(await at('$square transform="translate(40,40) scale(2)"/>', 35, 55), white);
+      expect(await at('$square transform="rotate(180 25 25)"/>', 45, 45), red);
+      expect(await at('$square transform="matrix(1 0 0 1 80 80)"/>', 85, 85), red);
+      expect(await at('<rect x="1cm" y="0.1in" width="50%" height="10pt" fill="red"/>', 80, 20), red);
+      expect(await at('<path d="M10 10h20v20h-20zm50 0h20v20H60z" fill="red"/>', 70, 20), red);
+      expect(await at('<path d="M0 0h100v100h-100zM20 20h60v60h-60z" fill-rule="evenodd" fill="red"/>', 50, 50), white);
+      expect(await at('<path d="M10 50a40 40 0 0180 0z" fill="red"/>', 50, 20), red);
+      expect(await at('<path d="M0 0L100 0 100 100 0 100z L 5 q" fill="red"/>', 50, 50), red, reason: 'it goes as far as it can be read');
+    });
+  });
+
+  testWidgets('what it has from another part', (tester) async {
+    await tester.runAsync(() async {
+      expect(await at('<defs><rect id="r" width="20" height="20"/></defs><use xlink:href="#r" x="40" y="40" fill="red"/>', 50, 50), red);
+      expect(await at('<rect width="100" height="100" fill="url(#nothing) blue"/>', 50, 50), blue);
+      expect(await at('<rect width="100" height="100" fill="green"/><rect width="100" height="100" fill="url(#nothing)"/>', 50, 50), green);
+      expect(await at('<linearGradient id="a"><stop stop-color="red"/></linearGradient><rect width="100" height="100" fill="url(#a)"/>', 50, 50), red);
+      expect(await at('<clipPath id="c"><circle cx="50" cy="50" r="10"/></clipPath><rect clip-path="url(#c)" width="100" height="100" fill="red"/>', 50, 50), red);
+      expect(await at('<clipPath id="c"/><rect clip-path="url(#c)" width="100" height="100" fill="red"/>', 50, 50), white);
+    });
+  });
+
+  testWidgets('its size and proportions', (tester) async {
+    await tester.runAsync(() async {
+      Future<Size> size(String start) async {
+        final (:drawing, :wrong) = await readSvg(bytesOf('<svg xmlns="http://www.w3.org/2000/svg" $start><rect width="5" height="5"/></svg>'));
+        expect(wrong, null);
+        addTearDown(drawing!.dispose);
+        return drawing.size;
+      }
+
+      expect(await size('width="72pt" height="1in"'), const Size(96, 96));
+      expect(await size('viewBox="0 0 20 10"'), const Size(20, 10));
+      expect(await size('viewBox="0 0 20 10" width="100%"'), const Size(20, 10));
+      expect(await size('viewBox="0 0 20 10" height="100"'), const Size(200, 100));
+      expect(await size(''), const Size(300, 150));
+    });
+  });
+
+  testWidgets('what it does not show is said', (tester) async {
+    await tester.runAsync(() async {
+      expect(await missingIn(''), isEmpty);
+      expect(await missingIn('<filter id="f"/><g filter="url(#f)" mask="url(#m)"><path d="M0 0h9" marker-end="url(#x)"/></g>'), ['filters', 'masks', 'signs at the ends of lines']);
+      expect(await missingIn('<script>alert(1)</script><foreignObject><p>x</p></foreignObject>'), ['parts of a web page', 'scripts']);
+      expect(await missingIn('<image href="https://example.org/a.png" width="9" height="9"/><image href="/etc/a.png"/><image href="file:///a.png"/>'), ['pictures from outside']);
+      expect(await missingIn('<use href="other.svg#a"/>'), ['parts of other files']);
+      expect(await missingIn('<image href="data:image/png;base64,AAAA"/>'), ['a picture that is broken']);
+      expect(await missingIn('<image href="data:image/svg+xml;base64,AAAA"/>'), ['a picture of a kind that is not known']);
+      expect(await missingIn('<rect width="9" height="9"><animate attributeName="x"/></rect><mesh/>'), ['"mesh"']);
+      expect(await missingIn('<x:thing xmlns:x="http://example.org"><x:y/></x:thing>'), isEmpty);
+    });
+  });
+
+  testWidgets('a hostile one ends with a reason, and soon', (tester) async {
+    await tester.runAsync(() async {
+      Future<void> ends(String name, String text, String? why) async {
+        final watch = Stopwatch()..start();
+        final (:drawing, :wrong) = await readSvg(bytesOf(text));
+        final read = watch.elapsedMilliseconds;
+        (await drawing?.toImage(1200))?.dispose();
+        drawing?.dispose();
+        if (Platform.environment['SEE'] != null) debugPrint('$name: $read ms, $wrong, ${watch.elapsedMilliseconds - read} ms to paint');
+        expect(wrong, why, reason: name);
+        // Tests run a few times slower than the app.
+        expect(watch.elapsedMilliseconds, lessThan(5000), reason: name);
+      }
+
+      const many = 'it has too many parts', deep = 'it is too deep', inItself = 'a part of it is in itself';
+      final laughs = [for (var i = 1; i < 10; i++) '<!ENTITY l$i "${'&l${i - 1};' * 10}">'].join();
+      await ends('laughs', '<!DOCTYPE svg [<!ENTITY l0 "ha">$laughs]><svg xmlns="http://www.w3.org/2000/svg"><text>&l9;</text></svg>', 'it uses &l9; and does not say in plain words what that is');
+      await ends('long words', '<!DOCTYPE svg [<!ENTITY a "${'x' * 1000}">]>${svg('<text>${'&a;' * 100000}</text>')}', 'it is too large');
+      await ends('a file', '<!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/passwd">]>${svg('<text>&a;</text>')}', 'it uses &a; and does not say in plain words what that is');
+      await ends('deep', svg('${'<g>' * 100000}<rect width="9" height="9"/>${'</g>' * 100000}'), deep);
+      await ends('many', svg('<g/>' * 200000), many);
+      await ends('spaces', svg('<g xmlns:a="b" ${[for (var i = 0; i < 200; i++) 'xmlns:p$i="u"'].join(' ')}/>'), many);
+      await ends('itself', svg('<g id="a"><rect width="9" height="9"/><use href="#a"/></g>'), inItself);
+      await ends('each other', svg('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>'), inItself);
+      await ends('symbols', svg('<symbol id="a"><use href="#a"/></symbol><use href="#a"/>'), inItself);
+      await ends('clips', svg('<clipPath id="a" clip-path="url(#a)"><rect width="9" height="9"/></clipPath><rect clip-path="url(#a)" width="9" height="9"/>'), inItself);
+      await ends('gradients', svg('<linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/><rect fill="url(#a)" width="9" height="9"/>'), inItself);
+      await ends('patterns', svg('<pattern id="a" width="1" height="1"><rect fill="url(#a)" width="9" height="9"/></pattern><rect fill="url(#a)" width="9" height="9"/>'), inItself);
+      final uses = [for (var i = 1; i < 12; i++) '<g id="u$i">${'<use href="#u${i - 1}"/>' * 10}</g>'].join();
+      await ends('laughs with use', svg('<g id="u0"><rect width="1" height="1"/></g>$uses'), many);
+      await ends('unclosed', '<svg xmlns="http://www.w3.org/2000/svg"><g>', 'it is not whole, or it is no SVG');
+      await ends('another kind', '<html xmlns="http://www.w3.org/1999/xhtml"/>', 'it is no SVG');
+      await ends('empty', '', 'it is not whole, or it is no SVG');
+      await ends('nothing in it', svg(''), 'there is nothing in it');
+      await ends('only a script', svg('<script/>'), 'there is nothing in it but scripts');
+      await ends('no size', '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="5"/>', 'it has no size');
+      await ends('thin', '<svg xmlns="http://www.w3.org/2000/svg" width="1e30" height="1e-30"><rect width="1" height="1"/></svg>', 'it has no size that can be shown');
+      // These can be drawn, but not with everything.
+      const line = '<path d="M0 0H100000" stroke="red"';
+      await ends('dashes', svg('$line stroke-dasharray="0.00001"/>' * 100), null);
+      await ends('tiles', svg('<pattern id="p" width=".00001" height=".00001"><rect width="1" height="1"/></pattern><rect fill="url(#p)" stroke="red" width="99" height="99"/>'), null);
+      await ends('numbers', svg('<rect x="-1e999" width="1e999" height="1e999" transform="scale(1e200)"/><circle r="1e308"/><path d="M1e400 1e400L-1e400 5e5000a1e300 1e300 0 1 1 5 5" stroke="red"/><text font-size="1e300">x</text>'), null);
+      await ends('spaces in values', svg('<rect width="9" height="9" fill="url(#a${' ' * 1000000}" transform="${'matrix(' * 100000}" stroke-width="${' ' * 1000000}"/>'), null);
+      await ends('styles', svg('<style>${'a' * 1000000}${'/*' * 500000}</style><rect width="9" height="9"/>'), null);
+      await ends('rules', svg('<style>${'.a{fill:red}' * 5000}</style>${'<rect class="a" width="9" height="9"/>' * 2000}'), many);
+      // Small files that would take minutes to paint.
+      const full = 'width="100" height="100"', over = 'too much of it lies on each other';
+      final wild = 'M0 0${[for (var i = 0; i < 20000; i++) 'L${i * 7919 % 100} ${i * 6101 % 100}'].join()}';
+      await ends('large layers', svg('<g opacity=".5"><rect $full/><rect width="50" height="50"/></g>' * 5000), over);
+      await ends('large areas', svg('<rect $full fill-opacity=".5"/>' * 20000), over);
+      await ends('large gradients', svg('<radialGradient id="a"><stop stop-color="red"/><stop offset="1"/></radialGradient>${'<rect $full fill="url(#a)"/>' * 9000}'), over);
+      await ends('large pattern', svg('<pattern id="p" width="2" height="2" patternUnits="userSpaceOnUse">${'<rect $full fill-opacity=".1"/>' * 1000}</pattern><rect $full fill="url(#p)"/>'), over);
+      await ends('large words', svg('<text font-size="100" fill-opacity=".5" letter-spacing="-60">${'x' * 100000}</text>'), over);
+      await ends('wild lines', svg('<path id="a" fill="none" stroke="red" stroke-width=".3" d="${wild.substring(0, 800)}"/>${'<use href="#a"/>' * 9000}'), over);
+      await ends('long line again', svg('<path id="a" d="$wild"/>${'<use href="#a"/>' * 5000}'), many);
+      await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), many);
+      await ends('large dashes', svg('<path d="${'M0 0L100 100L100 0L0 100' * 200}" stroke="red" stroke-width="50" stroke-dasharray=".5"/>' * 20), null);
+      await ends('long line', svg('<path d="$wild" fill="none" stroke="red"/>'), null);
+      await ends('layers', svg('<g opacity=".5"><rect width="9" height="9"/></g>' * 20000), null);
+    });
+  });
+
+  testWidgets('many points at once', (tester) async {
+    await tester.runAsync(() async {
+      final points = [for (var i = 0; i < 20000; i++) '<use xlink:href="#p" x="${i % 100}" y="${i ~/ 200}" style="fill: #1f77b4; stroke: #1f77b4"/>'].join('\n');
+      final watch = Stopwatch()..start();
+      var turns = 0;
+      final others = Timer.periodic(const Duration(milliseconds: 1), (_) => turns++);
+      final (:drawing, :wrong) = await readSvg(bytesOf(svg('<defs><path id="p" d="M0 1C.5 1 1 .5 1 0S.5 -1 0 -1-1 -.5-1 0-.5 1 0 1z"/></defs><g><g>$points</g></g>')));
+      others.cancel();
+      expect(wrong, null);
+      expect(turns, greaterThan(10), reason: 'the window goes on while it is read');
+      final read = watch.elapsedMilliseconds;
+      (await drawing!.toImage(1200)).dispose();
+      drawing.dispose();
+      if (Platform.environment['SEE'] != null) debugPrint('20000 points: $read ms to read, ${watch.elapsedMilliseconds - read} ms to paint');
+      expect(watch.elapsedMilliseconds, lessThan(8000));
+    });
+  });
+
+  testWidgets('a plot with many long lines and one with many clips is not too much', (tester) async {
+    await tester.runAsync(() async {
+      final lines = [for (var n = 0; n < 1000; n++) 'M0 50${[for (var i = 0; i < 100; i += 2) 'L$i ${50 + (i * 7919 + n * 31) % 20}'].join()}'];
+      expect(await missingIn(lines.map((one) => '<path d="$one" fill="none" stroke="red" stroke-width=".3" stroke-opacity=".5"/>').join()), isEmpty);
+      const clip = '<clipPath id="c"><rect width="90" height="90"/></clipPath>';
+      expect(await missingIn('$clip${'<g clip-path="url(#c)"><circle r="2" cx="50" cy="50" opacity=".5" stroke="red"/></g>' * 5000}'), isEmpty);
+    });
+  });
+
+  testWidgets('any broken file gives a drawing or a reason', (tester) async {
+    await tester.runAsync(() async {
+      final random = Random(3), text = await File('test/pictures/files/many-kinds.svg').readAsString();
+      const pieces = ['<', '>', '"', '/', '-', '1e9', '0', 'NaN', '%', 'url(#pair)', '<g>', '</g>', ' ', '&', ';', '#', '.', 'e', '\u0000', '😀', '<use href="#dots"/>'];
+      for (var i = 0; i < 400; i++) {
+        var broken = text;
+        for (var n = random.nextInt(6); n >= 0; n--) {
+          final from = random.nextInt(broken.length);
+          broken = broken.replaceRange(from, min(broken.length, from + random.nextInt(8)), pieces[random.nextInt(pieces.length)]);
+        }
+        try {
+          final (:drawing, :wrong) = await readSvg(bytesOf(broken));
+          expect(drawing == null, wrong != null);
+          drawing?.dispose();
+        } on Object catch (error, stack) {
+          fail('$broken\n$error\n$stack');
+        }
+      }
+    });
+  });
+
+  test('a drawing is known by how it starts', () {
+    for (final start in ['<svg ', '\ufeff<?xml version="1.0"?><!-- a remark --><svg>', '<!DOCTYPE svg PUBLIC "a">', '<svg:svg xmlns:svg="a">', '\n <svg/>']) {
+      expect(isSvg(bytesOf(start)), true, reason: start);
+    }
+    for (final start in ['', 'svg', '\x89PNG', '<html><p>', '<!DOCTYPE html><html><svg></svg>', '<!-- <svg> --><html>', '<?xml version="1.0"?><html><svg/>', '{"a": "<svg>"}']) {
+      expect(isSvg(bytesOf(start)), false, reason: start);
+    }
+  });
+
+  test('other letters than UTF-8', () {
+    final wide = BytesBuilder()..add([0xff, 0xfe]);
+    for (final code in svg('<text>ä</text>').codeUnits) {
+      wide.add([code & 255, code >> 8]);
+    }
+    expect(isSvg(wide.toBytes()), true);
+    expect(readXml(textOf(wide.toBytes())).parts.single.words, 'ä');
+    expect(readXml(textOf(latin1.encode('<?xml version="1.0" encoding="ISO-8859-1"?>${svg('<text>ä</text>')}'))).parts.single.words, 'ä');
+  });
+
+  testWidgets('the widget shows it in its proportions and says what it is', (tester) async {
+    final handle = tester.ensureSemantics();
+    final drawing = (await tester.runAsync(() => readSvg(bytesOf('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10"/></svg>'))))!.drawing!;
+    await show(tester, Center(child: SizedBox(width: 400, height: 400, child: PictureOf(drawing, label: 'the sales'))));
+    expect(find.bySemanticsLabel('the sales'), findsOneWidget);
+    expect(tester.getRect(find.byType(CustomPaint).last).size, const Size(400, 200));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    drawing.dispose();
+    handle.dispose();
+  });
+}

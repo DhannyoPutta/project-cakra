@@ -1,0 +1,76 @@
+import 'package:cakrawala_app/editor/editor.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../see.dart';
+
+/// What each part of the code is, such as `word:select`. Spaces alone and plain names are left out.
+String seen(String file, String code) => [
+  for (final line in Language.of(file)!.colour(code.split('\n')))
+    [for (final (text, kind) in line) if (kind != null) '$kind:$text'].join(' '),
+].join(' | ');
+
+/// Tells the program what an input program put together so far, as the system does it.
+Future<void> say(WidgetTester tester, int client, List<Map<String, Object>> deltas) async {
+  final message = SystemChannels.textInput.codec.encodeMethodCall(MethodCall('TextInputClient.updateEditingStateWithDeltas', [client, {'deltas': deltas}]));
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage('flutter/textinput', message, (_) {});
+  await tester.pump();
+}
+
+Map<String, Object> delta(String old, String text, int from, int to, {bool isDone = false}) {
+  final all = old.replaceRange(from, to, text), end = from + text.length;
+  return {
+    'oldText': old, 'deltaText': text, 'deltaStart': from, 'deltaEnd': to, 'selectionBase': end, 'selectionExtent': end,
+    'selectionAffinity': 'TextAffinity.downstream', 'selectionIsDirectional': false,
+    'composingBase': isDone ? -1 : from, 'composingExtent': isDone ? -1 : end, if (all.isEmpty) 'empty': true,
+  };
+}
+
+void main() {
+  test('sql', () {
+    expect(seen('a.sql', "SELECT n, 'it''s' FROM \"from\" -- end\nWHERE a1 > 12.5 /* a\nb */ and x"),
+        "word:SELECT text:'it''s' word:FROM text:\"from\" comment:-- end | word:WHERE number:12.5 comment:/* a | comment:b */ word:and");
+    expect(seen('a.sql', "select 'two\nlines' as x"), "word:select text:'two | text:lines' word:as");
+    expect(seen('a.sql', 'select count(*), SUM (a), sum, mine(b)'), 'word:select word:count word:SUM', reason: 'a column can have the name of a function');
+  });
+  test('python', () {
+    expect(seen('a.py', 'def f(x):  # why\n    return f"a \\" # b" + \'c\' * 0x1F'), "word:def comment:# why | word:return text:f\"a \\\" # b\" text:'c' number:0x1F");
+    expect(seen('a.py', '"""one\ntwo""" if None\n""" x """ + y1'), 'text:"""one | text:two""" word:if number:None | text:""" x """');
+  });
+  test('shell and r', () {
+    expect(seen('a.sh', 'if [ "\$a" = \'b\' ]; then # yes\n  echo a#b 3\nfi'), "word:if text:\"\$a\" text:'b' word:then comment:# yes | word:echo number:3 | word:fi");
+    expect(seen('a.r', 'f <- function(x) x + 1 # one'), 'word:function number:1 comment:# one');
+  });
+  test('every line keeps its text', () {
+    const code = "select 'a\n\n  b' , \"x -- 'é 漢字 😀\n/* \n*/ 1.2.3 ''' \\";
+    for (final file in ['a.sql', 'a.py', 'a.sh', 'a.r']) {
+      final lines = Language.of(file)!.colour(code.split('\n'));
+      expect(lines.map((line) => line.map((part) => part.$1).join()).join('\n'), code, reason: file);
+    }
+  });
+
+  testWidgets('the editor takes japanese that is put together step by step', (tester) async {
+    final code = CodeLineEditingController.fromText('ab');
+    int client = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.textInput, (call) async {
+      if (call.method == 'TextInput.setClient') client = (call.arguments as List).first as int;
+      return null;
+    });
+    await show(tester, CodeEditor(controller: code, autofocus: true));
+    code.selection = CodeLineSelection.collapsed(index: 0, offset: 1);
+    await tester.pump();
+    await say(tester, client, [delta('ab', 'n', 1, 1)]);
+    await say(tester, client, [delta('anb', 'に', 1, 2)]);
+    await say(tester, client, [delta('aにb', 'にほん', 1, 2)]);
+    await say(tester, client, [delta('aにほんb', '日本', 1, 4, isDone: true)]);
+    expect(code.text, 'a日本b');
+    await say(tester, client, [delta('a日本b', '語', 3, 3, isDone: true)]);
+    expect(code.text, 'a日本語b');
+    code.undo();
+    await tester.pump();
+    expect(code.text.contains('n') || code.text.contains('に'), isFalse, reason: 'nothing half done comes back: ${code.text}');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+}

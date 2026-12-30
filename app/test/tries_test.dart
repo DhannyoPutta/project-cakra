@@ -156,28 +156,40 @@ void main() {
       expect((trying.open!.question!.id, trying.open!.hasChanged), ('a', false));
       // The project changed just before the yes.
       core.answer = (path, _) => path.endsWith('/allow') ? throw const Refusal('question_changed', 'no') : const <String, Object>{};
-      await trying.allow();
+      await trying.allow('a');
       expect(trying.open, null, reason: 'the new one comes with the state');
       trying.tries = [one({'question': question('b')})];
       expect((trying.open!.question!.id, trying.open!.hasChanged), ('b', true));
       core.answer = (_, _) => const <String, Object>{};
-      await trying.allow();
+      await trying.allow('b');
       expect(paths(), ['/1/run', '/1/allow', '/1/allow', '/1/run']);
       expect(core.asked[2].$2, {'id': 'b'});
       expect(trying.open, null);
       expect(said, isEmpty);
     });
 
+    test('an answer to a question that is gone does nothing', () async {
+      await trying.run(1);
+      trying.tries = [one({'question': question('a')})];
+      trying.tries = [one({'question': question('b')})];
+      await trying.allow('a');
+      trying.tries = [one({'asks': asks('h')})];
+      trying.tries = [one({'asks': asks('i')})];
+      await trying.answer('h', withIt: true);
+      await trying.answer('h', withIt: false);
+      expect([paths(), trying.open!.asks!.id], [['/1/run'], 'i']);
+    });
+
     test('heavy work needs its own yes', () async {
       await trying.run(1);
       trying.tries = [one({'asks': asks('h')})];
       expect(trying.open!.asks!.id, 'h');
-      await trying.answer(withIt: true);
+      await trying.answer('h', withIt: true);
       expect(core.asked.last.$2, {'allow': 'h'});
       expect(trying.open, null);
       trying.tries = [one({'asks': asks('i')})];
       expect(trying.open, isNotNull);
-      await trying.answer(withIt: false);
+      await trying.answer('i', withIt: false);
       expect(trying.open, null);
       expect(core.asked.length, 2);
     });

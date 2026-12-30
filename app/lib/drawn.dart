@@ -1,20 +1,25 @@
 // What the parts of the app draw for each other: a card of a view, a picture, and a page that a step
 // made. All of it can come from a stranger, so nothing of it runs here.
 
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 
+import 'clean.dart';
+import 'core/door.dart' show wordsOf;
 import 'core/here.dart';
+import 'look/theme.dart';
 import 'panel/seen.dart' show Seen;
 import 'panel/sift.dart' show Rows;
 import 'panel/table.dart';
-import 'parts/chart/figure.dart';
-import 'parts/chart/figure_view.dart';
-import 'parts/chart/look.dart';
+import 'parts/chart/for_cards.dart' as charts;
 import 'parts/saving/save.dart' show Files;
 import 'parts/scrolled.dart' show Note;
-import 'state.dart' hide Said, cardOf;
+import 'pictures/picture_of.dart' as svg;
+import 'pictures/svg.dart';
+import 'pictures/xml.dart' show isSvg;
+import 'state.dart' hide cardOf;
 import 'system/system.dart';
 import 'viewer/shown_page.dart';
 import 'views/card_parts.dart';
@@ -29,19 +34,9 @@ class _Chosen implements Files {
   Future<void> give(String name, Uint8List bytes) async => await system.saveFile('Save', name: name, bytes: () => bytes);
 }
 
-Figure _styled(Charted charted) => switch (charted.look) {
-  null => Figure(charted.figure),
-  final look => styled(Figure(charted.figure), ChartLook(look), isShared: charted.isShared),
-};
-
 final cardParts = CardParts(
-  figure: (context, charted) => FigureView(
-    figure: Figure(charted.figure), title: charted.title, hasNote: charted.hasNote, look: charted.look == null ? null : ChartLook(charted.look!), isShared: charted.isShared,
-    isSmall: charted.isSmall, isFar: charted.isFar, askImage: charted.askImage,
-    ask: switch (charted.ask) { null => null, final ask => (row, signal) async => [for (final said in await ask([row.$1, row.$2], signal)) Said(said)] },
-  ),
-  table: (context, rows) => TableGrid(Rows(rows)), page: (context, page) => ShownPage(page.bytes, name: '${page.result} of ${page.step}'), files: const _Chosen(),
-  styled: (charted) => _styled(charted).json, drawing: (card) async => '',
+  figure: charts.figure, styled: charts.styled, drawing: charts.drawing, files: const _Chosen(), table: (context, rows) => TableGrid(Rows(rows)),
+  page: (context, page) => _pageOr(page.bytes, '${page.result} of ${page.step}'),
 );
 
 Widget cardOf(BuildContext context, Shown card, {required Project state, required Set<String> coming}) => ViewCard(shows: card, state: state, coming: coming, parts: cardParts);
@@ -49,10 +44,106 @@ Widget cardOf(BuildContext context, Shown card, {required Project state, require
 /// A result that is a page or a drawing.
 Widget pageOf(Seen step, Result result) => Load<Uint8List>(
   what: (result.name, step.version), load: (server, signal) => server.fetchFile(step.name, result.name, signal: signal),
-  builder: (context, bytes, problem) => problem != null ? Note(sentence(problem)) : bytes == null ? const SizedBox() : ShownPage(bytes, name: '${result.name} of ${step.name}'),
+  builder: (context, bytes, problem) => problem != null ? Note(sentence(problem)) : bytes == null ? const SizedBox() : _pageOr(bytes, '${result.name} of ${step.name}'),
 );
+
+Widget _pageOr(Uint8List bytes, String words) => isSvg(bytes) ? Drawn(bytes, words: words) : _Page(bytes, words: words);
+
+/// A page in its closed viewer. It can go to the browser too, without everything that could reach
+/// the network.
+class _Page extends StatefulWidget {
+  const _Page(this.bytes, {required this.words});
+  final Uint8List bytes;
+  final String words;
+
+  @override
+  State<_Page> createState() => _PageState();
+}
+
+class _PageState extends State<_Page> {
+  String? _why;
+
+  Future<void> _open() async {
+    String? why;
+    try {
+      await system.openOurs(await placePage(Here.of(context).door, widget.bytes));
+    } on Object catch (error) {
+      why = wordsOf(error);
+    }
+    if (mounted) setState(() => _why = why);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    if (_why case final why?) Note(sentence(why)),
+    Expanded(child: ShownPage(widget.bytes, name: widget.words, onBrowser: () => unawaited(_open()))),
+  ]);
+}
 
 Widget pictureOf(BuildContext context, ({String step, String? result, String what, String about}) picture) => Load<Uint8List>(
   what: picture.what, load: (server, signal) => server.fetchFile(picture.step, picture.result, signal: signal),
-  builder: (context, bytes, problem) => problem != null ? Note(sentence(problem)) : bytes == null ? const SizedBox() : OwnPicture(bytes, words: picture.about),
+  builder: (context, bytes, problem) {
+    if (problem != null) return Note(sentence(problem));
+    if (bytes == null) return const SizedBox();
+    return isSvg(bytes) ? Drawn(bytes, words: picture.about) : OwnPicture(bytes, words: picture.about);
+  },
 );
+
+/// A drawing in SVG, in its own size as long as there is room. It is read once.
+class Drawn extends StatefulWidget {
+  const Drawn(this.bytes, {super.key, required this.words});
+  final Uint8List bytes;
+
+  /// What a screen reader says.
+  final String words;
+
+  @override
+  State<Drawn> createState() => _DrawnState();
+}
+
+class _DrawnState extends State<Drawn> {
+  ({Drawing? drawing, String? wrong})? _read;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(Drawn old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.bytes, widget.bytes)) unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final bytes = widget.bytes, read = await readSvg(bytes);
+    // Another one came in the meantime, or nobody waits any more.
+    if (!mounted || !identical(bytes, widget.bytes)) return read.drawing?.dispose();
+    final before = _read?.drawing;
+    setState(() => _read = read);
+    before?.dispose();
+  }
+
+  @override
+  void dispose() {
+    _read?.drawing?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final read = _read;
+    if (read == null) return const SizedBox();
+    final (:drawing, :wrong) = read;
+    if (drawing == null) return Note('This drawing cannot be shown: ${wrong ?? 'nobody knows why'}.');
+    final Drawing(:size, :missing) = drawing;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (missing.isNotEmpty) Note('Not everything of it shows here: ${missing.join(', ')}.'),
+      Flexible(child: ConstrainedBox(
+        constraints: BoxConstraints.loose(size),
+        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: AspectRatio(aspectRatio: size.aspectRatio, child: svg.PictureOf(drawing, label: widget.words))),
+      )),
+    ]);
+  }
+}

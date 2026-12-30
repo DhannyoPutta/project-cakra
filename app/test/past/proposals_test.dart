@@ -180,7 +180,7 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     final (proposing, _, _) = await placed(tester, pick: 'robust');
-    await proposing.take(About(all['robust'] as Json));
+    await proposing.take(About(all['robust'] as Json), proposing.what);
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('cp /home', findRichText: true).last);
     await tester.pumpAndSettle();
@@ -212,6 +212,15 @@ void main() {
     expect(posts(bed), isEmpty);
     slow.complete(all['robust']);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a click on a proposal that is drawn, but changed, answers nothing', (tester) async {
+    final (proposing, bed, _) = await placed(tester, pick: 'robust');
+    proposing.proposals = Proposals({...offers, 'all': [louder, {...robust, 'id': 'newer'}]});
+    await tester.tap(buttonOf('Take 2 steps'));
+    await tester.pumpAndSettle();
+    expect(posts(bed), isEmpty);
+    expect(wordsIn(tester), contains('Your agent changed this proposal since you looked at it.'));
   });
 
   testWidgets('a reason that is typed stays when another tab shows, and Escape closes it', (tester) async {

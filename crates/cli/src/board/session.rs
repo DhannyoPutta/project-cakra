@@ -45,7 +45,7 @@ use super::terminal::Terminal;
 use super::tries::{self, Tries};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
-use crate::show::plain;
+use crate::show::{plain, warn};
 use crate::{connect, engine, history, own_program, preflight, progress, use_logins};
 
 /// How long to wait for the end of a run before we leave. What still works then ends with
@@ -554,7 +554,7 @@ impl Session {
         // Where a card with this name stood before says nothing about the new one.
         let place = BTreeMap::from([(name.to_owned(), None)]);
         if let Err(message) = places::write(&self.folder, &place) {
-            eprintln!("{}", plain(&message));
+            warn(&plain(&message));
         }
         Ok(())
     }
@@ -724,7 +724,7 @@ impl Session {
             let place = BTreeMap::from([(charts::card_of(&chart), place)]);
             // The chart itself is there, and stands where its wire leads.
             if let Err(message) = places::write(&self.folder, &place) {
-                eprintln!("{}", plain(&message));
+                warn(&plain(&message));
             }
             if matches!(change, charts::Change::Delete { .. }) {
                 let going = going.map(|(file, place)| place.into_iter().chain([file]).collect());
@@ -902,7 +902,7 @@ impl Session {
             Change::Rename { step, name } if step != name => {
                 for rename in [views::rename, charts::rename, stories::rename] {
                     if let Err(message) = rename(&self.folder, step, name) {
-                        eprintln!("{}", plain(&message));
+                        warn(&plain(&message));
                     }
                 }
                 // A chart that is gone can still come back.
@@ -933,7 +933,7 @@ impl Session {
         };
         // The change itself is done, and the card then stands where the wires lead.
         if let Err(message) = placed {
-            eprintln!("{}", plain(&message));
+            warn(&plain(&message));
         }
         if !matches!(change, Change::Delete { .. } | Change::Disconnect { .. }) {
             return Ok(None);

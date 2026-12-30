@@ -65,7 +65,7 @@ void main() {
   test('what is ticked is taken, and then it is a choice of its own again', () async {
     final (proposing, door, said) = proposingWith(given([one('robust')]), (_) => taken);
     proposing.tick('robust', 'b');
-    await proposing.take(aboutOf('robust'));
+    await proposing.take(aboutOf('robust'), proposing.what);
     expect([door.paths.single, door.asked.single.body], ['/proposals/robust/take', {'steps': ['a'], 'id': 'i1'}]);
     expect((proposing.done! as TakenDone).taken.files, ['a.sql']);
     expect([proposing.wanted, said], [null, <String>[]]);
@@ -75,17 +75,36 @@ void main() {
 
   test('nothing is taken before what somebody typed is saved, and only once', () async {
     final (unsaved, quiet, why) = proposingWith(given([one('robust')]), (_) => taken, unsaved: 'The code of `a` is not saved.');
-    await unsaved.take(aboutOf('robust'));
+    await unsaved.take(aboutOf('robust'), unsaved.what);
     expect([quiet.asked, why, unsaved.done], [<Asked>[], ['The code of `a` is not saved.'], null]);
     final answer = Completer<Json>();
     final (proposing, door, _) = proposingWith(given([one('robust')]), (_) => answer.future);
-    final first = proposing.take(aboutOf('robust'));
+    final first = proposing.take(aboutOf('robust'), proposing.what);
     expect(proposing.isSending, true);
-    await proposing.take(aboutOf('robust'));
-    await proposing.refuse(aboutOf('robust'), '');
+    await proposing.take(aboutOf('robust'), proposing.what);
+    await proposing.refuse(aboutOf('robust'), proposing.what, '');
     answer.complete(taken);
     await first;
     expect([door.asked.length, proposing.isSending], [1, false]);
+  });
+
+  test('what was read for other ticks, or before the agent changed it, is neither taken nor refused', () async {
+    final (proposing, door, _) = proposingWith(given([one('robust')]), (_) => taken);
+    proposing.look(proposing.shown!);
+    final read = proposing.what;
+    Future<void> answer(String what) async {
+      await proposing.take(aboutOf('robust'), what);
+      await proposing.refuse(aboutOf('robust'), what, '');
+    }
+
+    proposing.tick('robust', 'b');
+    await answer(read);
+    proposing.tick('robust', 'b');
+    proposing.proposals = given([one('robust', id: '2')]);
+    await answer(read);
+    // Nobody looked at it again.
+    await answer(proposing.what);
+    expect(door.asked, isEmpty);
   });
 
   test('a refusal takes its reason along, and says what was left', () async {
@@ -93,11 +112,11 @@ void main() {
     final (proposing, door, said) = proposingWith(given([one('robust')]), (_) => {'earlier': earlier});
     proposing.setWhy('robust', 'too slow');
     expect(proposing.why, 'too slow');
-    await proposing.refuse(aboutOf('robust'), proposing.why!);
+    await proposing.refuse(aboutOf('robust'), proposing.what, proposing.why!);
     expect([door.paths.single, door.asked.single.body], ['/proposals/robust/refuse', {'id': 'p1', 'why': 'too slow'}]);
     expect([proposing.why, proposing.done, said.single], [null, null, '`robust` is refused. Your agent reads your reason when it looks again.']);
     earlier = [{'files': ['a.sql'], 'new': <String>[], 'place': 'old', 'command': null}];
-    await proposing.refuse(aboutOf('robust'), ' ');
+    await proposing.refuse(aboutOf('robust'), proposing.what, ' ');
     expect(proposing.done, isA<RefusedDone>());
     expect([proposing.done!.earlier.single.place, said.last], ['old', '`robust` is refused. Your agent hears that when it looks again.']);
   });
@@ -105,7 +124,7 @@ void main() {
   test('what goes wrong is said, and the choice stays', () async {
     final (proposing, _, said) = proposingWith(given([one('robust')]), (_) => throw const Refusal('stale', 'Your agent changed it.'));
     proposing.tick('robust', 'b');
-    await proposing.take(aboutOf('robust'));
+    await proposing.take(aboutOf('robust'), proposing.what);
     expect([said, proposing.wanted, proposing.done], [['Your agent changed it.'], ['a'], null]);
   });
 }

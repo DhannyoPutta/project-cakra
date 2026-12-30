@@ -446,6 +446,12 @@ pub fn say(text: &str) {
     let _ = writeln!(io::stdout(), "{text}");
 }
 
+/// For the board, which goes on also if nobody can read this any more. `eprintln!` would panic
+/// in the middle of a change.
+pub fn warn(text: &str) {
+    let _ = writeln!(io::stderr(), "{text}");
+}
+
 /// Whether there is a file for one. It can still be wrong or not readable.
 pub fn has_project(folder: &Path) -> bool {
     let file = folder.join("cakrawala.toml");

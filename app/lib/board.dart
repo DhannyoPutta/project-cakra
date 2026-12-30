@@ -13,6 +13,7 @@ import 'change.dart';
 import 'charts/chart_face.dart';
 import 'charts/charts.dart';
 import 'charts/new_chart.dart';
+import 'code/code.dart';
 import 'core/here.dart';
 import 'core/server.dart';
 import 'desk.dart';
@@ -21,6 +22,7 @@ import 'history/history_tab.dart';
 import 'history/then.dart';
 import 'history/top.dart';
 import 'look/theme.dart';
+import 'look/wear.dart' show Look;
 import 'mistakes.dart';
 import 'panel/areas.dart' show leastOf, lowest;
 import 'panel/arranging.dart';
@@ -38,8 +40,11 @@ import 'projects.dart' show Leave;
 import 'proposals/proposals.dart';
 import 'proposals/proposals_tab.dart';
 import 'run_button.dart';
+import 'scratch/scratchpad.dart';
 import 'state.dart' hide cardOf;
 import 'story/on_board.dart' as told;
+import 'story/story.dart';
+import 'story/story_then.dart';
 import 'summary.dart';
 import 'tabs/closing.dart';
 import 'terminal/terminal.dart';
@@ -73,8 +78,8 @@ class Board extends StatefulWidget {
 class _BoardState extends State<Board> {
   late final desk = Desk(widget.server, widget.state, hasTerminal: widget.hasTerminal, arranging: widget.arranging, isTelling: widget.isTelling);
 
-  /// Around the cards, and around the tabs of a project without cards.
-  final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _bare = FocusNode(skipTraversal: true, canRequestFocus: false);
+  /// Around the canvas, and around that and all tabs.
+  final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _inside = FocusNode(skipTraversal: true, canRequestFocus: false);
 
   late final _onlyProject = BarOf.ofProjectOnly();
 
@@ -95,14 +100,22 @@ class _BoardState extends State<Board> {
     widget.leaving.remove(widget.at);
     desk.dispose();
     _cards.dispose();
-    _bare.dispose();
+    _inside.dispose();
     super.dispose();
   }
 
-  /// The keyboard goes on where most of the work is, after what had it is gone.
+  /// After somebody left an earlier run, the keyboard goes to the canvas, and not to a card, which the arrow keys would
+  /// move. Without cards, it goes to the open tab. What is around the others comes last in the list.
   void _toCards() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) (desk.isBare ? _bare : _cards).traversalDescendants.firstOrNull?.requestFocus();
+    if (mounted) (desk.isBare ? _inside.traversalDescendants.firstOrNull : _cards.traversalDescendants.lastOrNull)?.requestFocus();
   });
+
+  /// After a question whose button is gone, the keyboard goes to what the open tab shows. A hidden panel has only a row.
+  void _toPanel() {
+    final all = [for (final one in _inside.traversalDescendants) if (one.context?.findAncestorWidgetOfExactType<StepPanel>() != null) one];
+    final body = all.map((one) => Scrolled.maybeOf(one.context!)).nonNulls.firstOrNull;
+    body != null ? body.focus() : all.firstOrNull?.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) => Here(server: widget.server, child: Stack(children: [
@@ -129,7 +142,8 @@ class _BoardState extends State<Board> {
     // With a mistake there is no grade to show.
     final hasSummary = state.steps != null || state.run != null || state.trouble != null || mistakes == null;
     final named = state.name != null ? state : Project({...state.json, 'name': desk.good?.name});
-    var isUnderTab = widget.isUnderTab;
+    // Only what is highest stands under the tab.
+    var isUnderTab = widget.isUnderTab && undecided == null;
     bool first() {
       final was = isUnderTab;
       isUnderTab = false;
@@ -138,11 +152,11 @@ class _BoardState extends State<Board> {
 
     return [
       if (undecided != null)
-        Closing(
-          key: ValueKey('${undecided.tab} ${undecided.step}'), open: undecided, onKept: () => desk.decide(isKept: true), onStay: () => desk.decide(isKept: false),
-          onCompare: desk.compareUndecided,
-        ),
-      if (then != null) PastLine(key: const ValueKey('past'), history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards)
+        _underTab(ValueKey('${undecided.tab} ${undecided.step}'), widget.isUnderTab, Closing(
+          open: undecided, onKept: () => desk.decide(isKept: true), onStay: () => desk.decide(isKept: false), onCompare: desk.compareUndecided,
+        )),
+      if (then != null)
+        _underTab(const ValueKey('past'), first(), PastLine(history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards))
       else ...[
         if (hasSummary)
           Summary(key: const ValueKey('summary'), state: named, isUnderTab: first(), side: state.steps == null && state.run == null ? null : RunButton(state: state, runs: desk.runs)),
@@ -155,20 +169,25 @@ class _BoardState extends State<Board> {
     ];
   }
 
-  Widget _flow() {
-    if (desk.isBare) return Focus(focusNode: _bare, child: _question() ?? _panel(_onlyProject));
-    return Areas(
-      arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
-      cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
-    );
-  }
+  /// Fills the round corner on which the tab stands.
+  Widget _underTab(Key key, bool isUnder, Widget child) => Stack(key: key, children: [
+    if (isUnder) Positioned(left: 0, top: 0, width: Shapes.roundPanel, height: Shapes.roundPanel, child: ColoredBox(color: Look.of(context).colours.panel)),
+    child,
+  ]);
+
+  Widget _flow() => Focus(focusNode: _inside, child: desk.isBare ? _question() ?? _panel(_onlyProject) : _areas());
+
+  Widget _areas() => Areas(
+    arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
+    cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
+  );
 
   /// What has to be answered first, in place of the largest area.
   Widget? _question() {
     final Desk(:history, :runs, :trying) = desk;
-    if (history.asked != null) return AskBack(history: history, onNowhere: _toCards);
-    if (runs.open != null) return Asking.ofRun(runs, onNowhere: _toCards);
-    if (trying.open != null) return Asking.ofTry(trying, onNowhere: _toCards);
+    if (history.asked != null) return AskBack(history: history, onNowhere: _toPanel);
+    if (runs.open != null) return Asking.ofRun(runs, onNowhere: _toPanel);
+    if (trying.open != null) return Asking.ofTry(trying, onNowhere: _toPanel);
     return desk.isDrafting ? _form() : null;
   }
 
@@ -234,6 +253,14 @@ class _BoardState extends State<Board> {
     };
   }
 
+  Widget _story(Seen step) {
+    final Desk(:then, :shown, :state, :telling) = desk;
+    if (then != null) return StoryThen(step: step.name, state: then, parts: cardParts);
+    final story = state.stories[step.name];
+    // Another one as soon as the file is, or what the project says about it.
+    return Story(step: step.name, state: shown, edits: telling, version: '${step.timesOfCode} ${story?.version} ${story?.trouble}', parts: cardParts);
+  }
+
   Widget _panel(BarOf bar) {
     final Desk(:step, :then, :state, :shown, :history, :order) = desk;
     Widget soft(String words) => Scrolled.one(Note(words));
@@ -242,8 +269,8 @@ class _BoardState extends State<Board> {
       state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
       edits: desk.edits, telling: desk.telling,
       others: Others(
-        code: (step) => soft('Code'), story: (step) => soft('Story'), terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
-        scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : soft('Scratchpad'),
+        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
+        scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : Scratchpad(state: shown, trying: desk.trying, onStep: (name) => desk.goTo(name, 'Result')),
         views: (_) => Scrolled.one(then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
         history: (_) => Scrolled.one(HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
         proposals: (_) => then != null

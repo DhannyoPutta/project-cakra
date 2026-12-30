@@ -8,6 +8,9 @@ import 'package:flutter/scheduler.dart';
 
 import '../core/door.dart';
 import '../core/server.dart';
+import '../parts/photo.dart';
+import '../pictures/svg.dart';
+import '../pictures/xml.dart';
 import '../state.dart' show Step;
 
 typedef _Key = ({String step, String result});
@@ -72,15 +75,16 @@ class CardPictures extends ChangeNotifier {
   }
 
   static Future<ui.Image> _read(Uint8List file) async {
-    final codec = await ui.instantiateImageCodecWithSize(await ui.ImmutableBuffer.fromUint8List(file), getTargetSize: (width, height) {
-      if (width <= _most && height <= _most) return const ui.TargetImageSize();
-      return width > height ? const ui.TargetImageSize(width: _most) : const ui.TargetImageSize(height: _most);
-    });
-    try {
-      return (await codec.getNextFrame()).image;
-    } finally {
-      codec.dispose();
+    if (isSvg(file)) {
+      final (:drawing, :wrong) = await readSvg(file);
+      if (drawing == null) throw Unreadable(wrong!);
+      try {
+        return await drawing.toImage(_most);
+      } finally {
+        drawing.dispose();
+      }
     }
+    return (await readPhoto(file, longest: _most)).image;
   }
 
   void _put(_Key key, ui.Image? image) {

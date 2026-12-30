@@ -70,6 +70,14 @@ void main() {
       await server.close(force: true);
     });
 
+    test('it never goes through a proxy of the computer', () async {
+      final (_, server) = await core((request) async => say(request, 1));
+      final client = HttpClient()..findProxy = (_) => 'PROXY 127.0.0.1:9';
+      final door = Door('http://127.0.0.1:${server.port}/#key=abc', client: client);
+      expect(await door.get('/x'), 1);
+      await server.close(force: true);
+    });
+
     test('a no is a sentence', () async {
       final (door, server) = await core((request) async => say(request, {'error': 'no_key', 'message': 'open it again'}, status: 401, proof: null));
       await expectLater(door.get('/x'), throwsA(isA<Refusal>().having((no) => no.message, 'message', 'open it again')));
@@ -83,6 +91,23 @@ void main() {
       await expectLater(door.get('/x'), throwsA(isA<Refusal>().having((no) => no.error, 'error', 'stranger')));
       await expectLater(door.get('/x'), throwsA(isA<Refusal>()));
       expect(asked, 2);
+      await server.close(force: true);
+    });
+
+    test('after it is closed, whoever listens or asks hears that the core has ended', () async {
+      final (door, server) = await core((request) async {
+        request.response
+          ..bufferOutput = false
+          ..headers.set('Cakrawala-Proof', 'p1')
+          ..write('event: tabs\ndata: {"tabs":[]}\n\n');
+        await request.response.flush();
+      });
+      final news = await follow(door, [4], Signal(), again: const Duration(milliseconds: 10)).map((one) {
+        if (one is RowNews) door.close();
+        return one;
+      }).toList();
+      expect((news.last as LostNews).why, 'Cakrawala has ended. Start it again.');
+      await expectLater(door.get('/x'), throwsA(isA<Refusal>()));
       await server.close(force: true);
     });
 
