@@ -75,3 +75,4 @@ flutter:
     - fonts/Selawik-OFL.txt
     - fonts/CascadiaMono-OFL.txt
     - fonts/KaTeX-LICENSE.txt
+    - lib/xterm/LICENSE

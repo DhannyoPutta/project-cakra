@@ -70,6 +70,6 @@ void main() {
     addLicences();
     final all = await licences();
     expect(all.firstWhere((one) => one.of.contains('Selawik')).text, contains('SIL OPEN FONT LICENSE'));
-    expect(all.expand((one) => one.of), containsAll(['CascadiaMono', 'KaTeX']));
+    expect(all.expand((one) => one.of), containsAll(['CascadiaMono', 'KaTeX', 'xterm']));
   });
 }
