@@ -47,13 +47,15 @@ class BedState extends State<Bed> {
     if (old.flow != widget.flow) places = widget.flow.places;
   }
 
+  void choose(String? name) => setState(() => chosen = name);
+
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: Look.of(context).colours.page,
     child: Padding(
       padding: EdgeInsets.all(widget.air),
       child: Canvas(
-        cards: widget.flow.cards, wires: widget.flow.wires, places: places, chosen: chosen, onChoose: (name) => setState(() => chosen = name),
+        cards: widget.flow.cards, wires: widget.flow.wires, places: places, chosen: chosen, onChoose: choose,
         onPlace: widget.isFixed ? null : (name, at) => setState(() => places = {...places, name: at}),
         isSnapping: isSnapping, onSnap: (isOn) => setState(() => isSnapping = isOn), tidyWords: 'Tidy up', onTidy: () => setState(() => places = widget.flow.places),
         telling: widget.telling, editing: widget.editing, turning: widget.turning, onFold: widget.onFold, face: widget.face, pictures: widget.pictures,
@@ -65,15 +67,15 @@ class BedState extends State<Bed> {
 extension Board on WidgetTester {
   Scene get scene => state<CanvasState>(find.byType(Canvas)).scene;
   BedState get bed => state<BedState>(find.byType(Bed));
-  View get view => scene.view;
+  View get seen => scene.view;
   Offset placeOf(String name) => scene.placeOf(name);
 
   /// Where the canvas is in the window.
   Offset get corner => getTopLeft(find.byType(Canvas));
 
   /// A place of the board, in the window.
-  Offset inWindow(Offset at) => corner + toWindow(view, at);
-  Rect boxOf(String name) => boxInWindow(view, scene.placeOf(name) & scene.byName[name]!.size).shift(corner);
+  Offset inWindow(Offset at) => corner + toWindow(seen, at);
+  Rect boxOf(String name) => boxInWindow(seen, scene.placeOf(name) & scene.byName[name]!.size).shift(corner);
 
   /// The middle of the head of a card, in the window.
   Offset gripOf(String name) => boxOf(name).topCenter + const Offset(0, 12);
@@ -81,9 +83,9 @@ extension Board on WidgetTester {
   /// The words of the card that has the keyboard.
   String? get focused => FocusManager.instance.primaryFocus?.debugLabel;
 
-  Future<void> press(LogicalKeyboardKey key, {bool isShift = false}) async {
+  Future<void> key(LogicalKeyboardKey which, {bool isShift = false}) async {
     if (isShift) await sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-    await sendKeyEvent(key);
+    await sendKeyEvent(which);
     if (isShift) await sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await pump();
   }

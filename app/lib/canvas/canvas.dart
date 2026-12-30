@@ -156,6 +156,9 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   /// The one that gets the keyboard because of a click. Nothing moves away under the pointer for that.
   FocusNode? _asked;
 
+  /// The card that had the keyboard before the canvas went to another place of the app.
+  String? _wasFocused;
+
   /// Only somebody who uses the keyboard needs to see where the focus is.
   bool _usesPointer = false;
   String _said = '';
@@ -205,6 +208,24 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     _show();
   }
 
+  /// The cards leave the focus before the board does, or it would still go to one of them.
+  @override
+  void deactivate() {
+    _wasFocused = _focused;
+    for (final one in _attached.values) {
+      one.detach();
+    }
+    _attached.clear();
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    _tieNodes();
+    _nodes[_wasFocused]?.requestFocus();
+  }
+
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_hearAll);
@@ -234,7 +255,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   void _tieNodes() {
     for (final name in _nodes.keys.toList()) {
       final card = scene.byName[name];
-      if (card != null && (card.chart == null) == _attached.containsKey(name)) continue;
+      if (card != null && (card.chart == null || !_attached.containsKey(name))) continue;
       // Whoever was on a card that is gone goes on with the board.
       if (_nodes[name]!.hasFocus) _board.requestFocus();
       _attached.remove(name);
