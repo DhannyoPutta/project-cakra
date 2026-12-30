@@ -1,0 +1,227 @@
+// Shows equations with the letters of KaTeX.
+//
+// `Equation` is one on its own line. `equationSpans` gives one as parts of a text, which can go on
+// in the next line after a sign such as `=`, as KaTeX does it.
+
+import 'dart:math';
+
+import 'package:flutter/widgets.dart';
+
+import '../look/theme.dart';
+import '../look/wear.dart';
+import 'read.dart';
+import 'set.dart';
+import 'shapes.dart';
+
+/// The letters of KaTeX look small next to those of the app.
+const _larger = 1.21;
+
+/// What was set, or why not. A story asks for the same ones each time a letter is typed.
+final _done = <(String, bool), ({List<List<Box>> lines, String? wrong})>{};
+const _mostDone = 300;
+
+({List<List<Box>> lines, String? wrong}) _set(String text, bool isBlock) {
+  if (_done[(text, isBlock)] case final done?) return done;
+  if (_done.length >= _mostDone) _done.clear();
+  try {
+    return _done[(text, isBlock)] = (lines: setEquation(readEquation(text), isBlock: isBlock, measure: _measure), wrong: null);
+  } on Mistake catch (mistake) {
+    return _done[(text, isBlock)] = (lines: const [], wrong: mistake.why);
+  }
+}
+
+/// Why it cannot be drawn, as the end of "It cannot be drawn: …". `null` when it can.
+String? wrongWith(String text, {required bool isBlock}) => _set(text, isBlock).wrong;
+
+TextStyle _styleOf(String font, double size, Color? colour) => TextStyle(
+  fontFamily: font.isEmpty ? Fonts.text : 'KaTeX_$font', fontFamilyFallback: font.isEmpty ? Fonts.others : null,
+  fontSize: size, color: colour, height: 1, decoration: TextDecoration.none, fontWeight: FontWeight.normal, letterSpacing: 0, wordSpacing: 0,
+);
+
+(double, double, double) _measure(String text, double scale) {
+  final painter = TextPainter(text: TextSpan(text: text, style: _styleOf('', 100, null)), textDirection: TextDirection.ltr)..layout();
+  final width = painter.width / 100;
+  painter.dispose();
+  return (width * scale, 0.75 * scale, 0.2 * scale);
+}
+
+/// An equation in the middle of its own line. A longer one than the place can be moved.
+class Equation extends StatelessWidget {
+  const Equation(this.text, {super.key, this.size = Fonts.size, this.colour});
+  final String text;
+
+  /// Of the words around it.
+  final double size;
+  final Color? colour;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = Look.of(context);
+    final (:lines, :wrong) = _set(text, true);
+    if (wrong != null) return Text.rich(TextSpan(children: _instead(text, wrong, look, size)), textAlign: TextAlign.center);
+    return Semantics(
+      label: text, excludeSemantics: true,
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Column(mainAxisSize: MainAxisSize.min, spacing: size / 2, children: [
+            for (final line in lines) _Drawn(joined(line), size * _larger, colour ?? look.colours.text),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// An equation between other words.
+List<InlineSpan> equationSpans(String text, Look look, {double size = Fonts.size, Color? colour}) {
+  final (:lines, :wrong) = _set(text, false);
+  if (wrong != null) return _instead(text, wrong, look, size);
+  var isFirst = true;
+  final spans = <InlineSpan>[];
+  for (final (i, line) in lines.indexed) {
+    if (i > 0) spans.add(const TextSpan(text: '\n'));
+    for (final piece in line) {
+      final drawn = _Drawn(piece, size * _larger, colour ?? look.colours.text);
+      spans.add(WidgetSpan(
+        alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic,
+        // Only one piece says what the whole is.
+        child: isFirst ? Semantics(label: text, excludeSemantics: true, child: drawn) : ExcludeSemantics(child: drawn),
+      ));
+      isFirst = false;
+    }
+  }
+  return spans;
+}
+
+List<InlineSpan> _instead(String text, String wrong, Look look, double size) => [
+  TextSpan(text: text, style: look.words(size: size, isCode: true)),
+  TextSpan(text: ' It cannot be drawn: $wrong.', style: look.words(size: size, colour: look.colours.extreme)),
+];
+
+class _Drawn extends LeafRenderObjectWidget {
+  const _Drawn(this.box, this.size, this.colour);
+  final Box box;
+  final double size;
+  final Color colour;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderDrawn(box, size, colour);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderDrawn renderObject) => renderObject.change(box, size, colour);
+}
+
+class _RenderDrawn extends RenderBox {
+  _RenderDrawn(this._box, this._em, this._colour);
+  Box _box;
+  double _em;
+  Color _colour;
+
+  /// Everything there is to paint. Made when it is painted for the first time.
+  List<void Function(Canvas, Offset)>? _strokes;
+  final _letters = <TextPainter>[];
+
+  void change(Box box, double em, Color colour) {
+    if (box == _box && em == _em && colour == _colour) return;
+    final isSameSize = em == _em && box == _box;
+    _box = box;
+    _em = em;
+    _colour = colour;
+    _forget();
+    isSameSize ? markNeedsPaint() : markNeedsLayout();
+  }
+
+  void _forget() {
+    for (final letter in _letters) {
+      letter.dispose();
+    }
+    _letters.clear();
+    _strokes = null;
+  }
+
+  @override
+  void dispose() {
+    _forget();
+    super.dispose();
+  }
+
+  Size get _own => Size(max(0, _box.width * _em), (_box.height + _box.depth) * _em);
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(_own);
+  @override
+  void performLayout() => size = constraints.constrain(_own);
+  @override
+  double computeMinIntrinsicWidth(double height) => _own.width;
+  @override
+  double computeMaxIntrinsicWidth(double height) => _own.width;
+  @override
+  double computeMinIntrinsicHeight(double width) => _own.height;
+  @override
+  double computeMaxIntrinsicHeight(double width) => _own.height;
+  @override
+  double computeDistanceToActualBaseline(TextBaseline baseline) => _box.height * _em;
+  @override
+  double computeDryBaseline(BoxConstraints constraints, TextBaseline baseline) => _box.height * _em;
+  @override
+  bool hitTestSelf(Offset position) => true;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final strokes = _strokes ??= _strokesOf(_box);
+    for (final stroke in strokes) {
+      stroke(context.canvas, offset);
+    }
+  }
+
+  List<void Function(Canvas, Offset)> _strokesOf(Box box) {
+    final strokes = <void Function(Canvas, Offset)>[];
+    _collect(box, 0, _box.height, strokes);
+    return strokes;
+  }
+
+  Color _in(int? colour) => colour == null ? _colour : Color(0xff000000 | colour);
+
+  /// `x` and `y` are where its baseline starts, in em.
+  void _collect(Box box, double x, double y, List<void Function(Canvas, Offset)> strokes) {
+    switch (box) {
+      case Empty():
+        break;
+      case Pile(:final parts):
+        for (final part in parts) {
+          _collect(part.box, x + part.x, y + part.y, strokes);
+        }
+      case Letter(:final text, :final font, :final scale, :final colour):
+        final letter = TextPainter(text: TextSpan(text: text, style: _styleOf(font, scale * _em, _in(colour))), textDirection: TextDirection.ltr)..layout();
+        _letters.add(letter);
+        final place = Offset(x * _em, y * _em - letter.computeDistanceToActualBaseline(TextBaseline.alphabetic));
+        strokes.add((canvas, offset) => letter.paint(canvas, offset + place));
+      case Rule(:final colour, :final frame?):
+        final line = max(1.0, frame * _em), paint = Paint()..color = _in(colour)..style = PaintingStyle.stroke..strokeWidth = line;
+        final rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em).deflate(line / 2);
+        strokes.add((canvas, offset) => canvas.drawRect(rect.shift(offset), paint));
+      case Rule(:final colour, :final isJoined):
+        final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, y * _em);
+        strokes.add((canvas, offset) => canvas.drawRect(isJoined ? rect.shift(offset) : _sharp(rect.shift(offset)), paint));
+      case Shape(:final colour, :final from, :final to):
+        final paint = Paint()..color = _in(colour), left = x * _em, top = (y - box.height) * _em;
+        final path = pathOf(box.path, across: box.across * _em, down: box.down * _em, at: Offset(left + box.moved * _em, top));
+        // As wide as the place, but what is drawn may be a bit lower or higher than it.
+        final clip = from == null ? null : Rect.fromLTRB(left + from * _em, top - _em, left + to! * _em, y * _em + _em);
+        strokes.add((canvas, offset) {
+          canvas.save();
+          canvas.translate(offset.dx, offset.dy);
+          if (clip != null) canvas.clipRect(clip);
+          canvas.drawPath(path, paint);
+          canvas.restore();
+        });
+    }
+  }
+
+  /// A thin line is at least one pixel thick and starts at a whole one. Between two, it would be grey.
+  static Rect _sharp(Rect line) {
+    if (line.width < line.height) return Rect.fromLTWH(line.left.roundToDouble(), line.top, max(1, line.width), line.height);
+    return Rect.fromLTWH(line.left, line.top.roundToDouble(), line.width, max(1, line.height));
+  }
+}

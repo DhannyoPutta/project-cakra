@@ -1,5 +1,6 @@
 {
  "asks": null,
+ "charts": [],
  "folder": "/home/me/cafe",
  "is_running_elsewhere": false,
  "last_run": {
@@ -18,6 +19,7 @@
  "looks": 1,
  "mistakes": null,
  "name": "cafe",
+ "open_cards": [],
  "order": [
   "sales",
   "daily",
@@ -46,6 +48,11 @@
  },
  "placed": 0,
  "places": {},
+ "proposals": {
+  "all": [],
+  "halves": [],
+  "trouble": null
+ },
  "question": null,
  "run": null,
  "steps": [
@@ -348,7 +355,10 @@
    }
   }
  ],
+ "stories": {},
+ "tries": [],
  "trouble": null,
+ "views": [],
  "warnings": [],
  "wires": [
   {

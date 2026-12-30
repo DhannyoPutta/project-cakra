@@ -61,6 +61,18 @@ class Core {
     throw const Refusal('other_core', 'This app and the Cakrawala next to it do not fit together. Install both again');
   }
 
+  /// Brings another folder to the core that is there. It opens as a tab.
+  static Future<void> bring(String folder, {String? from}) async {
+    try {
+      final other = await start(folder: folder, from: from);
+      // There was none any more.
+      await other.stop();
+    } on Elsewhere {
+      return;
+    }
+    throw const Refusal('trouble', 'Cakrawala does not answer. It may have ended; then start it again.');
+  }
+
   /// It first ends what runs.
   Future<void> stop() async {
     door.close();

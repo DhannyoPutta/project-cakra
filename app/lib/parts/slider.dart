@@ -28,7 +28,8 @@ String _plain(num value) => '$value';
 
 class Slider extends StatelessWidget {
   const Slider({
-    super.key, required this.words, required this.value, required this.from, required this.to, required this.onSlide, this.step = 1, this.say = _plain, this.isOff = false,
+    super.key, required this.words, required this.value, required this.from, required this.to, required this.onSlide, this.step = 1, this.say = _plain,
+    this.isOff = false,
     this.width = 180,
   });
 
@@ -54,7 +55,8 @@ typedef Ends = ({num from, num to});
 /// Two handles that never go past each other.
 class Range extends StatelessWidget {
   const Range({
-    super.key, required this.words, required this.value, required this.from, required this.to, required this.onSlide, this.step = 1, this.say = _plain, this.isOff = false,
+    super.key, required this.words, required this.value, required this.from, required this.to, required this.onSlide, this.step = 1, this.say = _plain,
+    this.isOff = false,
     this.width = 180,
   });
 
@@ -96,7 +98,8 @@ class _Beside extends StatelessWidget {
 /// The line with one or two handles.
 class _Way extends StatefulWidget {
   const _Way({
-    required this.names, required this.values, required this.from, required this.to, required this.step, required this.say, required this.isOff, required this.width,
+    required this.names, required this.values, required this.from, required this.to, required this.step, required this.say, required this.isOff,
+    required this.width,
     required this.onSlide,
   });
   final List<String> names;
@@ -117,6 +120,12 @@ class _WayState extends State<_Way> {
 
   /// The one that the keyboard came to.
   int? _ringed;
+
+  @override
+  void initState() {
+    super.initState();
+    watchKeys();
+  }
 
   @override
   void dispose() {
@@ -198,10 +207,11 @@ class _WayState extends State<_Way> {
               onIncrease: isOff ? null : () => _turn(i, values[i] + step), onDecrease: isOff ? null : () => _turn(i, values[i] - step),
               child: Focus(
                 focusNode: _nodes[i], canRequestFocus: !isOff, onKeyEvent: (_, event) => _onKey(i, event),
-                onFocusChange: (hasFocus) => setState(() => _ringed = hasFocus && HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty ? i : _ringed == i ? null : _ringed),
+                onFocusChange: (hasFocus) => setState(() => _ringed = hasFocus && isByKey ? i : _ringed == i ? null : _ringed),
                 child: CustomPaint(
                   foregroundPainter: _ringed == i ? RingPainter(colours.main, round: _handle / 2) : null,
-                  child: SizedBox.square(dimension: _handle, child: DecoratedBox(decoration: BoxDecoration(color: isOff ? colours.onOff : colours.knob, shape: BoxShape.circle))),
+                  child: SizedBox.square(dimension: _handle, child: DecoratedBox(decoration: BoxDecoration(color: isOff ? colours.onOff : colours.knob,
+                    shape: BoxShape.circle))),
                 ),
               ),
             )),

@@ -6,7 +6,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cakrawala_app/look/wear.dart';
-import 'package:cakrawala_app/main.dart';
+import 'package:cakrawala_app/frame.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -17,7 +17,9 @@ bool _hasLetters = false;
 Future<void> letters() async {
   if (_hasLetters) return;
   _hasLetters = true;
-  for (final MapEntry(:key, :value) in const {'Selawik': ['selawk', 'selawksb', 'selawkb'], 'Cascadia Mono': ['CascadiaMono-Regular', 'CascadiaMono-SemiBold']}.entries) {
+  final equations = [for (final file in Directory('fonts').listSync()) if (RegExp(r'KaTeX_[\w-]+(?=\.ttf)').firstMatch(file.path)?[0] case final name?) name];
+  final families = {'Selawik': ['selawk', 'selawksb', 'selawkb'], 'Cascadia Mono': ['CascadiaMono-Regular', 'CascadiaMono-SemiBold'], for (final name in equations) name: [name]};
+  for (final MapEntry(:key, :value) in families.entries) {
     final loader = FontLoader(key);
     for (final file in value) {
       loader.addFont(File('fonts/$file.ttf').readAsBytes().then((bytes) => bytes.buffer.asByteData()));
