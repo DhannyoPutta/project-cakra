@@ -6,7 +6,8 @@
 | --- | --- |
 | 7. A view from its file | **Pass** on Windows: every word, number, line and bar is the same |
 | 8. The right point is named | **Pass** on Windows: 400 of 400 random places |
-| 8. Moves and zooms at most 2 ms later than an empty window | **Fail**: it held in 3 of 5 runs, and in 2 it was up to 3.1 ms later |
+| 8. Moves and zooms at most 2 ms later than an empty window, the chart of this trial | **Fail**: it held in 3 of 5 runs, and in 2 it was up to 3.1 ms later |
+| 8. The same with the chart that is in the app | **Pass** in 5 of 5 runs: at most 1.9 ms later |
 
 ## Mark 7
 
@@ -48,6 +49,39 @@ Five runs on Windows on 31 December 2026 from 04:52 to 04:55, all of them counte
 - The work of our own code was at most 2.2 ms for 95 of 100 frames. Flutter's painting step took 5.4 to 9.5 ms, against 0.2 to 0.3 ms in the empty window. It took about as long with the chart at rest, so moving adds little. Some of that step may be waiting for the graphics card, which was not looked at.
 - Why two runs were slower is not known. Chrome, Spotify and others were open, and Linux on the same computer was building another program when run 5 had ended. When that began was not noted. The graphics card ran at its lowest speed before runs 4 and 5, one slow and one good. It was not looked at before the others.
 - The window was outside of the screen, so that it disturbed nobody, and the empty window was measured there too. The mouse was simulated.
+
+### The same with the chart of the app
+
+The trial above paints all points again in each frame. The app (`app/lib/parts/chart/painting.dart`) paints them once into an image and then shows only that. `app/tool/speed.dart` measures the app's own `FigureView` on a card 620 wide, which is the widest one in the Views, and moves and zooms the card as the canvas does. The chart itself does not move: one chooses a part of it with a drag, and two presses show all again. That is in the table too.
+
+Each movement was measured together with an empty window, once with the window first and once with the chart first in turn. Windows, 31 December 2026, 05:00 to 05:09. In milliseconds, 95 of 100 frames are at most this: empty window → chart.
+
+100,000 points, made up:
+
+| Run | Began | First | Rest | Move | Zoom | Pointer | A part, and all again | Slowest there |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 05:00 | empty | 6.8 → 7.0 | 6.8 → 6.6 | 6.6 → 7.2 | 6.5 → 7.4 | 6.9 → 7.1 | 107.6 |
+| 2 | 05:02 | chart | 7.9 → 7.6 | 7.5 → 8.2 | 7.0 → 8.9 | 7.0 → 7.6 | 7.5 → 8.5 | 132.8 |
+| 3 | 05:04 | empty | 6.6 → 7.0 | 7.5 → 7.2 | 7.3 → 7.6 | 7.0 → 7.6 | 7.3 → 8.1 | 132.1 |
+| 4 | 05:05 | chart | 7.0 → 6.9 | 6.7 → 7.0 | 7.0 → 7.4 | 7.0 → 7.0 | 6.9 → 7.1 | 113.8 |
+| 5 | 05:07 | empty | 7.0 → 7.9 | 7.2 → 7.4 | 7.2 → 7.7 | 7.3 → 8.3 | 7.1 → 8.6 | 142.0 |
+
+20,000 points, the most that the core gives:
+
+| Run | Began | First | Rest | Move | Zoom | Pointer | A part, and all again | Slowest there |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 05:01 | empty | 7.0 → 7.0 | 7.0 → 7.0 | 7.0 → 7.1 | 7.0 → 7.2 | 6.6 → 7.0 | 24.8 |
+| 2 | 05:03 | chart | 7.0 → 7.8 | 7.0 → 7.0 | 7.0 → 6.9 | 6.7 → 7.2 | 6.8 → 7.1 | 26.7 |
+| 3 | 05:04 | empty | 7.7 → 7.7 | 7.0 → 7.0 | 7.0 → 6.9 | 7.0 → 7.2 | 7.0 → 7.1 | 25.7 |
+| 4 | 05:06 | chart | 6.6 → 6.6 | 7.0 → 6.9 | 6.8 → 7.0 | 7.0 → 7.1 | 6.8 → 7.1 | 31.1 |
+| 5 | 05:08 | empty | 6.9 → 7.0 | 8.2 → 7.8 | 7.6 → 8.8 | 7.7 → 9.0 | 7.3 → 8.0 | 33.3 |
+
+- **It passed in all runs, with both sizes.** The largest difference was 1.9 ms, for the zoom in run 2 with 100,000 points. Seven of the ten runs were never more than 1.0 ms later.
+- Painting took at most 1.6 ms for 95 of 100 frames with 100,000 points, and 2.5 ms with 20,000. In the trial it was 5.4 to 9.5 ms.
+- **Choosing a part stops the window for a moment**: one frame of 108 to 142 ms with 100,000 points, and of 25 to 33 ms with 20,000. All points get new places then. The mark does not see this, because it is 6 frames of about 350.
+- The computer was not quite quiet: Orca, a sound mixer, Chrome, and builds by others on Windows and in Linux used up to about half a core each. The load of Linux was below 4 before each run. No game was open.
+- This chart is smaller than that of the trial (about 560 × 160 instead of 1,384 × 876), so the two are not the same test. A card in a story can be wider than 620, which was not measured.
+- The window was outside of the screen, and the mouse was simulated. A canvas at 200% shows the image of the points enlarged, so they are less sharp there, as on the page.
 
 ## Should the core give finished shapes?
 
