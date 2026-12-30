@@ -246,7 +246,7 @@ class _FieldState extends State<_Field> {
       ));
     }
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: Align(alignment: Alignment.center, child: Typing(
-      key: _typing, words: widget.words, value: _typed ?? knob.value ?? '', hint: noValue, style: style, align: TextAlign.center, isPicked: true, focus: _focus,
+      key: _typing, words: widget.words, value: _typed ?? knob.value ?? '', hint: noValue, hintColour: Look.of(context).colours.soft, style: style, align: TextAlign.center, isPicked: true, focus: _focus,
       onType: _set, onLeave: _commit, onKey: _onKey,
     )));
   }

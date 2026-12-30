@@ -39,6 +39,7 @@ class _OneByState extends State<OneBy> {
   @override
   void initState() {
     super.initState();
+    watchKeys();
     if (widget.isFirst) _focus.requestFocus();
   }
 
@@ -84,7 +85,7 @@ class _OneByState extends State<OneBy> {
   Widget build(BuildContext context) => Semantics(
     container: true, label: widget.words, value: widget.at < 0 ? null : widget.names[widget.at],
     child: Focus(
-      focusNode: _focus, onKeyEvent: _onKey, onFocusChange: (_) => setState(() => _isByKey = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
+      focusNode: _focus, onKeyEvent: _onKey, onFocusChange: (_) => setState(() => _isByKey = isByKey),
       child: Semantics(explicitChildNodes: true, child: widget.builder(context, _focus.hasPrimaryFocus && _isByKey, _one)),
     ),
   );

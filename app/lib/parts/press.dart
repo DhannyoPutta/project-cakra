@@ -1,6 +1,7 @@
 // What everything has in common that is pressed: the pointer, the keyboard, what a screen reader
 // says, the words under the pointer and the ring around it. It has no look of its own.
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -8,8 +9,9 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import 'hint.dart';
 
-/// `isFocused` is whether the keyboard came to it, and `isHeld` only while the pointer is down on it.
-typedef Pressed = ({bool isOver, bool isFocused, bool isHeld});
+/// `isFocused` is whether the keyboard came to it, `hasFocus` also if a click brought it there, and
+/// `isHeld` only while the pointer is down on it.
+typedef Pressed = ({bool isOver, bool isFocused, bool hasFocus, bool isHeld});
 
 class Press extends StatefulWidget {
   const Press({
@@ -64,11 +66,12 @@ class Press extends StatefulWidget {
 class _PressState extends State<Press> {
   FocusNode? _own;
   FocusNode get _focus => widget.focus ?? (_own ??= FocusNode());
-  bool _isOver = false, _isFocused = false, _isHeld = false, _isByKey = false;
+  bool _isOver = false, _isHeld = false, _isByKey = false;
 
   @override
   void initState() {
     super.initState();
+    watchKeys();
     // `autofocus` does nothing while something else has the keyboard.
     if (widget.isFirst) _focus.requestFocus();
   }
@@ -102,7 +105,7 @@ class _PressState extends State<Press> {
   @override
   Widget build(BuildContext context) {
     final Press(:about, :isOff, :hint, :ring, :kind, :isOn) = widget;
-    final isFocused = _isFocused && _isByKey;
+    final isFocused = _focus.hasPrimaryFocus && _isByKey;
     final main = Look.of(context).colours.main;
     final pressed = Semantics(
       container: true, button: kind == 'button' && !widget.isLink ? true : null, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen,
@@ -117,9 +120,7 @@ class _PressState extends State<Press> {
             setState(() => _isOver = isOver);
             widget.onOver?.call(isOver);
           },
-          onShowFocusHighlight: (isFocused) => setState(() => _isFocused = isFocused),
-          // Somebody who clicks knows where they are.
-          onFocusChange: (_) => setState(() => _isByKey = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty),
+          onFocusChange: (_) => setState(() => _isByKey = isByKey),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
             onTapDown: (_) {
@@ -129,7 +130,7 @@ class _PressState extends State<Press> {
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: _press,
             child: CustomPaint(
               foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring) : null,
-              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: isFocused, isHeld: _isHeld && !isOff))),
+              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
             ),
           ),
         ),
@@ -138,6 +139,37 @@ class _PressState extends State<Press> {
     return hint == null || hint.isEmpty ? pressed : Hint(words: hint, child: pressed);
   }
 }
+
+FocusManager? _watched;
+bool _wasKey = false;
+
+/// Whether the last thing that somebody did was with a key and not with the pointer. Only then what
+/// gets the keyboard shows a ring: somebody who clicks knows where they are.
+bool get isByKey => _wasKey;
+
+/// Whoever asks `isByKey` calls this first, in `initState`.
+void watchKeys() {
+  final now = FocusManager.instance;
+  if (_watched == now) return;
+  // Each widget test has a new one, but the pointer stays the same.
+  if (_watched == null) {
+    GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+      if (event is PointerDownEvent) _wasKey = false;
+    });
+  }
+  _watched = now;
+  _wasKey = false;
+  now.addEarlyKeyEventHandler((event) {
+    if (event is KeyDownEvent && !_beside.contains(event.logicalKey)) _wasKey = true;
+    return KeyEventResult.ignored;
+  });
+}
+
+/// They are held while one clicks.
+final _beside = {
+  LogicalKeyboardKey.shiftLeft, LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight,
+  LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight,
+};
 
 /// The ring around what the keyboard is on, `away` from its edge.
 class RingPainter extends CustomPainter {
