@@ -23,14 +23,14 @@ class Mistakes extends StatelessWidget {
     return Semantics(container: true, explicitChildNodes: true, child: Panel(isUnderTab: isUnderTab, child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Semantics(header: true, child: Text(
-          'The project has ${mistakes.length == 1 ? 'a mistake' : 'mistakes'}', style: look.words(size: Fonts.title, weight: Fonts.strong, colour: look.colours.extreme),
+          'The project has ${mistakes.length == 1 ? 'a mistake' : 'mistakes'}', style: look.words(size: Fonts.title, weight: FontWeight.w700, colour: look.colours.extreme),
         )),
         const SizedBox(height: Gaps.s),
         // Many of them must not push away what is below.
         Flexible(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final mistake in mistakes)
             Text.rich(TextSpan(children: [
-              if (placeOf(mistake) case final place?) TextSpan(text: '$place  ', style: look.words(isCode: true, size: Fonts.point)),
+              if (placeOf(mistake) case final place?) TextSpan(text: '$place ', style: look.words(isCode: true)),
               namedSpan(sentence(onBoard(mistake.message))),
             ])),
         ]))),

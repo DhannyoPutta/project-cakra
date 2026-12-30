@@ -1,4 +1,6 @@
+import 'package:cakrawala_app/look/theme.dart';
 import 'package:cakrawala_app/look/wear.dart';
+import 'package:cakrawala_app/mistakes.dart';
 import 'package:cakrawala_app/run_button.dart';
 import 'package:cakrawala_app/runs.dart';
 import 'package:cakrawala_app/state.dart';
@@ -61,5 +63,17 @@ void main() {
     expect(await colour(const []), colours.soft);
     // Nothing says that a run would tell.
     expect(await colour(const ['daily']), colours.note);
+  });
+
+  testWidgets('the place of a mistake is as large as what is said about it', (tester) async {
+    final wrong = Mistake(const {'file': 'cakrawala.toml', 'line': 20, 'message': 'node `forecast` needs `dayly`, but no node has that name'});
+    await show(tester, Mistakes(mistakes: [wrong], hasCards: false, hasTerminal: true), size: const Size(900, 200));
+    final line = tester.widget<RichText>(find.textContaining('cakrawala.toml:20 Step', findRichText: true));
+    final sizes = <double?>{};
+    line.text.visitChildren((part) {
+      if (part is TextSpan && part.text != null) sizes.add(part.style?.fontSize ?? line.text.style?.fontSize);
+      return true;
+    });
+    expect(sizes, {Fonts.size});
   });
 }
