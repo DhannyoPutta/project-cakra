@@ -16,7 +16,9 @@ import 'package:cakrawala_app/panel/room.dart';
 import 'package:cakrawala_app/panel/seen.dart';
 import 'package:cakrawala_app/panel/step_panel.dart';
 import 'package:cakrawala_app/parts/field.dart';
+import 'package:cakrawala_app/parts/press.dart';
 import 'package:cakrawala_app/parts/scrolled.dart';
+import 'package:cakrawala_app/parts/tabs.dart';
 import 'package:cakrawala_app/state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,10 +27,15 @@ import '../cafe.dart';
 import '../made_up.dart';
 import '../see.dart';
 
+/// Two rows, and a few words for the rest.
+Object? usualAnswer(Asked asked) => asked.path.contains('/rows')
+    ? rowsOf([('day', 'DATE'), ('cups', 'BIGINT')], [['2026-01-01', '4000'], ['2026-01-02', null]])
+    : {'text': 'So it is.', 'when': 'today 10:00', 'has_more': false, 'instead': null, 'file': 'cakrawala.toml', 'line': 3};
+
 /// A project that somebody looks at.
 class Screen {
   Screen({Project? state, this.step = 'daily', FutureOr<Object?> Function(Asked asked)? answer, Arrangement? first, this.runThis}) : state = state ?? cafeState() {
-    final (one, other) = madeUp(answer ?? (_) => const <String, Object?>{});
+    final (one, other) = madeUp(answer ?? usualAnswer);
     server = one;
     door = other;
     arranging = Arranging(door, first ?? Arrangement.of(usual(), isHidden: false));
@@ -132,22 +139,41 @@ Future<ScreenViewState> showScreen(WidgetTester tester, Screen screen, {Size siz
   return tester.state(find.byType(ScreenView));
 }
 
-Finder tabOf(String name) => find.byWidgetPredicate((one) => one.runtimeType.toString() == 'Tab' && (one as dynamic).words == name);
+Finder tabOf(String name) => find.byWidgetPredicate((one) => one is Tab && one.words == name);
 
-/// The tabs of each area from left to right and from top to bottom, with a star at the open one.
-String tabsNow(WidgetTester tester) {
-  final areas = find.byType(StepPanel).evaluate().toList();
-  return [
-    for (final area in areas)
-      [
-        for (final tab in find.descendant(of: find.byElementPredicate((one) => one == area), matching: find.byWidgetPredicate((one) => one.runtimeType.toString() == 'Tab')).evaluate())
-          '${(tab.widget as dynamic).isOn as bool ? '*' : ''}${(tab.widget as dynamic).words}',
-      ].join(' '),
-  ].join(' | ');
-}
+/// The tabs of each area, with a star at the open one. The areas come in their order in the room.
+String tabsNow(WidgetTester tester) => [
+  for (final area in find.byType(StepPanel).evaluate().toList()) [
+    for (final tab in tester.widgetList<Tab>(find.descendant(of: find.byElementPredicate((one) => one == area), matching: find.byType(Tab))))
+      '${tab.isOn ? '*' : ''}${tab.words}',
+  ].join(' '),
+].join(' | ');
 
 /// The rows of a table that the core would give.
 Json rowsOf(List<(String name, String type)> columns, List<List<String?>> rows, {bool hasMore = false, int? all, int? fits, int moreColumns = 0}) => {
   'columns': [for (final (name, type) in columns) {'name': name, 'type': type}], 'more_columns': moreColumns, 'rows': rows, 'has_more': hasMore,
   'all_rows': all ?? rows.length, 'fits': fits ?? rows.length,
 };
+
+Finder press(String about) => find.byWidgetPredicate((one) => one is Press && one.about == about);
+Finder field(String words) => find.byWidgetPredicate((one) => one is TextField && one.words == words);
+
+Future<void> wait(WidgetTester tester, [int milliseconds = 300]) async {
+  await tester.pump(Duration(milliseconds: milliseconds));
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> tap(WidgetTester tester, Finder what) async {
+  await tester.tap(what);
+  await wait(tester);
+}
+
+/// Brings the keyboard to what scrolls.
+Future<void> toKeys(WidgetTester tester) async {
+  tester.state<ScrolledState>(find.byType(Scrolled).first).focus();
+  await tester.pump();
+}
+
+/// Also in words of several colours.
+Finder says(String words) => find.text(words, findRichText: true);

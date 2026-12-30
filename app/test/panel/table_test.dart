@@ -60,20 +60,6 @@ Object? sifted(Asked asked, {List<(String, String)> columns = columns, required 
 
 Screen visitsScreen([FutureOr<Object?> Function(Asked asked)? answer]) => Screen(step: 'daily', answer: answer ?? (asked) => sifted(asked, rows: visits));
 
-Finder press(String about) => find.byWidgetPredicate((one) => one is Press && one.about == about);
-Finder field(String words) => find.byWidgetPredicate((one) => one is TextField && one.words == words);
-
-Future<void> wait(WidgetTester tester, [int milliseconds = 300]) async {
-  await tester.pump(Duration(milliseconds: milliseconds));
-  await tester.pump();
-  await tester.pump();
-}
-
-Future<void> tap(WidgetTester tester, Finder what) async {
-  await tester.tap(what);
-  await wait(tester);
-}
-
 RenderSheet sheetOf(WidgetTester tester) => tester.renderObject(find.byType(Sheet));
 
 /// The first words in a column, counted from 1.
@@ -82,16 +68,8 @@ List<String> column(WidgetTester tester, int at, [int most = 3]) {
   return [for (var row = 0; row < words.rows.length && row < most; row++) words.at(row, at - 1).toString()];
 }
 
-/// Brings the keyboard to what scrolls.
-Future<void> toKeys(WidgetTester tester) async {
-  tester.state<ScrolledState>(find.byType(Scrolled)).focus();
-  await tester.pump();
-}
-
 double placeOf(WidgetTester tester) =>
     tester.state<ScrollableState>(find.byWidgetPredicate((one) => one is Scrollable && one.axisDirection == AxisDirection.down && one.controller != null).last).position.pixels;
-
-Finder says(String words) => find.text(words, findRichText: true);
 
 void main() {
   testWidgets('a click on the name of a column sorts the whole table', (tester) async {
