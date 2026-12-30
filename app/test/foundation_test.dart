@@ -94,6 +94,23 @@ void main() {
       await server.close(force: true);
     });
 
+    test('after it is closed, whoever listens or asks hears that the core has ended', () async {
+      final (door, server) = await core((request) async {
+        request.response
+          ..bufferOutput = false
+          ..headers.set('Cakrawala-Proof', 'p1')
+          ..write('event: tabs\ndata: {"tabs":[]}\n\n');
+        await request.response.flush();
+      });
+      final news = await follow(door, [4], Signal(), again: const Duration(milliseconds: 10)).map((one) {
+        if (one is RowNews) door.close();
+        return one;
+      }).toList();
+      expect((news.last as LostNews).why, 'Cakrawala has ended. Start it again.');
+      await expectLater(door.get('/x'), throwsA(isA<Refusal>()));
+      await server.close(force: true);
+    });
+
     test('what nobody needs any more is dropped', () async {
       final (door, server) = await core((request) async {});
       final signal = Signal();

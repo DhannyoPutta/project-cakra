@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -215,8 +216,12 @@ void main() {
     await tester.runAsync(() async {
       final points = [for (var i = 0; i < 20000; i++) '<use xlink:href="#p" x="${i % 100}" y="${i ~/ 200}" style="fill: #1f77b4; stroke: #1f77b4"/>'].join('\n');
       final watch = Stopwatch()..start();
-      final (:drawing, :wrong) = await readSvg(bytesOf(svg('<defs><path id="p" d="M0 1C.5 1 1 .5 1 0S.5 -1 0 -1-1 -.5-1 0-.5 1 0 1z"/></defs><g>$points</g>')));
+      var turns = 0;
+      final others = Timer.periodic(const Duration(milliseconds: 1), (_) => turns++);
+      final (:drawing, :wrong) = await readSvg(bytesOf(svg('<defs><path id="p" d="M0 1C.5 1 1 .5 1 0S.5 -1 0 -1-1 -.5-1 0-.5 1 0 1z"/></defs><g><g>$points</g></g>')));
+      others.cancel();
       expect(wrong, null);
+      expect(turns, greaterThan(10), reason: 'the window goes on while it is read');
       final read = watch.elapsedMilliseconds;
       (await drawing!.toImage(1200)).dispose();
       drawing.dispose();
@@ -259,7 +264,7 @@ void main() {
     for (final start in ['<svg ', '\ufeff<?xml version="1.0"?><!-- a remark --><svg>', '<!DOCTYPE svg PUBLIC "a">', '<svg:svg xmlns:svg="a">', '\n <svg/>']) {
       expect(isSvg(bytesOf(start)), true, reason: start);
     }
-    for (final start in ['', 'svg', '\x89PNG', '<html><p>', '{"a": "<svg>"}']) {
+    for (final start in ['', 'svg', '\x89PNG', '<html><p>', '<!DOCTYPE html><html><svg></svg>', '<!-- <svg> --><html>', '<?xml version="1.0"?><html><svg/>', '{"a": "<svg>"}']) {
       expect(isSvg(bytesOf(start)), false, reason: start);
     }
   });

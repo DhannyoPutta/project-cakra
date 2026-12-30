@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import '../../core/door.dart' show Signal, wordsOf;
 import '../../look/theme.dart';
 import '../../look/wear.dart';
+import '../photo.dart' show TooLarge, readPhoto;
 import 'figure.dart';
 import 'legend_view.dart';
 import 'letters.dart';
@@ -374,17 +375,12 @@ class _LoadedState extends State<Loaded> {
     }
     if (signal.isOver) return;
     try {
-      final read = await ui.ImageDescriptor.encoded(await ui.ImmutableBuffer.fromUint8List(bytes));
-      final size = Size(read.width.toDouble(), read.height.toDouble()), isWide = read.width >= read.height, isLarge = max(read.width, read.height) > _most;
-      final codec = await read.instantiateCodec(targetWidth: isLarge && isWide ? _most : null, targetHeight: isLarge && !isWide ? _most : null);
-      final image = (await codec.getNextFrame()).image;
-      codec.dispose();
-      read.dispose();
+      final (:image, :size) = await readPhoto(bytes, longest: _most);
       if (signal.isOver) return image.dispose();
       _keep(image, null);
       widget.onSize?.call(size);
-    } on Object {
-      if (!signal.isOver) _keep(null, 'This is no image that can be shown');
+    } on Object catch (error) {
+      if (!signal.isOver) _keep(null, error is TooLarge ? '$error' : 'This is no image that can be shown');
     }
   }
 
