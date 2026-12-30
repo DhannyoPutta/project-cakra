@@ -2,6 +2,7 @@
 
 import 'package:cakrawala_app/editor/editor.dart';
 import 'package:cakrawala_app/editor/field.dart';
+import 'package:cakrawala_app/parts/menu.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -148,6 +149,46 @@ void main() {
     expect(copied(), 'one\ntwo\nthree');
     await press(tester, LogicalKeyboardKey.keyV, ctrl);
     expect(code.text, 'one\ntwo\nthree');
+    await end(tester);
+  });
+
+  testWidgets('the right button has cut, copy, paste and select all, and the editor keeps the keyboard', (tester) async {
+    final copied = clipboard(tester), code = await open(tester, 'one two\nthree');
+    Finder line(String words) => find.widgetWithText(ItemFace, words);
+    List<(String, bool)> lines() => [for (final one in tester.widgetList<ItemFace>(find.byType(ItemFace))) (one.words, one.isOff)];
+    Future<void> menu(Offset place) async {
+      await tester.tapAt(place, kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+      await tester.pump();
+    }
+    Future<void> tap(String words) async {
+      await tester.tap(line(words), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+    }
+
+    await menu(at(0, 5));
+    expect(lines(), [('Cut', true), ('Copy', true), ('Paste', false), ('Select all', false)]);
+    expect('${code.selection.extent}', '0:5');
+    await tap('Select all');
+    expect((code.selectedText, lines().length), ('one two\nthree', 0));
+    // On what is marked, it stays marked.
+    await menu(at(1, 2));
+    await see(tester, 'editor_menu');
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect((copied(), code.text), ('one two\nthree', ''));
+    await menu(at(0, 0));
+    await tap('Paste');
+    expect(code.text, 'one two\nthree');
+    await press(tester, LogicalKeyboardKey.contextMenu);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(lines(), isEmpty);
+    await menu(at(0, 0));
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect((lines().length, '${code.selection.extent}'), (0, '0:1'), reason: 'any other key does what it always does');
+    await end(tester);
+    await show(tester, CodeEditor(controller: code, isReadOnly: true), size: const Size(640, 260));
+    await menu(at(0, 0));
+    expect(lines(), [('Copy', true), ('Select all', false)]);
     await end(tester);
   });
 

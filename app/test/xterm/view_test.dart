@@ -1,3 +1,5 @@
+import 'package:cakrawala_app/parts/edit_menu.dart';
+import 'package:cakrawala_app/parts/menu.dart';
 import 'package:cakrawala_app/xterm/xterm.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -122,6 +124,24 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
     expect((copied, text(), said.toString()), ('0123456789' * 10, null, 'one\rtwo'));
+
+    // The right button has a menu, and what is selected stays.
+    Future<void> menu(String words) async {
+      await tester.tapAt(at(9.5, 2), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(ItemFace, words), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(tester.state<EditMenuState>(find.byType(EditMenu)).widget.opener.hasFocus, true);
+    }
+
+    said.clear();
+    await press(at(9.5, 0), 2);
+    await menu('Copy');
+    expect((copied, text()), ('file.txt', null));
+    await menu('Paste');
+    expect(said.toString(), 'one\rtwo');
+    await menu('Select all');
+    expect(text(), allOf(startsWith('ls '), contains('\nend')));
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -162,7 +182,11 @@ void main() {
     terminal.write('\x1b[?1002h\x1b[?1006h');
     await tester.sendEventToBinding(down);
     await drag(tester, at(2.5, 1), at(4.5, 1));
-    expect(said.toString(), '\x1b[<65;4;4M\x1b[<0;3;2M\x1b[<32;5;2M\x1b[<0;5;2m');
+    await tester.tapAt(at(2.5, 1), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+    await tester.pump();
+    expect(find.byType(ItemFace), findsNothing, reason: 'the right button is for the program');
+    expect(said.toString(), endsWith('\x1b[<2;3;2M\x1b[<2;3;2m'));
+    expect(said.toString(), startsWith('\x1b[<65;4;4M\x1b[<0;3;2M\x1b[<32;5;2M\x1b[<0;5;2m'));
   });
 
   testWidgets('a screen reader knows what it is', (tester) async {

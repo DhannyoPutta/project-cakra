@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart' show ViewportOffset;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:cakrawala_app/look/wear.dart';
+import 'package:cakrawala_app/parts/edit_menu.dart';
+import 'package:cakrawala_app/parts/menu.dart';
 import 'package:cakrawala_app/xterm/core/buffer/cell_offset.dart';
 import 'package:cakrawala_app/xterm/core/buffer/range_line.dart';
 import 'package:cakrawala_app/xterm/core/mouse.dart';
@@ -149,14 +151,25 @@ class _TerminalViewState extends State<TerminalView> {
     if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
+  final _menu = GlobalKey<EditMenuState>();
+
+  List<Act> get _acts => [
+    Act('Copy', isOff: _controller.selection == null, onPick: _controller.copy),
+    Act('Paste', onPick: _controller.paste),
+    Act('Select all', isApart: true, onPick: _controller.selectAll),
+  ];
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (_menu.currentState!.onKey(event)) return KeyEventResult.handled;
     final own = widget.onKeyEvent?.call(node, event);
     if (own != null && own != KeyEventResult.ignored) return own;
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance, key = event.logicalKey, isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final shift = keys.isShiftPressed, alt = keys.isAltPressed, ctrl = keys.isControlPressed, meta = keys.isMetaPressed;
     final hasOwn = isMac ? meta && !ctrl && !alt : ctrl && shift && !alt && !meta;
-    if (hasOwn && key == LogicalKeyboardKey.keyC || !isMac && ctrl && !shift && key == LogicalKeyboardKey.insert) {
+    if (key == LogicalKeyboardKey.contextMenu) {
+      _menu.currentState!.open(MatrixUtils.transformPoint(_screen.getTransformTo(null), _screen.cursorRect.bottomLeft));
+    } else if (hasOwn && key == LogicalKeyboardKey.keyC || !isMac && ctrl && !shift && key == LogicalKeyboardKey.insert) {
       unawaited(_controller.copy());
     } else if (hasOwn && key == LogicalKeyboardKey.keyV || !isMac && shift && !ctrl && key == LogicalKeyboardKey.insert) {
       unawaited(_controller.paste());
@@ -174,6 +187,7 @@ class _TerminalViewState extends State<TerminalView> {
   }
 
   void _onInsert(String text) {
+    _menu.currentState?.close();
     _controller.clearSelection();
     widget.terminal.textInput(text);
     _toEnd();
@@ -228,6 +242,7 @@ class _TerminalViewState extends State<TerminalView> {
         return;
       }
     }
+    if (event.buttons == kSecondaryButton) return _menu.currentState!.open(event.position);
     if (event.kind == PointerDeviceKind.touch || event.buttons != kPrimaryButton) return;
     final isAgain = _clicking?.isActive == true && (event.position - _lastPlace).distance < kDoubleTapSlop / 10;
     _clicks = isAgain ? _clicks % 3 + 1 : 1;
@@ -327,7 +342,7 @@ class _TerminalViewState extends State<TerminalView> {
         onComposing: (text) => text == _composing ? null : setState(() => _composing = text),
         onEnter: () => _onInsert('\r'),
         onKeyEvent: _onKey,
-        child: MouseRegion(
+        child: EditMenu(key: _menu, opener: _node, acts: () => _acts, child: MouseRegion(
           cursor: SystemMouseCursors.text,
           onEnter: (_) => setState(() => _isOver = true),
           onExit: (_) => setState(() => _isOver = false),
@@ -338,7 +353,7 @@ class _TerminalViewState extends State<TerminalView> {
               child: ColoredBox(color: colours.background, child: Padding(padding: const EdgeInsets.only(right: _barWidth), child: screen)),
             ),
           ),
-        ),
+        )),
       ),
     );
   }
