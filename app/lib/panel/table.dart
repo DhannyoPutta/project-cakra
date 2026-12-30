@@ -133,12 +133,14 @@ class _TableGridState extends State<TableGrid> {
   final _sheet = GlobalKey(), _hold = Hold(), _marked = ValueNotifier<Marked?>(null);
   late SheetWords _words = SheetWords.of(widget.table);
   ScrolledState? _scrolled;
+  int _times = 0;
   late final String? Function() _copy = _markedWords;
 
   @override
   void didUpdateWidget(TableGrid old) {
     super.didUpdateWidget(old);
     if (identical(old.table.json, widget.table.json)) return;
+    _times += 1;
     final before = _words;
     _words = SheetWords.of(widget.table, before);
     // The same place has other values now.
@@ -197,7 +199,7 @@ class _TableGridState extends State<TableGrid> {
     EdgeInsets around(double above, double under) => EdgeInsets.fromLTRB(isBand ? Gaps.l : 0, above, isBand ? Gaps.l : 0, under);
     return Sheet(
       key: _sheet, words: _words, length: _words.rows.length, shape: shape, widths: _words.widths(shape, look, scaler), look: look, scaler: scaler,
-      down: Scrollable.maybeOf(context, axis: Axis.vertical)?.position, side: side, onEnd: onEnd, onTake: _take, marked: _marked, bar: bar, below: below,
+      down: Scrollable.maybeOf(context, axis: Axis.vertical)?.position, side: side, onEnd: onEnd, times: _times, onTake: _take, marked: _marked, bar: bar, below: below,
       before: more == 0 ? null : Padding(padding: around(isBand ? Gaps.s : 0, 0), child: Note('${count(more, 'more column')} not shown.')),
       after: after == null ? null : Padding(padding: around(isBand ? Gaps.s : 0, 0), child: Note(after)),
       heads: [
