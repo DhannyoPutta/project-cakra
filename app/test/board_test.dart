@@ -12,7 +12,9 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
-import 'package:cakrawala_app/parts/scrolled.dart' show Scrolled;
+import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
+import 'package:cakrawala_app/views/choosing.dart' show Tile;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
 import 'package:flutter_test/flutter_test.dart';
@@ -23,12 +25,18 @@ import 'history/history_test.dart' show past;
 import 'history/looking_test.dart' show back;
 import 'runs_test.dart' show asks, question, run;
 import 'see.dart' show see;
+import 'telling/told.dart' show Told;
 import 'whole.dart';
 
 /// The desk behind the board, for what no test can reach with a click yet.
 Desk deskOf(WidgetTester tester) => (tester.state(find.byType(Board)) as dynamic).desk as Desk;
 
 String? get focused => FocusManager.instance.primaryFocus?.debugLabel;
+
+/// A proposal waits.
+const proposed = {
+  'proposals': {'all': [{'at': 1798659262, 'id': 'a1', 'is_damaged': false, 'name': 'louder', 'steps': ['daily']}], 'halves': <Object>[], 'trouble': null},
+};
 
 void main() {
   for (final theme in ['dark', 'light']) {
@@ -385,6 +393,42 @@ void main() {
     // After it is gone, the panel stays there.
     await board.say(cafeWith(changed: {'looks': 2}));
     expect((tester.scene.chosen, deskOf(tester).step?.name), ('daily', 'daily'));
+    await board.close();
+  });
+
+  testWidgets('in a low window, the list of charts for a pulled wire gets shorter', (tester) async {
+    final board = OneBoard(tester), kinds = await Told().get('/api/parts');
+    board.core.answer = (path, _) => path.endsWith('/parts') ? kinds : null;
+    await board.open(cafeWith(changed: proposed), const Size(900, 650));
+    final from = tester.inWindow(tester.scene.startOf((step: 'daily', result: 'output')));
+    await (await tester.dragTo(from, tester.boxOf('daily').bottomLeft + const Offset(20, 60))).up();
+    await settle(tester);
+    await see(tester, 'pulled-low');
+    expect(tester.takeException(), null);
+    expect(find.byType(Tile), findsWidgets);
+    final last = tester.getRect(find.textContaining('It takes columns that fit'));
+    expect(last.bottom, lessThanOrEqualTo(tester.getRect(find.byType(Canvas)).bottom));
+    await board.close();
+  });
+
+  testWidgets('a bar shows that all of it scrolls, beside what is in it', (tester) async {
+    final board = OneBoard(tester);
+    await board.open(null, const Size(900, 420));
+    final bar = find.ancestor(of: find.byType(Areas), matching: find.byType(Barred));
+    expect(tester.getRect(bar).right - tester.getRect(find.byType(Areas)).right, 12);
+    final before = tester.getTopLeft(find.byType(Canvas)).dy;
+    // It can be taken with the mouse.
+    final hand = await tester.startGesture(tester.getRect(bar).topRight + const Offset(-6, 12), kind: PointerDeviceKind.mouse);
+    await hand.moveBy(const Offset(0, 30));
+    await tester.pump();
+    await hand.moveBy(const Offset(0, 60));
+    await hand.up();
+    await settle(tester);
+    expect(tester.getTopLeft(find.byType(Canvas)).dy, lessThan(before));
+    // With room for all, it is gone and leaves nothing free.
+    tester.view.physicalSize = const Size(900, 1200);
+    await settle(tester);
+    expect(tester.getRect(bar).right, tester.getRect(find.byType(Areas)).right);
     await board.close();
   });
 

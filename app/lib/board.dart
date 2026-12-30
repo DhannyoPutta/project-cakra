@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/widgets.dart' hide Canvas;
 
 import 'asking.dart';
@@ -83,6 +84,10 @@ class _BoardState extends State<Board> {
 
   late final _onlyProject = BarOf.ofProjectOnly();
 
+  /// Of all of it, which has more than the window shows if that `_isLow`.
+  final _way = ScrollController();
+  var _isLow = false;
+
   @override
   void initState() {
     super.initState();
@@ -99,6 +104,7 @@ class _BoardState extends State<Board> {
   void dispose() {
     widget.leaving.remove(widget.at);
     desk.dispose();
+    _way.dispose();
     _cards.dispose();
     _inside.dispose();
     super.dispose();
@@ -126,15 +132,27 @@ class _BoardState extends State<Board> {
   Widget _whole() {
     final top = _top(), hasCards = desk.good != null || desk.then != null || desk.state.mistakes != null;
     // In a low window, all of it scrolls, so that the cards and the panel always have the room that they need.
-    return CustomScrollView(primary: false, slivers: [
-      SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
-      if (hasCards)
-        SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
-          final least = desk.isBare || desk.arranging.isHidden ? lowest : max(lowest, leastOf(desk.arranging.areas).height);
-          return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
-        })),
-    ]);
+    return NotificationListener<ScrollMetricsNotification>(onNotification: _onRoom, child: Barred(_way, child: Padding(
+      padding: EdgeInsets.only(right: _isLow ? Gaps.m : 0),
+      child: CustomScrollView(controller: _way, primary: false, slivers: _slivers(top, hasCards: hasCards)),
+    )));
   }
+
+  /// The bar gets room beside all of it, because what is in the panel can have one too.
+  bool _onRoom(ScrollMetricsNotification news) {
+    final isLow = news.metrics.maxScrollExtent > precisionErrorTolerance;
+    if (news.depth == 0 && isLow != _isLow) setState(() => _isLow = isLow);
+    return false;
+  }
+
+  List<Widget> _slivers(List<Widget> top, {required bool hasCards}) => [
+    SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
+    if (hasCards)
+      SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
+        final least = desk.isBare || desk.arranging.isHidden ? lowest : max(lowest, leastOf(desk.arranging.areas).height);
+        return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
+      })),
+  ];
 
   /// What stands above the cards.
   List<Widget> _top() {
@@ -240,7 +258,8 @@ class _BoardState extends State<Board> {
         words: 'What it leads to', isLow: true, all: const [('chart', 'Chart'), ('step', 'Step')], value: is_,
         onPick: (is_) => desk.menu = (is_: is_, from: from, at: menu.at, to: null),
       ),
-      child,
+      // What is long in it scrolls by itself. The other one scrolls as a whole.
+      is_ == 'chart' ? Flexible(child: child) : child,
     ]);
     return switch (is_) {
       'step' => orChart(source != null, NewStep(

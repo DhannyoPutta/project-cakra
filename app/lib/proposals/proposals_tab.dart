@@ -70,7 +70,7 @@ const _code = TextStyle(fontFamily: Fonts.code, fontFamilyFallback: Fonts.otherC
 const _name = TextStyle(fontFamily: Fonts.code, fontFamilyFallback: Fonts.otherCode, fontSize: Fonts.point);
 
 class ProposalsTab extends StatefulWidget {
-  const ProposalsTab({super.key, required this.proposing, required this.state, required this.cardOf, this.body});
+  const ProposalsTab({super.key, required this.proposing, required this.state, required this.cardOf, this.body, this.now = DateTime.now});
   final Proposing proposing;
 
   /// The project as it is now.
@@ -81,6 +81,9 @@ class ProposalsTab extends StatefulWidget {
 
   /// What the tab stands in. It gets the keyboard when the button goes away that had it.
   final FocusNode? body;
+
+  /// The clock.
+  final DateTime Function() now;
 
   @override
   State<ProposalsTab> createState() => _ProposalsTabState();
@@ -133,7 +136,7 @@ class _ProposalsTabState extends State<ProposalsTab> {
               PickList(words: 'Proposal', isCode: true, value: shown.name, all: [for (final one in all) list.Choice(one.name)], onPick: proposing.pick)
             else
               Semantics(header: true, child: Text.rich(apartSpan(shown.name), style: look.words(weight: Fonts.strong, isCode: true))),
-            if (shown.at case final at?) _Ago(at, style: soft),
+            if (shown.at case final at?) _Ago(at, now: widget.now, style: soft),
           ]),
         if (shown != null && shown.isDamaged)
           const Text('This proposal is damaged, so nobody can see what it would change. Ask your agent to propose it again.')
@@ -151,8 +154,9 @@ class _ProposalsTabState extends State<ProposalsTab> {
 
 /// How long ago it came. It says so again every minute.
 class _Ago extends StatefulWidget {
-  const _Ago(this.at, {required this.style});
+  const _Ago(this.at, {required this.now, required this.style});
   final num at;
+  final DateTime Function() now;
   final TextStyle style;
 
   @override
@@ -175,7 +179,7 @@ class _AgoState extends State<_Ago> {
   }
 
   @override
-  Widget build(BuildContext context) => Text('from your agent, ${agoOf(widget.at)}', style: widget.style);
+  Widget build(BuildContext context) => Text('from your agent, ${agoOf(widget.at, widget.now())}', style: widget.style);
 }
 
 class _One extends StatelessWidget {

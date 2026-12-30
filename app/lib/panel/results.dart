@@ -58,7 +58,10 @@ class Results extends StatelessWidget {
       } else if (said.isNotEmpty || act != null) {
         slivers.add(_box(shown.isEmpty
             ? Align(alignment: Alignment.centerLeft,
-                child: Empty(part: is_ == 'running' ? step.standing.progress?.part : null, isFailed: is_ == 'failed', act: act, children: said))
+                child: Empty(part: is_ == 'running' ? step.standing.progress?.part : null, isFailed: is_ == 'failed', act: act, children: [
+                  // As each sentence in a panel, it keeps some room below it.
+                  for (final one in said) Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: one),
+                ]))
             : Message(kind: is_ == 'failed' ? 'wrong' : 'note', acts: [?act], child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: said,
               ))));

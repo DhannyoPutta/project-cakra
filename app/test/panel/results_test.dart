@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/panel/said.dart';
 import 'package:cakrawala_app/panel/setup_then.dart';
+import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/message.dart';
 import 'package:cakrawala_app/parts/scrolled.dart';
 import 'package:cakrawala_app/parts/tabs.dart';
@@ -102,6 +103,9 @@ void main() {
     await showScreen(tester, screen);
     expect(find.byType(Empty), findsOne);
     expect(find.text('No result yet. Python steps start only when you click Run.'), findsOne);
+    // Each sentence keeps some room below it, as every one in a panel.
+    final button = tester.getRect(find.ancestor(of: find.text('Run forecast'), matching: find.byType(Button)));
+    expect(button.top - tester.getRect(find.text('No result yet. Python steps start only when you click Run.')).bottom, 16);
     await tap(tester, find.text('Run forecast'));
     expect(runs, 1);
     // The button goes away, and the keyboard is on what comes in its place.

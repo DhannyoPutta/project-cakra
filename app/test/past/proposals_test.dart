@@ -22,6 +22,7 @@ import 'said.dart';
 
 void main() {
   final all = allSaid(), offers = all['offers'] as Json, louder = (offers['all'] as List).first as Json, robust = (offers['all'] as List).last as Json;
+  final now = DateTime.fromMillisecondsSinceEpoch(((robust['at'] as int) + 5 * 60) * 1000);
 
   Future<(Proposing, Bed, FocusNode)> placed(WidgetTester tester, {
     String? pick, Json changed = const {}, FutureOr<Object?> Function(Asked asked)? answer, Object? proposals, Size size = const Size(1000, 1400), String? unsaved,
@@ -30,7 +31,9 @@ void main() {
     addTearDown(body.dispose);
     if (pick != null) proposing.pick(pick);
     await show(tester, size: Size(size.width + 40, size.height + 40), TabBody(
-      server: bed.server, size: size, focus: body, child: ProposalsTab(proposing: proposing, state: Project(all['offerState'] as Json), cardOf: wordsOnCard, body: body),
+      server: bed.server, size: size, focus: body, child: ProposalsTab(
+        proposing: proposing, state: Project(all['offerState'] as Json), cardOf: wordsOnCard, body: body, now: () => now,
+      ),
     ));
     await tester.pumpAndSettle();
     await tester.pump(pause);
