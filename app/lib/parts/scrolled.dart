@@ -13,10 +13,18 @@ import 'above.dart';
 import 'menu.dart';
 import 'press.dart';
 
-/// Whether what has the keyboard is typed into. Then its letters are not for the app.
+/// Whether what has the keyboard is typed into, such as a field, the code or the terminal. Then its
+/// letters are not for the app.
 bool isTyping() {
   final at = FocusManager.instance.primaryFocus?.context;
-  return at != null && (at.widget is EditableText || at.findAncestorWidgetOfExactType<EditableText>() != null);
+  if (at == null || !at.mounted) return false;
+  bool isIt(Element one) => one is StatefulElement && one.state is TextInputClient;
+  bool isFound = isIt(at as Element);
+  at.visitAncestorElements((one) {
+    isFound = isFound || isIt(one);
+    return !isFound;
+  });
+  return isFound;
 }
 
 class Scrolled extends StatefulWidget {

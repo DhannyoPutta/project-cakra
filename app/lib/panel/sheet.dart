@@ -150,6 +150,7 @@ typedef Marked = ({int row, int column, int toRow, int toColumn});
 class Sheet extends MultiChildRenderObjectWidget {
   Sheet({
     super.key, required this.words, required this.length, required this.shape, required this.widths, required this.look, required this.scaler, required List<Widget> heads,
+    this.times = 0,
     Widget? bar, Widget? below, Widget? before, Widget? after, this.down, this.side, this.onEnd, this.onTake, this.marked,
   }) : super(children: [bar ?? _nothing, below ?? _nothing, before ?? _nothing, after ?? _nothing, ...heads]);
 
@@ -167,8 +168,9 @@ class Sheet extends MultiChildRenderObjectWidget {
   /// What it scrolls with, down and to the side.
   final ScrollPosition? down, side;
 
-  /// Somebody comes near to the end.
+  /// Somebody comes near to the end, once for each of `times`: whoever has other rows counts it up.
   final VoidCallback? onEnd;
+  final int times;
 
   /// The pointer goes down on the rows.
   final PointerDownEventListener? onTake;
@@ -192,7 +194,7 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
   Sheet _of;
   RenderSideways? _side;
   final _drawn = <int, List<TextPainter?>>{};
-  bool _isTelling = false;
+  bool _isTelling = false, _isNear = false;
 
   set of(Sheet next) {
     final old = _of;
@@ -210,6 +212,7 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
       markNeedsLayout();
     }
     if (old.length != next.length) markNeedsLayout();
+    if (old.times != next.times || old.onEnd == null) _isNear = false;
     markNeedsPaint();
   }
 
@@ -396,7 +399,9 @@ class RenderSheet extends RenderBox with ContainerRenderObjectMixin<RenderBox, _
       if (at.dx > size.width + Gaps.l || at.dx + child.size.width < -Gaps.l || child.size.isEmpty) continue;
       context.paintChild(child, offset + at);
     }
-    if (_of.onEnd != null && size.height - seen.bottom < _early) _tellEnd();
+    final isNear = size.height - seen.bottom < _early;
+    if (isNear && !_isNear) _tellEnd();
+    _isNear = isNear;
     if (_drawn.length > 4 * (last - first) + 50) {
       _drawn.removeWhere((row, all) {
         final isGone = row < first - 20 || row > last + 20;
