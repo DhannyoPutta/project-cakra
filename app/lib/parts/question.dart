@@ -13,7 +13,7 @@ import 'press.dart';
 
 class Question extends StatefulWidget {
   const Question({super.key, required this.about, required this.children, required this.acts, required this.onLeave, this.title, this.titled,
-    this.isLong = false, this.onNowhere});
+    this.isLong = false, this.what, this.onNowhere});
 
   /// For screen readers.
   final String about;
@@ -25,8 +25,12 @@ class Question extends StatefulWidget {
   /// What it is about, below each other.
   final List<Widget> children;
 
-  /// It can be so long that the keyboard has to scroll it.
+  /// It can be so long that the keyboard has to scroll it. Then it takes all the height that is
+  /// given to it, and its buttons stand at the end.
   final bool isLong;
+
+  /// Which question it is, if another one can take its place. That one shows from its beginning.
+  final Object? what;
 
   /// The buttons. One of them is the main one.
   final List<Widget> acts;
@@ -60,6 +64,12 @@ class _QuestionState extends State<Question> {
   }
 
   @override
+  void didUpdateWidget(Question old) {
+    super.didUpdateWidget(old);
+    if (old.what != widget.what && _scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  @override
   void dispose() {
     final before = _before, onNowhere = widget.onNowhere;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -74,8 +84,16 @@ class _QuestionState extends State<Question> {
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
-    widget.onLeave();
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      widget.onLeave();
+      return KeyEventResult.handled;
+    }
+    // Flutter would go to the first thing of the whole window.
+    if (event.logicalKey != LogicalKeyboardKey.tab || HardwareKeyboard.instance.isShiftPressed || !_focus.hasPrimaryFocus) return KeyEventResult.ignored;
+    final first = _focus.traversalDescendants.firstOrNull;
+    if (first == null) return KeyEventResult.ignored;
+    first.requestFocus();
     return KeyEventResult.handled;
   }
 
@@ -96,6 +114,12 @@ class _QuestionState extends State<Question> {
     return KeyEventResult.handled;
   }
 
+  /// Shows how much there still is to read. Nobody should allow what they could not see is there.
+  Widget _isMore(Look look, Widget asked) => RawScrollbar(
+    controller: _scroll, thumbVisibility: true, thumbColor: look.colours.tagEdge, thickness: Shapes.roundTrack, radius: const Radius.circular(Shapes.roundTrack),
+    child: Padding(padding: const EdgeInsets.only(right: Gaps.m), child: asked),
+  );
+
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), title = widget.titled ?? (widget.title == null ? null : Text(widget.title!));
@@ -112,17 +136,17 @@ class _QuestionState extends State<Question> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.l, Gaps.l),
         decoration: BoxDecoration(color: look.colours.panel, borderRadius: BorderRadius.circular(Shapes.roundPanel)),
-        child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line), child: Column(
+        child: DefaultTextStyle(style: look.words(size: Fonts.calm, line: Fonts.line), child: LayoutBuilder(builder: (context, room) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.l,
           children: [
             // It takes the room that is there, so that the buttons stay in sight.
-            Flexible(child: !widget.isLong ? asked : Focus(
+            Flexible(fit: widget.isLong && room.hasTightHeight ? FlexFit.tight : FlexFit.loose, child: !widget.isLong ? asked : Focus(
               focusNode: _asked, onKeyEvent: _onScrollKey, onFocusChange: (hasFocus) => setState(() => _isRinged = hasFocus),
-              child: CustomPaint(foregroundPainter: _isRinged ? RingPainter(look.colours.main, round: 0, away: -Shapes.focus) : null, child: asked),
+              child: CustomPaint(foregroundPainter: _isRinged ? RingPainter(look.colours.main, round: 0, away: -Shapes.focus) : null, child: _isMore(look, asked)),
             )),
             Buttons(children: widget.acts),
           ],
-        )),
+        ))),
       ),
     ));
   }
