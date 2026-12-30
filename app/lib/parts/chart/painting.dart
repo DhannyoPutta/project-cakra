@@ -86,7 +86,7 @@ List<Piece> _piecesOf(Shape shape, Paper paper, double? opacity, bool hasWords) 
         // A thin edge between two that touch each other.
         'signs' || 'hexagons' => PathPiece(path, fill: fill, stroke: colours.card, thick: Shapes.line),
         'bubbles' => PathPiece(path, fill: fill, stroke: own, thick: Shapes.line),
-        _ => PathPiece(path, fill: fill),
+        _ => PathPiece(path, fill: fill, isApart: shape.isThin),
       };
       final isCalm = opacity != null && opacity < 1 && kind != 'rule' && kind != 'event' && kind != 'zone';
       return [

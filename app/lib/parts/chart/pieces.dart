@@ -53,8 +53,11 @@ class PiecesPainter extends Pieced {
   bool shouldRepaint(PiecesPainter old) => !identical(old.pieces, pieces);
 }
 
+/// Changes no colour. Without any filter, Flutter would paint straight onto the rest after all.
+const _asItIs = ColorFilter.matrix([1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]);
+
 class PathPiece extends Piece {
-  PathPiece(this.path, {this.fill, this.stroke, this.thick = 1, this.dashes, this.isRound = false, this.hasRoundEnds = false});
+  PathPiece(this.path, {this.fill, this.stroke, this.thick = 1, this.dashes, this.isRound = false, this.hasRoundEnds = false, this.isApart = false});
   final String path;
   final Color? fill, stroke;
   final double thick;
@@ -63,17 +66,23 @@ class PathPiece extends Piece {
   /// Where two of its lines meet.
   final bool isRound;
   final bool hasRoundEnds;
+
+  /// It is painted by itself first, and then laid over the rest. Thin things that share pixels need
+  /// that, or a graphics card adds up their colours.
+  final bool isApart;
   late final Path _outline = outlineOf(path);
   late final Path _edge = dashes == null ? _outline : dashed(_outline, dashes!);
 
   @override
   void paint(Canvas canvas) {
+    if (isApart) canvas.saveLayer(_outline.getBounds().inflate(thick), Paint()..colorFilter = _asItIs);
     if (fill case final fill?) canvas.drawPath(_outline, Paint()..color = fill);
     if (stroke case final stroke?) {
       canvas.drawPath(_edge, _line(stroke, thick)
         ..strokeCap = hasRoundEnds ? StrokeCap.round : StrokeCap.butt
         ..strokeJoin = isRound ? StrokeJoin.round : StrokeJoin.miter);
     }
+    if (isApart) canvas.restore();
   }
 }
 

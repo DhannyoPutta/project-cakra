@@ -49,9 +49,12 @@ sealed class Shape {
 
 /// One with a path as SVG writes it. `kind` says how it is drawn (`drawing.dart`).
 class Drawn extends Shape {
-  const Drawn(this.kind, this.path, {this.colour = '', this.thick, this.window});
+  const Drawn(this.kind, this.path, {this.colour = '', this.thick, this.window, this.isThin = false});
   final String kind, path, colour;
   final double? thick;
+
+  /// So thin that it shares pixels with others beside it.
+  final bool isThin;
 
   /// Nothing of it is drawn outside.
   final Box? window;
