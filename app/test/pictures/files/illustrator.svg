@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generator: Adobe Illustrator 16.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+	<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+	<!ENTITY ns_svg "http://www.w3.org/2000/svg">
+	<!ENTITY ns_xlink "http://www.w3.org/1999/xlink">
+]>
+<svg version="1.1" id="Layer_1" xmlns:x="&ns_extend;" xmlns="&ns_svg;" xmlns:xlink="&ns_xlink;" x="0px" y="0px" width="200px" height="140px" viewBox="0 0 200 140" enable-background="new 0 0 200 140" xml:space="preserve">
+<style type="text/css"><![CDATA[
+	.st0{fill:#E6E7E8;} /* a remark { */
+	.st1{fill:none;stroke:#231F20;stroke-width:4;stroke-miterlimit:10;}
+	.st2,.st3{clip-path:url(#SVGID_2_);fill:#27AAE1;}
+	path.st3{fill:#BE1E2D}
+	#last{fill:#39B54A;opacity:.6}
+]]></style>
+<switch><foreignObject requiredExtensions="&ns_extend;" x="0" y="0" width="1" height="1"/>
+<g x:extraneous="self">
+	<rect class="st0" width="200" height="140"/>
+	<polyline class="st1" points="10,130 40,20 70,130 100,20 "/>
+	<g><defs><rect id="SVGID_1_" x="110" y="15" width="70" height="50"/></defs>
+	<clipPath id="SVGID_2_"><use xlink:href="#SVGID_1_"  overflow="visible"/></clipPath>
+	<circle class="st2" cx="130" cy="40" r="35"/><path class="st3" d="M150,20l60,60h-60V20z"/></g>
+	<path id="last" d="M110.5,120c0-16.6,13.4-30,30-30s30,13.4,30,30S110.5,136.6,110.5,120z M120-20"/>
+	<path class="st1" stroke-linecap="round" d="M185,80v50"/>
+</g></switch>
+</svg>
