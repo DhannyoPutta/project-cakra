@@ -4944,5 +4944,99 @@
    "name": null,
    "to": null
   }
+ },
+ "/steps/daily/story": {
+  "file": "stories/daily.md",
+  "run": null,
+  "text": "# Cups of each day\n\nWe sold **{total}** cups. The *weekend* sells more, see [the page](https://example.org/cups) and `daily.sql`.\n\n## What to know\n\n- Coffee comes first\n- Tea is ~~forgotten~~ calm\n  - also in the evening\n\n1. Look at the days\n2. Then buy\n\n> A quiet day is a good day for cleaning.\n\n### The best days\n\n{daily}\n\nThe average is $\\frac{a}{b}$, in the middle of a line.\n\n$$\\bar{x} = \\frac{1}{n} \\sum_{i=1}^{n} x_i$$\n\n```card\ntitle = \"Cups\"\nacross = \"date\"\ndraw = [\n  { line = \"cups\", from = \"daily\", name = \"Sold\" },\n]\n```\n\n![Tiles](pictures/tiles.png)\n\n![far](https://example.org/one.png)\n\n```sql\nSELECT cups FROM daily\n```\n\n---\n\nThe end.\n",
+  "version": "ebfcc6f4013859635f43ed7cd61bd804bd19469aed3900ca28efe62b22aaa175",
+  "why": null
+ },
+ "/stories/pictures/tiles.png": "iVBORw0KGgoAAAANSUhEUgAAAPAAAABaCAIAAAAJsExNAAABoklEQVR4nO3cMQ2AUBAFwVODB6SgCI0IwAcKKH/BMskTMLlsfXMd26Lt571ozMxvmy+imZkFzfwLs6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmcc5mEtmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8osaOaUWdDMKbOgmVNmQTOnzIJmTpkFzZwyC5o5ZRY0c8rsnS5zyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmQXNnDILmjllFjRzyixo5pRZ0Mwps6CZU2ZBM6fMgmZOmR8qlhjTAhvSvgAAAABJRU5ErkJggg==",
+ "/stories/cards {\"texts\":[\"title = \\\"Cups\\\"\\nacross = \\\"date\\\"\\ndraw = [\\n  { line = \\\"cups\\\", from = \\\"daily\\\", name = \\\"Sold\\\" },\\n]\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": "date",
+    "draw": [
+     {
+      "colour": null,
+      "columns": [
+       "cups"
+      ],
+      "from": "daily",
+      "line": 4,
+      "name": "Sold",
+      "way": "line"
+     }
+    ],
+    "line": 1,
+    "mistake": null,
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": "Cups",
+    "value": null
+   }
+  ]
+ },
+ "/stories/cards {\"texts\":[\"title = \\\"Cups sold\\\"\\nacross = \\\"date\\\"\\ndraw = [\\n  { line = \\\"cups\\\", from = \\\"daily\\\", name = \\\"Sold\\\" },\\n]\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": "date",
+    "draw": [
+     {
+      "colour": null,
+      "columns": [
+       "cups"
+      ],
+      "from": "daily",
+      "line": 4,
+      "name": "Sold",
+      "way": "line"
+     }
+    ],
+    "line": 1,
+    "mistake": null,
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": "Cups sold",
+    "value": null
+   }
+  ]
+ },
+ "/stories/cards {\"texts\":[\"value = \\\"totl\\\"\\n\"],\"past\":null}": {
+  "cards": [
+   {
+    "across": null,
+    "draw": [],
+    "line": 1,
+    "mistake": {
+     "line": 1,
+     "message": "there is no step `totl`. Did you mean `total`?"
+    },
+    "note": null,
+    "picture": null,
+    "rows": null,
+    "show": null,
+    "style": null,
+    "table": null,
+    "text": null,
+    "title": null,
+    "value": null
+   }
+  ]
+ },
+ "/stories/pictures/daily-1.png": {
+  "error": "no_result",
+  "message": "There is no picture `daily-1.png`"
  }
 }

@@ -48,6 +48,8 @@ class Door {
     _key = Uri.splitQueryString(at.fragment)['key'] ?? '';
     _start = '${at.scheme}://${at.authority}';
     _client.connectionTimeout = const Duration(seconds: 10);
+    // The core is on this computer. With a proxy in the settings, the key would leave it.
+    _client.findProxy = (_) => 'DIRECT';
   }
 
   final HttpClient _client;
@@ -122,7 +124,11 @@ class Door {
     }
   }
 
-  void close() => _client.close(force: true);
+  /// Whoever asks after that hears that the core has ended.
+  void close() {
+    _isStranger = true;
+    _client.close(force: true);
+  }
 }
 
 String queryOf(Json about) {

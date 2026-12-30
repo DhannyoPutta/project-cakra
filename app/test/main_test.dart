@@ -191,6 +191,7 @@ void main() {
     app.core.die();
     app.core.door.end();
     await settle(tester);
+    expect(app.core.door.isClosed, isTrue, reason: 'another program can have its address now');
     expect(allWords(tester), contains('Cakrawala does not answer. It may have ended; then start it again.'));
     expect(find.byType(Canvas), findsOneWidget);
     expect(app.deskOf(1).edits.undecided().keys, ['daily']);

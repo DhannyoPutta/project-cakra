@@ -71,6 +71,8 @@ class _MainState extends State<Main> {
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
+      // Another program can get its address now, and must not hear the key. All that shows stays.
+      unawaited(core.end.then((_) => core!.door.close()));
       _again();
     } on Object catch (error) {
       if (core != null) await _stop(core);

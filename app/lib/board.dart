@@ -13,6 +13,7 @@ import 'change.dart';
 import 'charts/chart_face.dart';
 import 'charts/charts.dart';
 import 'charts/new_chart.dart';
+import 'code/code.dart';
 import 'core/here.dart';
 import 'core/server.dart';
 import 'desk.dart';
@@ -39,8 +40,11 @@ import 'projects.dart' show Leave;
 import 'proposals/proposals.dart';
 import 'proposals/proposals_tab.dart';
 import 'run_button.dart';
+import 'scratch/scratchpad.dart';
 import 'state.dart' hide cardOf;
 import 'story/on_board.dart' as told;
+import 'story/story.dart';
+import 'story/story_then.dart';
 import 'summary.dart';
 import 'tabs/closing.dart';
 import 'terminal/terminal.dart';
@@ -249,6 +253,14 @@ class _BoardState extends State<Board> {
     };
   }
 
+  Widget _story(Seen step) {
+    final Desk(:then, :shown, :state, :telling) = desk;
+    if (then != null) return StoryThen(step: step.name, state: then, parts: cardParts);
+    final story = state.stories[step.name];
+    // Another one as soon as the file is, or what the project says about it.
+    return Story(step: step.name, state: shown, edits: telling, version: '${step.timesOfCode} ${story?.version} ${story?.trouble}', parts: cardParts);
+  }
+
   Widget _panel(BarOf bar) {
     final Desk(:step, :then, :state, :shown, :history, :order) = desk;
     Widget soft(String words) => Scrolled.one(Note(words));
@@ -257,8 +269,8 @@ class _BoardState extends State<Board> {
       state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
       edits: desk.edits, telling: desk.telling,
       others: Others(
-        code: (step) => soft('Code'), story: (step) => soft('Story'), terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
-        scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : soft('Scratchpad'),
+        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
+        scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : Scratchpad(state: shown, trying: desk.trying, onStep: (name) => desk.goTo(name, 'Result')),
         views: (_) => Scrolled.one(then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
         history: (_) => Scrolled.one(HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
         proposals: (_) => then != null

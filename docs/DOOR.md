@@ -32,6 +32,7 @@ Everything is HTTP on this computer, with JSON in both directions.
 
 - A body is JSON with the header `Content-Type: application/json`, or it is refused. Only pictures and pages are sent as they are.
 - Each request needs the header `Cakrawala-Key` with the key. Keep the key out of addresses, logs and saved files. Whoever has it can run the projects of the user.
+- Go there directly. Many libraries use the proxy that is set in the environment, also for this computer, and then the key and everything you show goes through it.
 - Send no `Origin`, or the address of the core itself.
 - Each answer to a request with the right key has a header `Cakrawala-Proof`, also a refusal. It stays the same as long as the core runs. If you had one and it is missing or different, another program has taken over the address: stop, and send the key no more.
 - A refusal has a status from 400 on and `{"error": "a_word", "message": "A sentence for the user."}`. Show the message as it is. `no_key`, `wrong_host` and `wrong_origin` come without a proof and do not get better with another try.

@@ -6,11 +6,13 @@ import 'dart:io';
 
 import 'door.dart';
 
-/// Next to the app when it is installed. While we work on it, `CAKRAWALA` names another one.
+/// Next to the app. While we work on it, `CAKRAWALA` names another one, which has to be a whole path. A
+/// bare name could be a file in the folder of a project.
 String program() {
-  if (Platform.environment['CAKRAWALA'] case final named?) return named;
+  if (Platform.environment['CAKRAWALA'] case final named? when File(named).isAbsolute) return named;
   final beside = File('${File(Platform.resolvedExecutable).parent.path}${Platform.pathSeparator}cakrawala${Platform.isWindows ? '.exe' : ''}');
-  return beside.existsSync() ? beside.path : 'cakrawala';
+  if (beside.existsSync()) return beside.path;
+  throw const Refusal('no_core', 'The program cakrawala is not next to this app. Install Cakrawala again');
 }
 
 /// The door that this app knows.
