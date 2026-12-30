@@ -20,15 +20,15 @@ Not finished. A game started at about 05:17, and everything on Windows stopped.
 | | Result |
 | --- | --- |
 | 1. The café | **Passes so far**: allow, run, live progress, results, picture on its card. The rest is still to do |
-| 2. Hard endings | **Passes so far**: closing while a step runs, four times. The rest is still to do |
+| 2. Hard endings | **Passes so far**: closing while packages are fetched, three times. The rest is still to do |
 | 3. Mark 6 | **Failed at first.** Name, grade and state of the cards, the names of the buttons and tabs, and the question were there. What was missing is below. It is repaired and tested on Linux, but not yet read again on Windows |
 | 4. Keyboard only | Not tried yet |
 
 ## 1. The café
 
-- The window is there after 0.9 seconds, and 0.4 seconds later the whole board can be read. The very first start of all was slower: after 5 seconds the picture was still white, with the right title. Whether that comes from Windows checking a new program is not known.
+- The window is there after 0.9 seconds, and 0.3 seconds later the whole board can be read. The very first start of all was slower: after 5 seconds the picture was still white, with the right title. Whether that comes from Windows checking a new program is not known.
 - "Run 4 steps" opens the question with the folder, both Python programs and the line about the missing sandbox. After "Allow" the cards go through "running", "packages", "needs forecast" and their results.
-- All steps were done after 2 min 37 s. Of that, 94 seconds went to fetching the packages of `forecast` and 57 to those of `chart`. `forecast` itself took about 3 seconds and `chart` about 5. Two earlier runs were closed while they were still fetching.
+- All steps were done after 2 min 37 s. Of that, 94 seconds went to fetching the packages of `forecast` and 57 to those of `chart`. `forecast` itself took about 3 seconds and `chart` about 5. Three earlier runs were closed while they were still fetching, so some of it was there already.
 - The picture of `chart` stands on its card and in the Result tab, and `shopping` shows 15.0.
 - Beside a picture from Linux, taken before a run, the board looks the same: letters, places, colours, lines. Only the frame of the window differs. This was looked at by eye and at 100 % only.
 
@@ -36,7 +36,7 @@ Not finished. A game started at about 05:17, and everything on Windows stopped.
 
 ## 2. Hard endings
 
-Closed while uv was fetching packages: the app was gone after about 0.2 seconds and everything it had started after 0.4, four times out of four. After the next start the card said "was stopped", and the run could go on.
+Closed while uv was fetching packages: the app was gone after about 0.2 seconds and everything it had started after 0.4, three times out of three. After the next start the card said "was stopped", and the run could go on.
 
 ## 3. Mark 6
 
@@ -44,7 +44,7 @@ Closed while uv was fetching packages: the app was gone after about 0.2 seconds 
 
 What was read, for example: `Button 'daily, Light, sql, O(n log n), sales, output, ✓ 42 rows, 58 MB'`, and in the question every line, `Button 'Allow'` and `Button 'Do not allow'`.
 
-A trial page with 27 combinations showed what Flutter 3.50.4 passes on to Windows:
+A trial page with every combination that we use showed what Flutter 3.50.4 passes on to Windows:
 
 | What we said | What Windows was told | Now |
 | --- | --- | --- |
