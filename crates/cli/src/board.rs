@@ -102,7 +102,7 @@ pub fn main(options: &Options) -> ExitCode {
 fn launch(options: &Options) -> ExitCode {
     let say = |mut said: Value| {
         said["door"] = DOOR.into();
-        println!("{said}");
+        show::say(&said.to_string());
     };
     let folder = options.folder.as_deref();
     let started = |address: &str| {
@@ -121,7 +121,9 @@ fn launch(options: &Options) -> ExitCode {
             ExitCode::FAILURE
         }
         Ok(Some(said)) => {
-            say(json!({ "opened": how(folder.unwrap_or(Path::new(".")), &said) }));
+            let is_seen = said != Said::Unseen;
+            let how = how(folder.unwrap_or(Path::new(".")), &said);
+            say(json!({ "opened": how, "is_seen": is_seen }));
             ExitCode::SUCCESS
         }
     }
@@ -129,6 +131,9 @@ fn launch(options: &Options) -> ExitCode {
 
 /// Boards that start and end at the same moment can miss each other a few times.
 const TRIES: usize = 10;
+
+/// Whoever closes the app and opens it again at once should not be told that it is open.
+const ABOUT_TO_END: Duration = Duration::from_secs(3);
 
 /// Starts the server and stays until the end. If another one is running, that one gets the
 /// project, and this gives back what it said. `started` is told the address with the key.
@@ -138,10 +143,12 @@ fn serve(
     started: impl FnOnce(&str),
 ) -> Result<Option<Said>, String> {
     let has_launcher = options.launcher;
-    let opens = !options.no_open && !has_launcher;
+    // A launcher is the browser of its own core, and not of another one.
+    let opens = !options.no_open;
     let problem = |error: io::Error| format!("could not start the board: {error}");
     let home = ask::home().ok();
     let mut tries = 0;
+    let since = Instant::now();
     let mailbox = loop {
         // Without the user's own folder or a lock there, each board is alone.
         let taken = home
@@ -153,6 +160,11 @@ fn serve(
         match (taken, &home) {
             (Some(None), Some(home)) => {
                 let Some(folder) = folder else {
+                    // One that is about to end keeps its lock until its runs have stopped.
+                    if since.elapsed() < ABOUT_TO_END {
+                        thread::sleep(ABOUT_TO_END / 30);
+                        continue;
+                    }
                     return Err("Cakrawala is open already".to_owned());
                 };
                 if let Some(said) = mailbox::ask(home, folder, opens)? {
@@ -190,7 +202,12 @@ fn serve(
             thread::spawn(move || {
                 let is_over = || tabs.is_over();
                 mailbox.serve(is_over, |folder, may_open| {
-                    take_in(&tabs, folder, (opens && may_open).then_some(&address[..]))
+                    let opens = opens && may_open && !has_launcher;
+                    let said = take_in(&tabs, folder, opens.then_some(&address[..]));
+                    match said {
+                        Said::Tab | Said::Unseen if has_launcher => Said::App,
+                        said => said,
+                    }
                 });
             });
         }
@@ -227,6 +244,10 @@ fn tell(folder: &Path, said: Said, has_terminal: bool) -> Result<(), String> {
     if let Said::Problem(message) = said {
         return Err(message);
     }
+    if said == Said::App {
+        show::say(&how(folder, &said));
+        return Ok(());
+    }
     if has_terminal {
         show::say(
             "Whether the board has a terminal was decided when it was started. To change that, end it and start it again with `--terminal`.",
@@ -245,6 +266,7 @@ fn how(folder: &Path, said: &Said) -> String {
     let name = folder.file_name().unwrap_or(folder.as_os_str());
     let name = visible(&name.to_string_lossy());
     match said {
+        Said::App => format!("{name} is now a tab in the Cakrawala that you have open."),
         Said::Tab => format!("{name} is now a tab in the board that you have open."),
         Said::Browser => format!("{name} is open in your browser. The board was running already."),
         Said::Unseen => format!(
@@ -254,22 +276,24 @@ fn how(folder: &Path, said: &Said) -> String {
     }
 }
 
-/// Ends the runs first, and then the program. The second time, it does not wait for that.
+/// Ends the runs first, and then the program.
 struct Leaving {
     tabs: Arc<Tabs>,
     has_begun: AtomicBool,
 }
 
 impl Leaving {
-    fn leave(self: &Arc<Self>) {
+    /// Gives whether it was the first to say so.
+    fn leave(self: &Arc<Self>) -> bool {
         if self.has_begun.swap(true, Ordering::SeqCst) {
-            end();
+            return false;
         }
         let leaving = Arc::clone(self);
         thread::spawn(move || {
             leaving.tabs.leave();
             end();
         });
+        true
     }
 }
 
@@ -278,8 +302,9 @@ fn end() -> ! {
     std::process::exit(0)
 }
 
-/// Ctrl-C ends it. With a launcher, so does the end of what that sends, which also comes when
-/// the launcher crashes. Otherwise its runs would go on, and nobody could see or stop them.
+/// Ctrl-C ends it, and the second one does not wait for the runs. With a launcher, it also ends
+/// when that closes its input or crashes. Otherwise the runs would go on, and nobody could see or
+/// stop them. In a terminal, one Ctrl-C reaches both, so the end of the input is no second one.
 fn end_with(tabs: &Arc<Tabs>, has_launcher: bool) -> Result<(), String> {
     let leaving = Arc::new(Leaving {
         tabs: Arc::clone(tabs),
@@ -292,6 +317,10 @@ fn end_with(tabs: &Arc<Tabs>, has_launcher: bool) -> Result<(), String> {
             leaving.leave();
         });
     }
-    ctrlc::set_handler(move || leaving.leave())
-        .map_err(|error| format!("could not listen for Ctrl-C: {error}"))
+    let hear = move || {
+        if !leaving.leave() {
+            end();
+        }
+    };
+    ctrlc::set_handler(hear).map_err(|error| format!("could not listen for Ctrl-C: {error}"))
 }
