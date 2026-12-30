@@ -24,6 +24,10 @@ It prints one line of JSON and nothing else. It always has `door`, and one of th
 
 Keep its input open. When that closes, the core stops all runs and ends, also if the launcher crashed. Ctrl-C does the same.
 
+Read what comes on its error output, or throw it away. If nobody does and it is a pipe, the core stands still once that is full.
+
+One core runs for each user, and it finds the others through a folder in their home. Where that cannot be written, each start is a core of its own and gives a new `address`, never `opened`.
+
 `--terminal` lets the launcher open shells. Without it, the calls for that refuse.
 
 ## Ask it
@@ -37,7 +41,7 @@ Everything is HTTP on this computer, with JSON in both directions.
 - Each answer to a request with the right key has a header `Cakrawala-Proof`, also a refusal. It stays the same as long as the core runs. If you had one and it is missing or different, another program has taken over the address: stop, and send the key no more.
 - A refusal has a status from 400 on and `{"error": "a_word", "message": "A sentence for the user."}`. Show the message as it is. `no_key`, `wrong_host` and `wrong_origin` come without a proof and do not get better with another try.
 - Names, texts and values come from projects, and those can be from strangers. Show them as plain text. Never as HTML, never as something to run.
-- Unknown fields in a question are refused. Unknown fields in an answer are news from a newer core.
+- Unknown fields in the JSON that you send are refused. Unknown ones in the address are not, so a mistake there goes unnoticed. Unknown fields in an answer are news from a newer core.
 
 ## Hear what changes
 
@@ -63,7 +67,7 @@ Lines that begin with `:` say nothing. Whoever is slow gets only the newest. Aft
 | `POST /api/close` | `{at}`. What runs there goes on. |
 | `GET /api/parts` | Every ready-made part for cards, with its settings. |
 | `POST /api/areas` | Remembers where the areas of the launcher are. |
-| `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, or `#rrggbb`. A post has only what changed. |
+| `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, `#rrggbb`, or nothing (`""`) as long as nobody chose. A post has only what changed. |
 | `POST /api/page` | Gives a `path` where a browser gets this page once. Take out first what could reach the network, as `app/lib/clean.dart` does. |
 
 ## For one project
@@ -77,7 +81,7 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `GET /state` | The same as the event `state`. `mistakes` means there are no steps to show. `question` has to be answered with `/allow` before anything of the project runs. |
 | `POST /allow` | `{id}` of the question that the user saw. |
 | `POST /look` | `{}`. Looks at the project again. |
-| `POST /run` | `{step?, heavy?}`: one step and what it needs, or everything. Gives `started`, or `asks` about heavy steps, which `heavy` then answers with its `id`. |
+| `POST /run` | `{step?, heavy?}`: one step and what it needs, or everything. Gives `started`, or `asks` about heavy steps. Then ask again with `heavy`: `{id, allow}`, where `allow` says whether they may run. |
 | `POST /dismiss` | `{id}`. The question about heavy steps gets no answer. |
 | `POST /stop` | `{}`. Ends the run. |
 | `POST /light` | `{on}`. Whether light SQL runs by itself. |
@@ -86,17 +90,17 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 
 | Call | What it does |
 |---|---|
-| `POST /change` | `{change, place?}`: `Change` in `edit/steps.rs`, told apart by `do`. Gives `undo`, a number, after a delete. |
+| `POST /change` | `{change, place?}`: `Change` in `edit/steps.rs`, told apart by `do`. Gives `undo`, a number, after a delete or a disconnect. |
 | `POST /undo` | `{id}` with that number. |
 | `POST /places` | `{cards: {name: {after?, before?, by: [x, y]} or null}}`. Where cards stand. |
 | `POST /cards` | `{open: [names]}`. The cards that show their settings. |
 | `POST /views` | `Change` in `views/change.rs`. Gives `view`, the name of its file. |
-| `POST /charts` | `{change, place?}`: `Change` in `views/charts.rs`. Gives `chart`. |
+| `POST /charts` | `{change, place?}`: `Change` in `views/charts.rs`. Gives `chart`, and `undo` after a delete. |
 | `GET /data` | Files of the project that can be data. |
 
 **Reading a step**
 
-`past` in any of these is the number of an earlier run, and then the answer is from there. `result` can be left out if there is only one.
+`past` is the number of an earlier run, and then the answer is from there. All calls that read take it, except `/section`, `/log` and `/why`, which always answer for now. `result` can be left out if there is only one.
 
 | Call | What it does |
 |---|---|
@@ -109,7 +113,7 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `GET /steps/{step}/file` | `?result=&past=`. A result as a file. |
 | `GET /steps/{step}/style` | How a chart looks, if a step says it. |
 | `GET /steps/{step}/section` | What the project file says about it: `file`, `line`, `text`. Also while it has mistakes. |
-| `GET /steps/{step}/log` | What it printed in its last run. |
+| `GET /steps/{step}/log` | What it printed in its last run, not in an earlier one. |
 | `GET /steps/{step}/why` | Why it stands as it does. |
 | `GET /steps/{step}/code`, `POST` | The code, or `{text, before, other?}` to save it. `before` is the `version` that was changed. If the file has something else by now, nothing is written and `now` has it. |
 | `GET /steps/{step}/story`, `POST` | The same for the text that explains a step. |
