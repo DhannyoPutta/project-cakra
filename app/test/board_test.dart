@@ -5,6 +5,8 @@ import 'dart:async';
 
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
+import 'package:cakrawala_app/canvas/chart_card.dart' show ChartCard;
+import 'package:cakrawala_app/charts/chart_face.dart' show ChartFace;
 import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/desk.dart';
@@ -12,6 +14,7 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
+import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
 import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -141,10 +144,10 @@ void main() {
       expect(find.text(words), findsNothing, reason: words);
     }
     // Neither the pointer nor the keyboard moves a card.
-    final at = tester.placeOf('daily');
+    final at = bed.Board(tester).placeOf('daily');
     await (await tester.dragTo(tester.gripOf('daily'), tester.gripOf('daily') + const Offset(120, 60))).up();
     await settle(tester);
-    expect(tester.placeOf('daily'), at);
+    expect(bed.Board(tester).placeOf('daily'), at);
     expect(board.core.to('/places'), isEmpty);
     // Tabs of a step ask for what was there then.
     await tester.clickCard('daily');
@@ -429,6 +432,33 @@ void main() {
     tester.view.physicalSize = const Size(900, 1200);
     await settle(tester);
     expect(tester.getRect(bar).right, tester.getRect(find.byType(Areas)).right);
+    await board.close();
+  });
+
+  testWidgets('a card that is dragged does not build the charts again, and a new state does', (tester) async {
+    final board = OneBoard(tester);
+    Json withChart(String title) => cafeWith(changed: {'charts': [chart('cups', {...show('bars', {'from': 'daily', 'of': 'cups'}), 'title': title}).json]});
+    await board.open(withChart('Cups per day'));
+    ChartFace face() => tester.widget(find.byType(ChartFace));
+    ChartCard around() => tester.widget(find.byType(ChartCard));
+    final before = face(), shell = around(), home = bed.Board(tester).placeOf('daily'), hand = await bed.Board(tester).grab(bed.Board(tester).gripOf('daily'));
+    await hand.moveBy(const Offset(0, 90));
+    await hand.up();
+    await settle(tester);
+    expect((bed.Board(tester).placeOf('daily') == home, identical(face(), before), identical(around(), shell)), (false, true, true));
+    await board.say(withChart('Cups in a day'));
+    expect(face().title, 'Cups in a day');
+    // Something else in the project is different, and the picture of this chart is not.
+    FigureView figure() => tester.widget(find.byType(FigureView));
+    final drawn = figure();
+    await board.say({...withChart('Cups in a day'), 'name': 'other'});
+    expect(identical(figure(), drawn), isTrue);
+    final same = face();
+    await board.say({...withChart('Cups in a day'), 'name': 'another'});
+    expect(identical(face(), same), isTrue);
+    final json = withChart('Cups in a day'), daily = (json['steps'] as List).cast<Json>().firstWhere((step) => step['name'] == 'daily');
+    await board.say({...json, 'steps': [for (final step in json['steps'] as List) identical(step, daily) ? {...daily, 'old': 'yes'} : step]});
+    expect((identical(face(), same), allWords(tester).contains('Out of date')), (false, true));
     await board.close();
   });
 

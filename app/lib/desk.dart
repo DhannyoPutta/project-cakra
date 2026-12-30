@@ -58,7 +58,8 @@ const Cards _none = (steps: [], byName: {}, cards: [], wires: []);
 
 class Desk extends Teller {
   Desk(this.server, this._state, {required this.hasTerminal, required this.arranging, required this.isTelling}) {
-    _hearAll([opened, runs, history, proposing, changes, turns, charting, placing, trying, viewing, pictures, _picturesThen]);
+    _hearAll([opened, runs, history, proposing, changes, turns, charting, trying, viewing, pictures, _picturesThen]);
+    placing.addListener(_onMoved);
     isTelling.addListener(_again);
     _put(_state);
   }
@@ -194,6 +195,9 @@ class Desk extends Teller {
   /// While all of them get the new state, only the last one has to be heard.
   bool _isPutting = false;
 
+  /// Where a card is changes nothing about it.
+  void _onMoved() => _isPutting || isGone ? null : tell();
+
   void _again() {
     if (_isPutting || isGone) return;
     _look();
@@ -240,7 +244,9 @@ class Desk extends Teller {
   }
 
   static List<T> _sameOf<T>(List<T> before, List<T> next) {
-    final known = {for (final one in before) one: one}, all = [for (final one in next) known[one] ?? one];
+    late final known = {for (final one in before) one: one};
+    // Most are where they were. Looking for the others takes longer.
+    final all = [for (final (i, one) in next.indexed) i < before.length && before[i] == one ? before[i] : known[one] ?? one];
     return all.length == before.length && all.indexed.every((one) => identical(one.$2, before[one.$1])) ? before : all;
   }
 
@@ -516,7 +522,7 @@ class Desk extends Teller {
       one.removeListener(_again);
     }
     super.dispose();
-    for (final one in _heard.reversed) {
+    for (final one in [placing..removeListener(_onMoved), ..._heard.reversed]) {
       one.dispose();
     }
     shell?.dispose();

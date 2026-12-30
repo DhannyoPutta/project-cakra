@@ -159,6 +159,15 @@ List<String> usedBy(Shows shows) {
   return {for (final name in all) if (name != null && name.isNotEmpty) name}.toList();
 }
 
+/// All that the project says about what a card shows. While that is the same, the card is too.
+String saidFor(Shows shows, Project state) {
+  final steps = state.steps ?? const <Step>[];
+  return jsonEncode([
+    for (final name in usedBy(shows))
+      if (sourceOf(name, steps)?.step case final step?) [step.json, if (step.kind == 'data') state.looks] else null,
+  ]);
+}
+
 /// The results that a part reads. One that compares two of them has no `from`. A test of the engine
 /// checks that every part keeps to these names.
 List<String> resultsOf(Show show) {

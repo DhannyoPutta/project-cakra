@@ -262,6 +262,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       // Whoever was on a card that is gone goes on with the board.
       if (_nodes[name]!.hasFocus) _board.requestFocus();
       _attached.remove(name);
+      _charts.remove(name);
       _nodes.remove(name)!.dispose();
     }
     for (final card in scene.cards) {
@@ -599,7 +600,15 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
 
   // What it looks like.
 
-  Widget _chartOf(Card card) => ChartCard(
+  /// One that is like the one before is not built again.
+  final _charts = <String, ChartCard>{};
+
+  Widget _chartOf(Card card) {
+    final next = _makeChart(card), old = _charts[card.name];
+    return old != null && old.isLike(next) ? old : _charts[card.name] = next;
+  }
+
+  ChartCard _makeChart(Card card) => ChartCard(
     key: ValueKey(card.name), card: card, shape: scene.shapes[card.name], isChosen: card.name == widget.chosen, isFar: scene.isFar,
     hasRing: !_usesPointer && _nodes[card.name]!.hasPrimaryFocus, focus: _nodes[card.name]!,
     onPress: () {
@@ -671,7 +680,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       ),
     );
     final said = CustomPaint(size: Size.infinite, painter: _SaidPainter(
-      scene: scene, focused: focused, onPick: _pick, onFocus: (name) => _nodes[name]?.requestFocus(), onStory: widget.telling?.onOpen,
+      scene: scene, focused: focused, onPick: _pick, onFocus: (name) => _nodes[name]?.requestFocus(), onStory: widget.telling == null ? null : (name) => widget.telling?.onOpen(name),
     ));
     return FocusTraversalGroup(
       policy: _InOrder(_rankOf),
@@ -803,11 +812,16 @@ class _RenderSettled extends RenderProxyBox {
 
 /// What a screen reader is told: every card is a button with its words, and every story too.
 class _SaidPainter extends CustomPainter {
-  _SaidPainter({required this.scene, required this.focused, required this.onPick, required this.onFocus, required this.onStory});
+  _SaidPainter({required this.scene, required this.focused, required this.onPick, required this.onFocus, required this.onStory})
+    : _all = (scene.cards, scene.boxes, scene.notes, scene.stories), _seen = (scene.view, scene.chosen, focused, onStory == null);
   final Scene scene;
   final String? focused;
   final ValueChanged<String> onPick, onFocus;
   final ValueChanged<String>? onStory;
+
+  /// How it was when this was made. The scene goes on.
+  final (List<Card>, Map<String, Rect>, Map<String, Rect>, Map<String, String>) _all;
+  final Record _seen;
 
   @override
   void paint(canvas, size) {}
@@ -837,7 +851,11 @@ class _SaidPainter extends CustomPainter {
   @override
   bool shouldRepaint(_SaidPainter old) => false;
   @override
-  bool shouldRebuildSemantics(_SaidPainter old) => true;
+  bool shouldRebuildSemantics(_SaidPainter old) {
+    final (cards, boxes, notes, stories) = _all;
+    final (oldCards, oldBoxes, oldNotes, oldStories) = old._all;
+    return _seen != old._seen || !listEquals(cards, oldCards) || !mapEquals(boxes, oldBoxes) || !mapEquals(notes, oldNotes) || !mapEquals(stories, oldStories);
+  }
 }
 
 class _BoardRing extends CustomPainter {

@@ -113,6 +113,7 @@ class Placing extends ChangeNotifier {
   Future<void> _send() async {
     if (_isSending) return;
     _isSending = true;
+    final before = (_trouble, isSnapping);
     try {
       while (_waiting.isNotEmpty) {
         final cards = {for (final MapEntry(:key, :value) in _waiting.entries) key: value == null ? null : saidOf(value)};
@@ -127,17 +128,25 @@ class Placing extends ChangeNotifier {
     }
     _isSending = false;
     _settle();
-    _place();
+    // Most often, everything is where it was put already.
+    if (_lay() || before != (_trouble, isSnapping)) _tell();
   }
 
   /// An older state can still be on its way. It would make the cards jump back for a moment.
   void _settle() => _isSending || _placed < _known ? null : _mine = null;
 
   void _place() {
+    _lay();
+    _tell();
+  }
+
+  /// Gives whether a card is somewhere else now.
+  bool _lay() {
     _layout = layoutOf(_flat, _wires, _tidied, _saved);
     final places = roomFor(_cards, _layout.places);
-    if (!mapEquals(places, _places)) _places = places;
-    _tell();
+    if (mapEquals(places, _places)) return false;
+    _places = places;
+    return true;
   }
 
   void _tell() => _isGone ? null : notifyListeners();

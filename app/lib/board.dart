@@ -1,6 +1,7 @@
 // The inside of one project: its grade, its cards, and what there is about the chosen card.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
@@ -49,6 +50,7 @@ import 'summary.dart';
 import 'tabs/closing.dart';
 import 'terminal/terminal.dart';
 import 'views/card_form.dart';
+import 'views/views.dart' show saidFor;
 import 'views/views_tab.dart';
 
 class Board extends StatefulWidget {
@@ -226,15 +228,24 @@ class _BoardState extends State<Board> {
     );
   }
 
+  /// What is on each chart, and all that it was made of. While that is the same, it is not built again.
+  final _faces = <String, (Record, Widget)>{};
+
   Widget _face(BuildContext context, Card card, {required bool isFar}) {
     final Desk(:charting, :then) = desk;
     final chart = desk.chartNamed(card.name);
     if (chart == null) return const SizedBox();
+    final title = titleOfChart(chart, charting.parts), state = then ?? desk.shown, shows = chart.cards.firstOrNull;
+    // The core says all of the project again after each change, and most of it is not about this chart.
+    final madeOf = (title, jsonEncode(chart.json), shows == null ? '' : saidFor(shows, state), then?.past.id, charting.isSending, isFar);
+    if (_faces[card.name] case (final old, final face) when old == madeOf) return face;
     final face = ChartFace(
-      chart: chart, title: titleOfChart(chart, charting.parts), state: then ?? desk.shown, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
+      chart: chart, title: title, state: state, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
       acts: then != null ? null : (onChange: desk.changeChart, onDelete: (chart) => unawaited(charting.delete(chart)), isSending: charting.isSending),
     );
-    return then == null ? face : Here(server: desk.history.server, child: face);
+    final all = then == null ? face : Here(server: desk.history.server, child: face);
+    _faces[card.name] = (madeOf, all);
+    return all;
   }
 
   Editing _editing() {

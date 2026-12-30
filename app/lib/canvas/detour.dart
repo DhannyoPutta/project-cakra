@@ -65,16 +65,28 @@ const _level = 3;
 Set<int> _hits(List<Stop> points, List<Rect> boxes) {
   final found = <int>{};
   for (var i = 1; i < points.length; i++) {
-    final start = points[i - 1], end = points[i].at;
-    final top = min(start.at.dy, end.dy), bottom = max(start.at.dy, end.dy);
-    final close = [for (final (i, box) in boxes.indexed) if (box.top < bottom + 1 && box.bottom > top - 1) i];
-    if (close.isEmpty) continue;
-    final parts = (((end.dx - start.at.dx).abs() + bottom - top) / _look).ceil() + 1;
-    for (var part = 0; part <= parts; part++) {
-      final at = onWay(start, end, part / parts);
-      for (final i in close) {
-        final box = boxes[i];
-        if (at.dx > box.left && at.dx < box.right && at.dy > box.top && at.dy < box.bottom) found.add(i);
+    final at = points[i - 1].at, end = points[i].at;
+    final (first, second) = pullsOf(points[i - 1], end);
+    final left = min(min(at.dx, first.dx), min(second.dx, end.dx)), right = max(max(at.dx, first.dx), max(second.dx, end.dx));
+    final top = min(at.dy, end.dy), bottom = max(at.dy, end.dy);
+    final parts = (((end.dx - at.dx).abs() + bottom - top) / _look).ceil() + 1, isDown = at.dy <= end.dy;
+    Offset on(int part) => _between(at, first, second, end, part / parts);
+    for (final (i, box) in boxes.indexed) {
+      // Most cards are far away, and this is asked for each wire.
+      if (box.top >= bottom + 1 || box.bottom <= top - 1 || box.left >= right + 1 || box.right <= left - 1) continue;
+      // The wire goes only up or only down, so it is quickly found where it comes to the card.
+      var from = 0, to = parts + 1;
+      while (from < to) {
+        final half = (from + to) ~/ 2, y = on(half).dy;
+        (isDown ? y > box.top : y < box.bottom) ? to = half : from = half + 1;
+      }
+      for (var part = from; part <= parts; part++) {
+        final Offset(:dx, :dy) = on(part);
+        if (isDown ? dy >= box.bottom : dy <= box.top) break;
+        if (dx > box.left && dx < box.right) {
+          found.add(i);
+          break;
+        }
       }
     }
   }
@@ -84,6 +96,11 @@ Set<int> _hits(List<Stop> points, List<Rect> boxes) {
 /// Where a wire is on its way between two of its points. `part` goes from 0 to 1.
 Offset onWay(Stop start, Offset end, double part) {
   final (first, second) = pullsOf(start, end);
+  return _between(start.at, first, second, end, part);
+}
+
+Offset _between(Offset start, Offset first, Offset second, Offset end, double part) {
   final rest = 1 - part;
-  return start.at * (rest * rest * rest) + first * (3 * rest * rest * part) + second * (3 * rest * part * part) + end * (part * part * part);
+  final one = rest * rest * rest, two = 3 * rest * rest * part, three = 3 * rest * part * part, four = part * part * part;
+  return Offset(start.dx * one + first.dx * two + second.dx * three + end.dx * four, start.dy * one + first.dy * two + second.dy * three + end.dy * four);
 }
