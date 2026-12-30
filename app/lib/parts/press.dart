@@ -1,0 +1,139 @@
+// What everything has in common that is pressed: the pointer, the keyboard, what a screen reader
+// says, the words under the pointer and the ring around it. It has no look of its own.
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../look/theme.dart';
+import '../look/wear.dart';
+import 'hint.dart';
+
+/// `isHeld` is only while the pointer is down on it.
+typedef Pressed = ({bool isOver, bool isFocused, bool isHeld});
+
+class Press extends StatefulWidget {
+  const Press({
+    super.key, required this.builder, required this.onPress, this.about, this.hint, this.isOff = false, this.isOpen, this.isOn, this.isFirst = false,
+    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey,
+  });
+
+  final Widget Function(BuildContext context, Pressed now) builder;
+  final VoidCallback? onPress;
+
+  /// For screen readers, if what is on it does not say it.
+  final String? about;
+
+  /// Shows under the pointer, and says more than the words.
+  final String? hint;
+
+  /// It stays in reach of the keyboard and does nothing, so that nobody loses their place.
+  final bool isOff;
+
+  /// For one that opens something: whether that is open.
+  final bool? isOpen;
+
+  /// For one that stays pressed.
+  final bool? isOn;
+
+  /// It gets the keyboard as soon as it is there.
+  final bool isFirst;
+  final FocusNode? focus;
+
+  /// The corners of the ring that shows where the keyboard is, and how far it is from the edge.
+  /// Below 0 it is inside, for what is cut at its edge.
+  final double round, ring;
+  final bool isLink;
+  final ValueChanged<bool>? onOver;
+  final FocusOnKeyEventCallback? onKey;
+
+  @override
+  State<Press> createState() => _PressState();
+}
+
+class _PressState extends State<Press> {
+  FocusNode? _own;
+  FocusNode get _focus => widget.focus ?? (_own ??= FocusNode());
+  bool _isOver = false, _isFocused = false, _isHeld = false;
+
+  void _press() {
+    if (!widget.isOff) widget.onPress?.call();
+  }
+
+  /// Enter and Space press it at once, and only once while they are held.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final said = widget.onKey?.call(node, event);
+    if (said == KeyEventResult.handled) return said!;
+    final isPress = event.logicalKey == LogicalKeyboardKey.enter || event.logicalKey == LogicalKeyboardKey.numpadEnter || event.logicalKey == LogicalKeyboardKey.space;
+    if (!isPress || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed || HardwareKeyboard.instance.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _press();
+    return KeyEventResult.handled;
+  }
+
+  void _hold(bool isHeld) {
+    if (mounted && _isHeld != isHeld) setState(() => _isHeld = isHeld);
+  }
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Press(:about, :isOff, :hint, :ring) = widget;
+    final main = Look.of(context).colours.main;
+    final pressed = Semantics(
+      container: true, button: !widget.isLink, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen, toggled: widget.isOn, label: about,
+      tooltip: hint == about ? null : hint, onTap: isOff ? null : _press,
+      child: Focus(
+        canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
+        child: FocusableActionDetector(
+          focusNode: _focus, autofocus: widget.isFirst, mouseCursor: isOff ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          onShowHoverHighlight: (isOver) {
+            setState(() => _isOver = isOver);
+            widget.onOver?.call(isOver);
+          },
+          onShowFocusHighlight: (isFocused) => setState(() => _isFocused = isFocused),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
+            onTapDown: (_) {
+              _focus.requestFocus();
+              _hold(true);
+            },
+            onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: _press,
+            child: CustomPaint(
+              foregroundPainter: _isFocused ? RingPainter(main, round: widget.round, away: ring) : null,
+              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context, (isOver: _isOver && !isOff, isFocused: _isFocused, isHeld: _isHeld && !isOff))),
+            ),
+          ),
+        ),
+      ),
+    );
+    return hint == null || hint.isEmpty ? pressed : Hint(words: hint, child: pressed);
+  }
+}
+
+/// The ring around what the keyboard is on, `away` from its edge.
+class RingPainter extends CustomPainter {
+  const RingPainter(this.colour, {required this.round, this.away = Shapes.focus});
+  final Color colour;
+  final double round, away;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final far = away + Shapes.focus / 2;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius((Offset.zero & size).inflate(far), Radius.circular((round + far).clamp(0, double.infinity))),
+      Paint()
+        ..color = colour
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = Shapes.focus,
+    );
+  }
+
+  @override
+  bool shouldRepaint(RingPainter old) => old.colour != colour || old.round != round || old.away != away;
+}

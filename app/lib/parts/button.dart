@@ -1,0 +1,209 @@
+// Everything that is pressed: a button with words, or one with only a sign on it.
+//
+// One question has one `main` button. The others are `plain`, or `text` where they stand among
+// words. `isLow` is for tight rows.
+
+import 'dart:math';
+
+import 'package:flutter/widgets.dart';
+
+import '../look/path.dart';
+import '../look/theme.dart';
+import '../look/wear.dart';
+import 'press.dart';
+
+class Button extends StatelessWidget {
+  const Button(
+    this.words, {
+    super.key, required this.onPress, this.kind = 'plain', this.isLow = false, this.isOff = false, this.isWorking = false, this.isOpen, this.isOn,
+    this.isFirst = false, this.sign, this.about, this.hint, this.focus, this.isWide = false,
+  });
+
+  final String words;
+  final VoidCallback? onPress;
+
+  /// `main`, `plain` or `text`.
+  final String kind;
+  final bool isLow, isOff;
+
+  /// What it started is still going on.
+  final bool isWorking;
+  final bool? isOpen, isOn;
+  final bool isFirst;
+
+  /// Stands before the words. One of `Signs`.
+  final String? sign;
+
+  /// For screen readers, where the words alone do not say what it is about.
+  final String? about;
+  final String? hint;
+  final FocusNode? focus;
+
+  /// As wide as there is room, and not as its words.
+  final bool isWide;
+
+  @override
+  Widget build(BuildContext context) {
+    final isStill = isOff || isWorking, isText = kind == 'text';
+    return Press(
+      onPress: onPress, isOff: isStill, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: hint, focus: focus, about: about ?? words,
+      builder: (context, now) {
+        final look = Look.of(context), colours = look.colours, isMain = kind == 'main';
+        final colour = isStill ? colours.onOff : isMain ? colours.onMain : !isText ? colours.text : now.isOver ? colours.linkHover : colours.medium;
+        final back = isText ? null : isStill ? colours.off : isMain ? (now.isOver ? colours.mainHover : colours.main) : now.isOver ? colours.hover : colours.card;
+        final isOnPlain = kind == 'plain' && (isOn ?? false);
+        final line = isStill || kind != 'plain' ? null : isOnPlain ? colours.main : colours.tagEdge;
+        return Container(
+          height: isLow ? Heights.low : Heights.row, width: isWide ? double.infinity : null,
+          padding: EdgeInsets.symmetric(horizontal: isText ? 0 : isLow ? Gaps.s : Gaps.m),
+          decoration: BoxDecoration(
+            // Over the card, because it can stand on any colour that somebody chose.
+            color: isOnPlain ? Color.alphaBlend(colours.target, colours.card) : back,
+            border: isText ? null : Border.all(color: line ?? const Color(0x00000000), width: Shapes.line, strokeAlign: BorderSide.strokeAlignInside),
+            borderRadius: BorderRadius.circular(Shapes.roundButton),
+          ),
+          child: Row(
+            mainAxisSize: isWide ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, spacing: Gaps.s,
+            children: [
+              if (isWorking) Working(colour: colour) else if (sign case final sign?) Shape(sign, colour: colour),
+              Flexible(
+                child: Text(
+                  words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
+                  style: look.words(
+                    size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, weight: isMain && !isStill ? Fonts.strong : Fonts.plain,
+                    decoration: isText && now.isOver ? TextDecoration.underline : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Only a sign. `words` say what it does and show under the pointer.
+class SignButton extends StatelessWidget {
+  const SignButton({
+    super.key, required this.words, required this.sign, required this.onPress, this.about, this.isLow = false, this.isOff = false, this.isOpen, this.isOn,
+    this.isFirst = false, this.focus,
+  });
+
+  final String words, sign;
+  final VoidCallback? onPress;
+
+  /// For screen readers, where the words do not say what it is about.
+  final String? about;
+  final bool isLow, isOff;
+  final bool? isOpen, isOn;
+  final bool isFirst;
+  final FocusNode? focus;
+
+  @override
+  Widget build(BuildContext context) => Press(
+    onPress: onPress, isOff: isOff, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: words, about: about ?? words, focus: focus,
+    builder: (context, now) {
+      final colours = Look.of(context).colours, size = isLow ? Heights.low : Heights.row;
+      final isActive = now.isOver || (isOpen ?? false), isPressed = isOn ?? false;
+      return Container(
+        width: size, height: size, alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isOff ? colours.off : isPressed ? colours.target : isActive ? colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundButton),
+        ),
+        child: Shape(sign, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
+      );
+    },
+  );
+}
+
+/// Several that belong together, in a row.
+class Buttons extends StatelessWidget {
+  const Buttons({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Wrap(spacing: Gaps.s, runSpacing: Gaps.s, crossAxisAlignment: WrapCrossAlignment.center, children: children);
+}
+
+/// One of `Signs`. What it means is always said in words too.
+class Shape extends StatelessWidget {
+  const Shape(this.sign, {super.key, this.colour, this.size = 16, this.line = Shapes.lineSign});
+  final String sign;
+  final Color? colour;
+  final double size, line;
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _ShapePainter(sign, colour ?? DefaultTextStyle.of(context).style.color ?? Look.of(context).colours.text, line));
+}
+
+class _ShapePainter extends CustomPainter {
+  const _ShapePainter(this.sign, this.colour, this.line);
+  final String sign;
+  final Color colour;
+  final double line;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas
+    ..scale(size.width / 16)
+    ..drawPath(
+      pathOf(sign),
+      Paint()
+        ..color = colour
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = line,
+    );
+
+  @override
+  bool shouldRepaint(_ShapePainter old) => old.sign != sign || old.colour != colour || old.line != line;
+}
+
+/// Turns while something is still going on.
+class Working extends StatefulWidget {
+  const Working({super.key, required this.colour, this.size = 14});
+  final Color colour;
+  final double size;
+
+  @override
+  State<Working> createState() => _WorkingState();
+}
+
+class _WorkingState extends State<Working> with SingleTickerProviderStateMixin {
+  late final _turn = AnimationController(vsync: this, duration: const Duration(seconds: 1));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Whoever wants less movement gets a still one.
+    MediaQuery.disableAnimationsOf(context) ? _turn.stop() : _turn.repeat();
+  }
+
+  @override
+  void dispose() {
+    _turn.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: RotationTransition(turns: _turn, child: CustomPaint(size: Size.square(widget.size), painter: _WorkingPainter(widget.colour))),
+  );
+}
+
+class _WorkingPainter extends CustomPainter {
+  const _WorkingPainter(this.colour);
+  final Color colour;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawArc(
+    (Offset.zero & size).deflate(Shapes.lineMark / 2), pi / 4, 1.5 * pi, false,
+    Paint()
+      ..color = colour
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = Shapes.lineMark,
+  );
+
+  @override
+  bool shouldRepaint(_WorkingPainter old) => old.colour != colour;
+}
