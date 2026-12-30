@@ -105,6 +105,8 @@ void main() {
     await tester.hitWords('Bring it back');
     expect(allWords(tester), contains('a.sql'));
     await see(tester, 'bring-back');
+    // A click that comes with the question is no yes.
+    await tester.pump(const Duration(seconds: 1));
     await tester.hit(find.text('Bring it back').hitTestable().last);
     expect(board.core.to('/history/1/back'), [{'id': 'q1'}]);
     await board.say(cafeWith(changed: {'looks': 9}));

@@ -119,7 +119,6 @@ class _Shown extends StatelessWidget {
       what: _what, load: (server, signal) => server.read(step.name, 'text', about: {'result': result.name}, signal: signal),
       builder: (context, value, problem) => problem != null ? Results._box(Note(sentence(problem))) : value == null ? _nothing : _textOf(context, value),
     ),
-    // Only a browser can draw it.
     'picture' when result.type == 'svg' => _page(),
     'picture' => _picture(),
     'page' => _page(),
