@@ -28,7 +28,8 @@ function(add_viewer name)
   target_compile_features(${name} PRIVATE cxx_std_20)
   target_compile_definitions(${name} PRIVATE UNICODE _UNICODE NOMINMAX)
   target_compile_options(${name} PRIVATE /W4 /WX /utf-8 /guard:cf)
-  target_link_options(${name} PRIVATE /guard:cf /CETCOMPAT)
+  # What it is linked with loads before its first line runs, so also that comes only from Windows itself.
+  target_link_options(${name} PRIVATE /guard:cf /CETCOMPAT /DEPENDENTLOADFLAG:0x800)
   target_include_directories(${name} SYSTEM PRIVATE ${KIT}/include)
   target_link_libraries(${name} PRIVATE ${KIT_LIBRARY}/WebView2LoaderStatic.lib ole32 shell32 shlwapi userenv onecoreuap version advapi32 user32 gdi32)
   # Nothing to find beside the program: inside of its walls it could not read it.
