@@ -2,6 +2,7 @@
 
 import 'dart:math';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -364,8 +365,8 @@ class _LongFieldState extends State<LongField> {
         Positioned(right: 0, bottom: 0, child: MouseRegion(
           cursor: SystemMouseCursors.resizeUpDown,
           child: GestureDetector(
-            behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
-            onVerticalDragUpdate: (move) => setState(() => _high = max(_least, high + move.delta.dy)),
+            behavior: HitTestBehavior.opaque, excludeFromSemantics: true, dragStartBehavior: DragStartBehavior.down,
+            onVerticalDragUpdate: (move) => setState(() => _high = max(_least, (_high ?? high) + move.delta.dy)),
             child: CustomPaint(size: const Size.square(12), painter: _PullPainter(look.colours.soft)),
           ),
         )),

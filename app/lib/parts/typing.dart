@@ -1,6 +1,8 @@
 // What is typed into, without an edge or a name. Every field of the app is made of it, so the
 // cursor, the marks, the keys, undo and the menu of the right button are the same everywhere.
 
+import 'dart:ui' show BoxHeightStyle;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -14,7 +16,7 @@ import 'pick.dart';
 
 class Typing extends StatefulWidget {
   const Typing({
-    super.key, required this.words, required this.value, required this.onType, required this.style, this.hint, this.why, this.isWrong = false, this.isOff = false,
+    super.key, required this.words, required this.value, required this.onType, required this.style, this.hint, this.hintColour, this.why, this.isWrong = false, this.isOff = false,
     this.isFirst = false, this.isPicked = false, this.align = TextAlign.start, this.rows, this.most, this.only, this.onKey, this.onLeave, this.focus,
   });
 
@@ -28,6 +30,7 @@ class Typing extends StatefulWidget {
 
   /// In the empty field.
   final String? hint;
+  final Color? hintColour;
 
   /// Why what is in it cannot be used, for screen readers.
   final String? why;
@@ -187,7 +190,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
   @override
   Widget build(BuildContext context) {
     final Typing(:words, :value, :style, :hint, :why, :isWrong, :isOff, :align, :rows, :most, :only) = widget;
-    final colours = Look.of(context).colours, hinted = style.copyWith(color: isOff ? colours.onOff : colours.hint), isEmpty = _text.text.isEmpty;
+    final colours = Look.of(context).colours, hinted = style.copyWith(color: isOff ? colours.onOff : widget.hintColour ?? colours.hint), isEmpty = _text.text.isEmpty;
     final validation = isWrong ? SemanticsValidationResult.invalid : SemanticsValidationResult.none;
     if (isOff) {
       return Semantics(
@@ -200,7 +203,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
     final typed = EditableText(
       key: editableTextKey, controller: _text, focusNode: _focus, style: style, textAlign: align,
       cursorColor: style.color ?? colours.text, cursorWidth: Shapes.line, backgroundCursorColor: colours.soft, selectionColor: colours.main.withValues(alpha: 0.4),
-      maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true, mouseCursor: SystemMouseCursors.text,
+      selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true, mouseCursor: SystemMouseCursors.text,
       inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (most != null) LengthLimitingTextInputFormatter(most)],
       autocorrect: false, enableSuggestions: false, onChanged: _onType,
       // Enter does not take the keyboard away.
