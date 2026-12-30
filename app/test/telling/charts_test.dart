@@ -160,6 +160,10 @@ void main() {
     final (:added, asked: _) = await putNew(tester, Told(), chosen: 'products', theme: 'light');
     await see(tester, 'new-chart-light');
     expect(find.text('products'), findsOneWidget);
+    // What cannot be drawn has a pale picture, and a name that one can read.
+    final off = find.byWidgetPredicate((one) => one is Tile && one.isOff).first;
+    expect(find.descendant(of: off, matching: find.descendant(of: find.byType(Opacity), matching: find.byType(Text))), findsNothing);
+    expect(find.descendant(of: off, matching: find.byType(Opacity)), findsOneWidget);
     tester.testTextInput.enterText('spread');
     await settle(tester);
     expect(tester.widgetList<Tile>(find.byType(Tile)).first.part.name, 'histogram');
