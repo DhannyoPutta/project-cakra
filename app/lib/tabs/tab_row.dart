@@ -49,6 +49,9 @@ class TabRow extends StatelessWidget {
   /// A tab is never narrower. If there is no room for all of them, the row scrolls.
   static const _least = 96.0;
 
+  /// All words of a tab have lines of whole pixels, or they do not stand on the same one.
+  static const _line = 19.0;
+
   Widget _tabs(BuildContext context, BoxConstraints room) {
     final least = tabs.length * (_least + 2);
     final all = Tabs(
@@ -128,7 +131,7 @@ class _OneTabState extends State<_OneTab> {
         height: TabRow.height, constraints: const BoxConstraints(minWidth: TabRow._least), padding: const EdgeInsets.only(left: Gaps.l, right: Gaps.xs),
         decoration: BoxDecoration(color: isOn ? colours.panel : _isOver ? colours.tabHover : null, borderRadius: const BorderRadius.vertical(top: round)),
         child: DefaultTextStyle(
-          style: look.words(size: Fonts.calm, colour: isOn ? colours.text : colours.soft),
+          style: look.words(size: Fonts.calm, line: TabRow._line, colour: isOn ? colours.text : colours.soft),
           child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.spaceBetween, spacing: Gaps.s, children: [
             Flexible(child: Hint(words: tab.folder, child: Tab(
               [tab.title, ?end, ?mark?.word].join(' '), isOn: isOn, focus: focus, onPress: onPress, onPointerDown: onTake, onMenu: onMenu,
@@ -137,10 +140,13 @@ class _OneTabState extends State<_OneTab> {
                 if (end != null)
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 220),
-                    child: Text(end, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, colour: colours.soft, isCode: true)),
+                    child: Text(end, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, line: TabRow._line, colour: colours.soft, isCode: true)),
                   ),
                 // On the page itself, the red of the cards would be hard to read.
-                if (mark != null) Text(mark.word, softWrap: false, style: TextStyle(fontSize: Fonts.tag, color: mark.tone == 'extreme' && !isOn ? colours.wrong : look.tone(mark.tone))),
+                if (mark != null)
+                  Text(mark.word, softWrap: false, style: look.words(
+                    size: Fonts.tag, line: TabRow._line, colour: mark.tone == 'extreme' && !isOn ? colours.wrong : look.tone(mark.tone),
+                  )),
               ]),
             ))),
             SignButton(words: close, sign: Signs.close, isLow: true, onPress: onClose),
@@ -205,7 +211,7 @@ class _AdderState extends State<_Adder> {
         if (choose != null) Item('Choose a folder…', isApart: true, onPress: () => _then(choose)),
         PopupWords(child: Text.rich(TextSpan(children: [
           TextSpan(text: choose == null ? 'For any other folder, type ' : 'Or type '),
-          TextSpan(text: 'cakrawala board FOLDER', style: look.words(size: Fonts.small, isCode: true)),
+          TextSpan(text: 'cakrawala board FOLDER', style: look.words(size: Fonts.small, isCode: true, colour: look.colours.soft)),
           const TextSpan(text: ' in a terminal. It opens here as a tab.'),
         ]))),
       ],

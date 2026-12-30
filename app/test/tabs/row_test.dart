@@ -86,4 +86,17 @@ void main() {
     final whole = tester.getRect(find.byKey(const ValueKey(1))), cross = tester.getRect(find.descendant(of: find.byKey(const ValueKey(1)), matching: find.byType(SignButton)));
     expect(whole.right - cross.right, Gaps.xs);
   });
+
+  testWidgets('all words of a tab stand on the same line', (tester) async {
+    final (_, door) = madeUp((_) => const <String, Object>{});
+    final wearing = Wearing(door, readLooks(const {}), say: (_) {}), focus = FocusNode();
+    addTearDown(focus.dispose);
+    addTearDown(wearing.dispose);
+    await show(tester, TabRow(
+      tabs: [tab(1, is_: 'running')], ends: const {1: 'work'}, at: 1, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
+      onChoose: (_) {}, onClose: (_) {}, onTake: (_, _) {}, onMenu: (_, _, _) {}, focusOf: (_) => focus,
+    ), size: const Size(600, 60));
+    final boxes = [for (final words in ['cafe', 'work', 'running']) tester.getRect(find.text(words))];
+    expect({for (final box in boxes) (box.top, box.height)}, hasLength(1));
+  });
 }
