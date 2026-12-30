@@ -4,11 +4,11 @@ Run on 31 December 2026 on Windows 11, with WebView2 159.0.4402.78, Flutter 3.50
 
 **The page of Plotly works.** It lies whole in one file of 4.7 MB. Pointing at the third point shows `(3, 9)`, which is right. Drawing a rectangle zooms from 0.76–5.24 to 2.70–3.30. The page follows a new size.
 
-**Nothing got out.** A second page tried 43 ways out, six more pages tried to leave by a form, an address, a refresh, a link, a file and another program. A server of the test listened on six ports, for bare connections and UDP too.
+**Nothing got out.** A second page tried about 40 ways out, and six more pages tried to leave by a form, an address, a refresh, a link, a file and another program. A server of the test listened on six ports, for bare connections and UDP too.
 
 | Walls | What the server heard |
 | --- | --- |
-| none | everything it could hear: 29 requests with a name, two early connections (`preconnect`), WebRTC over UDP and TCP, and form, address, refresh, link and `ping` |
+| none | everything it could hear: 31 requests with a name, two early connections (`preconnect`), WebRTC over UDP and TCP, and form, address, refresh, link and `ping` |
 | all | **nothing, not one connection.** The log of the browser itself shows no byte sent |
 | only the rules in the page's answer (CSP) and refusing each request | `prerender`, speculated `prefetch`, `preconnect`, WebRTC over UDP and TCP |
 | only refusing each request | the same, and web sockets, also from a worker, and `ping` |
