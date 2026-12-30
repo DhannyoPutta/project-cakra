@@ -1161,3 +1161,16 @@ Asked by the owner, who had to translate Bash scripts to PowerShell before. Agre
 - **After the first release there is an import for scripts.** It begins with a whole script as one step, and with simple pipes such as `a | b | c`, where each part becomes a step. It shows what it would make before anything is written.
 - **Nothing translates every Bash script by itself**, because that could not be trusted. An agent can write the same thing in Python as a proposal, and the old and the new results are compared before it is taken.
 - **Known limits:** Python does not hide every difference. Windows does not replace a file that some programs have open, and usually takes `A.txt` and `a.txt` for the same file.
+
+### D64. The app is made with Flutter, and the core works with any launcher (31 December 2026)
+Decided by the owner after three trials: a window with the web view of the system (`spikes/09-app-window`), Electron (`spikes/10-electron`) and Flutter (`spikes/11-flutter`). Replaces D34 where it says that the board is a web page. The parts of D34 on our own canvas, cards and wires stay.
+
+- **The Rust core is the product. Whatever shows it is a launcher, and can be replaced.** The core has one door, a list of calls that is written down and has a version. Our own app uses this door and nothing else. So somebody can make a very different launcher, in any language, without a change to the core.
+- **What every launcher would need belongs to the core**, such as numbers, grades, words and the reading of files. A launcher draws, and says what somebody clicked.
+- **Our launcher is a native app made with Flutter**, for Windows, Linux and the Mac, and later for phones. The owner knows it, it draws the same on every system, and nothing web-based is needed for our own screens. The web page stays as it is until the app can do the same.
+- **What to draw is described as data, in our own format:** cards, charts, views and stories. An AI or any program can put our parts together with it, and brings no code (D19).
+- **Pages of other tools** that need scripts, such as those of Plotly, get a small closed viewer: no network, no project and no key of the board. It uses the browser engine that Windows and the Mac have. On Linux such a page opens in the normal browser at first.
+- **Our own code where we can.** Nobody knows how long others look after theirs. The terminal and the editor begin as copies of `xterm` and `re_editor`, which their MIT licence allows, and are ours from then on. Flutter itself stays the one large dependency. Its version is fixed and changes only when we choose.
+- **Licences:** only MIT, BSD, Apache-2.0 and those like them come into the app, and a check looks at Dart packages as it does at Rust ones. Nothing under the GPL. LGPL and MPL only with a yes of the owner. Letters that we ship are under the OFL. Those of Windows are never shipped, and WebView2 is used where it is installed.
+- **First a test of what could still go wrong** (`spikes/12-flutter-risks`). If a part of it fails, the owner decides again before the board is written anew.
+- **Known limits:** at most 60 pictures a second on Linux until Flutter changes that. About 24,700 lines of the page have to be written again.

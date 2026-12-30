@@ -218,6 +218,13 @@ The order of steps 5 to 7, and whether the first release comes before them, is n
 ### Step 4.6: a light theme
 The board comes with two themes, a dark and a light one (D57). People choose the theme and the background of the canvas in a small menu (D62). **Gate:** the light theme is a theme file and nothing else, every text on it has a contrast of at least 4.5, and the owner agrees to it beside the dark one.
 
+### Step 4.7: a door for every launcher, and our app
+Agreed to by the owner on 31 December 2026 (D64). In this order:
+
+1. **The risks first**, in `spikes/12-flutter-risks`. **Gate:** all of its marks, or a new decision of the owner.
+2. **The door:** every call of the core is written down with a version, and the server is a part of its own that does not know our page. **Gate:** a small launcher in another language opens a project, runs it and shows its results, only from what is written down.
+3. **The app in Flutter**, one screen after the other, each next to the page of today. **Gate:** everything that the page can do, and the owner agrees to each screen.
+
 ### Step 5: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 
