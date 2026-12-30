@@ -107,6 +107,24 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         left_out.push(format!("{empty} without a value left out"));
     }
     let full_ones = format!("SELECT * FROM ({sql}) WHERE {is_full}");
+    // Asked of all rows, because chance can miss a small group.
+    let there: u64 = reading.one(
+        &format!("SELECT count(DISTINCT g) FROM ({full_ones})"),
+        |row| row.get(0),
+    )?;
+    if there < 2 {
+        return Err(Failure::new(format!(
+            "`{}` in `{called}` has only one group, and this holds at least two against each other",
+            visible(&by.name)
+        )));
+    }
+    if there == full {
+        return Err(Failure::new(format!(
+            "each group of `{}` in `{called}` has a single row, so nothing can fit. Choose the \
+             column with the groups that were found",
+            visible(&by.name)
+        )));
+    }
     let most = most_rows(names.len() as u64);
     let sql = match full > most {
         true => {
@@ -130,29 +148,35 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
         Ok((row.get(0)?, numbers.collect::<duckdb::Result<_>>()?))
     })?;
     let mut groups = fits(rows);
-    if groups.len() < 2 {
+    let single = groups.iter().filter(|(_, fits)| fits.len() == 1).count();
+    if groups.len() < 2 || single == groups.len() {
+        let counts = counted(most, "row", "rows");
         return Err(Failure::new(format!(
-            "`{}` in `{called}` has only one group, and this holds at least two against each other",
-            visible(&by.name)
+            "`{}` in `{called}` has {}, and {} of the {counts} that were picked by chance. Add a \
+             step that takes about as many rows of each group, and not more than that in all",
+            visible(&by.name),
+            counted(there, "group", "groups"),
+            match groups.len() < 2 {
+                true => "only one of them is among",
+                false => "none of them has two",
+            },
         )));
     }
-    let single = groups.iter().filter(|(_, fits)| fits.len() == 1).count();
-    if single == groups.len() {
-        return Err(Failure::new(format!(
-            "each group of `{}` in `{called}` has a single row, so nothing can fit. Choose the \
-             column with the groups that were found",
-            visible(&by.name)
-        )));
+    let missed = there - groups.len() as u64;
+    if missed > 0 && groups.len() <= MOST_GROUPS {
+        let missed = counted(missed, "small group", "small groups");
+        left_out.push(format!("{missed} not among them"));
     }
     let count: usize = groups.iter().map(|(_, fits)| fits.len()).sum();
     let average = groups.iter().flat_map(|(_, fits)| fits).sum::<f64>() / count as f64;
     if single > 0 {
         let groups = counted(single as u64, "group", "groups");
         let have = if single == 1 { "has" } else { "have" };
-        left_out.push(format!("{groups} with a single row {have} 0"));
+        let row = if full > most { "row counted" } else { "row" };
+        left_out.push(format!("{groups} with a single {row} {have} 0"));
     }
     if groups.len() > MOST_GROUPS {
-        left_out.push(super::rows::groups_not_shown(groups.len(), MOST_GROUPS));
+        left_out.push(super::rows::groups_not_shown(there as usize, MOST_GROUPS));
         groups.sort_by_key(|(_, fits)| std::cmp::Reverse(fits.len()));
         groups.truncate(MOST_GROUPS);
     }
@@ -420,6 +444,32 @@ mod tests {
                 "2 more groups not shown"
             ]
         );
+    }
+
+    /// Which rows are counted is by chance, and a small group can have none of them.
+    #[test]
+    fn groups_that_chance_missed_are_not_denied() {
+        let of = |small: &str| {
+            let sql = format!("SELECT {small} AS g, i AS n FROM range(1000000) AS r(i)");
+            figure(&sql, SHOW)
+        };
+        let two = of("CASE WHEN i < 3 THEN 'b' ELSE 'a' END").expect_err("one of them is missing");
+        assert!(!two.contains("only one group"), "{two}");
+        assert!(two.contains("`g` in `t` has 2 groups"), "{two}");
+        let three = of("CASE WHEN i < 3 THEN 'c' WHEN i % 2 = 0 THEN 'a' ELSE 'b' END");
+        let three = three.expect("two of them");
+        assert_eq!(names(&three).len(), 2);
+        assert_eq!(three.left_out[1], "1 small group not among them");
+        let pairs = of("i // 2").expect("some are together").left_out.join("; ");
+        assert!(
+            pairs.contains("with a single row counted have 0"),
+            "{pairs}"
+        );
+        assert!(
+            pairs.contains("more than 988 other groups not shown"),
+            "{pairs}"
+        );
+        assert!(of("i").expect_err("all alone").contains("a single row"));
     }
 
     #[test]
