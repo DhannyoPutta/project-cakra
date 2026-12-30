@@ -120,6 +120,19 @@ void main() {
     expect(said.toString(), '\x1b[200~a\r\u241b[201~ls\r\x1b[201~');
   });
 
+  test('pasted signs from 80 to 9f are left out, as some programs take them for Escape', () {
+    final said = StringBuffer(), all = String.fromCharCodes([for (int i = 0x80; i < 0xa0; i++) i]);
+    after([], said: said).paste('a${all}b\u009b201~\u00a0é');
+    expect(said.toString(), 'ab201~\u00a0é');
+  });
+
+  test('it knows how many pasted lines would run at once', () {
+    final terminal = after([]);
+    expect([for (final text in ['', 'ls', 'ls\n', 'a\nb', 'a\r\nb\r\n', 'a\rb\r\rc', '\n']) terminal.linesAtOnce(text)], [0, 0, 1, 2, 2, 4, 1]);
+    terminal.write('\x1b[?2004h');
+    expect(terminal.linesAtOnce('a\nb'), 0);
+  });
+
   test('no number of a program makes more work than a screen has room for', () {
     final terminal = after(['a\x1b[65535b'], width: 10, height: 3, scrollback: 1000);
     expect(linesOf(terminal), ['a' * 10, '+${'a' * 10}', '+${'a' * 10}', '+a']);

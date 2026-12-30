@@ -93,7 +93,7 @@ void main() {
     final said = StringBuffer(), terminal = Terminal(onOutput: said.write), controller = TerminalController(terminal);
     addTearDown(controller.dispose);
     await show(tester, TerminalView(terminal, controller: controller), size: _size);
-    terminal.write('ls "my file.txt"  \x1b[25Gx\r\n${'0123456789' * 10}\r\nend');
+    terminal.write('\x1b[?2004hls "my file.txt"  \x1b[25Gx\r\n${'0123456789' * 10}\r\nend');
     await tester.pump();
     String? text() => controller.selection == null ? null : terminal.buffer.getText(controller.selection);
     await drag(tester, at(1.8, 0), at(6.4, 0));
@@ -123,7 +123,7 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
-    expect((copied, text(), said.toString()), ('0123456789' * 10, null, 'one\rtwo'));
+    expect((copied, text(), said.toString()), ('0123456789' * 10, null, '\x1b[200~one\rtwo\x1b[201~'));
 
     // The right button has a menu, and what is selected stays.
     Future<void> menu(String words) async {
@@ -139,7 +139,7 @@ void main() {
     await menu('Copy');
     expect((copied, text()), ('file.txt', null));
     await menu('Paste');
-    expect(said.toString(), 'one\rtwo');
+    expect(said.toString(), '\x1b[200~one\rtwo\x1b[201~');
     await menu('Select all');
     expect(text(), allOf(startsWith('ls '), contains('\nend')));
     await tester.pump(const Duration(seconds: 1));
@@ -192,6 +192,18 @@ void main() {
   testWidgets('a screen reader knows what it is', (tester) async {
     await show(tester, TerminalView(Terminal(), label: 'Terminal. F6 leaves it'), size: _size);
     expect(tester.getSemantics(find.bySemanticsLabel('Terminal. F6 leaves it')), matchesSemantics(label: 'Terminal. F6 leaves it', isTextField: true, isMultiline: true, hasTapAction: true, isFocusable: true, hasFocusAction: true));
+  });
+
+  testWidgets('lines that the system types wait for a yes like pasted ones', (tester) async {
+    final said = StringBuffer(), terminal = Terminal(onOutput: said.write), controller = TerminalController(terminal);
+    addTearDown(controller.dispose);
+    await show(tester, TerminalView(terminal, controller: controller, autofocus: true), size: _size);
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'ls\nrm', selection: TextSelection.collapsed(offset: 5)));
+    await tester.pump();
+    expect((said.toString(), controller.waiting), ('', 2));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('a flood is drawn within a frame', (tester) async {

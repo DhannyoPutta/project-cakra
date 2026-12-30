@@ -186,8 +186,11 @@ class _TerminalViewState extends State<TerminalView> {
     return KeyEventResult.handled;
   }
 
+  static final _break = RegExp('[\r\n]');
+
   void _onInsert(String text) {
     _menu.currentState?.close();
+    if (text.length > 1 && text.contains(_break)) return _controller.give(text);
     _controller.clearSelection();
     widget.terminal.textInput(text);
     _toEnd();

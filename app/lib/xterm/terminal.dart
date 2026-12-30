@@ -65,11 +65,19 @@ class Terminal extends ChangeNotifier {
 
   void textInput(String text) => answer(text);
 
-  static final _controls = RegExp('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]');
+  static final _controls = RegExp('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]'), _breaks = RegExp('\r?\n'), _others = RegExp('[\x80-\x9f]');
+
+  /// How many lines of a pasted text a shell would run at once, because it does not ask where pasted text ends.
+  int linesAtOnce(String text) {
+    if (_bracketedPasteMode) return 0;
+    final parts = text.replaceAll(_breaks, '\r').split('\r');
+    return parts.length == 1 ? 0 : parts.length - (parts.last.isEmpty ? 1 : 0);
+  }
 
   /// Programs that ask for it are told where it begins and ends, so that a shell does not run it at once. Nothing in the text can end it early or press a key.
   void paste(String text) {
-    final clean = text.replaceAll(RegExp('\r?\n'), '\r').replaceAllMapped(_controls, (match) {
+    // Some programs take those from 80 to 9f for Escape and a letter.
+    final clean = text.replaceAll(_others, '').replaceAll(_breaks, '\r').replaceAllMapped(_controls, (match) {
       final code = match[0]!.codeUnitAt(0);
       return String.fromCharCode(code == 0x7f ? 0x2421 : 0x2400 + code);
     });

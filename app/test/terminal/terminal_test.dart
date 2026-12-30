@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/server.dart';
+import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/message.dart';
 import 'package:cakrawala_app/terminal/shell_screen.dart';
 import 'package:cakrawala_app/terminal/terminal.dart';
@@ -193,6 +194,64 @@ void main() {
     expect(shells.typed, '\x03choose');
     await end(tester);
   }, variant: const TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.windows}));
+
+  for (final theme in ['dark', 'light']) {
+    testWidgets('lines that would run at once are only pasted after a yes ($theme)', (tester) async {
+      final shells = await start(tester, theme: theme)..copied = 'cd data\nls\nrm old.csv\n'..say(r'$ ');
+      shells.screen.takesFocus = true;
+      await tester.pump();
+      await tester.pump();
+      Finder button(String words) => find.widgetWithText(Button, words);
+      Future<void> key(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+      }
+      Future<void> paste() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await paste();
+      expect((shells.typed, button('Paste').evaluate().length), ('', 1));
+      expect(find.text('Paste 3 lines?'), findsOneWidget);
+      expect(find.text('Each line runs at once in this shell.'), findsOneWidget);
+      await see(tester, 'terminal_paste_$theme');
+      // Enter alone is no yes, and Escape is a no.
+      await key(LogicalKeyboardKey.enter);
+      await key(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect((shells.typed, button('Paste').evaluate().length, shells.screen.focus.hasFocus), ('', 0, true));
+      // The safe one comes first.
+      await paste();
+      await key(LogicalKeyboardKey.tab);
+      await key(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect((shells.typed, button('Paste').evaluate().length), ('', 0));
+      await paste();
+      await key(LogicalKeyboardKey.tab);
+      await key(LogicalKeyboardKey.tab);
+      await key(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect((shells.typed, button('Paste').evaluate().length, shells.screen.focus.hasFocus), ('cd data\rls\rrm old.csv\r', 0, true));
+      // A shell that is told where pasted text ends needs no question.
+      shells.say('\x1b[?2004h');
+      await tester.pump();
+      await paste();
+      expect(shells.typed, endsWith('\x1b[200~cd data\rls\rrm old.csv\r\x1b[201~'));
+      // Nor does it wait where nobody sees it.
+      shells.say('\x1b[?2004l');
+      await tester.pump();
+      shells.copied = 'ls\n';
+      await paste();
+      expect(find.text('It runs at once in this shell.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      expect(shells.screen.chosen.waiting, 0);
+      await end(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+  }
 
   testWidgets('a problem goes away with the next key that arrives', (tester) async {
     final shells = await start(tester);

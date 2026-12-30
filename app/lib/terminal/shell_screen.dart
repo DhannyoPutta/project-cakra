@@ -95,6 +95,8 @@ class ShellScreen extends Teller {
     _shell = said.shell;
     if (said.isStart) {
       terminal.reset();
+      // What was asked was about the one before.
+      chosen.answer(isYes: false);
       _bytes = _newBytes();
       _letters.clear();
     }
@@ -161,6 +163,7 @@ class ShellScreen extends Teller {
   /// It goes away. Whoever was in it is in it again when it comes back.
   void leave() {
     if (focus.hasFocus) _takesFocus = true;
+    chosen.forget();
   }
 
   /// Gives it the keyboard once, if somebody wanted that.
