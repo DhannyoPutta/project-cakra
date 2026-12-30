@@ -37,7 +37,7 @@ void main() {
     }
   }
 
-  Widget asking(Open open) => Asking(open: open, onAllow: () {}, onAnswer: (_) {}, onLeave: () {});
+  Widget asking(Open open) => Asking(open: open, onAllow: (_) {}, onAnswer: (_, _) {}, onLeave: () {});
   FirstQuestion questionIn(Json all, String name) => FirstQuestion(all[name] as Json);
   picture('ask', 900, 460, isBoth: true, (_, all) async => asking(FirstOpen(questionIn(all, 'rich'), null)));
   picture('ask-changed', 520, 560, isBoth: true, (_, all) async => asking(FirstOpen(questionIn(all, 'rich'), 'answered')));
@@ -94,7 +94,7 @@ void main() {
     if (isRefused) proposing.setWhy(pick, '');
     if (isOther) proposing.look(Waiting({'name': 'robust', 'id': 'old'}));
     if (isDone) {
-      await proposing.take(About(all['robust'] as Json));
+      await proposing.take(About(all['robust'] as Json), proposing.what);
     }
     return TabBody(server: bed.server, size: size, child: ProposalsTab(proposing: proposing, state: Project(all['offerState'] as Json), cardOf: wordsOnCard));
   }

@@ -210,7 +210,7 @@ class _One extends StatelessWidget {
           if (proposing.isOther)
             _Again(body: body, onLook: () => proposing.look(waiting))
           else
-            _Answer(key: ValueKey(id), shown: shown, proposing: proposing, isFresh: value.what == what, body: body),
+            _Answer(key: ValueKey(id), shown: shown, proposing: proposing, what: value.what, isFresh: value.what == what, body: body),
         ]);
       },
     );
@@ -447,9 +447,12 @@ class _Sides extends StatelessWidget {
 }
 
 class _Answer extends StatelessWidget {
-  const _Answer({super.key, required this.shown, required this.proposing, required this.isFresh, required this.body});
+  const _Answer({super.key, required this.shown, required this.proposing, required this.what, required this.isFresh, required this.body});
   final Proposed shown;
   final Proposing proposing;
+
+  /// As in `proposing.what`, for what shows.
+  final String what;
 
   /// What shows is what somebody asked for last.
   final bool isFresh;
@@ -467,7 +470,7 @@ class _Answer extends StatelessWidget {
 
   void _refuse(String why) {
     _toBody();
-    proposing.refuse(shown, why);
+    proposing.refuse(shown, what, why);
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
@@ -487,7 +490,7 @@ class _Answer extends StatelessWidget {
           if (about != null)
             Button(takeWords(about), kind: 'main', isOff: isOff || shown.id == null, onPress: () {
               _toBody();
-              proposing.take(about);
+              proposing.take(about, what);
             }),
           Button('Refuse…', isOff: isOff, onPress: () => _reason('')),
           if (about != null) Text('Your versions from before are kept.', style: soft),

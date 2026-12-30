@@ -73,7 +73,7 @@ class AskBack extends StatelessWidget {
       onLeave: history.close, onNowhere: onNowhere,
       acts: [
         Ready(key: ValueKey(back.id), what: back.id, builder: (context, isReady) => Buttons(children: [
-          if (!isEmpty) Button('Bring it back', kind: 'main', isOff: history.isSending || !isReady, onPress: history.bringBack),
+          if (!isEmpty) Button('Bring it back', kind: 'main', isOff: history.isSending || !isReady, onPress: () => history.bringBack(back.id)),
           Button(isEmpty ? 'Close' : 'Cancel', onPress: history.close),
         ])),
       ],

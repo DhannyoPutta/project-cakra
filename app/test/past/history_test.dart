@@ -225,6 +225,21 @@ void main() {
     expect(bed.said.single, contains('What you had before is in the history.'));
   });
 
+  testWidgets('a click on a question that is drawn, but gone, brings nothing back', (tester) async {
+    var id = 'one';
+    final (history, bed, _) = await placed(tester, answer: (asked) => asked.body == null && asked.path.endsWith('/back') ? {...allSaid()['back'] as Json, 'id': id} : null);
+    await history.look(1);
+    await history.ask();
+    await tester.pump();
+    await tester.pump(pause);
+    id = 'two';
+    await history.ask();
+    await tester.tap(find.descendant(of: find.byType(AskBack), matching: find.text('Bring it back')));
+    await tester.pumpAndSettle();
+    expect(posts(bed), isEmpty);
+    expect(history.asked!.id, 'two');
+  });
+
   testWidgets('a run that is the same as now can only be closed', (tester) async {
     final (history, bed, _) = await placed(tester, changed: {'back': {...allSaid()['back'] as Json, 'is_empty': true}});
     await history.look(1);

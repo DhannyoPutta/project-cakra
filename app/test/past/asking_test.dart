@@ -56,7 +56,7 @@ void main() {
       'step': hostile, 'is_command': true, 'words': [{'text': 'echo', 'is': 'command'}, {'text': hostile, 'is': 'plain'}], 'below': ['`$hostile`'], 'notes': [[{'text': hostile, 'is': 'notice'}]],
     }]};
     for (final wide in [900.0, 420.0]) {
-      await show(tester, SizedBox(width: wide, height: 700, child: Asking(open: FirstOpen(FirstQuestion(asked), null), onAllow: () {}, onAnswer: (_) {}, onLeave: () {})));
+      await show(tester, SizedBox(width: wide, height: 700, child: Asking(open: FirstOpen(FirstQuestion(asked), null), onAllow: (_) {}, onAnswer: (_, _) {}, onLeave: () {})));
       final words = wordsIn(tester);
       final parts = <String>[
         asked['folder']! as String, hostile, ' wants to do this on your computer:',
@@ -75,7 +75,7 @@ void main() {
   });
 
   testWidgets('what is dangerous stands out, and letters from right to left stay in their place', (tester) async {
-    await show(tester, SizedBox(width: 900, height: 500, child: Asking(open: FirstOpen(FirstQuestion(rich), null), onAllow: () {}, onAnswer: (_) {}, onLeave: () {})));
+    await show(tester, SizedBox(width: 900, height: 500, child: Asking(open: FirstOpen(FirstQuestion(rich), null), onAllow: (_) {}, onAnswer: (_, _) {}, onLeave: () {})));
     final colours = Look.of(tester.element(find.byType(WantRows))).colours;
     final pieces = <String, TextStyle?>{};
     for (final text in tester.widgetList<RichText>(find.byType(RichText))) {
@@ -169,6 +169,25 @@ void main() {
     await tester.pump();
     expect(find.byType(Asking), findsNothing);
     expect(door.paths, ['/allow', '/allow', '/allow']);
+  });
+
+  testWidgets('a click on a question that is drawn, but gone, answers nothing', (tester) async {
+    final (runs, door) = await placed(tester, given(first: {...rich, 'id': 'q1'}));
+    await tester.pump(pause);
+    // Before the next frame, so the button is still the one of the first question.
+    runs.state = given(first: {...rich, 'id': 'q2'});
+    await tester.tap(find.text('Allow'));
+    await tester.pumpAndSettle();
+    expect(door.asked, isEmpty);
+    expect(wordsIn(tester), contains('The project changed and now asks for something else.'));
+    runs.state = given(heavy: heavy);
+    await tester.pump();
+    await tester.pump(pause);
+    runs.state = given(heavy: {...heavy, 'id': 'other'});
+    await tester.tap(find.text('Run pairs too'));
+    await tester.pumpAndSettle();
+    expect(door.asked, isEmpty);
+    expect(runs.open!.key, 'other');
   });
 
   testWidgets('another question shows from its beginning, and says so', (tester) async {

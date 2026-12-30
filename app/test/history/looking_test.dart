@@ -88,11 +88,19 @@ void main() {
     await history.look(1);
     await history.ask();
     expect(history.asked!.id, 'q1');
-    await history.bringBack();
+    await history.bringBack('q1');
     expect(door.asked.last.path, '/history/1/back');
     expect(door.asked.last.body, {'id': 'q1'});
     expect((history.then, history.asked), (null, null));
     expect(said.single, startsWith('The project is as it was at 15:41 '));
+  });
+
+  test('a yes to a question that is gone brings nothing back', () async {
+    final (history, door) = historyWith((asked) => asked.path.endsWith('/back') ? back(1) : then(1));
+    await history.look(1);
+    await history.ask();
+    await history.bringBack('q0');
+    expect([door.asked.where((one) => one.body != null), history.asked!.id], [isEmpty, 'q1']);
   });
 
   test('if something changed in the meantime, the question closes and says why', () async {
@@ -102,7 +110,7 @@ void main() {
     });
     await history.look(1);
     await history.ask();
-    await history.bringBack();
+    await history.bringBack('q1');
     expect((history.asked, history.then!.past.id, said.single), (null, 1, 'a.sql changed'));
   });
 
