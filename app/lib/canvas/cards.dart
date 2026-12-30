@@ -98,6 +98,14 @@ class Card {
   );
 }
 
+/// All words of a card, for whoever hears them. How long it runs is not in there, or it would be read again and again.
+String wordsOfCard(Card card) => [
+  card.mark, card.name, card.grade?.word, card.kind, card.growth, for (final port in [...card.inputs, ...card.results]) port.name,
+  if (card.knobs.isNotEmpty) ...[foldWords(card.knobs), changedWords(card.knobs.where((knob) => knob.isSet).length)],
+  if (card.isOpen) for (final knob in shownOf(card.knobs).shown) '${knob.name} ${knob.value ?? noValue}',
+  card.look?.value, '${card.foot.mark} ${card.foot.text}'.trim(), if (hasRoom(card)) card.work?.text,
+].where((words) => words != null && words.isNotEmpty).join(', ');
+
 /// `result` is nothing if it comes from the answer of a choice, or only says what comes first. The
 /// label is such as the answer that it stands for.
 typedef Wire = ({String from, String? result, String to, String? input, String? label});
