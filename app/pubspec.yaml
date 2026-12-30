@@ -4,6 +4,8 @@ publish_to: none
 version: 0.1.0
 environment:
   sdk: ^3.14.0
+  # The only place that says which Flutter builds the app (D64). `just app` reads it too.
+  flutter: 3.50.4
 # Only what Flutter itself brings (D64).
 dependencies:
   flutter:

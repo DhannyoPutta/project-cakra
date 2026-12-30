@@ -1355,6 +1355,8 @@ fn media(kind: &Type) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::super::DOOR;
 
     /// Launchers are made from `docs/DOOR.md`, so a call that is not in there does not exist
@@ -1363,25 +1365,51 @@ mod tests {
     fn the_door_is_written_down() {
         let written = include_str!("../../../../docs/DOOR.md");
         assert!(written.contains(&format!("**This is door {DOOR}.**")));
-        let (calls, _) = include_str!("calls.rs")
+        let (routes, _) = include_str!("calls.rs")
             .split_once("struct Here")
             .expect("code");
-        let paths = || calls.split(".route(").skip(1);
-        let paths = paths().filter_map(|rest| rest.split('"').nth(1));
-        let paths: Vec<_> = paths
-            .filter(|path| path.len() > 1 && !path.contains("{{"))
-            .collect();
-        assert!(paths.len() > 50, "{paths:?}");
-        for path in &paths {
-            let path = path.trim_start_matches("/api/at/{at}");
-            assert!(written.contains(path), "{path} is not in docs/DOOR.md");
+        let mut calls = BTreeSet::new();
+        for route in routes.split(".route(").skip(1) {
+            let (_, route) = route.split_once('"').expect("a path");
+            let (path, does) = route.split_once('"').expect("a path");
+            // The page of our own, and the one place of a page that a step made.
+            if path == "/" || path.contains("{{") {
+                continue;
+            }
+            for (method, how) in [("GET", "get("), ("POST", "post(")] {
+                if does.contains(how) {
+                    calls.insert(format!("{method} {path}"));
+                }
+            }
         }
-        let of_calls = written.split('`').skip(1).step_by(2);
-        for said in of_calls.filter(|said| said.starts_with("GET /") || said.starts_with("POST /"))
-        {
-            let (_, path) = said.split_once(' ').expect("a path");
-            let path = path.split('?').next().expect("a path");
-            assert!(paths.contains(&path), "{path} is no call any more");
+        assert!(calls.len() > 60, "{calls:?}");
+        // The first cell of a row in a table. Two calls of the same path share one.
+        let rows = written.lines().filter_map(|line| line.strip_prefix("| `"));
+        let mut said = BTreeSet::new();
+        for row in rows.filter(|row| row.starts_with("GET") || row.starts_with("POST")) {
+            let cell = row.split(" |").next().expect("a cell");
+            let words = format!("`{cell}");
+            let mut last = String::new();
+            for call in words.split('`').skip(1).step_by(2) {
+                let call = call.split('?').next().expect("a call");
+                let (method, path) = call.split_once(' ').unwrap_or((call, ""));
+                let method = if path.is_empty() && method.starts_with('/') {
+                    said.insert(format!("POST {method}"));
+                    continue;
+                } else {
+                    method
+                };
+                if !path.is_empty() {
+                    path.clone_into(&mut last);
+                }
+                said.insert(format!("{method} {last}"));
+            }
         }
+        let missing: Vec<_> = calls.difference(&said).collect();
+        let gone: Vec<_> = said.difference(&calls).collect();
+        assert!(
+            missing.is_empty() && gone.is_empty(),
+            "missing {missing:?}, gone {gone:?}"
+        );
     }
 }

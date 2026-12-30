@@ -19,7 +19,7 @@ It prints one line of JSON and nothing else. It always has `door`, and one of th
 | Line | What it means |
 |---|---|
 | `{"door": 1, "address": "http://127.0.0.1:40123", "key": "…"}` | It runs, with the project of the folder as its first tab. Without a folder, no project is open yet. |
-| `{"door": 1, "opened": "cafe is now a tab in the board that you have open."}` | One core was running already and took the project in. This one ended. It is also how a launcher opens a folder that the user chose: start it once more. |
+| `{"door": 1, "opened": "cafe is now a tab in the Cakrawala that you have open.", "is_seen": true}` | One core was running already and took the project in. This one ended. It is also how a launcher opens a folder that the user chose: start it once more. `is_seen` is false if the other one has nothing open that shows it. Then say the sentence. |
 | `{"door": 1, "problem": "…"}` | It did not start. |
 
 Keep its input open. When that closes, the core stops all runs and ends, also if the launcher crashed. Ctrl-C does the same.
@@ -30,10 +30,11 @@ Keep its input open. When that closes, the core stops all runs and ends, also if
 
 Everything is HTTP on this computer, with JSON in both directions.
 
+- A body is JSON with the header `Content-Type: application/json`, or it is refused. Only pictures and pages are sent as they are.
 - Each request needs the header `Cakrawala-Key` with the key. Keep the key out of addresses, logs and saved files. Whoever has it can run the projects of the user.
 - Send no `Origin`, or the address of the core itself.
-- Each answer has a header `Cakrawala-Proof`. It stays the same as long as the core runs. If it is missing or different, another program has taken over the address: stop, and send the key no more.
-- A refusal has a status from 400 on and `{"error": "a_word", "message": "A sentence for the user."}`. Show the message as it is. `no_key` and `stranger` do not get better with another try.
+- Each answer to a request with the right key has a header `Cakrawala-Proof`, also a refusal. It stays the same as long as the core runs. If you had one and it is missing or different, another program has taken over the address: stop, and send the key no more.
+- A refusal has a status from 400 on and `{"error": "a_word", "message": "A sentence for the user."}`. Show the message as it is. `no_key`, `wrong_host` and `wrong_origin` come without a proof and do not get better with another try.
 - Names, texts and values come from projects, and those can be from strangers. Show them as plain text. Never as HTML, never as something to run.
 - Unknown fields in a question are refused. Unknown fields in an answer are news from a newer core.
 
@@ -154,9 +155,11 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | Call | What it does |
 |---|---|
 | `POST /terminal` | `{columns, rows}`. Starts the shell of the project or goes on with it. Gives `shell`, its number. |
-| `GET /terminal` | `?shell=&from=&beside=&beside_shell=&beside_from=`. Stays open and sends what the shell says. In `text`, each letter is one byte. Go on after a break with the last `from`. |
+| `GET /terminal` | `?shell=&from=&beside=&beside_shell=&beside_from=`. Stays open and sends events `said`, and `said beside` about the project `beside`. Each has `shell`, `from`, `text`, `is_start`, `is_past` and `is_over`. See below. |
 | `POST /terminal/keys` | `{shell, text}`. |
 | `POST /terminal/size` | `{shell, columns, rows}`. |
+
+In `text`, each letter stands for one byte, because a piece can end inside of a letter. After a break, ask again with the last `shell` and `from`. With `is_start`, clear the screen first: it is another shell, or you were too slow and something in between is lost. `is_past` is what was said before you listened, so do not answer what a program asks in it. After `is_over`, the shell has ended.
 
 ## Good to know
 

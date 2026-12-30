@@ -21,6 +21,8 @@ The page of today (`crates/cli/page`) is the drawing for every screen (D64). The
 | `lib/state.dart` | What the core says, as types, and the words for it. `Project` is `State` in the page. |
 | `lib/names.dart`, `lib/named.dart` | `coded`, `listed`. `Named('… `x` …')` shows names as names. |
 | `lib/canvas/grid.dart`, `cards.dart` | The grid and the sizes of cards. |
+| `lib/parts/` | All controls: `Popup`, `Menu`, `Tabs`, `Bar`, `Message`, `Question`, `Toasts`, fields, `Tag`, `Section`, `Swatches`. `Panel` (`panel.dart`) is only the ground with round corners. |
+| `lib/core/teller.dart` | `Teller`: what a React hook with state was. |
 | `lib/parts/press.dart`, `button.dart`, `hint.dart` | `Press` is under everything that is pressed: pointer, keyboard, ring, screen reader. `Button`, `SignButton`, `Shape`, `Working`, `Buttons`, `Hint`. |
 
 ## Rules
