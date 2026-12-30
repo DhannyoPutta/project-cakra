@@ -3,7 +3,7 @@
 //! These are the joins of `scipy.cluster.hierarchy.linkage(z, "ward")`, where `z` has each column
 //! divided by its spread, so that metres count as much as euros.
 
-use super::correlation_matrix::{Numbers, columns, some_of};
+use super::correlation_matrix::{Numbers, any_columns, some_of};
 use super::figure::{Axis, Body, Chart, Colour, Figure, Mark, Said, Series, Val};
 use super::reading::{Reading, counted};
 use super::{FROM, Group, NO_CLASH, Part, Setting, Takes};
@@ -144,8 +144,15 @@ fn count(reading: &Reading<'_>) -> Result<Figure, Failure> {
 
 /// The columns with numbers without the one that names the rows, which can be numbers too.
 fn columns_but(reading: &Reading<'_>, name: &str) -> Result<(Vec<Numbers>, u64), Failure> {
-    let (mut all, rows) = columns(reading)?;
+    let (mut all, rows) = any_columns(reading)?;
     all.retain(|column| column.name != name);
+    if all.is_empty() {
+        return Err(Failure::new(format!(
+            "`{}` has no column with numbers besides `{}`, and they say how far two rows are apart",
+            visible(&reading.table().called),
+            visible(name)
+        )));
+    }
     Ok((all, rows))
 }
 
@@ -354,6 +361,23 @@ fn said(names: &[String], rows: &[usize], step: &Step) -> Vec<Said> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_column_with_numbers_is_enough_whatever_names_the_rows() {
+        for name in ["i", "'r' || i"] {
+            let sql = format!("SELECT {name} AS name, i * i AS n FROM range(4) AS r(i)");
+            let got = figure(&sql, "dendrogram, by = \"name\"").expect(name);
+            assert_eq!(got.about, "how much each name differs, in 1 column");
+        }
+        for name in ["i", "'r' || i"] {
+            let sql = format!("SELECT {name} AS name, 'x' AS n FROM range(4) AS r(i)");
+            let why = figure(&sql, "dendrogram, by = \"name\"").expect_err(name);
+            assert_eq!(
+                why,
+                "`t` has no column with numbers besides `name`, and they say how far two rows are apart"
+            );
+        }
+    }
+
     use super::*;
     use crate::parts::Kind;
     use crate::parts::testing::{chart, close, expected, figure, numbers, why_nothing};

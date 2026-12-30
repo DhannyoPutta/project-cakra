@@ -56,6 +56,20 @@ pub(super) struct Together {
 
 /// All columns with numbers, in their order, and how many rows there are.
 pub(super) fn columns(reading: &Reading<'_>) -> Result<(Vec<Numbers>, u64), Failure> {
+    let own = reading.table().columns.iter();
+    let own = own.filter(|column| is_number(&column.kind)).count() as u64;
+    if own < 2 {
+        return Err(Failure::new(format!(
+            "`{}` has {}, and this needs at least two",
+            visible(&reading.table().called),
+            counted(own, "column with numbers", "columns with numbers"),
+        )));
+    }
+    any_columns(reading)
+}
+
+/// The same, however few there are.
+pub(super) fn any_columns(reading: &Reading<'_>) -> Result<(Vec<Numbers>, u64), Failure> {
     let table = reading.table();
     let own = table
         .columns
@@ -67,16 +81,8 @@ pub(super) fn columns(reading: &Reading<'_>) -> Result<(Vec<Numbers>, u64), Fail
     let from = reading.from();
     let rows = reading.one(&format!("SELECT count(*) FROM {from}"), |row| row.get(0))?;
     reading.refuse_large(rows)?;
-    if own.len() < 2 {
-        return Err(Failure::new(format!(
-            "`{}` has {}, and this needs at least two",
-            visible(&table.called),
-            counted(
-                own.len() as u64,
-                "column with numbers",
-                "columns with numbers"
-            ),
-        )));
+    if own.is_empty() {
+        return Ok((Vec::new(), rows));
     }
     let asked = own
         .iter()
