@@ -129,7 +129,7 @@ class _OneTabState extends State<_OneTab> {
         decoration: BoxDecoration(color: isOn ? colours.panel : _isOver ? colours.tabHover : null, borderRadius: const BorderRadius.vertical(top: round)),
         child: DefaultTextStyle(
           style: look.words(size: Fonts.calm, colour: isOn ? colours.text : colours.soft),
-          child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
+          child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.spaceBetween, spacing: Gaps.s, children: [
             Flexible(child: Hint(words: tab.folder, child: Tab(
               [tab.title, ?end, ?mark?.word].join(' '), isOn: isOn, focus: focus, onPress: onPress, onPointerDown: onTake, onMenu: onMenu,
               child: ShrinkingLine(gap: Gaps.s, children: [

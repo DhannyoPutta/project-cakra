@@ -20,23 +20,25 @@ class Asking extends StatelessWidget {
 
   /// About a run of the project. Only while `runs.open` is something.
   Asking.ofRun(Runs runs, {super.key, this.onNowhere})
-    : open = runs.open!, isSending = runs.isSending, onAllow = runs.allow, onAnswer = ((withThem) => runs.answer(withThem: withThem)), onLeave = runs.close;
+    : open = runs.open!, isSending = runs.isSending, onAllow = runs.allow,
+          onAnswer = ((key, withThem) => runs.answer(key, withThem: withThem)), onLeave = runs.close;
 
   /// About a try in the scratchpad. Only while `trying.open` is something.
   Asking.ofTry(Trying trying, {super.key, this.onNowhere})
     : open = _openOf(trying.open!), isSending = trying.isSending, onAllow = trying.allow,
-          onAnswer = ((withIt) => trying.answer(withIt: withIt)), onLeave = trying.close;
+          onAnswer = ((key, withIt) => trying.answer(key, withIt: withIt)), onLeave = trying.close;
 
   final Open open;
 
   /// An answer is still on its way.
   final bool isSending;
 
-  /// The yes to the first question.
-  final VoidCallback onAllow;
+  /// The yes to the first question. It gets the key of the one that was drawn, as below, because
+  /// another one can be there already.
+  final ValueChanged<String> onAllow;
 
   /// The answer about heavy steps: with them, or only the rest.
-  final ValueChanged<bool> onAnswer;
+  final void Function(String key, bool withThem) onAnswer;
 
   /// Closes it, also with Escape. Nothing runs.
   final VoidCallback onLeave;
@@ -50,9 +52,9 @@ class Asking extends StatelessWidget {
   };
 
   void _do(String what) => switch (what) {
-    'allow' => onAllow(),
-    'all' => onAnswer(true),
-    'rest' => onAnswer(false),
+    'allow' => onAllow(open.key),
+    'all' => onAnswer(open.key, true),
+    'rest' => onAnswer(open.key, false),
     _ => onLeave(),
   };
 

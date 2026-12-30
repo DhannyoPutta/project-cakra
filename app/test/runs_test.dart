@@ -32,7 +32,7 @@ void main() {
     expect(door.asked, isEmpty);
     expect((runs.open! as FirstOpen).question.id, 'q1');
     expect((runs.open! as FirstOpen).changed, null);
-    await runs.allow();
+    await runs.allow('q1');
     expect(door.paths, ['/allow', '/run']);
     expect(door.asked[0].body, {'id': 'q1'});
     expect(door.asked[1].body, {'step': 'daily'});
@@ -42,7 +42,7 @@ void main() {
   test('a yes counts only for the question that was on the screen', () async {
     final (runs, door) = runsWith(given(first: question('q1')), (_) => throw const Refusal('question_changed', 'another one'));
     await runs.start();
-    await runs.allow();
+    await runs.allow('q1');
     // The new one is on its way.
     expect((runs.open! as FirstOpen).question.id, 'q1');
     runs.state = given(first: question('q2'));
@@ -53,6 +53,20 @@ void main() {
     // This one changed before anybody answered.
     runs.state = given(first: question('q3'));
     expect((runs.open! as FirstOpen).changed, 'open');
+  });
+
+  test('an answer to a question that is gone does nothing', () async {
+    final (runs, door) = runsWith(given(first: question('q1')), (_) => {'started': true});
+    await runs.start();
+    runs.state = given(first: question('q2'));
+    await runs.allow('q1');
+    expect([door.asked, runs.open!.key], [isEmpty, 'q2']);
+    runs.state = given(heavy: asks('h1', hasRest: true));
+    runs.state = given(heavy: asks('h2', hasRest: true));
+    await runs.answer('h1', withThem: true);
+    await runs.answer('q2', withThem: true);
+    await runs.allow('h2');
+    expect([door.asked, runs.open!.key], [isEmpty, 'h2']);
   });
 
   test('a click is not lost when the project just began to need a yes', () async {
@@ -66,7 +80,7 @@ void main() {
     // The first one that is shown is no other one.
     expect((runs.open! as FirstOpen).changed, null);
     isKnown = true;
-    await runs.allow();
+    await runs.allow('q1');
     expect(door.asked.last.body, {'step': 'daily'});
   });
 
@@ -83,7 +97,7 @@ void main() {
   test('heavy steps are asked about, and an answer says for which question it is', () async {
     final (runs, door) = runsWith(given(heavy: asks('h1', hasRest: true)), (_) => {'started': true});
     expect((runs.open! as HeavyOpen).asks.id, 'h1');
-    await runs.answer(withThem: false);
+    await runs.answer('h1', withThem: false);
     expect(door.asked.single.body, {'step': null, 'heavy': {'id': 'h1', 'allow': false}});
     // While something runs, nothing is asked.
     runs.state = given(heavy: asks('h1'), now: run());

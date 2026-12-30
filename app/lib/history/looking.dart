@@ -141,11 +141,12 @@ class History extends Teller {
     tell();
   }
 
-  /// The project becomes as it was in the run.
-  Future<void> bringBack() => act(() async {
+  /// The project becomes as it was in the run. `id` is that of the question on the screen. If it
+  /// is another one by now, this does nothing.
+  Future<void> bringBack(String id) => act(() async {
     final asked = this.asked;
-    if (asked == null) return;
-    final run = asked.run;
+    if (asked?.id != id) return;
+    final run = asked!.run;
     try {
       await _server.post('/history/${run.id}/back', {'id': asked.id});
     } on Object {

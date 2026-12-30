@@ -1,11 +1,16 @@
 // What a tab says about its project, and how the look of the app is kept.
 
 import 'package:cakrawala_app/core/door.dart';
+import 'package:cakrawala_app/look/theme.dart';
 import 'package:cakrawala_app/look/wear.dart';
+import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/tabs/row.dart';
+import 'package:cakrawala_app/tabs/tab_row.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../made_up.dart';
+import '../see.dart';
 
 ProjectTab tab(int at, {String? name = 'cafe', String folder = '/cafe', String? is_, int mistakes = 0}) =>
     ProjectTab({'at': at, 'name': name, 'folder': folder, 'is': is_, 'mistakes': mistakes});
@@ -67,5 +72,18 @@ void main() {
     addTearDown(wearing.dispose);
     await Future<void>.delayed(const Duration(milliseconds: 350));
     expect(said, ['No room.']);
+  });
+
+  testWidgets('the × of a short tab stands at its right end', (tester) async {
+    final (_, door) = madeUp((_) => const <String, Object>{});
+    final wearing = Wearing(door, readLooks(const {}), say: (_) {}), focus = FocusNode();
+    addTearDown(focus.dispose);
+    addTearDown(wearing.dispose);
+    await show(tester, TabRow(
+      tabs: [tab(1, name: 'a')], ends: const {}, at: 1, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
+      onChoose: (_) {}, onClose: (_) {}, onTake: (_, _) {}, onMenu: (_, _, _) {}, focusOf: (_) => focus,
+    ), size: const Size(600, 60));
+    final whole = tester.getRect(find.byKey(const ValueKey(1))), cross = tester.getRect(find.descendant(of: find.byKey(const ValueKey(1)), matching: find.byType(SignButton)));
+    expect(whole.right - cross.right, Gaps.xs);
   });
 }
