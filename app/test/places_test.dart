@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:cakrawala_app/canvas/cards.dart';
 import 'package:cakrawala_app/canvas/tidy.dart';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/places.dart';

@@ -6,7 +6,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cakrawala_app/look/wear.dart';
-import 'package:cakrawala_app/main.dart';
+import 'package:cakrawala_app/frame.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
