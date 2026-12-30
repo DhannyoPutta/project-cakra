@@ -12,8 +12,9 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
-import 'package:cakrawala_app/parts/scrolled.dart' show Scrolled;
+import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
 import 'package:flutter_test/flutter_test.dart';
@@ -407,6 +408,27 @@ void main() {
     expect(find.byType(Tile), findsWidgets);
     final last = tester.getRect(find.textContaining('It takes columns that fit'));
     expect(last.bottom, lessThanOrEqualTo(tester.getRect(find.byType(Canvas)).bottom));
+    await board.close();
+  });
+
+  testWidgets('a bar shows that all of it scrolls, beside what is in it', (tester) async {
+    final board = OneBoard(tester);
+    await board.open(null, const Size(900, 420));
+    final bar = find.ancestor(of: find.byType(Areas), matching: find.byType(Barred));
+    expect(tester.getRect(bar).right - tester.getRect(find.byType(Areas)).right, 12);
+    final before = tester.getTopLeft(find.byType(Canvas)).dy;
+    // It can be taken with the mouse.
+    final hand = await tester.startGesture(tester.getRect(bar).topRight + const Offset(-6, 12), kind: PointerDeviceKind.mouse);
+    await hand.moveBy(const Offset(0, 30));
+    await tester.pump();
+    await hand.moveBy(const Offset(0, 60));
+    await hand.up();
+    await settle(tester);
+    expect(tester.getTopLeft(find.byType(Canvas)).dy, lessThan(before));
+    // With room for all, it is gone and leaves nothing free.
+    tester.view.physicalSize = const Size(900, 1200);
+    await settle(tester);
+    expect(tester.getRect(bar).right, tester.getRect(find.byType(Areas)).right);
     await board.close();
   });
 
