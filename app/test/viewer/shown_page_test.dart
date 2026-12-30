@@ -257,7 +257,7 @@ void main() {
     await say(tester, 'hello <b>there</b>');
     expect(find.byType(Working), findsOneWidget);
     await tester.pump(const Duration(seconds: 26));
-    expect(find.text('This page took too long to open, so it was stopped. It may be too large.'), findsOneWidget);
+    expect(find.text('This page took too long to open, so it was stopped. It may be too large, or its script never ends.'), findsOneWidget);
     expect(find.byType(Working), findsNothing);
     expect(find.text('Open in the browser'), findsOneWidget);
     await see(tester, 'page-late');

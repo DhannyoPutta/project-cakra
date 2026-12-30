@@ -194,7 +194,7 @@ class _ShownPageState extends State<ShownPage> {
       'browser' => widget.onBrowser == null ? 'Pages show only in the app for Windows so far.' : 'This page opens in your browser.',
       'ended' => 'The page has stopped.',
       // Mostly a page that keeps the browser counting, such as one with 130,000 boxes inside of each other.
-      'late' => 'This page took too long to open, so it was stopped. It may be too large.',
+      'late' => 'This page took too long to open, so it was stopped. It may be too large, or its script never ends.',
       'problem' => 'The page could not be shown here.',
       _ => null,
     };

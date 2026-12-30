@@ -135,7 +135,7 @@ The rounds count in the box (`viewer_try.exe`, `crashes.mjs`). In the real app n
 | 200,000 `<div>` beside each other | 2.1 s |
 | 200,000 `<span>` inside of each other | 5.7 s |
 
-Where in the browser the time goes was not looked for. In the app, the user sees the turning sign for 25 s. Then the page is ended, and the place says "This page took too long to open, so it was stopped. It may be too large.", with the buttons to show it again and to open it in the browser. Before, it said only that the page could not be shown.
+Where in the browser the time goes was not looked for. In the app, the user sees the turning sign for 25 s. Then the page is ended, and the place says "This page took too long to open, so it was stopped. It may be too large, or its script never ends.", with the buttons to show it again and to open it in the browser. Before, it said only that the page could not be shown.
 
 ## What stays
 
