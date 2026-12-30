@@ -60,6 +60,15 @@ const _leaving = Duration(seconds: 2);
 /// What was copied without a choice, so it was a whole line.
 String? _copiedLine;
 
+/// Wins at once, so that nobody else hears of the pointer.
+class _Alone extends GestureArenaMember {
+  @override
+  void acceptGesture(int pointer) {}
+
+  @override
+  void rejectGesture(int pointer) {}
+}
+
 class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient {
   final _fieldKey = GlobalKey();
   FocusNode? _own;
@@ -412,7 +421,10 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
 
   void _onDown(PointerDownEvent event) {
     final point = event.localPosition;
-    if (_field.isOnNumbers(point) || _isOnBar(point) || event.buttons != kPrimaryButton) return;
+    if (_isOnBar(point)) return;
+    // What is around it takes neither the keyboard nor its words meanwhile.
+    GestureBinding.instance.gestureArena.add(event.pointer, _Alone()).resolve(GestureDisposition.accepted);
+    if (_field.isOnNumbers(point) || event.buttons != kPrimaryButton) return;
     _focus.requestFocus();
     if (event.kind == PointerDeviceKind.touch) return _code.select(CodeLineSelection.at(_field.placeAt(point)));
     final isAgain = (_clicking?.isActive ?? false) && (event.position - _last).distance < 4;
