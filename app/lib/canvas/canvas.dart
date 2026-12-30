@@ -261,6 +261,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       // Whoever was on a card that is gone goes on with the board.
       if (_nodes[name]!.hasFocus) _board.requestFocus();
       _attached.remove(name);
+      _charts.remove(name);
       _nodes.remove(name)!.dispose();
     }
     for (final card in scene.cards) {
@@ -598,7 +599,15 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
 
   // What it looks like.
 
-  Widget _chartOf(Card card) => ChartCard(
+  /// One that is like the one before is not built again.
+  final _charts = <String, ChartCard>{};
+
+  Widget _chartOf(Card card) {
+    final next = _makeChart(card), old = _charts[card.name];
+    return old != null && old.isLike(next) ? old : _charts[card.name] = next;
+  }
+
+  ChartCard _makeChart(Card card) => ChartCard(
     key: ValueKey(card.name), card: card, shape: scene.shapes[card.name], isChosen: card.name == widget.chosen, isFar: scene.isFar,
     hasRing: !_usesPointer && _nodes[card.name]!.hasPrimaryFocus, focus: _nodes[card.name]!,
     onPress: () {

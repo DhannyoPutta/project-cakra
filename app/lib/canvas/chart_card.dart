@@ -32,6 +32,10 @@ class ChartCard extends StatelessWidget {
   final VoidCallback onDrop, onLose;
   final Widget child;
 
+  /// What somebody does with it means the same as long as it is the same card.
+  bool isLike(ChartCard other) =>
+      card == other.card && shape == other.shape && isChosen == other.isChosen && isFar == other.isFar && hasRing == other.hasRing && focus == other.focus && child == other.child;
+
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);

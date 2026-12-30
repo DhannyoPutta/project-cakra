@@ -43,6 +43,18 @@ void main() {
     expect(identical(desk.cards.cards, before), isTrue);
   });
 
+  test('a card that moves is told once, and nothing else is worked out again', () async {
+    begin();
+    answer = (_) => {'placed': 99};
+    final stories = desk.stories, at = desk.places['chart']! + const Offset(0, 1000);
+    var told = 0;
+    desk
+      ..addListener(() => told += 1)
+      ..placing.put('chart', at);
+    await pumpEventQueue();
+    expect((desk.places['chart'], told, identical(desk.stories, stories)), (at, 1, true));
+  });
+
   test('with a mistake, the cards stay as they were', () {
     begin();
     desk.state = cafeState({'steps': null, 'mistakes': [{'file': 'cakrawala.toml', 'line': 3, 'message': 'no'}]});

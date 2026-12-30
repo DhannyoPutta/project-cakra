@@ -27,6 +27,7 @@ void main() {
     final place = ((body as Json)['cards'] as Json)['shopping'] as Json;
     expect([path, place['after'], (place['by'] as List).every((one) => one is int)], ['/places', 'forecast', true]);
     await pumpEventQueue();
+    expect(told, 1, reason: 'the answer changes nothing that shows');
     // The state that was on its way still speaks of what was before, and nothing jumps.
     placing.show(cafeState({'placed': 0, 'places': _none}), cards, wires);
     expect(placing.places['shopping'], to);

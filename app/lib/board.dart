@@ -209,15 +209,22 @@ class _BoardState extends State<Board> {
     );
   }
 
+  /// What is on each chart, and all that it was made of. While that is the same, it is not built again.
+  final _faces = <String, (Record, Widget)>{};
+
   Widget _face(BuildContext context, Card card, {required bool isFar}) {
-    final Desk(:charting, :then) = desk;
+    final Desk(:charting, :then, :shown) = desk;
     final chart = desk.chartNamed(card.name);
     if (chart == null) return const SizedBox();
+    final title = titleOfChart(chart, charting.parts), madeOf = (chart, title, shown, then, charting.isSending, isFar);
+    if (_faces[card.name] case (final old, final face) when old == madeOf) return face;
     final face = ChartFace(
-      chart: chart, title: titleOfChart(chart, charting.parts), state: then ?? desk.shown, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
+      chart: chart, title: title, state: then ?? shown, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
       acts: then != null ? null : (onChange: desk.changeChart, onDelete: (chart) => unawaited(charting.delete(chart)), isSending: charting.isSending),
     );
-    return then == null ? face : Here(server: desk.history.server, child: face);
+    final all = then == null ? face : Here(server: desk.history.server, child: face);
+    _faces[card.name] = (madeOf, all);
+    return all;
   }
 
   Editing _editing() {

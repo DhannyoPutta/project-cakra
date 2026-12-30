@@ -69,6 +69,7 @@ class Whole extends Door {
     'log' => const {'when': 'today 04:22', 'text': 'baked', 'instead': null, 'has_more': false},
     'why' => const {'text': 'Nothing changed since its last run.'},
     'change' => const {'undo': null},
+    'places' => const {'placed': 99},
     'terminal' => const {'shell': 1},
     'history' => listJson([2, 1]),
     '1' || '2' => {...cafeWith(), 'past': past(int.parse(path.split('/').last))},
