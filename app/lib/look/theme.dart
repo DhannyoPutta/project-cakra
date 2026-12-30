@@ -118,6 +118,8 @@ const icons = {
 
 /// On buttons, as lines in a square of 16.
 abstract final class Signs {
+  /// Starts something. A little to the right, where a triangle looks as if it were in the middle.
+  static const play = 'm5 3.4v9.2l7.2-4.6z';
   static const toLeft = 'm3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm3 0v11';
   static const toTop = 'm3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 4h13';
   /// Three dots.

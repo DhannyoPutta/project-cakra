@@ -17,7 +17,7 @@ class Button extends StatelessWidget {
   const Button(
     this.words, {
     super.key, required this.onPress, this.kind = 'plain', this.isLow = false, this.isOff = false, this.isWorking = false, this.isOpen, this.isOn,
-    this.isFirst = false, this.sign, this.about, this.hint, this.focus, this.isWide = false,
+    this.isFirst = false, this.sign, this.isSolid = false, this.about, this.hint, this.focus, this.isWide = false,
     this.isNamed = false, this.style,
   });
 
@@ -38,6 +38,9 @@ class Button extends StatelessWidget {
 
   /// Stands before the words. One of `Signs`.
   final String? sign;
+
+  /// The sign is filled.
+  final bool isSolid;
 
   /// For screen readers, where the words alone do not say what it is about.
   final String? about;
@@ -77,7 +80,7 @@ class Button extends StatelessWidget {
           child: Row(
             mainAxisSize: isWide ? MainAxisSize.max : MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, spacing: Gaps.s,
             children: [
-              if (isWorking) Working(colour: colour) else if (sign case final sign?) Shape(sign, colour: colour),
+              if (isWorking) Working(colour: colour) else if (sign case final sign?) Shape(sign, colour: colour, isSolid: isSolid),
               Flexible(
                 child: Text.rich(
                   isNamed ? namedSpan(words) : TextSpan(text: words), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,

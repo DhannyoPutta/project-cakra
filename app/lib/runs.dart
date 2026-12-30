@@ -92,6 +92,14 @@ class Runs extends Teller {
     };
   }
 
+  /// Whether those words need a line of their own. Where there is no room beside the button, only
+  /// that a run went well can be left out.
+  bool isLongAbout(Project state, {required bool isShort}) {
+    if (words.isEmpty) return false;
+    if (state.isRunningElsewhere || _said != null) return true;
+    return words.length > 48 || (isShort && seen == null && !(state.lastRun?.isGood ?? true));
+  }
+
   Open? get open {
     final Project(:question, :asks, :run) = _state;
     if (_trouble != null) return TroubleOpen(_trouble!);

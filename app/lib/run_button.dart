@@ -1,4 +1,5 @@
-// At the top right: runs everything that is out of date, and stops it.
+// At the right of the top row: what the last run came to, whether light SQL runs by itself, and the
+// button that runs everything that is out of date and stops it.
 
 import 'package:flutter/widgets.dart';
 
@@ -6,14 +7,16 @@ import 'look/theme.dart';
 import 'look/wear.dart';
 import 'parts/button.dart';
 import 'parts/choice.dart';
-import 'parts/hint.dart';
 import 'runs.dart';
 import 'state.dart';
 
 class RunButton extends StatefulWidget {
-  const RunButton({super.key, required this.state, required this.runs});
+  const RunButton({super.key, required this.state, required this.runs, this.isShort = false});
   final Project state;
   final Runs runs;
+
+  /// There is no room for words about the last run.
+  final bool isShort;
 
   @override
   State<RunButton> createState() => _RunButtonState();
@@ -30,37 +33,48 @@ class _RunButtonState extends State<RunButton> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: widget.runs, builder: (context, _) {
-    final RunButton(:state, :runs) = widget;
-    final seen = runs.seen, run = state.run, light = state.light, last = state.lastRun;
+    final RunButton(:state, :runs, :isShort) = widget;
     final (:words, :isOff) = runAllWords(state);
-    final look = Look.of(context), small = look.words(size: Fonts.point), note = small.copyWith(color: look.colours.note);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: Gaps.s, children: [
-        Buttons(children: [
-          // Not where the other one is, or a second click would stop what the first began.
-          if (seen != null)
-            Button(seen.isStopping ? 'Stopping' : 'Stop', isOff: seen.isStopping, onPress: () {
-              // This button goes away, and whoever uses the keyboard should not get lost.
-              _main.requestFocus();
-              runs.stop();
-            }),
-          Button(
-            words, focus: _main, kind: 'main', isOff: isOff || runs.isSending, isWorking: state.isRunningElsewhere || (run != null && !run.isLight),
-            onPress: runs.start,
-          ),
-        ]),
-        Switch('Run light SQL automatically', isOn: light.isOn, onTurn: runs.turnLight),
-        if (light.trouble case final trouble?)
-          light.hint == null ? Text(trouble, style: note) : Hint(words: light.hint!, child: Text(trouble, style: note))
-        else if (needsYes(state))
-          Text('Paused: allow this project first.', style: note),
-        Semantics(
-          liveRegion: true,
-          child: runs.words.isEmpty ? const SizedBox() : Text(runs.words, textAlign: TextAlign.right, style: small.copyWith(color: look.colours.soft)),
+    final seen = runs.seen, run = state.run;
+    final isWorking = state.isRunningElsewhere || (run != null && !run.isLight);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (runs.words.isNotEmpty && !runs.isLongAbout(state, isShort: isShort)) Semantics(
+        liveRegion: true, label: runs.words, excludeSemantics: true, child: isShort ? const SizedBox() : _Came(state: state, runs: runs),
+      ),
+      Switch(
+        'Auto-run', about: 'Auto-run: run light SQL by itself after each change', hint: 'Runs light SQL by itself after each change',
+        isOn: state.light.isOn, onTurn: runs.turnLight,
+      ),
+      const SizedBox(width: Gaps.l),
+      Buttons(children: [
+        // Not where the other one is, or a second click would stop what the first began.
+        if (seen != null)
+          Button(seen.isStopping ? 'Stopping' : 'Stop', isOff: seen.isStopping, onPress: () {
+            // This button goes away, and whoever uses the keyboard should not get lost.
+            _main.requestFocus();
+            runs.stop();
+          }),
+        Button(
+          words, focus: _main, kind: 'main', sign: isOff ? null : Signs.play, isSolid: true, isOff: isOff || runs.isSending, isWorking: isWorking,
+          onPress: runs.start,
         ),
-        if (run == null && last?.notice != null) Text(last!.notice!, textAlign: TextAlign.right, style: note),
       ]),
-    );
+    ]);
   });
+}
+
+/// What the last run came to, or what goes on now.
+class _Came extends StatelessWidget {
+  const _Came({required this.state, required this.runs});
+  final Project state;
+  final Runs runs;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = Look.of(context), last = runs.seen == null && runs.said == null ? state.lastRun : null;
+    return Padding(padding: const EdgeInsets.only(right: Gaps.l), child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
+      if (last != null && !last.wasStopped) Shape(last.isGood ? Signs.tick : Signs.close, colour: last.isGood ? look.colours.light : look.colours.extreme),
+      Text(runs.words, softWrap: false, style: look.words(size: Fonts.point, line: Fonts.line, colour: look.colours.soft)),
+    ]));
+  }
 }

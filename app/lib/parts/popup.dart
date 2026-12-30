@@ -16,7 +16,7 @@ import 'menu.dart';
 /// stand around it.
 class Popup extends StatelessWidget {
   const Popup({
-    super.key, required this.title, required this.opener, required this.onClose, required this.children, this.at, this.isOpen = true,
+    super.key, required this.title, required this.opener, required this.onClose, required this.children, this.at, this.isOpen = true, this.wide,
     this.child = const SizedBox.shrink(),
   });
 
@@ -32,13 +32,16 @@ class Popup extends StatelessWidget {
   /// what opened it.
   final Offset? at;
   final bool isOpen;
+
+  /// How wide what is in it is. Without it, as wide as its widest line.
+  final double? wide;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => Above(
     isOpen: isOpen, opener: opener, onAway: onClose, isFirm: true, isOpenerPart: at == null,
     place: (around) => _At(at ?? around.bottomLeft + const Offset(0, Gaps.xs)), child: child,
-    above: (_) => _PopupBody(title: title, opener: opener, at: at, onClose: onClose, children: children),
+    above: (_) => _PopupBody(title: title, opener: opener, at: at, wide: wide, onClose: onClose, children: children),
   );
 }
 
@@ -66,7 +69,8 @@ class _At extends SingleChildLayoutDelegate {
 }
 
 class _PopupBody extends StatefulWidget {
-  const _PopupBody({required this.title, required this.opener, required this.at, required this.onClose, required this.children});
+  const _PopupBody({required this.title, required this.opener, required this.at, required this.wide, required this.onClose, required this.children});
+  final double? wide;
   final String title;
   final FocusNode opener;
   final Offset? at;
@@ -119,9 +123,12 @@ class _PopupBodyState extends State<_PopupBody> {
       onFocusChange: (hasFocus) {
         if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose(), isOpenerPart: widget.at == null);
       },
-      child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
+      child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: switch (Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [PopupTitle(widget.title), ...widget.children],
-      )))),
+      )) {
+        final all when widget.wide != null => SizedBox(width: widget.wide, child: all),
+        final all => IntrinsicWidth(child: all),
+      })),
     )),
   );
 }

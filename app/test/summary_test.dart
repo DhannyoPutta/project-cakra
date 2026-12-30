@@ -1,3 +1,4 @@
+import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/look/theme.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/mistakes.dart';
@@ -5,22 +6,51 @@ import 'package:cakrawala_app/run_button.dart';
 import 'package:cakrawala_app/runs.dart';
 import 'package:cakrawala_app/state.dart';
 import 'package:cakrawala_app/summary.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'cafe.dart';
 import 'made_up.dart';
 import 'see.dart';
+import 'whole.dart' show cafeWith;
+
+/// The café with a very heavy step, and what else is changed.
+Project heavy([Json changed = const {}, Map<String, Json> steps = const {}]) {
+  Json weight(String grade, num bytes, String work, {String? mostly}) => {'words': grade, 'grade': grade, 'bytes': bytes, 'work': work, 'mostly': mostly, 'by': 'guess', 'part': 0.1};
+  return Project(cafeWith(steps: {
+    'chart': {'weight': weight('heavy', 4.8e11, '480 GB', mostly: 'joining')}, 'forecast': {'weight': weight('medium', 2.4e10, '24 GB')}, ...steps,
+  }, changed: {
+    'overall': {
+      ...cafeState().overall!.json, 'grade': 'heavy', 'words': 'Heavy', 'growth': 'O(n²)', 'would_run': 4,
+      'heaviest': {'mostly': 'joining', 'step': 'chart', 'work': '480 GB'}, 'fastest': {'growth': 'O(n²)', 'more': 'twice the rows are four times the work.', 'step': 'chart'},
+    },
+    ...changed,
+  }));
+}
+
+Json lastRun(String words, {bool isGood = false}) => {'step': null, 'words': words, 'is_good': isGood, 'was_stopped': false, 'notice': null};
 
 void main() {
   final cafe = cafeState();
+
+  Runs runsOf(Project state) {
+    final runs = Runs(madeUp((_) => const <String, Object>{}).$1, state, save: () async => const []);
+    addTearDown(runs.dispose);
+    return runs;
+  }
+
+  Future<void> top(WidgetTester tester, Project state, {double wide = 1200, double high = 420, String theme = 'dark'}) =>
+      show(tester, Column(children: [Summary(state: state, runs: runsOf(state))]), size: Size(wide, high), theme: theme);
+  final grade = find.byType(Meter);
+  const title = 'How heavy this project is';
+
   for (final theme in ['dark', 'light']) {
     testWidgets('the top of a project says how heavy it is and why, $theme', (tester) async {
-      final (server, _) = madeUp((_) => const <String, Object>{});
-      final runs = Runs(server, cafe, save: () async => const []);
-      addTearDown(runs.dispose);
-      await show(tester, Column(children: [Summary(state: cafe, side: RunButton(state: cafe, runs: runs))]), size: const Size(1200, 260), theme: theme);
-      expect(find.textContaining('Heaviest: ', findRichText: true), findsOneWidget);
+      await top(tester, cafe, high: 160, theme: theme);
+      expect(find.textContaining('192 MB in chart. daily grows fastest, as O(n log n)', findRichText: true), findsOneWidget);
+      expect(tester.getSize(find.byType(Summary)).height, 42);
       expect(find.text(runAllWords(cafe).words), findsOneWidget);
       await see(tester, 'summary $theme');
     });
@@ -48,7 +78,7 @@ void main() {
   testWidgets('"At least" stands out only if something is not known', (tester) async {
     Future<Color?> colour(List<String> unknown) async {
       final state = cafeState({'overall': {...cafe.overall!.json, 'words': 'At least Medium', 'unknown': unknown}});
-      await show(tester, Summary(state: state, side: const SizedBox()), size: const Size(1200, 260));
+      await show(tester, Summary(state: state, runs: runsOf(state)), size: const Size(1200, 260));
       Color? found;
       for (final text in tester.widgetList<RichText>(find.byType(RichText))) {
         text.text.visitChildren((part) {
@@ -76,4 +106,97 @@ void main() {
     });
     expect(sizes, {Fonts.size});
   });
+
+  for (final theme in ['dark', 'light']) {
+    testWidgets('a click on the grade shows all steps, the heaviest first, $theme', (tester) async {
+      await top(tester, heavy(), theme: theme);
+      expect(find.textContaining('480 GB in chart, grows as O(n²).', findRichText: true), findsOneWidget);
+      expect(find.text(title), findsNothing);
+      await tester.tap(grade);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(title), findsOneWidget);
+      expect([for (final name in ['chart', 'forecast', 'daily', 'shopping']) tester.getTopLeft(find.text(name)).dy], isSorted);
+      expect(find.text('heaviest, mostly joining'), findsOneWidget);
+      expect(find.textContaining('Twice the rows are four times the work.', findRichText: true), findsOneWidget);
+      await see(tester, 'weights $theme');
+      await tester.tap(grade);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text(title), findsNothing);
+    });
+  }
+
+  testWidgets('the weights open with the keyboard and go away with Escape', (tester) async {
+    await top(tester, heavy());
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text(title), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text(title), findsNothing);
+  });
+
+  testWidgets('a screen reader hears the whole words of what is short on the screen', (tester) async {
+    await top(tester, cafe);
+    expect(find.bySemanticsLabel('Light. $title'), findsOneWidget);
+    expect(find.bySemanticsLabel('Auto-run: run light SQL by itself after each change'), findsOneWidget);
+    expect(find.bySemanticsLabel('4 steps done in 27.3 s'), findsOneWidget);
+  });
+
+  testWidgets('mistakes and warnings have lines of their own, and are whole', (tester) async {
+    const why = 'warning: this message is much too long for one line, and it has to be read to its end by whoever wants to know what is wrong with the project and how to repair it, so it may never be cut';
+    final state = heavy({'warnings': [{'file': 'cakrawala.toml', 'line': 3, 'message': why}], 'last_run': lastRun('1 step failed, 2 not run, 1 done')}, {
+      'shopping': {'weight': null, 'unknown': null, 'mistake': {'short': 'no table `cupz`', 'message': 'no table'}},
+    });
+    await top(tester, state, wide: 1100);
+    expect(find.textContaining('it may never be cut', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Mistake in ', findRichText: true), findsOneWidget);
+    expect(find.text('1 step failed, 2 not run, 1 done'), findsOneWidget);
+    await see(tester, 'summary wrong');
+  });
+
+  testWidgets('what nobody knows is named, with its reason in the weights', (tester) async {
+    const why = 'It is a command, and nobody knows what it reads or writes, so its weight cannot be told before it runs.';
+    final state = heavy({'overall': {...heavy().overall!.json, 'words': 'At least Heavy', 'unknown': ['shopping']}}, {
+      'shopping': {'weight': null, 'unknown': {'why': why, 'place': null, 'until': null}},
+    });
+    await top(tester, state);
+    expect(find.textContaining('Unknown: shopping.', findRichText: true), findsOneWidget);
+    await tester.tap(grade);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.renderObject<RenderParagraph>(find.text(why)).didExceedMaxLines, isFalse);
+    expect(find.text('Unknown'), findsOneWidget);
+    await see(tester, 'weights unknown');
+  });
+
+  testWidgets('in a narrow window the last run is left out, but never that it failed', (tester) async {
+    const failed = '1 step failed, 2 not run, 1 done';
+    await top(tester, heavy(), wide: 860, high: 160);
+    expect(find.text('4 steps done in 27.3 s'), findsNothing);
+    expect(tester.getSize(find.byType(Summary)).height, 42);
+    await see(tester, 'summary narrow');
+    await top(tester, heavy({'last_run': lastRun(failed)}), wide: 860, high: 160);
+    expect(find.text(failed), findsOneWidget);
+    expect(tester.getSize(find.byType(Summary)).height, greaterThan(42));
+  });
+
+  testWidgets('it fits beside a second project while it runs', (tester) async {
+    final run = {'step': null, 'is_light': false, 'seconds': 1, 'is_stopping': false, 'has_started': true};
+    await top(tester, heavy({'run': run}), wide: 480, high: 160);
+    expect(find.text('Stop'), findsOneWidget);
+    expect(tester.takeException(), null);
+    // Half a number would say something else.
+    expect(find.textContaining('480', findRichText: true).hitTestable(), findsNothing);
+    await see(tester, 'summary slim');
+  });
+
+  testWidgets('without steps there is only what went wrong', (tester) async {
+    await top(tester, Project({...cafe.json, 'steps': null, 'overall': null, 'trouble': 'The folder is gone.'}), high: 160);
+    expect(find.text('The folder is gone.'), findsOneWidget);
+    expect(find.text('Auto-run'), findsNothing);
+    expect(tester.takeException(), null);
+  });
 }
+
+final isSorted = predicate((List<double> all) => [for (var i = 1; i < all.length; i++) all[i] >= all[i - 1]].every((one) => one), 'is sorted');

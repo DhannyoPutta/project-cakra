@@ -40,7 +40,6 @@ import 'parts/toast.dart';
 import 'projects.dart' show Leave;
 import 'proposals/proposals.dart';
 import 'proposals/proposals_tab.dart';
-import 'run_button.dart';
 import 'scratch/scratchpad.dart';
 import 'state.dart' hide cardOf;
 import 'story/on_board.dart' as told;
@@ -177,7 +176,7 @@ class _BoardState extends State<Board> {
         _underTab(const ValueKey('past'), first(), PastLine(history: desk.history, onCompare: () => desk.showOfProject('History'), onLeave: _toCards))
       else ...[
         if (hasSummary)
-          Summary(key: const ValueKey('summary'), state: named, isUnderTab: first(), side: state.steps == null && state.run == null ? null : RunButton(state: state, runs: desk.runs)),
+          Summary(key: const ValueKey('summary'), state: named, runs: desk.runs, isUnderTab: first()),
         if (mistakes != null) Mistakes(key: const ValueKey('mistakes'), mistakes: mistakes, hasCards: desk.good != null, hasTerminal: desk.hasTerminal, isUnderTab: first()),
         if (halves.isNotEmpty) Halves(key: const ValueKey('halves'), halves),
         if (topWords(desk.proposing.all) != null) ProposalsLine(key: const ValueKey('proposals'), desk.proposing.all, onLook: () => desk.showOfProject('Proposals')),

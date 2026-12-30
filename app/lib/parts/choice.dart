@@ -205,8 +205,11 @@ class Tick extends StatelessWidget {
 
 /// For what happens at once.
 class Switch extends StatelessWidget {
-  const Switch(this.words, {super.key, required this.isOn, required this.onTurn, this.child, this.focus});
+  const Switch(this.words, {super.key, required this.isOn, required this.onTurn, this.child, this.focus, this.about, this.hint});
   final String words;
+
+  /// For screen readers and under the pointer, where the words alone are too short.
+  final String? about, hint;
   final bool isOn;
   final ValueChanged<bool> onTurn;
   final Widget? child;
@@ -214,7 +217,7 @@ class Switch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Turn(
-    words, kind: 'switch', isOn: isOn, onTurn: () => onTurn(!isOn), round: Shapes.roundSwitch, focus: focus,
+    words, kind: 'switch', isOn: isOn, onTurn: () => onTurn(!isOn), round: Shapes.roundSwitch, focus: focus, about: about, hint: hint,
     box: (colours) => Container(
       width: 30, height: 18, padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(color: isOn ? colours.main : colours.tagEdge, borderRadius: BorderRadius.circular(Shapes.roundSwitch)),
@@ -232,10 +235,11 @@ class Switch extends StatelessWidget {
 class _Turn extends StatelessWidget {
   const _Turn(
     this.words, {required this.kind, required this.isOn, required this.onTurn, required this.box, required this.round, required this.child, required this.focus,
-    this.isSome = false, this.isOff = false, this.isWide = false,
+    this.isSome = false, this.isOff = false, this.isWide = false, this.about, this.hint,
   });
 
   final String words, kind;
+  final String? about, hint;
   final bool isOn, isSome, isOff, isWide;
   final VoidCallback onTurn;
   final Widget Function(Colours colours) box;
@@ -245,7 +249,7 @@ class _Turn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Press(
-    onPress: onTurn, isOff: isOff, isOn: isOn, isSome: isSome, kind: kind, about: words, ring: null, focus: focus,
+    onPress: onTurn, isOff: isOff, isOn: isOn, isSome: isSome, kind: kind, about: about ?? words, hint: hint, ring: null, focus: focus,
     builder: (context, now) {
       final look = Look.of(context), colours = look.colours;
       return ConstrainedBox(
