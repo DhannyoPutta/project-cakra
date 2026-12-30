@@ -30,7 +30,8 @@ class Press extends StatefulWidget {
   /// Shows under the pointer, and says more than the words.
   final String? hint;
 
-  /// It stays in reach of the keyboard and does nothing, so that nobody loses their place.
+  /// It stays in reach of the keyboard and does nothing, so that nobody loses their place. A click does not
+  /// bring the keyboard to it.
   final bool isOff;
 
   /// For one that opens something: whether that is open.
@@ -68,6 +69,9 @@ class _PressState extends State<Press> {
   FocusNode? _own;
   FocusNode get _focus => widget.focus ?? (_own ??= FocusNode());
   bool _isOver = false, _isHeld = false, _isByKey = false;
+
+  /// Whether it was off when the pointer went down on it.
+  bool _wasOff = false;
 
   @override
   void initState() {
@@ -124,19 +128,21 @@ class _PressState extends State<Press> {
             widget.onOver?.call(isOver);
           },
           onFocusChange: (_) => setState(() => _isByKey = isByKey),
-          child: GestureDetector(
+          child: Listener(onPointerDown: (_) => _wasOff = widget.isOff, child: GestureDetector(
             behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
             onTapDown: (_) {
+              // Once it is on, Enter would do what nobody pressed. The same goes for a press that began before.
+              if (_wasOff) return;
               _focus.requestFocus();
               _hold(true);
             },
-            onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: _press,
+            onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: () => _wasOff ? null : _press(),
             child: CustomPaint(
               foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring) : null,
               child: ExcludeSemantics(excluding: about != null, child: widget.builder(context,
                 (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
             ),
-          ),
+          )),
         ),
       ),
     );

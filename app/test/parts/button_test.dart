@@ -47,6 +47,34 @@ void main() {
     expect(pressed, 3);
   });
 
+  testWidgets('a press that begins while a button is off does nothing, and gives it no keyboard', (tester) async {
+    var pressed = 0;
+    Future<void> put({required bool isOff}) => show(tester, Row(children: [Button('Yes', isOff: isOff, onPress: () => pressed += 1), Button('Other', onPress: () {})]));
+    await put(isOff: true);
+    await tester.tap(find.text('Other'));
+    final before = FocusManager.instance.primaryFocus;
+    await tester.tap(find.text('Yes'));
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus, before);
+    // Held until it is on.
+    final hand = await tester.startGesture(tester.getCenter(find.text('Yes')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await put(isOff: false);
+    await hand.up();
+    await tester.pump();
+    expect(pressed, 0);
+    expect(FocusManager.instance.primaryFocus, before);
+    await tester.tap(find.text('Yes'));
+    expect(pressed, 1);
+    // A key that is held is one press too.
+    await put(isOff: true);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await put(isOff: false);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    expect(pressed, 1);
+  });
+
   testWidgets('a screen reader hears what it is and what it does', (tester) async {
     final semantics = tester.ensureSemantics();
     await show(tester, SignButton(words: 'Close', sign: Signs.close, about: 'Close the panel', isOpen: true, onPress: () {}));

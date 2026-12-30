@@ -156,6 +156,10 @@ void main() {
     await tester.pump();
     expect(door.paths, ['/allow', '/allow']);
     await tester.pump(pause);
+    // Those clicks did not bring the keyboard to the yes.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(door.paths, ['/allow', '/allow']);
     await tester.tap(find.text('Allow'));
     await tester.pump();
     runs.state = given(first: {...rich, 'id': 'q4'});
