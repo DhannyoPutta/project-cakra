@@ -22,6 +22,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
 | `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. |
+| `tool/` | Checks the licences, and measures how smoothly a chart with very many points moves. |
 | `viewer/` | The closed viewer, which shows pages that a step made on Windows. |
 
 What knows nothing of widgets stays that way: figures and words in one file, widgets in another.
