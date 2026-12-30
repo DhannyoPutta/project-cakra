@@ -107,7 +107,7 @@ class NativeSystem implements System {
 
   @override
   Future<void> openAddress(String address) async =>
-      await _browse(webAddress(address) ?? (throw const Refusal('bad_address', 'Only addresses that begin with https:// can be opened')));
+      await _browse(webAddress(address) ?? (throw const Refusal('bad_address', 'Only addresses that begin with https:// or http:// can be opened')));
 
   @override
   Future<void> openOurs(String address) async => await _browse(ourAddress(address) ?? (throw const Refusal('bad_address', 'This is no page of Cakrawala')));

@@ -34,16 +34,16 @@ void main() {
   tearDown(() => folder.deleteSync(recursive: true));
   String at(String name) => '${folder.path}${Platform.pathSeparator}$name';
 
-  test('only web pages with https get to the browser', () {
+  test('only web pages get to the browser', () {
     for (final good in [
-      'https://example.com', 'https://example.com/a?b=c&d=%20#e', 'https://example.com:8443/', 'https://a-b.example.com/~me/(x)', 'https://[::1]/', "https://example.com/it's",
+      'https://example.com', 'https://example.com/a?b=c&d=%20#e', 'https://example.com:8443/', 'https://a-b.example.com/~me/(x)', 'https://[::1]/', 'http://example.com/a', "https://example.com/it's",
     ]) {
       expect(webAddress(good), good);
     }
     expect(webAddress('HTTPS://Example.com/A'), 'https://example.com/A');
     expect(webAddress('https://example.com/ä'), 'https://example.com/%C3%A4');
     for (final bad in [
-      '', 'example.com', 'http://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'mailto:a@b.c', 'ms-settings:', 'https:', 'https://', 'https:///a', 'https:example.com',
+      '', 'example.com', 'http://', 'http://a:b@c.de', 'file:///etc/passwd', 'javascript:alert(1)', 'mailto:a@b.c', 'ms-settings:', 'https:', 'https://', 'https:///a', 'https:example.com',
       ' https://example.com', 'https://example.com/ --new-window', 'https://example.com\n', 'https://example.com/\x00', r'https://example.com\@other.com', 'https://bank.com@other.com', 'https://a:b@c.de',
       '--help', 'https://example.com" & calc', r'\\other\share', r'C:\Windows\System32\calc.exe', 'https://${'a' * 2000}.com',
     ]) {
@@ -53,7 +53,7 @@ void main() {
 
   test('what is refused never reaches the system', () async {
     final asked = answer((_) => null);
-    await expectLater(native.openAddress('http://example.com'), refuses('bad_address'));
+    await expectLater(native.openAddress('mailto:a@b.c'), refuses('bad_address'));
     for (final other in ['http://127.0.0.1:80@example.com/a', 'http://127.0.0.1.example.com/a', 'https://127.0.0.1:80/a', 'http://127.0.0.1:80/a?b', 'http://127.0.0.1:80/a b']) {
       await expectLater(native.openOurs(other), refuses('bad_address'));
     }

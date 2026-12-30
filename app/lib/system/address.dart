@@ -5,14 +5,14 @@
 const _longest = 2000;
 
 /// Spaces, quotation marks and backslashes are not among the letters that an address can have.
-final _web = RegExp(r"^https://(\[[0-9a-f:.]+\]|[a-z0-9._~%-]+)(:\d+)?([/?#][A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$");
+final _web = RegExp(r"^https?://(\[[0-9a-f:.]+\]|[a-z0-9._~%-]+)(:\d+)?([/?#][A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$");
 
-/// How the browser gets this address: only `https`, and without a name and password in it, because
+/// How the browser gets this address: only `https` and `http`, and without a name and password in it, because
 /// `https://bank.com@other.com` goes to the other. Null if it is something else.
 String? webAddress(String address) {
   if (address.length > _longest || address.contains(RegExp(r'[\s\x00-\x1f\x7f\\]'))) return null;
   final read = Uri.tryParse(address);
-  if (read == null || !read.isScheme('https') || read.userInfo.isNotEmpty) return null;
+  if (read == null || !read.isScheme('https') && !read.isScheme('http') || read.userInfo.isNotEmpty) return null;
   final clean = '$read';
   return clean.length <= _longest && _web.hasMatch(clean) ? clean : null;
 }
