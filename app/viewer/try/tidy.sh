@@ -1,0 +1,2 @@
+# bash tidy.sh : ends what a broken test of the viewer left, and nothing else.
+powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process | ? { $_.Name -in "node.exe","viewer_try.exe","probe.exe" -and $_.CommandLine -match "flutter-viewer.*(walls|hold)\.mjs|viewer-build.Release" } | % { "ended $($_.Name)"; Stop-Process -Id $_.ProcessId -Force }; & "$env:LOCALAPPDATA\cakra-win\flutter-viewer\viewer-build\Release\viewer.exe" clear' | tr -d '\r'
