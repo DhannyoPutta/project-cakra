@@ -101,11 +101,41 @@ Off screen, and Windows was asked where everything is: the page follows place, s
 
 31 December 2026, while the tests ran. Windows showed "msedgewebview2.exe - Application Error, Breakpoint 0x80000003" 28 times between 02:54 and 05:18. **A user of the app would have seen one for each page.** The tests did not notice, because none of them looked for crashes.
 
-- **What stops:** the crash reporter of the browser (`--type=crashpad-handler`), less than a second after it starts. Not the page, not the browser, and not because something was killed. In the last run there were five windows for five pages.
-- **Why:** the two memory dumps that Windows kept say it: `exception_handler_server.cc:321 Check failed: CreateNamedPipe: Access is denied. (0x5)`. The browser makes a pipe that the system, the user and "all app packages" (`S-1-15-2-1`) may open, and its crash reporter opens it a second time. The strict box gives up exactly that group.
+- **What stops:** the crash reporter of the browser (`--type=crashpad-handler`), within about a second of its start. Not the page, not the browser, and not because something was killed. In the last run there were five windows for five pages.
+- **Why:** both memory dumps that Windows kept (of the processes 10928 and 30184, WebView2 159.0.4402.78) have this line in them:
+
+  ```
+  [1231/051109.128:FATAL:third_party\crashpad\crashpad\util\win\exception_handler_server.cc:321] Check failed: . CreateNamedPipe: Access is denied. (0x5)
+  ```
+
+  The browser makes a pipe that the system, the user and "all app packages" (`S-1-15-2-1`) may open, and its crash reporter opens it a second time. The strict box gives up exactly that group.
 - **The cause cannot be repaired here.** The rights of the pipe are fixed in the browser, and we found no switch that turns the reporter off. `IsCustomCrashReportingEnabled` only stops the sending. The ordinary kind of box would let it start, but it also opens what every app from the store may read.
 - **What was changed, and is not tried yet:** `Inside` tells Windows to show no error windows (`SetErrorMode`), and the programs started from there inherit it. The crash reporter still ends in the same way, but nobody sees it. The page does not need it.
-- **Zero events in the log therefore do not mean that nothing crashed.** Node had silenced its children in the same way, which is why the rounds with the server showed nothing. The viewer of the tests now counts the crashed programs in the box itself. The tests print each kind, and fail if the event log has one.
+- **Decided for the test build:** the strict box stays, and the silent crash of the reporter is accepted. The owner decides before the viewer ships.
+
+**Zero events in the log do not prove a repair.** The reporter crashes as before, and Windows is only told to say nothing, so the log is empty whether it is repaired or not. The same silence would hide a crash of the page or of the browser. Node does it to its children too, so the empty log of the earlier rounds says nothing either. The tests therefore look at the programs themselves:
+
+| | What the tests do |
+| --- | --- |
+| The crash reporter ends with `80000003` | known: counted, and told next to the number of pages |
+| It does not, in the strict box | told, because then perhaps no crash is seen at all |
+| Any other crash in the box: page, browser, or one that nobody could watch | the test fails |
+| Any crash in the event log | the test fails, because the user saw a window |
+
+The rounds count in the box (`viewer_try.exe`, `crashes.mjs`). In the real app nobody counts there, so the test holds on to the programs of the page from outside and reads how they ended. It does not see the crash reporter, which is gone too fast.
+
+## A page that never comes
+
+`deep` has 200,000 boxes inside of each other. It did not crash: the program of the page counts and counts. Tried on Linux with Chrome 156, not with WebView2:
+
+| Page | Ready after |
+| --- | --- |
+| 100,000 `<div>` inside of each other | 1.3 s |
+| 130,000, 160,000 and 200,000 | not after 45 s, with the processor busy and 230 MB |
+| 200,000 `<div>` beside each other | 2.1 s |
+| 200,000 `<span>` inside of each other | 5.7 s |
+
+Where in the browser the time goes was not looked for. In the app, the user sees the turning sign for 25 s. Then the page is ended, and the place says "This page took too long to open, so it was stopped. It may be too large.", with the buttons to show it again and to open it in the browser. Before, it said only that the page could not be shown.
 
 ## What stays
 
@@ -129,18 +159,19 @@ Before the repair of the error windows, so all of this has to be run once more w
 | Real app, page of a step | shows about 2 s after the start, follows the size of the window and scrolling, and is cut at the edge of its panel |
 | Real app, a menu over the page | the page hides, and comes back |
 | Real app, a button above the page pressed | the page stays. Whether its menu had opened was not checked |
-| Real app closed or killed with the page open | 0 processes and 0 boxes after 0.3 s |
-| Everything killed at once | one box stays, and the next start takes it away |
+| Real app closed with the page open | 0 processes and 0 boxes after 0.3 s |
+| Real app killed with the page open (does not count, see below) | 0 processes and 0 boxes after 0.3 s |
+| Everything killed at once (does not count, see below) | one box stays, and the next start takes it away |
 
 The real app was the one with a hand for tests (`whole.dart`). For the last run its core came from a folder that somebody else was building into, so that run does not count until it is repeated. The run before showed the same up to closing with the page open.
 
 ## Not tested
 
-- The repair of the error windows. Nothing was built after it, because a game was running.
+- The silence about the crash reporter, and the counting of crashes on Windows. Nothing was built after them, because a game was running. Only how the counts are judged is tested, on Linux.
 - The program that people get, without the hand. It was tried once, at a moment when its folder held something else.
 - `probe.exe` in the box with the later program, and two of the pages that want too much.
 - How it looks on a screen, a real mouse and keyboard, other scaling than 100 %, a computer without WebView2, Windows 10, and a page that really breaks out.
 
 ## Again
 
-`bash app/viewer/try/build.sh`, then `bash app/viewer/try/walls.sh NAME WALLS KIND`, for example `box-only box still`. In the real window: `bash app/viewer/try/app.sh build` and `app.sh try`, also with `-Kill`. In the whole app: `app.sh build whole`, `app.sh copy FOLDER`, `app.sh page -Hand` and then `app.sh page`. Put `bash app/viewer/try/guard.sh` in front of each, so that it does not run while somebody plays. What a broken run left: `bash app/viewer/try/tidy.sh`.
+`bash app/viewer/try/build.sh`, then `bash app/viewer/try/walls.sh NAME WALLS KIND`, for example `box-only box still`. In the real window: `bash app/viewer/try/app.sh build` and `app.sh try`, also with `-Kill`. In the whole app: `app.sh build whole`, `app.sh copy FOLDER`, `app.sh page -Hand` and then `app.sh page`. Put `bash app/viewer/try/guard.sh` in front of each, so that it does not run while somebody plays. `node --test app/viewer/try/crashes.test.mjs` runs anywhere. What a broken run left: `bash app/viewer/try/tidy.sh`.
