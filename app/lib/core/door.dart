@@ -1,0 +1,125 @@
+// The door of the core (D64): every call that the app makes. Everything needs the key, which
+// comes with the address, after the `#`, so that it gets into no log.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+typedef Json = Map<String, dynamic>;
+
+/// An answer that is a no, with a sentence for the user.
+class Refusal implements Exception {
+  const Refusal(this.error, this.message);
+
+  /// Such as `no_key`, which the app can act on.
+  final String error;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// What to say of anything that went wrong.
+String wordsOf(Object error) => switch (error) {
+  Refusal(:final message) => message,
+  SocketException() || HttpException() || TimeoutException() => 'Cakrawala does not answer. It may have ended; then start it again',
+  _ => '$error',
+};
+
+/// Whoever asked does not need the answer any more.
+class Signal {
+  final _over = Completer<void>();
+  bool get isOver => _over.isCompleted;
+  Future<void> get over => _over.future;
+  void abort() => isOver ? null : _over.complete();
+}
+
+class Aborted implements Exception {
+  const Aborted();
+}
+
+/// One message of a stream.
+typedef Event = ({String name, String data});
+
+class Door {
+  Door(String address, {HttpClient? client}) : _client = client ?? HttpClient() {
+    final at = Uri.parse(address);
+    _key = Uri.splitQueryString(at.fragment)['key'] ?? '';
+    _start = '${at.scheme}://${at.authority}';
+    _client.connectionTimeout = const Duration(seconds: 10);
+  }
+
+  final HttpClient _client;
+  late final String _key, _start;
+
+  /// What only our core knows. When it is over, another program can get its address.
+  String? _proof;
+  bool _isStranger = false;
+
+  Future<HttpClientResponse> _ask(String path, {Object? body, String? type, Signal? signal}) async {
+    if (_isStranger) throw _stranger;
+    if (signal?.isOver ?? false) throw const Aborted();
+    final request = await _client.openUrl(body == null ? 'GET' : 'POST', Uri.parse(_start + path));
+    unawaited(signal?.over.then((_) => request.abort(const Aborted())));
+    request.followRedirects = false;
+    request.headers.set('Cakrawala-Key', _key);
+    if (body != null) {
+      final bytes = switch (body) { Uint8List() => body, String() => utf8.encode(body), _ => utf8.encode(jsonEncode(body)) };
+      request.headers.set(HttpHeaders.contentTypeHeader, type ?? 'application/json');
+      request.contentLength = bytes.length;
+      request.add(bytes);
+    }
+    final answer = await request.close();
+    final shown = answer.headers.value('Cakrawala-Proof'), isGood = answer.statusCode == 200;
+    if (isGood) _proof ??= shown;
+    if (shown != _proof) {
+      _isStranger = true;
+      throw _stranger;
+    }
+    if (isGood) return answer;
+    final said = await utf8.decodeStream(answer);
+    Json no = const {};
+    try {
+      no = jsonDecode(said) as Json;
+    } on Object {
+      // It is not from our core as we know it.
+    }
+    throw Refusal(no['error'] as String? ?? 'trouble', no['message'] as String? ?? 'Cakrawala answered ${answer.statusCode}');
+  }
+
+  static const _stranger = Refusal('stranger', 'Cakrawala has ended. Start it again');
+
+  Future<dynamic> get(String path, {Signal? signal}) async => jsonDecode(await utf8.decodeStream(await _ask(path, signal: signal)));
+
+  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) async =>
+      jsonDecode(await utf8.decodeStream(await _ask(path, body: body, type: type, signal: signal)));
+
+  Future<Uint8List> bytes(String path, {Signal? signal}) async {
+    final all = BytesBuilder(copy: false);
+    await (await _ask(path, signal: signal)).forEach(all.add);
+    return all.takeBytes();
+  }
+
+  /// Messages until the stream ends or nobody listens any more.
+  Stream<Event> events(String path, {Signal? signal}) async* {
+    final answer = await _ask(path, signal: signal);
+    var name = '';
+    final data = StringBuffer();
+    await for (final line in answer.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (line.startsWith('event: ')) name = line.substring(7);
+      if (line.startsWith('data: ')) data.write(line.substring(6));
+      if (line.isNotEmpty) continue;
+      if (name.isNotEmpty) yield (name: name, data: data.toString());
+      name = '';
+      data.clear();
+    }
+  }
+
+  void close() => _client.close(force: true);
+}
+
+String queryOf(Json about) {
+  final said = {for (final MapEntry(:key, :value) in about.entries) if (value != null) key: '$value'};
+  return said.isEmpty ? '' : '?${Uri(queryParameters: said).query}';
+}
