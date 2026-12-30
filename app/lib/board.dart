@@ -244,10 +244,10 @@ class _BoardState extends State<Board> {
       others: Others(
         code: (step) => soft('Code'), story: (step) => soft('Story'), terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
         scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : soft('Scratchpad'),
-        views: (_) => then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts),
-        history: (_) => HistoryTab(history: history, state: shown, pictureOf: pictureOf),
+        views: (_) => Scrolled.one(then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
+        history: (_) => Scrolled.one(HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
         proposals: (_) => then != null
-            ? soft('A proposal is about the project as it is now. Click Back to now to see it.') : ProposalsTab(proposing: desk.proposing, state: shown, cardOf: cardOf),
+            ? soft('A proposal is about the project as it is now. Click Back to now to see it.') : Scrolled.one(ProposalsTab(proposing: desk.proposing, state: shown, cardOf: cardOf)),
       ),
     );
   }
