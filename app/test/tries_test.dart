@@ -6,7 +6,7 @@ import 'package:cakrawala_app/scratch/trying.dart';
 import 'package:cakrawala_app/views/views.dart' show WrongLine;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'made_up.dart';
+import 'core_with_answers.dart';
 
 const ran = {'id': 1, 'is_current': true, 'seconds': 0.1, 'has_rows': true, 'rows': 7, 'pictures': 0, 'text': null, 'printed': '', 'mistake': null};
 const light = {

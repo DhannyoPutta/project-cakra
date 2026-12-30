@@ -13,7 +13,7 @@ import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'cafe.dart';
-import 'made_up.dart';
+import 'core_with_answers.dart';
 
 View chart(String name, Json shows, {Json? mistake, String version = '1'}) => View({
   'name': name, 'title': null, 'version': version, 'mistake': mistake,

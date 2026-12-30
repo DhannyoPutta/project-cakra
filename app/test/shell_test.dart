@@ -10,7 +10,7 @@ import 'package:cakrawala_app/terminal/shell.dart';
 import 'package:flutter/services.dart' show PhysicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
-import 'made_up.dart';
+import 'core_with_answers.dart';
 
 void never(Object error) => fail('$error');
 

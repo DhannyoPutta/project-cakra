@@ -6,7 +6,7 @@ import 'package:cakrawala_app/views/views.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'cafe.dart';
-import 'made_up.dart';
+import 'core_with_answers.dart';
 
 final steps = cafeState().steps!;
 Shows card(Json some) => nothingShown.changed(some);

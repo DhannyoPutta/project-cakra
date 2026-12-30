@@ -5,7 +5,7 @@ import 'package:cakrawala_app/code/edits.dart';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'made_up.dart';
+import 'core_with_answers.dart';
 
 CodeRead read(String text) => CodeRead({'run': null, 'file': 'a.sql', 'text': text, 'version': 'v $text', 'why': null});
 const full = Refusal('trouble', 'The disk is full'), gone = SocketException('gone');

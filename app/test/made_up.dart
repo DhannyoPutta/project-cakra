@@ -1,31 +1,52 @@
-// A core that is made up: it remembers what it was asked, and answers with what the test says.
+// A core that is made up, for what asks it. Nothing goes over the network.
 
 import 'dart:async';
 
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/server.dart';
+import 'package:flutter/foundation.dart';
+
+/// One question: its path without the project, and what came along.
+typedef Asked = ({String path, Object? body, Signal? signal});
 
 class MadeUp extends Door {
-  MadeUp([this.answer = _nothing]) : super('http://127.0.0.1:1/#key=abc');
+  MadeUp(this.answer) : super('http://127.0.0.1:1/#key=abc');
 
-  /// Gives the answer to a path and what was sent with it, or throws one.
-  FutureOr<Object?> Function(String path, Object? body) answer;
-  final asked = <(String path, Object? body)>[];
+  /// Gives an answer, a `Future` of one, or throws.
+  FutureOr<Object?> Function(Asked asked) answer;
+  final asked = <Asked>[];
 
-  /// The project of the tab 4.
-  late final server = Server(this, 4);
+  /// All that was asked, as paths.
+  List<String> get paths => [for (final one in asked) one.path];
 
-  static Object? _nothing(String path, Object? body) => const <String, Object>{};
-
-  @override
-  Future<dynamic> get(String path, {Signal? signal}) async => await answer(path, null);
-
-  @override
-  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) async {
-    asked.add((path, body));
-    return await answer(path, body);
+  Future<dynamic> _hear(String path, Object? body, Signal? signal) async {
+    final one = (path: path.replaceFirst('/api/at/1', ''), body: body, signal: signal);
+    asked.add(one);
+    final said = await answer(one);
+    if (signal?.isOver ?? false) throw const Aborted();
+    return said;
   }
+
+  @override
+  Future<dynamic> get(String path, {Signal? signal}) => _hear(path, null, signal);
+
+  @override
+  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) => _hear(path, body, signal);
 }
 
-/// Lets all that waits go on.
-Future<void> soon() => Future<void>.delayed(Duration.zero);
+/// The project of tab 1 there.
+(Server, MadeUp) madeUp(FutureOr<Object?> Function(Asked asked) answer) {
+  final door = MadeUp(answer);
+  return (Server(door, 1), door);
+}
+
+/// Counts how often somebody is told.
+class Ear {
+  Ear(Listenable to) {
+    to.addListener(() => times += 1);
+  }
+  int times = 0;
+}
+
+/// Lets everything go on that waits for nothing but its turn.
+Future<void> turns() => Future<void>.delayed(Duration.zero);
