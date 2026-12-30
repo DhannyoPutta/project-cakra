@@ -83,6 +83,7 @@ class _PopupBody extends StatefulWidget {
 
 class _PopupBodyState extends State<_PopupBody> {
   final _focus = FocusNode();
+  bool _hasFocus = false;
 
   @override
   void initState() {
@@ -117,10 +118,12 @@ class _PopupBodyState extends State<_PopupBody> {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    container: true, explicitChildNodes: true, label: widget.title,
+    // The name is on what has the keyboard, so it is said when this opens.
+    container: true, explicitChildNodes: true, label: widget.title, focusable: true, focused: _hasFocus,
     child: FocusTraversalGroup(child: Focus(
-      focusNode: _focus, skipTraversal: true, onKeyEvent: _onKey,
+      focusNode: _focus, skipTraversal: true, onKeyEvent: _onKey, includeSemantics: false,
       onFocusChange: (hasFocus) {
+        setState(() => _hasFocus = _focus.hasPrimaryFocus);
         if (!hasFocus) closeElsewhere(this, widget.opener, () => widget.onClose(), isOpenerPart: widget.at == null);
       },
       child: Raised(child: OwnScroll(padding: const EdgeInsets.all(Gaps.xs), child: switch (Column(

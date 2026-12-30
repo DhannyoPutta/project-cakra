@@ -5,6 +5,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/choice.dart';
+import 'package:cakrawala_app/parts/popup.dart';
 import 'package:cakrawala_app/parts/question.dart';
 import 'package:cakrawala_app/parts/tabs.dart';
 import 'package:flutter/semantics.dart';
@@ -65,6 +66,16 @@ void main() {
     await tester.pump();
     final has = find.semantics.byPredicate((node) => node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue).evaluate();
     expect([for (final node in has) node.label], ['A question before it runs']);
+    hears.dispose();
+  });
+
+  testWidgets('so does a small window', (tester) async {
+    final hears = tester.ensureSemantics(), opener = FocusNode();
+    addTearDown(opener.dispose);
+    await show(tester, Popup(title: 'How heavy this project is', opener: opener, onClose: nothing, children: const [Text('daily, 58 MB')]));
+    await tester.pump();
+    final has = find.semantics.byPredicate((node) => node.getSemanticsData().flagsCollection.isFocused == Tristate.isTrue).evaluate();
+    expect([for (final node in has) node.label], ['How heavy this project is']);
     hears.dispose();
   });
 }
