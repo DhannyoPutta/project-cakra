@@ -46,8 +46,15 @@ class _ShownPageState extends State<ShownPage> {
   Placed? _placed;
   bool _isSeen = true, _isWatching = false;
 
-  /// Whether the page itself has the keyboard, and not only its place here.
+  /// Whether the page itself has the keyboard, and not only its place here. Flutter takes the focus from
+  /// everything while another window has it, and gives it back to the same widget after that.
   bool _hasKeys = false;
+
+  /// Where the focus goes when the page has given the keyboard back. Flutter puts it on its first widget then.
+  void Function()? _next;
+
+  /// Somebody left the page with Escape, so its place gets the focus back but the page does not.
+  bool _isLeft = false;
 
   /// `opening`, `shown`, `browser` (there is no viewer here), `missing` (no WebView2), `problem` or `ended`.
   String _now = 'opening';
@@ -101,7 +108,8 @@ class _ShownPageState extends State<ShownPage> {
     unawaited(_said?.cancel());
     _viewer?.close();
     _viewer = null;
-    _hasKeys = false;
+    _next = null;
+    _hasKeys = _isLeft = false;
   }
 
   /// It cannot go on. The words say why.
@@ -120,19 +128,28 @@ class _ShownPageState extends State<ShownPage> {
         setState(() => _now = 'shown');
         if (_focus.hasPrimaryFocus) _give();
       case 'problem missing': _stop('missing');
-      case 'focus':
-        _hasKeys = true;
-        _focus.requestFocus();
-      case 'leave forward':
-        _hasKeys = false;
-        _focus.nextFocus();
-      case 'leave back':
-        _hasKeys = false;
-        _focus.previousFocus();
+      case 'focus': _hasKeys = true;
+      case 'leave forward': _leave(_focus.nextFocus);
+      case 'leave back': _leave(_focus.previousFocus);
       // The place keeps the focus, so that Tab goes on from here.
-      case 'leave escape': _hasKeys = false;
+      case 'leave escape': _leave(() => _isLeft = !_focus.hasPrimaryFocus);
+      case 'lost': _lose();
       default: if (line.startsWith('problem')) _stop('problem');
     }
+  }
+
+  void _leave(void Function() next) {
+    _next = next;
+    _viewer?.focus('app');
+  }
+
+  void _lose() {
+    _hasKeys = false;
+    final next = _next;
+    _next = null;
+    if (next == null) return;
+    _focus.requestFocus();
+    next();
   }
 
   void _give() {
@@ -142,9 +159,8 @@ class _ShownPageState extends State<ShownPage> {
   }
 
   void _onFocus(bool has) {
-    if (has) return _give();
-    if (_hasKeys) _viewer?.focus('app');
-    _hasKeys = false;
+    if (has && !_isLeft && _next == null) _give();
+    _isLeft = false;
   }
 
   void _hide() {

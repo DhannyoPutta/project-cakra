@@ -2,10 +2,12 @@
 
 #include <WebView2.h>
 #include <sddl.h>
+#include <shlobj.h>
 #include <userenv.h>
 
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -14,9 +16,11 @@
 namespace {
 
 constexpr wchar_t kName[] = L"cakrawala.page.";
-constexpr UINT kPlace = WM_APP, kHeard = WM_APP + 1, kEnd = WM_APP + 2;
+constexpr UINT kPlace = WM_APP, kHeard = WM_APP + 1, kShow = WM_APP + 2, kFocus = WM_APP + 3;
 // No page that a step makes is larger, and a wrong number should not take all memory.
 constexpr uint64_t kMost = 1ull << 30;
+// For the browser with all its programs. A page that wants more ends, and not the computer.
+constexpr uint64_t kMemory = 4ull << 30;
 
 struct Place {
   RECT frame{}, page{};  // Both from the corner of the window. `frame` is the part of the page that shows.
@@ -33,8 +37,12 @@ HWND frame_ = nullptr, page_ = nullptr, flutter_ = nullptr;
 bool is_shown = true, is_loaded = false, was_there = false;
 Place place_;
 HANDLE to_inside = nullptr;
+DWORD main_ = 0;
 DWORD inside_ = 0;
 std::mutex speaking;
+
+// Not to the window: if the app is gone, Windows took the window with it and said nothing.
+void End() { PostThreadMessageW(main_, WM_QUIT, 0, 0); }
 
 // One line for the app.
 void Tell(const std::string& line) {
@@ -79,10 +87,36 @@ void PutPage() {
   if (page_) SetWindowPos(page_, nullptr, p.left - f.left, p.top - f.top, p.right - p.left, p.bottom - p.top, SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
 }
 
+// The window of the browser itself, inside of that of the page.
+HWND BrowserWindow() {
+  const HWND outer = page_ ? FindWindowExW(page_, nullptr, L"Chrome_WidgetWin_0", nullptr) : nullptr;
+  return outer ? FindWindowExW(outer, nullptr, L"Chrome_WidgetWin_1", nullptr) : nullptr;
+}
+
+bool PageHasKeyboard() {
+  const HWND has = GetFocus();
+  return has && (has == frame_ || IsChild(frame_, has));
+}
+
+// Windows shares the keyboard between windows inside of each other by itself, but not across the walls of a
+// box. Without this, a click into the page would not bring the keyboard there.
+void Join() {
+  static DWORD joined = 0;
+  const HWND browser = BrowserWindow();
+  const DWORD its = browser ? GetWindowThreadProcessId(browser, nullptr) : 0;
+  if (its && its != joined && AttachThreadInput(GetCurrentThreadId(), its, TRUE)) joined = its;
+}
+
+// The browser hands the keyboard only as far as its outer window. From here it goes on, but only if the page has it already.
+void HandOn() {
+  Join();
+  const HWND browser = BrowserWindow();
+  if (browser && PageHasKeyboard() && GetFocus() != browser) SetFocus(browser);
+}
+
 // Takes the keyboard from the page, if it has it. It never takes it from another program.
 void BackToApp() {
-  const HWND has = GetFocus();
-  if (flutter_ && has && (has == frame_ || IsChild(frame_, has))) SetFocus(flutter_);
+  if (flutter_ && PageHasKeyboard()) SetFocus(flutter_);
 }
 
 void Hear(const Heard& heard) {
@@ -101,11 +135,15 @@ void Hear(const Heard& heard) {
     case Say::Loaded:
       is_loaded = true;
       PutPage();
+      Join();
       return Tell("shown");
-    case Say::Forward: BackToApp(); return Tell("leave forward");
-    case Say::Back: BackToApp(); return Tell("leave back");
-    case Say::Escape: BackToApp(); return Tell("leave escape");
-    case Say::Focus: return Tell("focus");
+    // The app answers with where the keyboard goes.
+    case Say::Forward: return Tell("leave forward");
+    case Say::Back: return Tell("leave back");
+    case Say::Escape: return Tell("leave escape");
+    case Say::Moved: return HandOn();
+    case Say::Focus: HandOn(); return Tell("focus");
+    case Say::Lost: return Tell("lost");
     case Say::Problem: {
       char words[64];
       sprintf_s(words, "problem browser %u %08x", heard.where, (uint32_t)heard.number);
@@ -124,28 +162,27 @@ LRESULT CALLBACK OfFrame(HWND window, UINT message, WPARAM one, LPARAM two) {
       PutPage();
       return 0;
     }
-    case kPlace + 100:
+    case kShow:
       is_shown = one != 0;
       if (!is_shown) BackToApp();
       PutPage();
       return 0;
-    case kPlace + 101:
+    case kFocus:
       if (one == 'a') BackToApp();
-      else if (page_) AskInside(one == 'b' ? Ask::Back : Ask::Forward);
+      else if (was_there) AskInside(one == 'b' ? Ask::Back : Ask::Forward);
       return 0;
     case kHeard: {
       std::unique_ptr<Heard> heard(reinterpret_cast<Heard*>(two));
       Hear(*heard);
       return 0;
     }
-    case kEnd: DestroyWindow(window); return 0;
     // Also when the window of the app closes.
     case WM_DESTROY: PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(window, message, one, two);
 }
 
-// The app must not send this window anything else, and nobody of less rights can send it messages at all.
+// Nobody of less rights can send messages to the frame, so what is in them comes from here.
 void ListenToApp(HWND frame) {
   HANDLE from = GetStdHandle(STD_INPUT_HANDLE);
   std::string line;
@@ -161,14 +198,27 @@ void ListenToApp(HWND frame) {
     if (what == "place") {
       auto place = std::make_unique<Place>();
       RECT &f = place->frame, &p = place->page;
-      if (words >> f.left >> f.top >> f.right >> f.bottom >> p.left >> p.top >> p.right >> p.bottom >> place->zoom) PostMessageW(frame, kPlace, 0, reinterpret_cast<LPARAM>(place.release()));
+      if (words >> f.left >> f.top >> f.right >> f.bottom >> p.left >> p.top >> p.right >> p.bottom >> place->zoom && PostMessageW(frame, kPlace, 0, reinterpret_cast<LPARAM>(place.get()))) place.release();
     } else if (what == "show" && words >> more) {
-      PostMessageW(frame, kPlace + 100, more == "yes", 0);
+      PostMessageW(frame, kShow, more == "yes", 0);
     } else if (what == "focus" && words >> more) {
-      PostMessageW(frame, kPlace + 101, more == "app" ? 'a' : more == "back" ? 'b' : 'f', 0);
+      PostMessageW(frame, kFocus, more == "app" ? 'a' : more == "back" ? 'b' : 'f', 0);
     }
 #ifdef VIEWER_TRY
-    else if (what == "tool") {
+    // A click as Windows would bring it, but not with the mouse of the user.
+    else if (what == "press") {
+      const HWND browser = BrowserWindow(), drawn = FindWindowExW(browser, nullptr, L"Chrome_RenderWidgetHostHWND", nullptr);
+      const HWND to = drawn ? drawn : browser;
+      PostMessageW(to, WM_MOUSEMOVE, 0, MAKELPARAM(300, 60));
+      PostMessageW(to, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(300, 60));
+      PostMessageW(to, WM_LBUTTONUP, 0, MAKELPARAM(300, 60));
+    } else if (what == "who") {
+      GUITHREADINFO now{sizeof now};
+      GetGUIThreadInfo(GetWindowThreadProcessId(frame, nullptr), &now);
+      char name[64] = "";
+      GetClassNameA(now.hwndFocus, name, 64);
+      Tell("keyboard " + std::string(name));
+    } else if (what == "tool") {
       const std::string rest = line.substr(5);
       const uint32_t length = (uint32_t)rest.size();
       std::string bytes(1, (char)Ask::Tool);
@@ -178,7 +228,7 @@ void ListenToApp(HWND frame) {
 #endif
     line.clear();
   }
-  PostMessageW(frame, kEnd, 0, 0);
+  End();
 }
 
 void ListenToInside(HANDLE from, HWND frame) {
@@ -203,12 +253,11 @@ void ListenToInside(HANDLE from, HWND frame) {
       continue;
     }
 #endif
-    PostMessageW(frame, kHeard, 0, reinterpret_cast<LPARAM>(heard.release()));
+    // Somebody who talks too much is not heard any more.
+    if (PostMessageW(frame, kHeard, 0, reinterpret_cast<LPARAM>(heard.get()))) heard.release();
   }
-  if (IsWindow(frame)) {
-    Tell("ended");
-    PostMessageW(frame, kEnd, 0, 0);
-  }
+  Tell("ended");
+  End();
 }
 
 // Only what the browser needs. The environment of the user can hold passwords and more.
@@ -245,7 +294,8 @@ Started StartInside(PSID box, const std::wstring& folder, const std::wstring& gi
   };
   started.job = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY;
+  limits.JobMemoryLimit = kMemory;
   if (!started.job || !SetInformationJobObject(started.job, JobObjectExtendedLimitInformation, &limits, sizeof limits)) return fails("job");
 
   SIZE_T size = 0;
@@ -307,12 +357,24 @@ void EndAll(HANDLE job) {
   }
 }
 
-bool Delete(const std::wstring& name) {
-  for (int i = 0; i < 40; i++) {
-    if (SUCCEEDED(DeleteAppContainerProfile(name.c_str()))) return true;
+std::filesystem::path Packages() {
+  LPWSTR path = nullptr;
+  std::filesystem::path all;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path))) all = std::filesystem::path(path) / L"Packages";
+  CoTaskMemFree(path);
+  return all;
+}
+
+// Windows forgets the name of a box also if some of its files could not go yet. So the folder counts.
+void Delete(const std::wstring& name) {
+  const auto folder = Packages() / name;
+  std::error_code problem;
+  for (int i = 0; i < 60; i++) {
+    DeleteAppContainerProfile(name.c_str());
+    if (!std::filesystem::exists(folder, problem)) return;
+    std::filesystem::remove_all(folder, problem);
     Sleep(50);
   }
-  return false;
 }
 
 }  // namespace
@@ -345,6 +407,9 @@ int Outside(DWORD app, const Walls& walls, const std::wstring& given) {
 #endif
   if (!found.window) return Tell("problem window 0"), 1;
   flutter_ = found.flutter;
+#ifdef VIEWER_TRY
+  if (!app) flutter_ = found.window;
+#endif
   frame_ = CreateWindowExW(WS_EX_NOPARENTNOTIFY, kind.lpszClassName, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, found.window, nullptr, kind.hInstance, nullptr);
   if (!frame_) return Tell("problem frame " + std::to_string(GetLastError())), 1;
 
@@ -378,6 +443,7 @@ int Outside(DWORD app, const Walls& walls, const std::wstring& given) {
     CloseHandle(its_out);
   }
   if (started.problem.empty()) {
+    main_ = GetCurrentThreadId();
     const HWND frame = frame_;
     std::thread([page = std::move(page), length] {
       WriteAll(to_inside, &length, 8);
@@ -403,18 +469,11 @@ int Outside(DWORD app, const Walls& walls, const std::wstring& given) {
 }
 
 int ClearOld() {
-  HKEY all = nullptr;
-  constexpr wchar_t kWhere[] = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, kWhere, 0, KEY_READ, &all)) return 0;
   std::vector<std::wstring> old;
-  for (DWORD i = 0;; i++) {
-    wchar_t one[256], name[256];
-    DWORD length = 256, size = sizeof name;
-    if (RegEnumKeyExW(all, i, one, &length, nullptr, nullptr, nullptr, nullptr)) break;
-    if (RegGetValueW(all, one, L"Moniker", RRF_RT_REG_SZ, nullptr, name, &size)) continue;
-    if (std::wstring(name).starts_with(kName)) old.push_back(name);
+  std::error_code problem;
+  for (const auto& one : std::filesystem::directory_iterator(Packages(), problem)) {
+    if (one.path().filename().native().starts_with(kName)) old.push_back(one.path().filename());
   }
-  RegCloseKey(all);
   for (const auto& name : old) {
     HANDLE used = OpenMutexW(SYNCHRONIZE, FALSE, (L"Local\\" + name).c_str());
     if (used) CloseHandle(used);

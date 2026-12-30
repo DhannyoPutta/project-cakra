@@ -168,6 +168,7 @@ bool ShutDoors() {
     return asked->put_Handled(TRUE);
   }).Get(), &token));
   also(controller_->add_GotFocus(Callback<ICoreWebView2FocusChangedEventHandler>([](ICoreWebView2Controller*, IUnknown*) -> HRESULT { return Tell(Say::Focus), S_OK; }).Get(), &token));
+  also(controller_->add_LostFocus(Callback<ICoreWebView2FocusChangedEventHandler>([](ICoreWebView2Controller*, IUnknown*) -> HRESULT { return Tell(Say::Lost), S_OK; }).Get(), &token));
   also(controller_->add_AcceleratorKeyPressed(Callback<ICoreWebView2AcceleratorKeyPressedEventHandler>([](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* key) -> HRESULT {
     COREWEBVIEW2_KEY_EVENT_KIND kind;
     UINT which = 0;
@@ -256,8 +257,8 @@ LRESULT CALLBACK OfWindow(HWND window, UINT message, WPARAM one, LPARAM two) {
         controller_->put_IsVisible(FALSE);
         if (one == (WPARAM)Ask::Show) controller_->put_IsVisible(TRUE);
       } else {
-        SetFocus(window_);
         controller_->MoveFocus(one == (WPARAM)Ask::Back ? COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS : COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT);
+        Tell(Say::Moved);
       }
       return 0;
 #ifdef VIEWER_TRY
@@ -288,7 +289,8 @@ void Listen() {
 #endif
     PostMessageW(window_, kAsk, (WPARAM)letter, (LPARAM)number);
   }
-  PostMessageW(window_, kEnd, 0, 0);
+  // The other half is gone, and with it perhaps the window.
+  ExitProcess(0);
 }
 
 }  // namespace

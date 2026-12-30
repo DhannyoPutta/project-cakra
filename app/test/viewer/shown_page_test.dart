@@ -130,28 +130,38 @@ void main() {
       Button('after', focus: after, onPress: () {}),
     ]));
     await say(tester, 'shown');
+    // Flutter gives up the focus when another window has the keyboard, and so does this.
+    Future<void> into() async {
+      await say(tester, 'focus');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+    }
+
     before.requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     expect(all.single.heard, ['focus forward']);
-    await say(tester, 'focus');
-    expect(all.single.heard, ['focus forward']);
+    await into();
     await say(tester, 'leave forward');
+    await say(tester, 'lost');
     expect(after.hasPrimaryFocus, isTrue);
-    expect(all.single.heard, ['focus forward']);
-    // Somebody clicks into the page, and then the app wants the keyboard.
-    await say(tester, 'focus');
-    expect(after.hasPrimaryFocus, isFalse);
-    before.requestFocus();
-    await tester.pump();
     expect(all.single.heard, ['focus forward', 'focus app']);
-    await say(tester, 'focus');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(all.single.heard.last, 'focus back');
+    await into();
     await say(tester, 'leave back');
+    await say(tester, 'lost');
     expect(before.hasPrimaryFocus, isTrue);
     // Escape leaves the page but not its place.
-    await say(tester, 'focus');
+    all.single.heard.clear();
+    await into();
     await say(tester, 'leave escape');
+    await say(tester, 'lost');
+    expect(all.single.heard, ['focus app']);
     expect(before.hasPrimaryFocus || after.hasPrimaryFocus, isFalse);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
