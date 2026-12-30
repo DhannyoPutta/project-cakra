@@ -22,6 +22,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/above.dart' show Over;
 import '../parts/button.dart';
+import '../parts/press.dart' show isToldLess;
 import 'cards.dart';
 import 'chart_card.dart';
 import 'face.dart' show turn;
@@ -677,7 +678,8 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       child: Focus(
         focusNode: _board, includeSemantics: false, onKeyEvent: _onKey, onFocusChange: (_) => setState(() {}),
         child: Semantics(
-          container: true, explicitChildNodes: true, label: 'Board', hint: _help, focusable: true, focused: _board.hasPrimaryFocus, onFocus: _board.requestFocus,
+          container: true, explicitChildNodes: true, label: 'Board', hint: _help, tooltip: isToldLess ? _help : null,
+          focusable: true, focused: _board.hasPrimaryFocus, onFocus: _board.requestFocus,
           child: _Settled(
             onPlace: scene.settle,
             child: ClipRRect(
@@ -817,8 +819,9 @@ class _SaidPainter extends CustomPainter {
         CustomPainterSemantics(
           key: ValueKey(card.name), rect: boxInWindow(scene.view, scene.boxes[card.name]!),
           properties: SemanticsProperties(
-            label: wordsOfCard(card), button: true, toggled: card.name == scene.chosen, focused: card.name == focused, textDirection: TextDirection.ltr,
-            sortKey: OrdinalSortKey(i.toDouble()), onTap: () => onPick(card.name), onFocus: () => onFocus(card.name),
+            label: wordsOfCard(card, isChosen: isToldLess && card.name == scene.chosen), button: true, toggled: card.name == scene.chosen,
+            focused: card.name == focused, textDirection: TextDirection.ltr, sortKey: OrdinalSortKey(i.toDouble()),
+            onTap: () => onPick(card.name), onFocus: () => onFocus(card.name),
           ),
         ),
     for (final (i, MapEntry(key: name, value: box)) in scene.notes.entries.indexed)

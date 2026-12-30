@@ -1,6 +1,7 @@
 // What everything has in common that is pressed: the pointer, the keyboard, what a screen reader
 // says, the words under the pointer and the ring around it. It has no look of its own.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -12,6 +13,10 @@ import 'hint.dart';
 /// `isFocused` is whether the keyboard came to it, `hasFocus` also if a click brought it there, and
 /// `isHeld` only while the pointer is down on it.
 typedef Pressed = ({bool isOver, bool isFocused, bool hasFocus, bool isHeld});
+
+/// Flutter tells Windows less than other systems: not whether a button is on, not that something is a
+/// tab, and no hint.
+bool get isToldLess => defaultTargetPlatform == TargetPlatform.windows;
 
 class Press extends StatefulWidget {
   const Press({
@@ -113,11 +118,13 @@ class _PressState extends State<Press> {
     final Press(:about, :isOff, :hint, :ring, :kind, :isOn) = widget;
     final isFocused = _focus.hasPrimaryFocus && _isByKey;
     final main = Look.of(context).colours.main;
+    final isButton = kind == 'button' ? !widget.isLink && !(isToldLess && isOn != null) : kind == 'tab' && isToldLess;
     final pressed = Semantics(
-      container: true, button: kind == 'button' && !widget.isLink ? true : null, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen,
+      container: true, button: isButton ? true : null, link: widget.isLink ? true : null, enabled: !isOff, expanded: widget.isOpen,
       toggled: kind == 'button' || kind == 'switch' ? isOn : null, checked: kind == 'tick' || kind == 'one' ? isOn ?? false : null,
       mixed: widget.isSome ? true : null,
-      selected: kind == 'tab' ? isOn : null, inMutuallyExclusiveGroup: kind == 'one' || kind == 'tab' ? true : null, label: about, value: widget.value,
+      selected: kind == 'tab' ? isOn : null, inMutuallyExclusiveGroup: kind == 'one' || kind == 'tab' ? true : null,
+      label: kind == 'tab' && isToldLess && about != null ? '$about, tab' : about, value: widget.value,
       tooltip: hint == about ? null : hint, onTap: isOff ? null : _press,
       child: Focus(
         canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
