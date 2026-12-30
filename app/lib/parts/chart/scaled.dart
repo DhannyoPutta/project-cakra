@@ -44,6 +44,9 @@ const _ownDashes = 1.8;
 const _far = 1e6;
 const day = 86400000.0;
 
+/// Bars below this width share pixels with those beside them, also on a canvas that is far away.
+const _thin = 6.0;
+
 /// One beside others above the same word.
 const _crowded = 3.6;
 
@@ -282,7 +285,7 @@ Drawing scaledOf(Chart chart, Paper paper, double width, double usual) {
     'bars' => [
       if (bars.indexOf(layer!) case final own)
         for (final MapEntry(key: colour, value: all) in inColours(mark.series, [for (final bar in standing[own]) if (isIn(bar.at)) bar], (bar) => bar.at).entries)
-          Drawn('bars', [for (final bar in all) block(barBox(bar, own))].join(), colour: colour),
+          Drawn('bars', [for (final bar in all) block(barBox(bar, own))].join(), colour: colour, isThin: own > 0 && isBeside && thick < _thin),
     ],
     // Those without two scales are drawn elsewhere.
     _ => const [],

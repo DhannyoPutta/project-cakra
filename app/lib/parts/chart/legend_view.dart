@@ -8,6 +8,7 @@ import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../press.dart';
 import 'figure.dart';
+import 'letters.dart';
 import 'network.dart' show signOf;
 import 'paper.dart';
 import 'pieces.dart';
@@ -86,7 +87,7 @@ class LegendView extends StatelessWidget {
   }
 
   Widget _item(BuildContext context, int at, Name name) {
-    final look = Look.of(context), colours = look.colours;
+    final colours = Look.of(context).colours;
     Widget words({required bool isOver, bool isShown = true}) => Opacity(
       opacity: isShown ? 1 : 0.45,
       child: Container(
@@ -100,7 +101,7 @@ class LegendView extends StatelessWidget {
             ),
             TextSpan(text: name.words),
           ]),
-          style: look.words(line: Heights.low, colour: isOver ? colours.text : colours.soft, decoration: isShown ? null : TextDecoration.lineThrough),
+          style: wordsIn(context, line: Heights.low, colour: isOver ? colours.text : colours.soft, decoration: isShown ? null : TextDecoration.lineThrough),
         ),
       ),
     );
@@ -138,16 +139,13 @@ class _Line extends StatelessWidget {
   final double gap;
 
   @override
-  Widget build(BuildContext context) {
-    final look = Look.of(context);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Heights.low),
-      child: DefaultTextStyle(
-        style: look.words(colour: look.colours.soft).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-        child: Row(mainAxisSize: MainAxisSize.min, spacing: gap, children: children),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: Heights.low),
+    child: DefaultTextStyle(
+      style: wordsIn(context, colour: Look.of(context).colours.soft, isNumber: true),
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: gap, children: children),
+    ),
+  );
 }
 
 /// What the weakest and the strongest colour stand for.

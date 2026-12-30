@@ -73,7 +73,7 @@ class _TextViewState extends State<TextView> {
         marks.add((at: keyOf(i), from: letters, to: letters += words.length + 2, back: paper.show(paper.softOf(colour)), edge: paper.show(inkOf(colour))));
       }
     }
-    final style = look.words(line: 2 * Fonts.size);
+    final style = wordsIn(context).copyWith(height: 2);
     return _named(series, text.kind, text.legend, paper, Pointing(
       of: text.json, words: 'Text: $title', keys: () => keysOfText(text), tell: (key) => tellText(text, key), most: _highest,
       builder: (context, _) => CustomPaint(painter: _MarksPainter(marks, _words, style), child: Text.rich(TextSpan(children: spans), key: _words, style: style)),
@@ -89,8 +89,7 @@ class _MarksPainter extends Pieced implements Places {
   final TextStyle style;
 
   /// From the top of the highest letter to the end of the lowest one.
-  static double? _high;
-  double get _letters => _high ??= () {
+  late final double _letters = () {
     final painter = TextPainter(text: TextSpan(text: 'Ag', style: TextStyle(fontFamily: style.fontFamily, fontSize: style.fontSize)), textDirection: TextDirection.ltr)..layout();
     final high = painter.height;
     painter.dispose();
@@ -108,7 +107,7 @@ class _MarksPainter extends Pieced implements Places {
     final lines = <Rect>[];
     for (final box in _paragraph.getBoxesForSelection(TextSelection(baseOffset: from, extentOffset: to), boxHeightStyle: ui.BoxHeightStyle.max)) {
       final rect = box.toRect();
-      if (lines.isNotEmpty && (lines.last.top - rect.top).abs() < Fonts.size) {
+      if (lines.isNotEmpty && (lines.last.top - rect.top).abs() < style.fontSize!) {
         lines.last = lines.last.expandToInclude(rect);
       } else {
         lines.add(rect);
@@ -158,7 +157,7 @@ class ImagesView extends StatelessWidget {
 
   /// At most four beside each other.
   Widget _grid(BuildContext context, List<Photo> own, double wide) {
-    final look = Look.of(context), soft = look.words(size: Fonts.small, colour: look.colours.soft);
+    final look = Look.of(context), soft = wordsIn(context, size: Fonts.small, colour: look.colours.soft);
     final columns = max(1, (wide + Gaps.s) ~/ (max(64.0, wide / 4 - Gaps.s) + Gaps.s)), each = ((wide - (columns - 1) * Gaps.s) / columns).floorToDouble();
     return Wrap(
       spacing: Gaps.s, runSpacing: Gaps.s,

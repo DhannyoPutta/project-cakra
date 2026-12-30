@@ -9,6 +9,7 @@ import '../../look/wear.dart';
 import 'answering.dart';
 import 'figure.dart';
 import 'format.dart';
+import 'letters.dart';
 import 'pieces.dart';
 import 'plot.dart' show Plot;
 import 'trail.dart';
@@ -28,8 +29,7 @@ class LargeView extends StatelessWidget {
     final look = Look.of(context);
     final Large(:value, :change, :line, :goal, :format) = large;
     final written = format == null ? numberWords : numberFormat(format), number = value is num ? value.toDouble() : 0.0;
-    const digits = [FontFeature.tabularFigures()];
-    final soft = look.words(colour: look.colours.soft), strong = look.words(size: Fonts.look, weight: Fonts.strong).copyWith(fontFeatures: digits);
+    final soft = wordsIn(context, colour: look.colours.soft), strong = wordsIn(context, size: Fonts.look, weight: Fonts.strong, isNumber: true);
     final main = goal == null ? valueWords(value, written) : percentWords(number / goal * 100);
     final what = goal == null ? [about, for (final one in now) valueWords(one.value)].where((words) => words != '').join(', ') : ['of ${written(goal)}', about].join(' ').trimRight();
     final isBare = goal == null && line == null;

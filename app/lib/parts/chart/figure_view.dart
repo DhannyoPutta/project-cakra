@@ -68,32 +68,25 @@ class FigureView extends StatefulWidget {
 }
 
 class _FigureViewState extends State<FigureView> {
-  late Figure _figure;
+  Figure? _dressed;
 
-  void _dress() {
-    _figure = widget.look == null ? widget.figure : styled(widget.figure, widget.look!, isShared: widget.isShared);
-    if (widget.onShown case final onShown?) {
-      final figure = _figure;
-      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? onShown(figure) : null);
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _dress();
+  /// Only what breaks in `build` is replaced by a few words. Anywhere else, it would break the cards around it.
+  Figure _dress() {
+    final figure = widget.look == null ? widget.figure : styled(widget.figure, widget.look!, isShared: widget.isShared);
+    if (widget.onShown case final onShown?) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? onShown(figure) : null);
+    return figure;
   }
 
   @override
   void didUpdateWidget(FigureView old) {
     super.didUpdateWidget(old);
-    if (!identical(old.figure.json, widget.figure.json) || !identical(old.look?.json, widget.look?.json) || old.isShared != widget.isShared) _dress();
+    if (!identical(old.figure.json, widget.figure.json) || !identical(old.look?.json, widget.look?.json) || old.isShared != widget.isShared) _dressed = null;
   }
 
   @override
   Widget build(BuildContext context) {
     final FigureView(:title, :hasNote, :ask, :askImage, :isSmall, :isFar, :above) = widget;
-    final figure = _figure, kind = figure.is_, now = figure.now;
+    final figure = _dressed ??= _dress(), kind = figure.is_, now = figure.now;
     // A large number says itself what it is.
     final about = [if (!hasNote && kind != 'number') figure.about, ...figure.leftOut].where((words) => words != '').join(', ');
     final paper = paperOf(Look.of(context).colours);
@@ -119,10 +112,7 @@ class SoftLine extends StatelessWidget {
   final bool isFar;
 
   @override
-  Widget build(BuildContext context) {
-    final look = Look.of(context);
-    return _near(isFar, Named(words, style: look.words(colour: look.colours.soft)));
-  }
+  Widget build(BuildContext context) => _near(isFar, Named(words, style: wordsIn(context, colour: Look.of(context).colours.soft)));
 }
 
 /// It keeps its room, so that nothing moves when the canvas comes closer.
@@ -170,8 +160,7 @@ class _NowLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final look = Look.of(context), clear = TextStyle(color: look.colours.text);
-    final soft = look.words(colour: look.colours.soft).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+    final colours = Look.of(context).colours, clear = TextStyle(color: colours.text), soft = wordsIn(context, colour: colours.soft, isNumber: true);
     return _near(isFar, ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Fonts.line),
       child: Wrap(spacing: Gaps.m, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -206,16 +195,11 @@ class _ChartView extends StatefulWidget {
 class _ChartViewState extends State<_ChartView> {
   /// The names of those that somebody left out. After a run, they are still left out.
   Set<String> _left = {};
-  Set<int> _hidden = {};
+  Set<int>? _without;
+  Set<int> get _hidden => _without ??= hiddenIn(widget.chart, _left);
   Part? _part;
   Drawing? _drawing;
   double _wide = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _hidden = hiddenIn(widget.chart, _left);
-  }
 
   @override
   void didUpdateWidget(_ChartView old) {
@@ -223,7 +207,7 @@ class _ChartViewState extends State<_ChartView> {
     if (!identical(old.chart.json, widget.chart.json)) {
       // Of another chart, such as after a run, all shows again.
       _part = null;
-      _hidden = hiddenIn(widget.chart, _left);
+      _without = null;
       _drawing = null;
     }
     if (!identical(old.paper, widget.paper) || old.isSmall != widget.isSmall) _drawing = null;
@@ -245,7 +229,7 @@ class _ChartViewState extends State<_ChartView> {
 
   void _turn(int index) => setState(() {
     _left = turned(widget.chart, _left, index);
-    _hidden = hiddenIn(widget.chart, _left);
+    _without = null;
     _drawing = null;
   });
 
