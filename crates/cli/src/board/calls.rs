@@ -24,14 +24,14 @@ use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::images::LARGEST;
 use cakrawala_engine::views;
-use futures_util::{StreamExt, stream, Stream};
+use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
-use super::look::Choice;
+use super::look::{Choice, Look};
 use super::parts;
 use super::past;
 use super::places::Place;
@@ -199,7 +199,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/api/open", post(open))
         .route("/api/close", post(close))
         .route("/api/areas", post(areas))
-        .route("/api/look", post(keep_look))
+        .route("/api/look", get(look_kept).post(keep_look))
         .route(
             "/api/page",
             post(page).layer(DefaultBodyLimit::max(LONGEST_PAGE)),
@@ -657,6 +657,11 @@ async fn areas(State(board): Shared, given: Result<Json<Arrangement>, JsonReject
     let tabs = Arc::clone(&board.tabs);
     work(move || tabs.put_areas(arrangement)).await?;
     Ok(Json(json!({ "put": true })))
+}
+
+/// For what shows the board itself. The page has it in its first tag already.
+async fn look_kept(State(board): Shared) -> Json<Look> {
+    Json(board.tabs.look())
 }
 
 async fn keep_look(State(board): Shared, given: Result<Json<Choice>, JsonRejection>) -> Answer {
@@ -1345,5 +1350,38 @@ fn media(kind: &Type) -> &'static str {
         "svg" => "image/svg+xml",
         "txt" | "md" | "json" | "csv" | "log" => "text/plain; charset=utf-8",
         _ => UNKNOWN,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::DOOR;
+
+    /// Launchers are made from `docs/DOOR.md`, so a call that is not in there does not exist
+    /// for them, and one that is gone breaks them.
+    #[test]
+    fn the_door_is_written_down() {
+        let written = include_str!("../../../../docs/DOOR.md");
+        assert!(written.contains(&format!("**This is door {DOOR}.**")));
+        let (calls, _) = include_str!("calls.rs")
+            .split_once("struct Here")
+            .expect("code");
+        let paths = || calls.split(".route(").skip(1);
+        let paths = paths().filter_map(|rest| rest.split('"').nth(1));
+        let paths: Vec<_> = paths
+            .filter(|path| path.len() > 1 && !path.contains("{{"))
+            .collect();
+        assert!(paths.len() > 50, "{paths:?}");
+        for path in &paths {
+            let path = path.trim_start_matches("/api/at/{at}");
+            assert!(written.contains(path), "{path} is not in docs/DOOR.md");
+        }
+        let of_calls = written.split('`').skip(1).step_by(2);
+        for said in of_calls.filter(|said| said.starts_with("GET /") || said.starts_with("POST /"))
+        {
+            let (_, path) = said.split_once(' ').expect("a path");
+            let path = path.split('?').next().expect("a path");
+            assert!(paths.contains(&path), "{path} is no call any more");
+        }
     }
 }

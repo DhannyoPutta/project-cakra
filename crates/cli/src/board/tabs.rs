@@ -239,6 +239,10 @@ impl Tabs {
         Ok(())
     }
 
+    pub fn look(&self) -> Look {
+        lock(&self.look).clone()
+    }
+
     /// The page in the look that the user chose.
     pub fn dressed(&self, page: &str) -> String {
         lock(&self.look).on(page)
