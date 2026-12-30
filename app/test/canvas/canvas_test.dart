@@ -310,6 +310,22 @@ void main() {
     expect(find.text('Tidy up'), findsNothing);
   });
 
+  testWidgets('a screen reader hears of the cards again only if something about them changed', (tester) async {
+    await tester.open(Bed(flow: madeUp(6)));
+    CustomPainter said() => tester.widget<CustomPaint>(find.byWidgetPredicate((one) => one is CustomPaint && '${one.painter.runtimeType}' == '_SaidPainter')).painter!;
+    // The first time, the card also gets the keyboard, and that is something to hear.
+    await (await tester.grabFirst()).hand.up();
+    await tester.pump();
+    final before = said();
+    final (:hand, :from, name: _, home: _) = await tester.grabFirst();
+    await tester.goTo(hand, from + const Offset(0, 90));
+    final held = said();
+    expect((identical(held, before), held.shouldRebuildSemantics(before)), (false, false), reason: 'it is still where it was');
+    await hand.up();
+    await tester.pump();
+    expect(said().shouldRebuildSemantics(held), isTrue);
+  });
+
   testWidgets('a screen reader hears every card, and can choose it', (tester) async {
     final flow = madeUp(6), said = tester.ensureSemantics();
     await tester.open(Bed(flow: flow));
