@@ -30,6 +30,7 @@ Future<Object?> _do(Core? core, String line) async {
     case 'address': await system.openAddress(about);
     case 'page': await system.openPage(about);
     case 'picture': return (await system.copiedPicture())?.take(8).toList();
+    case 'pictures': return (await system.choosePictures(about))?.map((one) => one.length).toList();
     case 'title': system.setTitle(about);
     case 'theme': _theme.value = about;
     case 'licences': return (await licences()).length;
@@ -77,5 +78,12 @@ Future<void> _listen(List<String> words) async {
 void main(List<String> words) {
   addLicences();
   runApp(ValueListenableBuilder(valueListenable: _theme, builder: (_, theme, _) => App(looks: readLooks({'theme': theme}), child: const Center(child: Text('The app with a hand')))));
+  system.dropped.listen((drop) async {
+    try {
+      _say('dropped at ${drop.at.dx} ${drop.at.dy}: ${(await drop.pictures()).map((one) => one.length).toList()}');
+    } on Object catch (error) {
+      _say('dropped at ${drop.at.dx} ${drop.at.dy} !! $error');
+    }
+  });
   unawaited(_listen(words));
 }
