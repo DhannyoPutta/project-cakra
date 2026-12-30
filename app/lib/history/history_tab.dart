@@ -126,7 +126,8 @@ class _Day extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), scaler = MediaQuery.textScalerOf(context);
-    final time = look.words(size: Fonts.calm).copyWith(fontFeatures: const [FontFeature.tabularFigures()]), small = time.copyWith(fontSize: Fonts.point, color: look.colours.soft);
+    final time = look.words(size: Fonts.calm).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          small = time.copyWith(fontSize: Fonts.point, color: look.colours.soft);
     final costs = [for (final run in runs) costOf(run, isRunning: isRunning(run))];
     double widest(Iterable<String> all, TextStyle style) => all.map((one) => wideOf(one, style, scaler)).fold(0.0, max).ceilToDouble();
     final wideTime = widest(runs.map((run) => whenOf(run.at).time), time);
@@ -134,7 +135,8 @@ class _Day extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       for (final (i, run) in runs.indexed)
         _One(
-          key: ValueKey(run.id), run: run, history: history, cost: costs[i], isNarrow: isNarrow, time: time, small: small, wideTime: wideTime, wideCost: wideCost,
+          key: ValueKey(run.id), run: run, history: history, cost: costs[i], isNarrow: isNarrow, time: time,
+          small: small, wideTime: wideTime, wideCost: wideCost,
         ),
     ]);
   }
@@ -142,7 +144,8 @@ class _Day extends StatelessWidget {
 
 class _One extends StatelessWidget {
   const _One({
-    super.key, required this.run, required this.history, required this.cost, required this.isNarrow, required this.time, required this.small, required this.wideTime,
+    super.key, required this.run, required this.history, required this.cost, required this.isNarrow, required this.time,
+    required this.small, required this.wideTime,
     required this.wideCost,
   });
 
@@ -274,7 +277,8 @@ class _LimitState extends State<_Limit> {
           ),
           Buttons(children: [Button('Set the limit', kind: 'main', onPress: _send), Button('Cancel', onPress: _close)]),
         ]),
-        Text('Such as 20 GB, or none. When it is full, what is quick to make again goes first. Runs with a star stay.', style: look.words(size: Fonts.point, colour: look.colours.soft)),
+        Text('Such as 20 GB, or none. When it is full, what is quick to make again goes first. Runs with a star stay.',
+          style: look.words(size: Fonts.point, colour: look.colours.soft)),
       ],
     )));
   }
