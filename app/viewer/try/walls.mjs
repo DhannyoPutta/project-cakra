@@ -1,7 +1,7 @@
-// node walls.mjs FOLDER NAME WALLS [still|scripted|probe|starts] : shows pages that try to get out, next to a server that hears
+// node walls.mjs FOLDER NAME WALLS [still|scripted|greedy|keys|click|probe|speed] : shows pages that try to get out, next to a server that hears
 // everything, also connections that say nothing. WALLS is `none`, or some of rules,requests,script,switches,box,scripts.
 import { spawn } from "node:child_process"; import dgram from "node:dgram"; import { copyFileSync, mkdirSync, readdirSync, rmSync } from "node:fs"; import net from "node:net"; import { join } from "node:path";
-import { leaving, plain, scripted, still } from "./pages.mjs";
+import { greedy, leaving, plain, scripted, still } from "./pages.mjs";
 const [folder, name, walls, which = "still"] = process.argv.slice(2);
 const packages = join(process.env.LOCALAPPDATA, "Packages"), wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const boxes = () => readdirSync(packages).filter((one) => one.startsWith("cakrawala.page."));
@@ -41,15 +41,32 @@ if (which === "probe") {
   const viewer = new Viewer(plain, walls + ",probe"); const said = await Promise.race([new Promise((done) => viewer.wanted.push(done)), wait(40000)]);
   await wait(500); console.log(String(said).replaceAll("|", "\n")); console.log("heard:", [...heard.keys()].join(", ") || "nothing"); await viewer.end(); process.exit();
 }
+if (which === "keys") {
+  const viewer = new Viewer(plain, walls); console.log(await viewer.shown()); await wait(800); const state = () => viewer.ask("document.hasFocus() + ' ' + document.activeElement.outerHTML.slice(-12)");
+  const key = async (name, code, modifiers = 0) => { for (const type of ["rawKeyDown", "keyUp"]) await viewer.tool("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers }); await wait(200); };
+  viewer.say("focus forward"); await wait(700); console.log("after focus forward:", viewer.lines.join(","), await state());
+  for (let i = 0; i < 3; i++) { await key("Tab", 9); console.log("tab:", viewer.lines.join(","), await state()); }
+  viewer.say("who"); viewer.say("focus back"); await wait(500); viewer.say("who"); await wait(200); console.log("focus back:", viewer.lines.join(","), await state());
+  viewer.say("focus app"); viewer.say("who"); await wait(300); viewer.say("press"); await wait(700); viewer.say("who"); await wait(300); console.log("clicked:", viewer.lines.slice(-7).join(","), await state());
+  await viewer.end(); process.exit();
+}
+if (which === "greedy") {
+  for (const [one, page] of Object.entries(greedy)) {
+    const viewer = new Viewer(page, walls); const how = await viewer.shown(), ms = Math.round(performance.now() - viewer.begun); await wait(3000); viewer.say("who"); await wait(400);
+    const begun = performance.now(); await viewer.end(); console.log(`${one}: ${how} after ${ms} ms, then ${viewer.lines.slice(1).join(",").slice(0, 200)}; ended in ${Math.round(performance.now() - begun)} ms`);
+  }
+  console.log(`left: ${boxes().length} boxes`); process.exit();
+}
+if (which === "speed") {
+  const all = [];
+  for (let i = 0; i < 5; i++) { const viewer = new Viewer(plain, walls); await viewer.shown(); all.push(Math.round(performance.now() - viewer.begun)); await viewer.end(); }
+  console.log(`${walls}: ${all.sort((a, b) => a - b)[2]} ms of ${all}`); process.exit();
+}
 if (which === "click") {
   const viewer = new Viewer(still.link, walls); console.log(await viewer.shown()); await wait(1500);
   console.log(await viewer.ask("document.visibilityState + ' ' + innerWidth + 'x' + innerHeight + ' ' + document.elementFromPoint(60, 20)?.outerHTML.slice(0, 60) + ' focus ' + document.hasFocus()"));
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) console.log(type, await viewer.tool("Input.dispatchMouseEvent", { type, x: 60, y: 20, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: type === "mouseMoved" ? 0 : 1 }));
   await wait(1500); console.log(await viewer.ask("location.href"), [...heard.keys()].join(",")); await viewer.end(); process.exit();
-}
-if (which === "starts") {
-  const viewer = new Viewer(plain, walls); const how = await viewer.shown(); await wait(1500);
-  console.log(viewer.lines.join(",")); await viewer.end(); process.exit();
 }
 const pages = which === "still" ? { plain, ...still } : { scripted, leaving };
 for (const [one, page] of Object.entries(pages)) {
