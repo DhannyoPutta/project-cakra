@@ -10,6 +10,7 @@ import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../above.dart' show Over, shadowOf;
 import '../button.dart';
+import 'letters.dart';
 import 'paper.dart';
 import 'plot.dart' show Spot;
 import 'words.dart' show Fact, Told;
@@ -108,10 +109,9 @@ class _TipState extends State<Tip> {
   @override
   Widget build(BuildContext context) {
     final Tip(:told, :paper, :onClose) = widget;
-    final look = Look.of(context), colours = look.colours;
-    const digits = [FontFeature.tabularFigures()];
-    final name = look.words(colour: colours.soft).copyWith(fontFeatures: digits), value = look.words().copyWith(fontFeatures: digits);
-    final head = look.words(weight: Fonts.strong).copyWith(fontFeatures: digits), cross = onClose == null ? 0.0 : Gaps.l;
+    final colours = Look.of(context).colours;
+    final name = wordsIn(context, colour: colours.soft, isNumber: true), value = wordsIn(context, isNumber: true);
+    final head = wordsIn(context, weight: Fonts.strong, isNumber: true), cross = onClose == null ? 0.0 : Gaps.l;
     /// On one line, or with `isLeast` only the longest word of it.
     double wideOf(String words, TextStyle style, {bool isLeast = false}) {
       final painter = TextPainter(text: TextSpan(text: words, style: style), textDirection: TextDirection.ltr)..layout();

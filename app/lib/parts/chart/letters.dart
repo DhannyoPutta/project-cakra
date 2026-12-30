@@ -1,10 +1,11 @@
 // How wide words are in a chart. The layout asks only this one function, so that a test can give it
 // a fixed answer, and the core one of its own.
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../look/colours.dart';
 import '../../look/theme.dart';
+import '../../look/wear.dart';
 import 'paper.dart';
 
 /// Numbers stand below each other, so each digit is as wide as the others.
@@ -14,6 +15,17 @@ const _digits = [FontFeature.tabularFigures()];
 TextStyle lettersIn(Color? colour, {bool isStrong = false}) => TextStyle(
   fontFamily: Fonts.text, fontFamilyFallback: Fonts.others, fontSize: Fonts.tag, fontWeight: isStrong ? Fonts.strong : Fonts.plain, color: colour, fontFeatures: _digits,
 );
+
+/// Words beside a chart. They are as large as those around the figure: calm on a card, also on the
+/// canvas and in a story, and as large as the page without one. `line` counts only for them.
+TextStyle wordsIn(BuildContext context, {double? size, FontWeight weight = Fonts.plain, Color? colour, double? line, TextDecoration? decoration, bool isNumber = false}) {
+  final TextStyle(:fontSize, :height) = DefaultTextStyle.of(context).style;
+  final around = fontSize ?? Fonts.size;
+  // On a card, a line is as high for a larger word too.
+  final own = line ?? (height == null || height == Fonts.height ? null : height * around);
+  final style = Look.of(context).words(size: size ?? around, weight: weight, colour: colour, line: own, decoration: decoration);
+  return isNumber ? style.copyWith(fontFeatures: _digits) : style;
+}
 
 final _known = <String, double>{};
 

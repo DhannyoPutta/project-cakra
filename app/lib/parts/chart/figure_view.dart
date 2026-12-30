@@ -119,10 +119,7 @@ class SoftLine extends StatelessWidget {
   final bool isFar;
 
   @override
-  Widget build(BuildContext context) {
-    final look = Look.of(context);
-    return _near(isFar, Named(words, style: look.words(colour: look.colours.soft)));
-  }
+  Widget build(BuildContext context) => _near(isFar, Named(words, style: wordsIn(context, colour: Look.of(context).colours.soft)));
 }
 
 /// It keeps its room, so that nothing moves when the canvas comes closer.
@@ -170,8 +167,7 @@ class _NowLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final look = Look.of(context), clear = TextStyle(color: look.colours.text);
-    final soft = look.words(colour: look.colours.soft).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
+    final colours = Look.of(context).colours, clear = TextStyle(color: colours.text), soft = wordsIn(context, colour: colours.soft, isNumber: true);
     return _near(isFar, ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Fonts.line),
       child: Wrap(spacing: Gaps.m, crossAxisAlignment: WrapCrossAlignment.center, children: [
