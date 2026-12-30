@@ -26,13 +26,16 @@ const rowsOfCard = 5;
 
 /// The ground of a card in a view or a story.
 class CardGround extends StatelessWidget {
-  const CardGround({super.key, required this.child, this.label, this.isWrong = false, this.most = 620});
+  const CardGround({super.key, required this.child, this.label, this.isWrong = false, this.most = widest});
   final Widget child;
   final String? label;
   final bool isWrong;
 
   /// It never gets wider.
   final double most;
+
+  /// A wider chart says no more.
+  static const widest = 620.0;
 
   @override
   Widget build(BuildContext context) {

@@ -226,5 +226,8 @@ void main() {
       for (final high in [10.0, 40.0, 20.0, 5.0, 60.0]) SizedBox(key: Key('$high'), height: high),
     ]))));
     expect([at('10.0').width, at('10.0').height, at('60.0').top - at('10.0').top], [152.5, 40, 50]);
+    // One alone does not get wider than it says anything.
+    await show(tester, Align(alignment: Alignment.topLeft, child: SizedBox(width: 640, child: InColumns(least: 150, most: 400, children: [box(0)]))));
+    expect(tester.getSize(find.descendant(of: find.byType(InColumns), matching: find.byType(SizedBox))).width, 400);
   });
 }
