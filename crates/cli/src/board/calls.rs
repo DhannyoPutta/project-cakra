@@ -24,7 +24,7 @@ use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::images::LARGEST;
 use cakrawala_engine::views;
-use futures_util::stream::{self, Stream, StreamExt};
+use futures_util::{StreamExt, stream, Stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -348,6 +348,23 @@ struct Followed {
     run: &'static str,
 }
 
+/// WebKitGTK gives a message to the page only when the next one is there. So an empty one
+/// follows, unless there is a real one by then.
+fn pushed(
+    events: impl Stream<Item = Result<Event, Infallible>>,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    const SOON: Duration = Duration::from_millis(20);
+    stream::unfold((Box::pin(events), false), |(mut events, owes)| async move {
+        if !owes {
+            return Some((events.next().await?, (events, true)));
+        }
+        match tokio::time::timeout(SOON, events.next()).await {
+            Ok(event) => Some((event?, (events, true))),
+            Err(_) => Some((Ok(Event::default().comment("")), (events, false))),
+        }
+    })
+}
+
 /// `tabs` with all of them, whenever one changed for the row on top. And about the project
 /// that the page shows: `state` with everything, whenever something else than progress
 /// changed, and `run` with the steps of the run while it goes on. The same about the one next
@@ -421,7 +438,7 @@ async fn changes(
             listens.changed().await.ok()?;
         }
     });
-    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+    Ok(Sse::new(pushed(events)).keep_alive(KeepAlive::default()))
 }
 
 async fn look(here: Here) -> Answer {
@@ -607,7 +624,7 @@ async fn terminal(
     let beside = beside.transpose()?.map(|page| heard(page, "said beside"));
     // They take turns, so one that says a lot does not keep the other one waiting.
     let events = stream::select(heard(page, "said"), stream::iter(beside).flatten());
-    Ok(Sse::new(events).keep_alive(KeepAlive::default()))
+    Ok(Sse::new(pushed(events)).keep_alive(KeepAlive::default()))
 }
 
 /// What a shell says, as events with this name.
