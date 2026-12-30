@@ -148,9 +148,10 @@ function addWords(to: SVGElement, node: Text, from: Spot, last: { bottom: number
   for (const letter of node.data) {
     range.setStart(node, at);
     range.setEnd(node, (at += letter.length));
-    const found = range.getClientRects()[0];
+    // WebKit also names the end of the line before, where a new one begins.
+    const found = [...range.getClientRects()].find(({ width }) => width > 0);
     const line = lines.at(-1);
-    if (!found || found.width === 0) {
+    if (!found) {
       // Where a line ends, a space has no room, but two words are still two.
       if (line && /\s/.test(letter) && !/\s$/.test(line.words)) line.words += " ";
       continue;

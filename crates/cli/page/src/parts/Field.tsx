@@ -1,5 +1,6 @@
 // Everything that is typed into. A field is as high as a button, so both stand in one row.
 
+import { selectAll } from "./select.ts";
 import "./field.css";
 import { useId, useState, type Pressed, type ReactNode } from "../react.ts";
 import { theme } from "../theme.ts";
@@ -61,7 +62,7 @@ export function TextField({
         size={letters}
         maxLength={most}
         list={offers && list}
-        onFocus={isPicked ? (event) => event.target.select() : undefined}
+        onFocus={isPicked ? (event) => selectAll(event.target) : undefined}
         onBlur={onLeave}
         onKeyDown={onKey}
       />

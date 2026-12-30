@@ -4,6 +4,7 @@
 // Cards show most of them as a drawing that takes no clicks, because hundreds of real fields
 // would make the board slow. The drawing and the real one look the same.
 
+import { selectAll } from "./select.ts";
 import "./value.css";
 import { useRef, useState } from "../react.ts";
 import { theme } from "../theme.ts";
@@ -144,7 +145,7 @@ function Field({ knob, words, turn, isLong }: { words: string } & Omit<LineProps
       value={typed ?? value ?? ""}
       spellCheck={false}
       autoComplete="off"
-      onFocus={(event) => event.target.select()}
+      onFocus={(event) => selectAll(event.target)}
       onChange={(event) => set(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
