@@ -22,7 +22,7 @@ const out = join(folder, "out", name); rmSync(out, { recursive: true, force: tru
 
 class Viewer {
   constructor(page, walls) {
-    this.lines = []; this.wanted = []; this.begun = performance.now(); crashes.pages++;
+    this.lines = []; this.wanted = []; this.begun = performance.now(); if (!walls.includes("probe")) crashes.pages++;
     this.child = spawn(join(folder, "viewer-build/Release/viewer_try.exe"), ["show", "0", walls], { stdio: ["pipe", "pipe", "ignore"] });
     this.ended = new Promise((done) => this.child.on("exit", done));
     this.child.stdin.on("error", () => {});
@@ -30,7 +30,7 @@ class Viewer {
     const bytes = Buffer.from(page), length = Buffer.alloc(8); length.writeBigUInt64LE(BigInt(bytes.length)); this.child.stdin.write(Buffer.concat([length, bytes])); this.say("place 24 40 1076 676 24 40 1076 676 1000");
   }
   say(line) { this.child.stdin.write(line + "\n"); }
-  hear(line) { if (line.startsWith("answer ")) this.wanted.shift()?.(line.slice(7)); else if (!crashes.hear(line)) { this.lines.push(line); this.told?.(line); } }
+  hear(line) { if (line.startsWith("answer ")) this.wanted.shift()?.(line.slice(7)); else if (crashes.hear(line)) { if (!line.includes("crashpad-handler")) console.log(`  ${line}, ${Math.round(performance.now() - this.begun)} ms after the start, after "${this.lines.at(-1) ?? "nothing"}"`); } else { this.lines.push(line); this.told?.(line); } }
   shown() { return new Promise((done) => { const seen = () => this.lines.find((one) => /^(shown|problem|ended)/.test(one)); if (seen()) return done(seen()); this.told = () => seen() && done(seen()); setTimeout(() => done("nothing after 15 s"), 15000); }); }
   tool(method, words) { return new Promise((done) => { this.wanted.push(done); this.say(`tool ${method} ${JSON.stringify(words)}`); setTimeout(() => done("no answer"), 6000); }); }
   async ask(code) { const said = await this.tool("Runtime.evaluate", { expression: code, returnByValue: true, awaitPromise: true }); try { return JSON.parse(said).result.value; } catch { return said; } }
