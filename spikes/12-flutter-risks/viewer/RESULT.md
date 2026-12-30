@@ -97,18 +97,50 @@ Off screen, and Windows was asked where everything is: the page follows place, s
 
 **Costs:** the page shows after 2.3 to 3.1 s, and after 1.4 s without a box. The strict box is no slower than the other kind. 160 MB in 7 to 9 processes while a page shows. `viewer.exe` has 0.4 MB.
 
+## Error windows on the screen of the user
+
+31 December 2026, while the tests ran. Windows showed "msedgewebview2.exe - Application Error, Breakpoint 0x80000003" 28 times between 02:54 and 05:18. **A user of the app would have seen one for each page.** The tests did not notice, because none of them looked for crashes.
+
+- **What stops:** the crash reporter of the browser (`--type=crashpad-handler`), less than a second after it starts. Not the page, not the browser, and not because something was killed. In the last run there were five windows for five pages.
+- **Why:** the two memory dumps that Windows kept say it: `exception_handler_server.cc:321 Check failed: CreateNamedPipe: Access is denied. (0x5)`. The browser makes a pipe that the system, the user and "all app packages" (`S-1-15-2-1`) may open, and its crash reporter opens it a second time. The strict box gives up exactly that group.
+- **The cause cannot be repaired here.** The rights of the pipe are fixed in the browser, and we found no switch that turns the reporter off. `IsCustomCrashReportingEnabled` only stops the sending. The ordinary kind of box would let it start, but it also opens what every app from the store may read.
+- **What was changed, and is not tried yet:** `Inside` tells Windows to show no error windows (`SetErrorMode`), and the programs started from there inherit it. The crash reporter still ends in the same way, but nobody sees it. The page does not need it.
+- **Zero events in the log therefore do not mean that nothing crashed.** Node had silenced its children in the same way, which is why the rounds with the server showed nothing. The viewer of the tests now counts the crashed programs in the box itself. The tests print each kind, and fail if the event log has one.
+
 ## What stays
 
+- The crash reporter of the browser crashes for each page, see above.
 - A page that broke out shares the keyboard queue with the app, as every window inside of another does. It could take the keyboard, or hang and hold up the app.
 - Two cards that lie over each other: the page is always on top.
 - A page that takes longer than 25 s is given up. 200,000 elements inside of each other and a table of 1.5 million rows were.
 
+## Tried again with the later program
+
+Before the repair of the error windows, so all of this has to be run once more with it.
+
+| | Result |
+| --- | --- |
+| 18 pages without scripts, only the box, and all walls | nothing heard, 18 of 18 shown |
+| 2 pages with scripts, only the box, and all walls | nothing heard |
+| The same without walls | 5 of 18 and 2 of 2 heard, so the server does hear |
+| Keyboard | in, through and out, and a click brings it into the page |
+| Pages that want too much | `deep` never showed in 15 s. `many` ended by itself after 7 s, reason not looked for. Two more were not run, because the round was stopped |
+| Libraries only from Windows | `viewer.exe` has it in its header (`0x800`) |
+| Real app, page of a step | shows about 2 s after the start, follows the size of the window and scrolling, and is cut at the edge of its panel |
+| Real app, a menu over the page | the page hides, and comes back |
+| Real app, a button above the page pressed | the page stays. Whether its menu had opened was not checked |
+| Real app closed or killed with the page open | 0 processes and 0 boxes after 0.3 s |
+| Everything killed at once | one box stays, and the next start takes it away |
+
+The real app was the one with a hand for tests (`whole.dart`). For the last run its core came from a folder that somebody else was building into, so that run does not count until it is repeated. The run before showed the same up to closing with the page open.
+
 ## Not tested
 
-- The last changes were made while Windows was in use: `Over` in the real app, the call at the start, and loading libraries only from Windows (`/DEPENDENTLOADFLAG`). They are tested on Linux or only written.
-- With the last program, only 9 of the 18 pages were tried again. The full rounds were run before the keyboard and the end were repaired.
+- The repair of the error windows. Nothing was built after it, because a game was running.
+- The program that people get, without the hand. It was tried once, at a moment when its folder held something else.
+- `probe.exe` in the box with the later program, and two of the pages that want too much.
 - How it looks on a screen, a real mouse and keyboard, other scaling than 100 %, a computer without WebView2, Windows 10, and a page that really breaks out.
 
 ## Again
 
-`bash app/viewer/try/build.sh`, then `bash app/viewer/try/walls.sh NAME WALLS KIND`, for example `box-only box still`. In the real window: `bash app/viewer/try/app.sh build` and `app.sh try`, also with `-Kill`. What a broken run left: `bash app/viewer/try/tidy.sh`.
+`bash app/viewer/try/build.sh`, then `bash app/viewer/try/walls.sh NAME WALLS KIND`, for example `box-only box still`. In the real window: `bash app/viewer/try/app.sh build` and `app.sh try`, also with `-Kill`. In the whole app: `app.sh build whole`, `app.sh copy FOLDER`, `app.sh page -Hand` and then `app.sh page`. Put `bash app/viewer/try/guard.sh` in front of each, so that it does not run while somebody plays. What a broken run left: `bash app/viewer/try/tidy.sh`.
