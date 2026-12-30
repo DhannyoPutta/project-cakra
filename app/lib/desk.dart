@@ -36,6 +36,7 @@ import 'scratch/trying.dart';
 import 'state.dart';
 import 'story/on_board.dart';
 import 'tabs/closing.dart';
+import 'terminal/shell_screen.dart';
 import 'views/viewing.dart';
 import 'views/views.dart';
 
@@ -102,6 +103,9 @@ class Desk extends Teller {
   late final trying = Trying(server, _triesOf(_state), say: say);
   late final viewing = Viewing(server, _viewsOf(_state.views), say: say);
   late final pictures = CardPictures(), _picturesThen = CardPictures();
+
+  /// Nothing if the core was started without terminals.
+  late final shell = hasTerminal ? ShellScreen(server) : null;
 
   final _heard = <ChangeNotifier>[];
   void _hearAll(List<ChangeNotifier> all) {
@@ -253,12 +257,14 @@ class Desk extends Teller {
   OpenTabs _seen = (picked: const [], before: const []);
 
   List<View> get _chartsNow => then == null ? charting.charts : _viewsOf(then!.charts);
-  View? _chartNamed(String? id) => id == null ? null : _chartsNow.where((chart) => idOf(chart.name) == id).firstOrNull;
-  bool get _isNextThere => _next != null && (cards.byName.containsKey(_next!.name) || _chartNamed(_next!.name) != null);
+
+  /// The chart that stands on this card.
+  View? chartNamed(String? id) => id == null ? null : _chartsNow.where((chart) => idOf(chart.name) == id).firstOrNull;
+  bool get _isNextThere => _next != null && (cards.byName.containsKey(_next!.name) || chartNamed(_next!.name) != null);
   String? get _wanted => _isNextThere ? _next!.name : _clicked;
 
   /// The chart that is chosen, or nothing.
-  View? get chart => _chartNamed(_wanted);
+  View? get chart => chartNamed(_wanted);
 
   /// What is chosen on the canvas.
   String? get chosen => chart != null ? _wanted : step?.name;
@@ -279,6 +285,7 @@ class Desk extends Teller {
   List<String> get order => [...orderOf(_seen, isFailed: step?.standing.is_ == 'failed'), if (isBare) 'History'];
 
   void pick(String tab, List<String> tabs) {
+    shell?.takesFocus = tab == 'Terminal';
     _seen = picking(_seen, tab, tabs);
     tell();
   }
@@ -294,6 +301,7 @@ class Desk extends Teller {
   /// Shows a tab of a step. In the panel, a hidden one stays hidden.
   void open(String name, String tab) {
     if (name == step?.name) return pick(tab, [tab]);
+    shell?.takesFocus = false;
     goTo(name, tab);
   }
 
@@ -314,6 +322,7 @@ class Desk extends Teller {
     if (charting.draft != null && charting.draft!.chart == null) charting.drop();
     // Going somewhere else is no answer, so nothing runs.
     if (runs.open != null) runs.close();
+    shell?.takesFocus = false;
     _seen = onlyOfStep(_seen);
     _next = null;
     _clicked = name;
@@ -396,22 +405,30 @@ class Desk extends Teller {
     menu = (is_: own != null && isThere(own) ? 'chart' : 'step', from: from, to: null, at: at);
   }
 
+  /// Which answer of a choice lets a step run.
+  Future<String?> pickAnswer(Start from, String to, String answer) async {
+    final why = await send(Change.connect(to, (step: from.step, result: answer)));
+    if (why == null && !isGone) menu = null;
+    return why;
+  }
+
   void cut(Wire wire) => unawaited(tellOf(Change.disconnect(wire.to, input: wire.input, from: (step: wire.from, result: wire.input == null ? wire.label : wire.result))));
 
   /// A new step or new data from the menu, which goes away when it is done.
-  Future<String?> add(Change change, String tab) async {
+  Future<String?> add(Change change, String name, String tab) async {
     final menu = _menu, why = await send(change, from: menu?.from?.step, at: menu?.at);
     if (why != null || isGone) return why;
     _menu = null;
-    goTo(change.step, tab);
+    shell?.takesFocus = false;
+    goTo(name, tab);
     return null;
   }
 
   /// Where a new chart goes, if a wire was pulled for it.
   Json? get _placeOfChart => switch (_menu) { (:final from?, :final at?, is_: _, to: _) => saidOf(placing.beside(from.step, at, isChart: true)), _ => null };
 
-  Future<String?> addChart(Shows shows) async {
-    final (:id, :why) = await charting.add(shows, _placeOfChart);
+  Future<String?> addChart(Json shows) async {
+    final (:id, :why) = await charting.add(Shows({...nothingShown.json, ...shows}), _placeOfChart);
     if (why != null || isGone) return why;
     _menu = null;
     goTo(id!);
@@ -419,8 +436,8 @@ class Desk extends Teller {
   }
 
   /// One that needs something before it can be drawn. The panel asks for it.
-  void beginChart(Json show) {
-    charting.begin({'show': show}, _placeOfChart);
+  void beginChart(Show show) {
+    charting.begin({'show': show.json}, _placeOfChart);
     menu = null;
   }
 
@@ -502,6 +519,7 @@ class Desk extends Teller {
     for (final one in _heard.reversed) {
       one.dispose();
     }
+    shell?.dispose();
     edits.dispose();
     telling.dispose();
     toasts.dispose();
