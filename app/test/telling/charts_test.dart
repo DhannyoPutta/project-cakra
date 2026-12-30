@@ -132,15 +132,15 @@ void main() {
   setUpAll(() async => kinds.addAll([for (final one in await Told().get('/api/parts') as List) PartKind(one)]));
 
   /// In the menu of the canvas.
-  Future<({List<Json> added, List<Show> asked})> putNew(WidgetTester tester, Told core, {String? from, String? chosen, Project? state, String? why, String theme = 'dark'}) async {
+  Future<({List<Json> added, List<Show> asked})> putNew(WidgetTester tester, Told core, {String? from, String? chosen, Project? state, String? why, String theme = 'dark', double high = 560}) async {
     final added = <Json>[], asked = <Show>[];
-    await put(tester, core, Align(alignment: Alignment.topLeft, child: SizedBox(width: 420, child: Raised(child: Padding(
+    await put(tester, core, Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: BoxConstraints(minWidth: 420, maxWidth: 420, maxHeight: high), child: Raised(child: Padding(
       padding: const EdgeInsets.all(12),
       child: NewChart(from: from, chosen: chosen, parts: kinds, state: state ?? Told.state(), onAsk: asked.add, onAdd: (fields) async {
         added.add(fields);
         return why;
       }),
-    )))), size: const Size(500, 560), theme: theme);
+    )))), size: Size(500, high), theme: theme);
     return (added: added, asked: asked);
   }
 
@@ -153,6 +153,13 @@ void main() {
     await tap(tester, find.byType(Tile).first);
     expect(added.single['show'], {'part': 'line_chart', 'settings': {'from': 'daily', 'across': 'date', 'of': 'cups'}});
     hold.dispose();
+  });
+
+  testWidgets('on a low board only the list of charts gets shorter', (tester) async {
+    await putNew(tester, Told(), from: 'daily', high: 260);
+    expect(tester.takeException(), null);
+    expect(tester.getSize(find.byType(Raised)).height, 260);
+    expect(tester.getRect(find.textContaining('It takes columns that fit')).bottom, lessThanOrEqualTo(tester.getRect(find.byType(Raised)).bottom - 12));
   });
 
   testWidgets('without a wire one chooses the result, and a word finds a chart', (tester) async {
