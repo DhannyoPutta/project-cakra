@@ -174,7 +174,9 @@ void main() {
 
   testWidgets('a question before a run stands in the largest area, and leaving it gives the keyboard back', (tester) async {
     final board = OneBoard(tester);
-    final waits = cafeWith(changed: {'question': {...question('q1'), 'rows': [{'step': 'chart', 'is_command': true, 'words': [{'text': 'python', 'is': 'command'}], 'below': <String>[], 'notes': <Object>[]}]},
+    final waits = cafeWith(changed: {'question': {
+      ...question('q1'),
+      'rows': [{'step': 'chart', 'is_command': true, 'words': [{'text': 'python', 'is': 'command'}], 'below': <String>[], 'notes': <Object>[]}]},
       'overall': {...cafeWith()['overall'] as Json, 'would_run': 3}});
     await board.open(waits);
     await tester.hitWords('Run 3 steps');
