@@ -37,12 +37,6 @@ extension on WidgetTester {
     await pump();
   }
 
-  Future<void> click(Offset at, {int buttons = 1}) async {
-    final hand = await grab(at, buttons: buttons);
-    await hand.up();
-    await pump();
-  }
-
   /// How far the ends of the wires are from the connection points of their cards.
   double get loosest {
     var most = 0.0;

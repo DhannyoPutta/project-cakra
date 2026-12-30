@@ -92,6 +92,22 @@ extension Board on WidgetTester {
 
   Future<TestGesture> grab(Offset at, {int buttons = kPrimaryButton}) => startGesture(at, kind: PointerDeviceKind.mouse, buttons: buttons);
 
+  Future<void> click(Offset at) async {
+    final hand = await grab(at);
+    await hand.up();
+    await pump();
+  }
+
+  /// In steps, as a hand does it. It holds on at the end.
+  Future<TestGesture> dragTo(Offset from, Offset to) async {
+    final hand = await grab(from);
+    for (final part in [0.3, 0.7, 1.0]) {
+      await hand.moveTo(Offset.lerp(from, to, part)!);
+      await pump();
+    }
+    return hand;
+  }
+
   Future<void> wheel(Offset at, Offset by, {PointerDeviceKind kind = PointerDeviceKind.mouse}) async {
     final pointer = TestPointer(9, kind)..hover(at);
     await sendEventToBinding(pointer.scroll(by));

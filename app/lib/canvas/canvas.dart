@@ -533,9 +533,9 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final name = _focused;
     // What is typed into a menu, a field or a chart is not for the board.
-    if (name == null && !_board.hasPrimaryFocus && !_corner.hasFocus) return KeyEventResult.ignored;
+    if (name == null && (_menu.hasFocus || _nodes.values.any((node) => node.hasFocus))) return KeyEventResult.ignored;
     final key = event.logicalKey, isStep = name != null && scene.byName[name]!.chart == null;
-    if (key == LogicalKeyboardKey.space && !_corner.hasFocus) return _onSpace(event, isStep ? name : null);
+    if (key == LogicalKeyboardKey.space && (name != null || _board.hasPrimaryFocus)) return _onSpace(event, isStep ? name : null);
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     if (_usesPointer) setState(() => _usesPointer = false);
     final keys = HardwareKeyboard.instance;
