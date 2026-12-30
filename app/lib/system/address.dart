@@ -1,9 +1,5 @@
 // What may go to the browser. The system starts a program with it, and it can come from the project
-// of a stranger. So everything that is not clearly one of these two is refused.
-
-import 'dart:io';
-
-import '../core/door.dart';
+// of a stranger. So everything that is not clearly one of these is refused.
 
 /// Windows takes no longer ones.
 const _longest = 2000;
@@ -21,18 +17,7 @@ String? webAddress(String address) {
   return clean.length <= _longest && _web.hasMatch(clean) ? clean : null;
 }
 
-/// How the browser gets a page that is a file on this computer. Throws a `Refusal` for anything else.
-Future<String> pageAddress(String path) async {
-  const no = Refusal('no_page', 'This is no page that a browser can show');
-  // On Windows, two backslashes begin the name of another computer, which would get to know the user.
-  if (Platform.isWindows ? !RegExp(r'^[A-Za-z]:[\\/][^:]*$').hasMatch(path) : !path.startsWith('/')) throw no;
-  final String real;
-  try {
-    real = await File(path).resolveSymbolicLinks();
-  } on FileSystemException {
-    throw no;
-  }
-  if (Platform.isWindows && !RegExp(r'^[A-Za-z]:\\').hasMatch(real)) throw no;
-  if (!RegExp(r'\.html?$', caseSensitive: false).hasMatch(real) || await FileSystemEntity.type(real) != FileSystemEntityType.file) throw no;
-  return '${Uri.file(real)}';
-}
+final _ours = RegExp(r'^http://127\.0\.0\.1:\d{1,5}/[A-Za-z0-9_/-]+$');
+
+/// A place of our own core. It gives a page there once, and the page itself was cleaned.
+String? ourAddress(String address) => _ours.hasMatch(address) ? address : null;

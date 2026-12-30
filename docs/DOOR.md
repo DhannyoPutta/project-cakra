@@ -64,7 +64,7 @@ Lines that begin with `:` say nothing. Whoever is slow gets only the newest. Aft
 | `GET /api/parts` | Every ready-made part for cards, with its settings. |
 | `POST /api/areas` | Remembers where the areas of the launcher are. |
 | `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, or `#rrggbb`. A post has only what changed. |
-| `POST /api/page` | Only for launchers in a browser: gives a one-time place for a page that a step made. |
+| `POST /api/page` | Gives a `path` where a browser gets this page once. Take out first what could reach the network, as `app/lib/clean.dart` does. |
 
 ## For one project
 
