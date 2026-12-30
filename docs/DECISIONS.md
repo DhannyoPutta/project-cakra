@@ -1152,3 +1152,12 @@ Agreed to by the owner from drawings. Settles how one changes the theme of D57.
 - **In the same menu one picks the background of the canvas.** The first drawing of the light theme had a very pale one, where the owner could hardly see the lines. The light theme has Silver (the first one), Sky and Sand, and the dark theme Charcoal (the first one, as before), Black, Grey, Navy and Forest.
 - **An own colour is possible too.** The page works out the grid, the wires and the words on it, so that they can be seen on every colour. Cards and panels stay as the theme has them.
 - **Each theme remembers its own background.** The choice is kept for the user, in `look.json` in the folder of the user, and not in the project. So a project looks for each person as they like it.
+
+### D63. Scripts that run on every system, and moving old ones over (30 December 2026)
+Asked by the owner, who had to translate Bash scripts to PowerShell before. Agreed to by the owner. Goes on with D11, D12 and D17.
+
+- **Python and SQL are the recommended way to write a step that runs on every system.** Python already handles files in the way of each system, and the packages of a project are the same everywhere. There is no script language of our own.
+- **Bash and PowerShell steps stay**, for scripts that somebody already has. They run where that shell and the programs they call are installed.
+- **After the first release there is an import for scripts.** It begins with a whole script as one step, and with simple pipes such as `a | b | c`, where each part becomes a step. It shows what it would make before anything is written.
+- **Nothing translates every Bash script by itself**, because that could not be trusted. An agent can write the same thing in Python as a proposal, and the old and the new results are compared before it is taken.
+- **Known limits:** Python does not hide every difference. Windows does not replace a file that some programs have open, and usually takes `A.txt` and `a.txt` for the same file.

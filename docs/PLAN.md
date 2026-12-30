@@ -230,6 +230,8 @@ Subboards as tools, ComfyUI, more cloud executors, 3D. Plan this once people are
 ### Later, without a step yet
 Skins and icon sets: people can change all colours, fonts, shapes and icons of the board (asked for by the owner on 23 December 2026). To make that possible, the board of step 3 takes all of these from one theme file, and nothing is written into the parts themselves. The first skin is dark, after a colour scheme the owner likes: page `#282828`, cards `#181818`, lines `#363636`, blue `#3987e5` for data and the selected step, orange `#d95926` only for the heaviest, and grey for the rest. What a skin may not remove is the meaning: the grade, the type of a connection point and whether a step failed always also show as text or shape.
 
+An import for scripts, after the first release (D63): a whole script as one step, and simple pipes as several steps, shown before anything is written.
+
 A chat that makes pages from the parts of step 4 (asked for by the owner on 29 December 2026). Not decided: whether it is a chat of our own, or the agent that somebody already uses.
 
 A switch for exact repeats: the project runs on one core, so even sums of floating-point numbers and ties come out the same each time. In a small test this took 1.6 to 4 times longer.
