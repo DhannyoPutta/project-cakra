@@ -180,6 +180,9 @@ extension type Back(Json json) {
   /// How many files with places of cards change.
   int get cards => json['cards'];
 
+  /// The same for the colours of wires.
+  int get wires => json['wires'] ?? 0;
+
   /// Files of the project now that the run did not have. They stay.
   List<String> get stays => _names('stays');
 
@@ -198,6 +201,7 @@ List<String> backWords(Back back) {
       ...one(back.changed, 'gets its old text.', 'get their old texts.'),
       ...one(back.added, 'is not there now and comes back.', 'are not there now and come back.'),
       if (back.cards > 0) 'The cards go back to where they were.',
+      if (back.wires > 0) 'The wires get the colours that they had.',
       if (back.fits?.isNotEmpty ?? false) '${back.fits}.',
     ].join(' '),
     ...one(back.stays, 'is newer than this run and stays.', 'are newer than this run and stay.'),

@@ -27,6 +27,7 @@ mod stories;
 mod tabs;
 mod terminal;
 mod tries;
+mod wires;
 
 use std::io;
 use std::net::Ipv4Addr;

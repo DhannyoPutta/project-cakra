@@ -44,6 +44,7 @@ What knows nothing of widgets stays that way: figures and words in one file, wid
 | `lib/state.dart` | What the core says, as types, and the words for it. |
 | `lib/names.dart`, `lib/named.dart` | `coded`, `listed`. `Named('… `x` …')` shows names as names. |
 | `lib/canvas/grid.dart`, `cards.dart` | The grid and the sizes of cards. |
+| `lib/places.dart`, `colouring.dart` | Where the cards are, and which wires have a colour. Both show at once and tell the core afterwards. |
 | `lib/parts/` | All controls: `Popup`, `Menu`, `Tabs`, `Bar`, `Message`, `Question`, `Toasts`, fields, `Tag`, `Section`, `Swatches`. `Panel` (`panel.dart`) is only the ground with round corners. |
 | `lib/core/teller.dart` | `Teller`: state that several widgets share, and that tells them when it changed. |
 | `lib/giving/` | `Give`: how something is copied and saved. `GiveButtons` shows it, `giveOf` knows it for each kind of result, `giveCard` for a chart. |

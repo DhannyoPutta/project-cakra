@@ -213,10 +213,15 @@ class World {
   void _paintWires(Canvas canvas, List<(Wire, Way)> wires) {
     final Scene(:chosen, :picked) = scene;
     final OnCanvas(:wire, :main, :text) = look.canvas;
-    final plain = _stroke(wire, Shapes.lineWire), calm = _stroke(wire.withValues(alpha: Shapes.calmWire), Shapes.lineWire);
-    final own = _stroke(main, Shapes.lineWire), clicked = _stroke(text, Shapes.lineWirePicked);
+    // One with a colour keeps it, and only gets thicker or calmer.
+    ({Paint plain, Paint calm, Paint own, Paint clicked}) paintsOf(Color? colour) => (
+      plain: _stroke(colour ?? wire, Shapes.lineWire), calm: _stroke((colour ?? wire).withValues(alpha: Shapes.calmWire), Shapes.lineWire),
+      own: _stroke(colour ?? main, colour == null ? Shapes.lineWire : Shapes.lineWireOwn), clicked: _stroke(colour ?? text, Shapes.lineWirePicked),
+    );
+    final usual = paintsOf(null), coloured = {for (final name in scene.colours.values.toSet()) name: paintsOf(look.canvas.wires[name])};
     for (final (wire, way) in wires) {
       final isOwn = wire.from == chosen || wire.to == chosen;
+      final (:plain, :calm, :own, :clicked) = coloured[scene.colours[wire]] ?? usual;
       canvas.drawPath(way.path, wire == picked ? clicked : isOwn ? own : isCalm(wire, chosen, picked) ? calm : plain);
     }
     // The words come last, so that no wire is drawn over them.

@@ -58,6 +58,9 @@ class Scene extends ChangeNotifier {
 
   List<Card> cards = const [];
   List<Wire> wires = const [];
+
+  /// Of the wires that somebody gave one.
+  Map<Wire, String> colours = const {};
   Map<String, Card> byName = const {};
   Map<String, Rect> boxes = const {};
   Map<String, String> stories = const {};
@@ -123,12 +126,13 @@ class Scene extends ChangeNotifier {
 
   void show({
     required List<Card> cards, required List<Wire> wires, required Map<String, Offset> places, required String? chosen, required bool isSnapping,
-    Map<String, String> stories = const {},
+    Map<String, String> stories = const {}, Map<Wire, String> colours = const {},
   }) {
     final oldBoxes = boxes, oldNotes = notes, wasChosen = this.chosen;
     this.chosen = chosen;
     this.isSnapping = isSnapping;
     this.stories = stories;
+    this.colours = colours;
     byName = {for (final card in this.cards = cards) card.name: card};
     boxes = {for (final card in cards) card.name: (places[card.name] ?? Offset.zero) & card.size};
     notes = notesOf(stories, boxes);
@@ -324,10 +328,12 @@ class Scene extends ChangeNotifier {
     final point = toBoard(view, at), reach = _nearWire / view.zoom;
     return wireAt(point, [
       for (final MapEntry(key: wire, value: way) in ways.entries)
-        // Without its wire, a chart would be about nothing.
-        if (byName[wire.to]!.chart == null && way.box.inflate(reach).contains(point)) (wire, way.points),
+        if (way.box.inflate(reach).contains(point)) (wire, way.points),
     ], reach);
   }
+
+  /// Without its wire, a chart would be about nothing.
+  bool canCut(Wire wire) => byName[wire.to]?.chart == null;
 
   /// The card whose settings a click there opens or folds.
   String? foldAt(Offset at) {

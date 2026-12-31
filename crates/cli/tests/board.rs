@@ -9,7 +9,7 @@ mod common;
 
 #[cfg(unix)]
 use common::assert_no_process;
-use common::board::{Board, LONG, step};
+use common::board::{Board, LONG, Reply, step};
 use common::{Demo, ENDLESS, FREE, cakrawala, command, endless};
 
 /// Numbers that need no package, so nothing comes from the internet.
@@ -1030,6 +1030,387 @@ fn places_are_only_written_for_cards_and_only_in_their_folder() {
         std::fs::remove_file(demo.folder.path().join("layout")).expect("delete");
     }
     assert_eq!(place("a", good).status, 200);
+}
+
+/// The choice of a way, and a step that takes what one of the two ways gives.
+const WAYS: &str = "[nodes.a]\ncode = \"a.sql\"\n\
+    [nodes.is_big]\ncode = \"big.sql\"\ngives = \"choice\"\ninputs = [\"a\"]\n\
+    [nodes.one]\ncode = \"a.sql\"\nafter = [\"is_big.yes\"]\n\
+    [nodes.two]\ncode = \"a.sql\"\nafter = [\"is_big.no\", \"a\"]\n\
+    [nodes.b]\ncode = \"b.sql\"\ninputs = { rows = [\"one\", \"two\"] }\n";
+
+fn ways() -> Demo {
+    only_sql(
+        WAYS,
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("big.sql", "SELECT n > 0 AS yes FROM a"),
+            ("b.sql", "SELECT * FROM rows"),
+            ("charts/sum.toml", "table = \"b\"\n"),
+        ],
+    )
+}
+
+fn wire(from: [Option<&str>; 2], to: &str, input: Option<&str>, answer: Option<&str>) -> Value {
+    let [from, result] = from;
+    json!({ "from": from, "result": result, "to": to, "input": input, "answer": answer })
+}
+
+/// Of a wire from the only result of a step.
+fn into(from: &str, to: &str, input: Option<&str>) -> Value {
+    wire([Some(from), Some("output")], to, input, None)
+}
+
+fn colour(board: &Board, wire: &Value, colour: Option<&str>) -> Reply {
+    board.post(
+        "/api/at/1/wires",
+        &json!({ "wire": wire, "colour": colour }),
+    )
+}
+
+/// The wires of the state that have a colour, by where they begin and end.
+fn coloured(state: &Value) -> Vec<String> {
+    let all = state["wire_colours"].as_array().expect("a list").iter();
+    let said = all.map(|one| {
+        let [from, to, colour] = ["from", "to", "colour"].map(|key| one[key].as_str());
+        [from, to, colour].map(Option::unwrap_or_default).join(" ")
+    });
+    let mut said: Vec<String> = said.collect();
+    said.sort();
+    said
+}
+
+fn colour_files(demo: &Demo) -> Vec<String> {
+    let folder = std::fs::read_dir(demo.folder.path().join("layout"));
+    let files = folder.into_iter().flatten().map(|file| {
+        let name = file.expect("a file").file_name();
+        name.into_string().expect("a name")
+    });
+    let mut files: Vec<String> = files.filter(|name| name.starts_with("wire-")).collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn a_wire_of_every_kind_can_have_a_colour() {
+    let demo = ways();
+    let board = Board::start(&demo, true);
+    let state = until_seen(&board, "the chart", |state| {
+        state["charts"].as_array().map(Vec::len) == Some(1) && state["steps"].is_array()
+    });
+    assert_eq!(state["wire_colours"], json!([]));
+    assert_eq!(
+        (
+            state["mistakes"].clone(),
+            state["charts"][0]["mistake"].clone()
+        ),
+        (Value::Null, Value::Null)
+    );
+    let standings = |state: &Value| {
+        let steps = state["steps"].as_array().expect("steps").iter();
+        steps
+            .map(|step| step["standing"].clone())
+            .collect::<Vec<_>>()
+    };
+    let before = standings(&state);
+    std::thread::sleep(A_WHILE);
+    let looks = board.state()["looks"].clone();
+    assert_eq!(before.len(), 5);
+
+    let all = [
+        (into("a", "is_big", Some("a")), "blue"),
+        // Both lead into the same input.
+        (into("one", "b", Some("rows")), "teal"),
+        (into("two", "b", Some("rows")), "purple"),
+        (
+            wire([Some("is_big"), None], "one", None, Some("yes")),
+            "pink",
+        ),
+        (
+            wire([Some("is_big"), None], "two", None, Some("no")),
+            "orange",
+        ),
+        // It only waits.
+        (wire([Some("a"), None], "two", None, None), "teal"),
+        (into("b", "chart-sum", None), "pink"),
+    ];
+    let mut placed = 0;
+    for (wire, one) in &all {
+        let answer = colour(&board, wire, Some(one));
+        assert_eq!(answer.status, 200, "{wire}: {}", answer.text());
+        let next = answer.json()["placed"].as_u64().expect("a number");
+        assert!(next > placed);
+        placed = next;
+    }
+    let state = board.state();
+    assert_eq!(state["placed"].as_u64(), Some(placed));
+    for (wire, one) in &all {
+        let mut said = wire.clone();
+        said["colour"] = json!(one);
+        let known = state["wire_colours"].as_array().expect("a list");
+        assert!(known.contains(&said), "{said}");
+        // The launcher finds them among its wires.
+        let wires = state["wires"].as_array().expect("wires");
+        assert!(wires.contains(wire) || wire["to"] == "chart-sum", "{wire}");
+    }
+    assert_eq!(
+        colour_files(&demo),
+        [
+            "wire-b-rows-one-output.toml",
+            "wire-b-rows-two-output.toml",
+            "wire-chart-sum--b-output.toml",
+            "wire-is_big-a-a-output.toml",
+            "wire-one--is_big-yes.toml",
+            "wire-two--a.toml",
+            "wire-two--is_big-no.toml",
+        ]
+    );
+    let text = |file: &str| std::fs::read_to_string(demo.folder.path().join("layout").join(file));
+    assert_eq!(
+        text("wire-b-rows-one-output.toml").expect("a file"),
+        "from = \"one.output\"\ncolour = \"teal\"\n"
+    );
+    // Nothing is out of date because of it, and nothing was looked at again.
+    std::thread::sleep(A_WHILE);
+    let state = board.state();
+    assert_eq!((standings(&state), &state["looks"]), (before, &looks));
+
+    for (wire, _) in &all {
+        assert_eq!(colour(&board, wire, None).status, 200, "{wire}");
+    }
+    // Once more is no mistake.
+    assert_eq!(colour(&board, &all[0].0, None).status, 200);
+    assert_eq!(board.state()["wire_colours"], json!([]));
+    assert!(!demo.folder.path().join("layout").exists());
+}
+
+#[test]
+fn colours_come_back_and_broken_ones_say_so() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
+        &[
+            ("a.sql", "SELECT 1 AS n"),
+            ("b.sql", "SELECT * FROM a"),
+            (
+                "layout/wire-b-a-a-output.toml",
+                "from = \"a.output\"\ncolour = \"teal\"\n",
+            ),
+            // Not of a wire that is there.
+            ("layout/wire-b-a-z-output.toml", "?"),
+        ],
+    );
+    let file = "layout/wire-b-a-a-output.toml";
+    let board = Board::start(&demo, false);
+    let state = board.until("seen", |state| state["steps"].is_array());
+    assert_eq!(
+        (coloured(&state), &state["warnings"]),
+        (vec!["a b teal".to_owned()], &json!([]))
+    );
+    std::thread::sleep(A_WHILE);
+    let looks = board.state()["looks"].clone();
+    // Somebody else picks another one, and nothing else is looked at for that.
+    demo.write(file, "from = \"a.output\"\ncolour = \"orange\"\n");
+    let state = until_seen(&board, "another colour", |state| {
+        coloured(state) == ["a b orange"]
+    });
+    assert_eq!(state["looks"], looks);
+    // The file belongs to a wire that came from elsewhere.
+    demo.write(file, "from = \"z.output\"\ncolour = \"orange\"\n");
+    let state = until_seen(&board, "no colour", |state| coloured(state).is_empty());
+    assert_eq!(state["warnings"], json!([]));
+
+    for broken in ["<<<<<<< ours\n", "from = \"a.output\"\ncolour = \"red\"\n"] {
+        demo.write(file, broken);
+        let state = until_seen(&board, "a problem", |state| state["warnings"] != json!([]));
+        assert_eq!(state["warnings"][0]["file"], file);
+        assert_eq!(
+            (coloured(&state), &state["mistakes"]),
+            (Vec::new(), &Value::Null)
+        );
+        demo.write(file, "from = \"a.output\"\ncolour = \"blue\"\n");
+        until_seen(&board, "no problem", |state| state["warnings"] == json!([]));
+    }
+    demo.write(file, "?");
+    until_seen(&board, "a problem", |state| state["warnings"] != json!([]));
+    assert_eq!(
+        colour(&board, &into("a", "b", Some("a")), Some("pink")).status,
+        200
+    );
+    let state = board.state();
+    assert_eq!(
+        (coloured(&state), &state["warnings"]),
+        (vec!["a b pink".to_owned()], &json!([]))
+    );
+}
+
+#[test]
+fn colours_are_only_written_for_wires_and_only_in_their_folder() {
+    let demo = only_sql(
+        "[nodes.a]\ncode = \"a.sql\"\n[nodes.b]\ncode = \"b.sql\"\ninputs = [\"a\"]\n",
+        &[("a.sql", "SELECT 1 AS n"), ("b.sql", "SELECT * FROM a")],
+    );
+    let board = Board::start(&demo, false);
+    board.until("seen", |state| state["steps"].is_array());
+    let good = into("a", "b", Some("a"));
+    for odd in [
+        into("../a", "b", Some("a")),
+        into("a", "../b", Some("a")),
+        into("a", "b", Some("../a")),
+        into("a", "b", Some("c")),
+        into("b", "a", Some("a")),
+        into("a", "b", None),
+        wire([Some("a"), None], "b", Some("a"), None),
+    ] {
+        let answer = colour(&board, &odd, Some("teal"));
+        assert_eq!(
+            (answer.status, answer.json()["error"].as_str()),
+            (409, Some("no_wire")),
+            "{odd}"
+        );
+        assert_eq!(colour(&board, &odd, None).status, 409, "{odd}");
+    }
+    assert_eq!(colour(&board, &good, Some("red")).status, 422);
+    let post = |body: Value| board.post("/api/at/1/wires", &body).status;
+    assert_eq!(post(json!({ "wire": good })), 422);
+    assert_eq!(post(json!({ "wire": good, "colour": "teal", "x": 1 })), 422);
+    assert!(!demo.folder.path().join("layout").exists());
+
+    // A link could lead out of the project.
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().expect("folder");
+        std::os::unix::fs::symlink(outside.path(), demo.folder.path().join("layout"))
+            .expect("link");
+        assert_eq!(
+            colour(&board, &good, Some("teal")).json()["error"],
+            "trouble"
+        );
+        assert_eq!(std::fs::read_dir(outside.path()).expect("read").count(), 0);
+        std::fs::remove_file(demo.folder.path().join("layout")).expect("delete");
+    }
+    assert_eq!(colour(&board, &good, Some("teal")).status, 200);
+}
+
+#[test]
+fn colours_follow_what_somebody_changes_on_the_board() {
+    let demo = ways();
+    let board = Board::start(&demo, false);
+    let state = until_seen(&board, "the chart", |state| {
+        state["charts"].as_array().map(Vec::len) == Some(1) && state["steps"].is_array()
+    });
+    let version = state["charts"][0]["version"].clone();
+    for (wire, one) in [
+        (into("one", "b", Some("rows")), "teal"),
+        (into("two", "b", Some("rows")), "purple"),
+        (
+            wire([Some("is_big"), None], "two", None, Some("no")),
+            "orange",
+        ),
+        (into("b", "chart-sum", None), "pink"),
+    ] {
+        assert_eq!(colour(&board, &wire, Some(one)).status, 200);
+    }
+    let change = |new: Value| {
+        let answer = board.post("/api/at/1/change", &json!({ "change": new }));
+        assert_eq!(answer.status, 200, "{new}: {}", answer.text());
+        answer.json()["undo"].clone()
+    };
+    let undo = |id: &Value| {
+        let answer = board.post("/api/at/1/undo", &json!({ "id": id }));
+        assert_eq!(answer.status, 200, "{}", answer.text());
+    };
+    let shows = |what: &str, all: &[&str]| {
+        until_seen(&board, what, |state| coloured(state) == all);
+    };
+    shows(
+        "all",
+        &[
+            "b chart-sum pink",
+            "is_big two orange",
+            "one b teal",
+            "two b purple",
+        ],
+    );
+
+    // One of two wires into the same input goes, and comes back.
+    let from = json!({ "step": "two", "result": "output" });
+    let id = change(json!({ "do": "disconnect", "step": "b", "input": "rows", "from": from }));
+    shows(
+        "one less",
+        &["b chart-sum pink", "is_big two orange", "one b teal"],
+    );
+    assert!(!colour_files(&demo).contains(&"wire-b-rows-two-output.toml".to_owned()));
+    undo(&id);
+    shows(
+        "it again",
+        &[
+            "b chart-sum pink",
+            "is_big two orange",
+            "one b teal",
+            "two b purple",
+        ],
+    );
+
+    // The chart goes, and its step gets another name in the meantime.
+    let delete = json!({ "change": { "do": "delete", "chart": "sum", "version": version } });
+    let gone = board.post("/api/at/1/charts", &delete);
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    shows(
+        "no chart",
+        &["is_big two orange", "one b teal", "two b purple"],
+    );
+    change(json!({ "do": "rename", "step": "b", "name": "best" }));
+    undo(&gone.json()["undo"]);
+    let all = [
+        "best chart-sum pink",
+        "is_big two orange",
+        "one best teal",
+        "two best purple",
+    ];
+    shows("the new name", &all);
+
+    change(json!({ "do": "rename", "step": "is_big", "name": "large" }));
+    // The input has only one start after this, so the other wire is gone.
+    let from = json!({ "step": "one" });
+    demo.write("b.sql", "SELECT 1 AS n");
+    change(
+        json!({ "do": "input", "step": "best", "input": "rows", "name": "those", "from": from }),
+    );
+    shows(
+        "another input",
+        &["best chart-sum pink", "large two orange", "one best teal"],
+    );
+    assert_eq!(
+        colour_files(&demo),
+        [
+            "wire-best-those-one-output.toml",
+            "wire-chart-sum--best-output.toml",
+            "wire-two--large-no.toml",
+        ]
+    );
+
+    // A step takes the colours along, and an earlier one leaves nothing to a new one.
+    let id = change(json!({ "do": "delete", "step": "two" }));
+    shows("no step", &["best chart-sum pink", "one best teal"]);
+    undo(&id);
+    shows(
+        "the step",
+        &["best chart-sum pink", "large two orange", "one best teal"],
+    );
+    change(json!({ "do": "delete", "step": "two" }));
+    shows("no step again", &["best chart-sum pink", "one best teal"]);
+    demo.write(
+        "layout/wire-two--large-no.toml",
+        "from = \"large.no\"\ncolour = \"blue\"\n",
+    );
+    let from = json!({ "step": "large", "result": "no" });
+    change(json!({ "do": "add_step", "name": "two", "kind": "sql", "from": from }));
+    let state = until_seen(&board, "a new step", |state| {
+        state["order"]
+            .as_array()
+            .is_some_and(|all| all.contains(&json!("two")))
+    });
+    assert_eq!(coloured(&state), ["best chart-sum pink", "one best teal"]);
 }
 
 /// A yes that cannot be looked up is no yes. Then nobody knows what the project wants, so

@@ -8,7 +8,8 @@
 //! by = [4, -3]
 //! ```
 //!
-//! A chart has one too, `layout/chart-NAME.toml`.
+//! A chart has one too, `layout/chart-NAME.toml`. The files of the wires begin with `wire-`
+//! (`wires.rs`).
 //!
 //! One file for each, because Git then sees a conflict only if two people moved the same
 //! card. None of this decides whether a step runs.
@@ -158,9 +159,26 @@ fn is_there(path: &Path, is_right: fn(&fs::Metadata) -> bool, what: &str) -> io:
 }
 
 /// The folder with the places, if it is there.
-fn folder_in(project: &Path) -> io::Result<Option<PathBuf>> {
+pub fn folder_in(project: &Path) -> io::Result<Option<PathBuf>> {
     let folder = project.join(FOLDER);
     Ok(is_there(&folder, fs::Metadata::is_dir, "folder")?.then_some(folder))
+}
+
+pub fn make_folder(project: &Path) -> io::Result<PathBuf> {
+    let folder = project.join(FOLDER);
+    fs::create_dir(&folder).map(|()| folder)
+}
+
+/// What is in one of the files there, or nothing if it is not there.
+pub fn small_text(path: &Path) -> Result<Option<String>, String> {
+    let text = |error: io::Error| error.to_string();
+    if !is_there(path, fs::Metadata::is_file, "file").map_err(text)? {
+        return Ok(None);
+    }
+    if fs::metadata(path).map_err(text)?.len() > LONGEST {
+        return Err("this is too long for such a file".to_owned());
+    }
+    fs::read_to_string(path).map(Some).map_err(text)
 }
 
 /// Reads the places of these cards. Files of cards that are not there now stay as they are:
@@ -177,18 +195,8 @@ pub fn read<'a>(project: &Path, cards: impl Iterator<Item = &'a str>) -> Places 
     };
     for card in cards.filter(|card| is_card(card)) {
         let name = file_of(card);
-        let path = folder.join(&name);
-        let read = || -> Result<Option<Place>, String> {
-            let text = |error: io::Error| error.to_string();
-            if !is_there(&path, fs::Metadata::is_file, "file").map_err(text)? {
-                return Ok(None);
-            }
-            if fs::metadata(&path).map_err(text)?.len() > LONGEST {
-                return Err("this is too long for the place of a card".to_owned());
-            }
-            Place::read(&fs::read_to_string(&path).map_err(text)?).map(Some)
-        };
-        match read() {
+        let read = small_text(&folder.join(&name));
+        match read.and_then(|text| text.map(|text| Place::read(&text)).transpose()) {
             Ok(Some(place)) => drop(places.known.insert(card.to_owned(), place)),
             Ok(None) => {}
             Err(problem) => {
@@ -215,11 +223,7 @@ pub fn write(project: &Path, changes: &BTreeMap<String, Option<Place>>) -> Resul
     let folder = match folder_in(project).map_err(problem)? {
         Some(folder) => folder,
         None if changes.values().all(Option::is_none) => return Ok(()),
-        None => {
-            let folder = project.join(FOLDER);
-            fs::create_dir(&folder).map_err(problem)?;
-            folder
-        }
+        None => make_folder(project).map_err(problem)?,
     };
     for (card, place) in changes {
         let path = folder.join(file_of(card));

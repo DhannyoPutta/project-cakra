@@ -21,6 +21,7 @@ use cakrawala_engine::project::{self, Project, command};
 use cakrawala_engine::proposal::compare::Comparing;
 use cakrawala_engine::recipe::Data;
 use cakrawala_engine::store::Store;
+use cakrawala_engine::wires;
 
 use self::facts::{Changed, List, Moved, Old, Reads, Row, Texts};
 use crate::ask::Piece;
@@ -659,14 +660,18 @@ fn around(back: &Back) -> String {
     let mut text = String::new();
     let cards = back.files();
     let cards = [cards.0, cards.1].concat();
-    let cards = cards
-        .iter()
-        .filter(|file| file.starts_with("layout/"))
-        .count();
-    if cards > 0 {
+    let of_board = cards.iter().filter(|file| file.starts_with("layout/"));
+    let (wires, cards): (Vec<&&str>, Vec<_>) = of_board.partition(|file| wires::is_file(file));
+    if !cards.is_empty() {
         text += &format!(
             "{} on the board goes back to its place\n",
-            count(cards, "card")
+            count(cards.len(), "card")
+        );
+    }
+    if !wires.is_empty() {
+        text += &format!(
+            "Colours on the board as they were then: {}\n",
+            count(wires.len(), "wire")
         );
     }
     if !back.missing.is_empty() {

@@ -90,5 +90,6 @@ mod uv_proxy;
 mod version;
 pub mod views;
 pub mod wallet;
+pub mod wires;
 
 pub use problem::Problem;

@@ -113,6 +113,7 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `POST /change` | `{change, place?}`: `Change` in `edit/steps.rs`, told apart by `do`. Gives `undo`, a number, after a delete or a disconnect. |
 | `POST /undo` | `{id}` with that number. |
 | `POST /places` | `{cards: {name: {after?, before?, by: [x, y]} or null}}`. Where cards stand. |
+| `POST /wires` | `{wire, colour}`: `wire` is `{from, result?, to, input?, answer?}` as in `wires` of the state, or the one to a chart, with the name of its card in `to` (`chart-NAME`), no `input`, and the name of the result. `colour` is `blue`, `teal`, `purple`, `pink` or `orange`, or `null` for a wire as usual. Gives `placed`, and so does `/places`: a state with a smaller one is from before that. |
 | `POST /cards` | `{open: [names]}`. The cards that show their settings. |
 | `POST /views` | `Change` in `views/change.rs`. Gives `view`, the name of its file. |
 | `POST /charts` | `{change, place?}`: `Change` in `views/charts.rs`. Gives `chart`, and `undo` after a delete. |
@@ -192,5 +193,6 @@ In `text`, each letter stands for one byte, because a piece can end inside of a 
 
 - The state from before a click can come once more after it. Go by the `id` of a question, not by the order.
 - How a step stands is in `standing.is`: `data`, `asks_first`, `unknown`, `inside`, `up_to_date`, `would_run`, `may_run`, `waiting`, `running`, `elsewhere`, `failed`, `stopped`, `skipped`, `not_run`, `cannot_run`. `word` and `more` say it for a person.
+- `wire_colours` in the state has the wires that somebody gave a colour, each as `/wires` takes it and with its `colour`. All others look as usual. How a colour looks is for the launcher to say.
 - A result can come a moment after the state that says a step is done. `looks` in the state counts up when what is shown of a step can be different.
 - What a chart has to draw comes as numbers, at most 20,000 points. The launcher puts them on the screen.

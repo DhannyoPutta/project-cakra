@@ -24,6 +24,7 @@ use axum::{Json, Router, middleware};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::images::LARGEST;
 use cakrawala_engine::views;
+use cakrawala_engine::wires::Wire;
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,6 +43,7 @@ use super::stories;
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
 use super::tries::{self, Click};
+use super::wires::Colour;
 
 /// The longest question, in bytes. All of them are short.
 const LONGEST: usize = 64 * 1024;
@@ -144,6 +146,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/stop", post(stop))
         .route("/light", post(light))
         .route("/places", post(places))
+        .route("/wires", post(colour_wire))
         .route("/cards", post(open_cards))
         .route("/change", post(change))
         .route("/undo", post(undo))
@@ -762,6 +765,24 @@ async fn places(here: Here, given: Result<Json<Moved>, JsonRejection>) -> Answer
         Ok(Json(json!({ "placed": placed })))
     };
     here.work(place).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewColour {
+    wire: Wire,
+    /// Has to be there. `null` is a wire as usual.
+    #[serde(deserialize_with = "Option::deserialize")]
+    colour: Option<Colour>,
+}
+
+async fn colour_wire(here: Here, given: Result<Json<NewColour>, JsonRejection>) -> Answer {
+    let NewColour { wire, colour } = body(given)?;
+    let put = move |session: &Arc<Session>| {
+        let placed = session.colour_wire(&wire, colour)?;
+        Ok(Json(json!({ "placed": placed })))
+    };
+    here.work(put).await
 }
 
 #[derive(Deserialize)]

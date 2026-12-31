@@ -7,9 +7,11 @@ import 'dart:convert';
 
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
+import 'package:cakrawala_app/canvas/cards.dart' show Wire;
 import 'package:cakrawala_app/canvas/chart_card.dart' show ChartCard;
 import 'package:cakrawala_app/canvas/view.dart' as view show moved;
 import 'package:cakrawala_app/canvas/view.dart' show zoomed;
+import 'package:cakrawala_app/canvas/wire_bar.dart' show WireBar;
 import 'package:cakrawala_app/charts/chart_face.dart' show ChartFace;
 import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
 import 'package:cakrawala_app/core/door.dart';
@@ -23,6 +25,7 @@ import 'package:cakrawala_app/parts/button.dart' show Button;
 import 'package:cakrawala_app/parts/chart/answering.dart' show PlotPicture;
 import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
 import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, Pieced;
+import 'package:cakrawala_app/parts/hint.dart' show Hint;
 import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -640,6 +643,30 @@ void main() {
     expect(allWords(tester), contains('does not use it yet'));
     expect((end(), tester.getTopLeft(find.byType(Canvas)).dy > top), (before, true));
     await board.close();
+  });
+
+  testWidgets('a wire gets a colour, and an earlier run shows those of then', (tester) async {
+    final board = OneBoard(tester);
+    Json teal(Wire wire) => {'from': wire.from, 'result': wire.result, 'to': wire.to, 'input': wire.input, 'answer': wire.label, 'colour': 'teal'};
+    await board.open();
+    final wire = tester.scene.wires.firstWhere((wire) => wire.from == 'sales'), other = tester.scene.wires.firstWhere((wire) => wire.from == 'forecast');
+    board.core.answer = (path, _) => path.endsWith('/2') ? {...cafeWith(), 'past': past(2), 'wire_colours': [teal(other)]} : null;
+    expect(tester.scene.colours, isEmpty);
+    final points = tester.scene.ways[wire]!.points, at = bed.Board(tester).inWindow(Offset.lerp(points.first.at, points.last.at, 0.4)!);
+    await bed.Board(tester).click(at);
+    await settle(tester);
+    await tester.hit(find.byWidgetPredicate((one) => one is Hint && one.words == 'Purple'));
+    expect(board.core.to('/wires'), [{'wire': {...teal(wire)}..remove('colour'), 'colour': 'purple'}]);
+    expect(tester.scene.colours, {wire: 'purple'});
+    await tester.hit(tab('History'));
+    await tester.hit(find.byKey(const ValueKey(2)).hitTestable());
+    expect(tester.scene.colours, {other: 'teal'});
+    await bed.Board(tester).click(at);
+    await settle(tester);
+    expect(find.byType(WireBar), findsNothing);
+    await tester.hitWords('Back to now');
+    expect(tester.scene.colours, {wire: 'purple'});
+    expect(board.core.to('/wires'), hasLength(1));
   });
 
   testWidgets('places that cannot be saved are said once above the cards', (tester) async {

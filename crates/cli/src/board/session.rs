@@ -28,6 +28,7 @@ use cakrawala_engine::store::{SavedResult, Store};
 use cakrawala_engine::stories::{self, Beginning};
 use cakrawala_engine::undo::{self, Kept};
 use cakrawala_engine::views::{self, View, charts};
+use cakrawala_engine::wires::{self as all_wires, Wire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{oneshot, watch};
@@ -43,6 +44,7 @@ use super::proposals;
 use super::state::{self, Live, Seen};
 use super::terminal::Terminal;
 use super::tries::{self, Tries};
+use super::wires::{self, Colour, Colours};
 use crate::ask::{self, Asks};
 use crate::heavy::{self, Before, Heavy, Reply};
 use crate::show::{plain, warn};
@@ -149,7 +151,8 @@ struct Now {
     /// How often someone looked. The page then asks again for the parts that it shows.
     looks: u64,
     places: Places,
-    /// How often the page moved cards. It then knows which state has what it did.
+    colours: Colours,
+    /// How often the page moved cards or coloured wires. It then knows which state has what it did.
     placed: u64,
     views: Vec<View>,
     /// Those that stand on the canvas, each as a view with one card.
@@ -451,6 +454,7 @@ impl Session {
         state["looks"] = now.looks.into();
         state["tries"] = tries;
         state["places"] = json!(now.places.known);
+        state["wire_colours"] = json!(now.colours.known);
         state["placed"] = now.placed.into();
         state["open_cards"] = json!(now.open_cards);
         state["views"] = json!(now.views);
@@ -472,7 +476,8 @@ impl Session {
             "trouble": trouble.map(|trouble| plain(&trouble.text)),
             "hint": trouble.and_then(|trouble| trouble.hint.as_ref()).map(plain),
         });
-        let problems = now.places.problems.iter().map(
+        let problems = now.places.problems.iter().chain(&now.colours.problems);
+        let problems = problems.map(
             |(file, problem)| json!({ "file": file, "line": null, "message": plain(problem) }),
         );
         if let Some(warnings) = state["warnings"].as_array_mut() {
@@ -574,10 +579,21 @@ impl Session {
         make(&self.folder).map_err(|message| conflict("trouble", plain(&message)))?;
         // Where a card with this name stood before says nothing about the new one.
         let place = BTreeMap::from([(name.to_owned(), None)]);
-        if let Err(message) = places::write(&self.folder, &place) {
-            warn(&plain(&message));
+        for done in [
+            places::write(&self.folder, &place),
+            self.forget_colours(name),
+        ] {
+            if let Err(message) = done {
+                warn(&plain(&message));
+            }
         }
         Ok(())
+    }
+
+    /// A step or a chart that is new does not get the colours of an earlier one, and one that goes
+    /// takes them along.
+    fn forget_colours(&self, card: &str) -> Result<(), String> {
+        wires::forget(&self.folder, |wire| wire.is_at(card))
     }
 
     /// Does something with the files while nobody else changes them through the board.
@@ -621,11 +637,13 @@ impl Session {
         let glances = known(&lock(&self.glances));
         let placing = lock(&self.placing);
         let places = self.places(&seen);
+        let colours = self.colours(&seen);
         let views = self.views(&seen);
         let charts = self.charts(&seen);
         let stories = stories::beginnings(&self.folder);
         self.change(true, |now| {
             now.places = places;
+            now.colours = colours;
             now.views = views;
             now.charts = charts;
             now.stories = stories;
@@ -667,11 +685,13 @@ impl Session {
         if let Some(seen) = self.seen() {
             let _alone = lock(&self.placing);
             let places = self.places(&seen);
+            let colours = self.colours(&seen);
             let views = self.views(&seen);
             let charts = self.charts(&seen);
             let stories = stories::beginnings(&self.folder);
             self.change(true, |now| {
                 now.places = places;
+                now.colours = colours;
                 now.views = views;
                 now.charts = charts;
                 now.stories = stories;
@@ -709,6 +729,12 @@ impl Session {
         places::read(&self.folder, seen.cards().chain(charts))
     }
 
+    /// Which wires have a colour.
+    fn colours(&self, seen: &Seen) -> Colours {
+        let wires = seen.project.as_ref().map(all_wires::all);
+        wires::read(&self.folder, wires.unwrap_or_default())
+    }
+
     fn chart_cards(&self) -> Vec<String> {
         let charts = charts::placed(&self.folder).into_iter();
         charts.map(|chart| charts::card_of(&chart)).collect()
@@ -730,8 +756,7 @@ impl Session {
                     let file = Kept::going(&self.folder, &charts::file_of(chart));
                     // Only the one that somebody saw.
                     let file = file.ok().flatten().filter(|file| file.is_version(version));
-                    let place = self.going_place(&charts::card_of(chart));
-                    file.zip(place)
+                    file.zip(self.going(&charts::card_of(chart)))
                 }
                 _ => None,
             };
@@ -742,13 +767,17 @@ impl Session {
                 charts::Change::Delete { .. } => None,
                 charts::Change::Set { .. } => return Ok(chart),
             };
-            let place = BTreeMap::from([(charts::card_of(&chart), place)]);
+            let card = charts::card_of(&chart);
+            let colours = self.forget_colours(&card);
+            let place = BTreeMap::from([(card, place)]);
             // The chart itself is there, and stands where its wire leads.
-            if let Err(message) = places::write(&self.folder, &place) {
-                warn(&plain(&message));
+            for done in [places::write(&self.folder, &place), colours] {
+                if let Err(message) = done {
+                    warn(&plain(&message));
+                }
             }
             if matches!(change, charts::Change::Delete { .. }) {
-                let going = going.map(|(file, place)| place.into_iter().chain([file]).collect());
+                let going = going.map(|(file, others)| others.into_iter().chain([file]).collect());
                 undo = self.can_undo(going);
             }
             Ok(chart)
@@ -756,13 +785,15 @@ impl Session {
         Ok((chart, undo))
     }
 
-    /// The file with the place of a card that is about to go, if it has one. Nothing at all if
-    /// nobody can read it, because then it could not come back.
-    fn going_place(&self, card: &str) -> Option<Option<Kept>> {
-        match places::name_of(card) {
-            Some(name) => Kept::going(&self.folder, &name).ok(),
-            None => Some(None),
-        }
+    /// The files with the place of a card that is about to go, and with the colours of its wires.
+    /// Nothing at all if nobody can read one, because then it could not come back.
+    fn going(&self, card: &str) -> Option<Vec<Kept>> {
+        let place = match places::name_of(card) {
+            Some(name) => Kept::going(&self.folder, &name).ok()?,
+            None => None,
+        };
+        let colours = wires::going(&self.folder, |wire| wire.is_at(card))?;
+        Some(place.into_iter().chain(colours).collect())
     }
 
     /// Remembers what a delete took away instead of the one before, and gives its number.
@@ -860,6 +891,31 @@ impl Session {
         Ok(placed)
     }
 
+    /// Gives a wire a colour, or lets it look as usual again. Gives what `placed` is in every state
+    /// that has it.
+    pub fn colour_wire(&self, wire: &Wire, colour: Option<Colour>) -> Result<u64, No> {
+        let seen = self.seen();
+        let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
+        let (seen, project) = seen
+            .as_ref()
+            .zip(project)
+            .ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
+        if !all_wires::all(project).contains(wire) {
+            return Err(conflict("no_wire", "This wire is not there any more."));
+        }
+        let _alone = lock(&self.placing);
+        let written = wires::colour(&self.folder, wire, colour);
+        let colours = self.colours(seen);
+        let mut placed = 0;
+        self.change(true, |now| {
+            now.colours = colours;
+            now.placed += 1;
+            placed = now.placed;
+        });
+        written.map_err(|message| conflict("trouble", plain(&message)))?;
+        Ok(placed)
+    }
+
     /// Writes new code for a step. If the file changed in the meantime, it gives what is in it
     /// now, and nothing is written. The follower sees the change like one of any other editor.
     pub fn write_code(&self, step: &str, new: &NewCode) -> Result<Value, No> {
@@ -904,9 +960,12 @@ impl Session {
         if let Change::Rename { step, name } = change {
             stories::may_rename(&self.folder, step, name).map_err(trouble)?;
         }
-        let place_of_gone = match change {
-            Change::Delete { step } => self.going_place(step),
-            _ => Some(None),
+        let going = match change {
+            Change::Delete { step } => self.going(step),
+            Change::Disconnect { step, input, from } => wires::going(&self.folder, |wire| {
+                wires::is_this(wire, step, input.as_deref(), from)
+            }),
+            _ => Some(Vec::new()),
         };
         let changed = edit::change(&self.folder, change).map_err(trouble)?;
         let seen = self.seen();
@@ -928,6 +987,7 @@ impl Session {
                 }
                 // A chart that is gone can still come back.
                 for file in &mut lock(&self.deleted).files {
+                    file.follow_to(|file, text| wires::renamed(file, text, step, name));
                     match file {
                         file if file.is_in(charts::FOLDER) => {
                             file.follow(|text| charts::renamed(text, step, name));
@@ -953,14 +1013,16 @@ impl Session {
             _ => Ok(()),
         };
         // The change itself is done, and the card then stands where the wires lead.
-        if let Err(message) = placed {
-            warn(&plain(&message));
+        for done in [placed, wires::follow_change(&self.folder, change)] {
+            if let Err(message) = done {
+                warn(&plain(&message));
+            }
         }
         if !matches!(change, Change::Delete { .. } | Change::Disconnect { .. }) {
             return Ok(None);
         }
         let file = Kept::changed("cakrawala.toml", &changed.before, &changed.after);
-        Ok(self.can_undo(place_of_gone.map(|place| place.into_iter().chain([file]).collect())))
+        Ok(self.can_undo(going.map(|going| going.into_iter().chain([file]).collect())))
     }
 
     /// Says yes for the user, if this is the question that is open now.

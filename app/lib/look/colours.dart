@@ -17,6 +17,11 @@ class Colours {
     required this.text,
     required this.soft,
     required this.wire,
+    required this.wireBlue,
+    required this.wireTeal,
+    required this.wirePurple,
+    required this.wirePink,
+    required this.wireOrange,
     required this.main,
     required this.target,
     required this.onMain,
@@ -87,6 +92,12 @@ class Colours {
   final Color text;
   final Color soft;
   final Color wire;
+  /// What somebody can give a wire. No green, yellow or red, because those mean something.
+  final Color wireBlue;
+  final Color wireTeal;
+  final Color wirePurple;
+  final Color wirePink;
+  final Color wireOrange;
   /// Data, and what is chosen.
   final Color main;
   /// Where the panel goes when it is let go.
@@ -176,6 +187,9 @@ class Colours {
   final Color title;
   final Color titleEdge;
 
+  /// Those of wires, by the names that the core has for them.
+  Map<String, Color> get wires => {'blue': wireBlue, 'teal': wireTeal, 'purple': wirePurple, 'pink': wirePink, 'orange': wireOrange};
+
   /// By its name, for data that names one.
   Color? operator [](String name) => switch (name) {
     'page' => page,
@@ -190,6 +204,11 @@ class Colours {
     'text' => text,
     'soft' => soft,
     'wire' => wire,
+    'wireBlue' => wireBlue,
+    'wireTeal' => wireTeal,
+    'wirePurple' => wirePurple,
+    'wirePink' => wirePink,
+    'wireOrange' => wireOrange,
     'main' => main,
     'target' => target,
     'onMain' => onMain,

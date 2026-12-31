@@ -16,7 +16,10 @@ import '../see.dart';
 import 'made_up.dart';
 
 class Bed extends StatefulWidget {
-  const Bed({super.key, required this.flow, this.telling, this.editing, this.turning, this.onFold, this.face, this.pictures = const {}, this.chosen, this.isFixed = false, this.air = 0});
+  const Bed({
+    super.key, required this.flow, this.telling, this.editing, this.turning, this.onFold, this.face, this.pictures = const {}, this.colours = const {},
+    this.chosen, this.isFixed = false, this.air = 0,
+  });
   final Flow flow;
   final Telling? telling;
   final Editing? editing;
@@ -24,6 +27,9 @@ class Bed extends StatefulWidget {
   final ValueChanged<String>? onFold;
   final Widget Function(BuildContext context, Card card)? face;
   final Map<String, ui.Image> pictures;
+
+  /// Which wires have a colour before somebody picks one.
+  final Map<Wire, String> colours;
   final String? chosen;
 
   /// Nobody can move the cards.
@@ -47,6 +53,9 @@ class BedState extends State<Bed> {
     if (old.flow != widget.flow) places = widget.flow.places;
   }
 
+  late var colours = widget.colours;
+  void colour(Wire wire, String? colour) => setState(() => colours = {...colours, wire: ?colour}..removeWhere((one, _) => one == wire && colour == null));
+
   void choose(String? name) => setState(() => chosen = name);
 
   @override
@@ -55,7 +64,7 @@ class BedState extends State<Bed> {
     child: Padding(
       padding: EdgeInsets.all(widget.air),
       child: Canvas(
-        cards: widget.flow.cards, wires: widget.flow.wires, places: places, chosen: chosen, onChoose: choose, onUnchoose: () => choose(null),
+        cards: widget.flow.cards, wires: widget.flow.wires, colours: colours, places: places, chosen: chosen, onChoose: choose, onUnchoose: () => choose(null),
         onPlace: widget.isFixed ? null : (name, at) => setState(() => places = {...places, name: at}),
         isSnapping: isSnapping, onSnap: (isOn) => setState(() => isSnapping = isOn), tidyWords: 'Tidy up', onTidy: () => setState(() => places = widget.flow.places),
         telling: widget.telling, editing: widget.editing, turning: widget.turning, onFold: widget.onFold, face: widget.face, pictures: widget.pictures,

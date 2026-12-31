@@ -55,10 +55,26 @@ void main() {
         final on = OnCanvas.of(side, name), said = '$side on $name';
         expect(contrast(on.wire, on.back), greaterThanOrEqualTo(2.99), reason: '$said: wire');
         expect(contrast(on.main, on.back), greaterThanOrEqualTo(3), reason: '$said: main');
+        for (final MapEntry(:key, :value) in on.wires.entries) {
+          expect(contrast(value, on.back), greaterThanOrEqualTo(3), reason: '$said: a $key wire');
+        }
         for (final word in [on.soft, on.text, on.note]) {
           expect(contrast(word, on.back), greaterThanOrEqualTo(4.5), reason: said);
         }
         expect(on.gridFine != on.back && on.gridStrong != on.gridFine, true, reason: said);
+      }
+    }
+  });
+
+  test('the colours of wires can be told apart on a card, and are none that means something', () {
+    for (final theme in themes.values) {
+      final colours = theme.colours;
+      expect(colours.wires.keys, ['blue', 'teal', 'purple', 'pink', 'orange']);
+      expect(colours.wires.values.toSet(), hasLength(5));
+      for (final MapEntry(:key, :value) in colours.wires.entries) {
+        expect(contrast(value, colours.card), greaterThanOrEqualTo(3), reason: key);
+        expect([colours.light, colours.note, colours.extreme], isNot(contains(value)), reason: key);
+        expect(colours['wire${key[0].toUpperCase()}${key.substring(1)}'], value);
       }
     }
   });

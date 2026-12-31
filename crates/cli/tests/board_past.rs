@@ -345,3 +345,29 @@ fn an_empty_list_says_whether_there_were_runs() {
     assert_eq!(list["count"], 0);
     assert_eq!(list["was_cleared"], true);
 }
+
+/// The colours of the wires belong to a run as the places of the cards do.
+#[test]
+fn colours_of_wires_belong_to_a_run() {
+    const WIRE: &str = "layout/wire-total-daily-daily-output.toml";
+    let demo = shop();
+    demo.write(WIRE, "from = \"daily.output\"\ncolour = \"teal\"\n");
+    demo.write("layout/total.toml", "by = [1, 1]\n");
+    run(&demo);
+    demo.write("nodes/total.sql", "SELECT max(cups) AS cups FROM daily");
+    demo.write(WIRE, "from = \"daily.output\"\ncolour = \"pink\"\n");
+    let board = Board::start(&demo, true);
+    let colour = |state: &Value| state["wire_colours"][0]["colour"].clone();
+    board.until("seen", |state| colour(state) == "pink");
+    let then = get(&board, "/history/1");
+    assert_eq!((colour(&then), &then["placed"]), (json!("teal"), &json!(0)));
+
+    let question = get(&board, "/history/1/back");
+    assert_eq!(
+        (&question["wires"], &question["cards"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(question["changed"], json!(["nodes/total.sql"]));
+    post(&board, "/history/1/back", &json!({ "id": question["id"] }));
+    board.until("back", |state| colour(state) == "teal");
+}

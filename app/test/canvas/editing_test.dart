@@ -4,11 +4,14 @@ import 'package:cakrawala_app/canvas/canvas.dart';
 import 'package:cakrawala_app/canvas/cards.dart';
 import 'package:cakrawala_app/canvas/room.dart';
 import 'package:cakrawala_app/canvas/tidy.dart';
+import 'package:cakrawala_app/canvas/wire_bar.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/far.dart';
+import 'package:cakrawala_app/parts/hint.dart';
 import 'package:cakrawala_app/parts/press.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas, Flow, View;
 import 'package:flutter_test/flutter_test.dart';
@@ -30,13 +33,35 @@ Flow cafeFlow({bool isOpen = false, bool hasChart = false}) {
 
 class Heard {
   final all = <String>[];
+
+  /// Whoever keeps the colours, as the core does.
+  void Function(Wire wire, String? colour)? onColour;
   Editing editing({Menu? menu, List<Widget> buttons = const []}) => Editing(
     onConnect: (from, to, at) => all.add('${from.step}.${from.result} to $to'), onPull: (from, at) => all.add('${from.step}.${from.result} out at $at'),
     onCut: (wire) => all.add('cut ${wire.from} ${wire.to}'), buttons: buttons, menu: menu, onCloseMenu: () => all.add('close'),
+    onColour: (wire, colour) {
+      all.add('${wire.from} to ${wire.to} is $colour');
+      onColour?.call(wire, colour);
+    },
   );
 }
 
 extension on WidgetTester {
+  /// A place on the wire, beside its middle, where the bar is not.
+  Offset onWire(Wire wire) {
+    final points = scene.ways[wire]!.points;
+    return inWindow(Offset.lerp(points.first.at, points.last.at, 0.4)!);
+  }
+
+  /// One of the colours on the bar of a wire.
+  Finder dot(String name) => find.byWidgetPredicate((one) => one is Hint && one.words == name);
+
+  /// Whether this colour is on the wire, a little beside its middle.
+  Future<bool> isPainted(Wire wire, Color colour) async {
+    final middle = inWindow(middleOf(scene.ways[wire]!.points));
+    return (await coloursIn(this, Rect.fromCenter(center: middle, width: 40, height: 12))).contains(colour);
+  }
+
   /// The point of a result, in the window.
   Offset pointOf(String step, String result) => inWindow(scene.startOf((step: step, result: result)));
 }
@@ -128,6 +153,135 @@ void main() {
     await tester.click(tester.gripOf('daily'));
     expect(tester.scene.picked, null);
   });
+
+  testWidgets('a wire gets a colour on its bar, and looks as usual again', (tester) async {
+    final heard = Heard(), flow = cafeFlow(), wire = flow.wires.firstWhere((wire) => wire.from == 'daily' && wire.to == 'forecast');
+    heard.onColour = (wire, colour) => tester.bed.colour(wire, colour);
+    await tester.open(Bed(flow: flow, editing: heard.editing()));
+    final canvas = Look.of(tester.element(find.byType(Canvas))).canvas;
+    expect([await tester.isPainted(wire, canvas.wire), await tester.isPainted(wire, canvas.wires['teal']!)], [true, false]);
+    await tester.click(tester.onWire(wire));
+    // The bar is below the middle of the wire, and says that nobody picked a colour.
+    final middle = tester.inWindow(middleOf(tester.scene.ways[wire]!.points)), bar = tester.getRect(find.byType(WireBar));
+    expect([bar.top - middle.dy, bar.center.dx - middle.dx], [closeTo(14, 0.5), closeTo(0, 0.5)]);
+    expect(tester.widget<WireBar>(find.byType(WireBar)).colour, null);
+    for (final name in ['As usual', 'Blue', 'Teal', 'Purple', 'Pink', 'Orange']) {
+      expect(tester.dot(name), findsOne, reason: name);
+    }
+    await tester.tap(tester.dot('Teal'));
+    await tester.pump();
+    expect([heard.all.last, tester.scene.picked], ['daily to forecast is teal', wire]);
+    expect(await tester.isPainted(wire, canvas.wires['teal']!), true);
+    // Not twice, because it has that one already.
+    final count = heard.all.length;
+    await tester.tap(tester.dot('Teal'));
+    expect(heard.all, hasLength(count));
+    await tester.tap(tester.dot('As usual'));
+    await tester.pump();
+    expect([heard.all.last, tester.bed.colours], ['daily to forecast is null', isEmpty]);
+    // A click elsewhere takes the bar away.
+    await tester.click(tester.boxOf('sales').center + const Offset(0, 250));
+    expect(find.byType(WireBar), findsNothing);
+    expect(await tester.isPainted(wire, canvas.wire), true);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('the bar of a wire can be used with the keyboard and by whoever hears it', (tester) async {
+    final hears = tester.ensureSemantics(), heard = Heard(), flow = cafeFlow(), wire = flow.wires.firstWhere((wire) => wire.from == 'sales');
+    heard.onColour = (wire, colour) => tester.bed.colour(wire, colour);
+    await tester.open(Bed(flow: flow, editing: heard.editing()));
+    await tester.click(tester.onWire(wire));
+    expect(find.bySemanticsLabel('The wire from sales to daily. Tab goes to its colours. Delete removes it.'), findsOne);
+    // It is the next one after the board.
+    await tester.key(LogicalKeyboardKey.tab);
+    expect(find.ancestor(of: find.byWidget(FocusManager.instance.primaryFocus!.context!.widget), matching: find.byType(WireBar)), findsOne);
+    await tester.key(LogicalKeyboardKey.arrowRight);
+    await tester.key(LogicalKeyboardKey.arrowRight);
+    expect(heard.all.sublist(heard.all.length - 2), ['sales to daily is blue', 'sales to daily is teal']);
+    SemanticsNode node(String label) => tester.getSemantics(find.bySemanticsLabel(label));
+    expect(node('Colour of the wire').value, 'Teal');
+    expect(node('Teal'), isSemantics(label: 'Teal', isChecked: true, isInMutuallyExclusiveGroup: true, hasTapAction: true));
+    expect(node('As usual'), isSemantics(label: 'As usual', isChecked: false, isInMutuallyExclusiveGroup: true, hasTapAction: true));
+    await tester.key(LogicalKeyboardKey.tab);
+    await tester.key(LogicalKeyboardKey.enter);
+    expect(heard.all.last, 'cut sales daily');
+    await tester.click(tester.onWire(wire));
+    expect(find.bySemanticsLabel('The wire from sales to daily, teal. Tab goes to its colours. Delete removes it.'), findsOne);
+    await tester.key(LogicalKeyboardKey.tab);
+    await tester.key(LogicalKeyboardKey.escape);
+    expect([find.byType(WireBar).evaluate(), tester.focused], [isEmpty, 'board']);
+    await tester.pump(const Duration(seconds: 1));
+    hears.dispose();
+  });
+
+  testWidgets('the wire of a chart can have a colour, but it stays', (tester) async {
+    final heard = Heard(), flow = cafeFlow(hasChart: true), wire = flow.wires.last;
+    await tester.open(Bed(flow: flow, editing: heard.editing()));
+    await tester.click(tester.onWire(wire));
+    expect([tester.scene.picked, find.text('Remove wire')], [wire, findsNothing]);
+    await tester.key(LogicalKeyboardKey.delete);
+    expect(heard.all.where((one) => one.startsWith('cut')), isEmpty);
+    await tester.tap(tester.dot('Pink'));
+    expect(heard.all.last, 'daily to cups is pink');
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a wire with a colour can still be told as picked, as one of the chosen card, and as calm', (tester) async {
+    final flow = cafeFlow(), wire = flow.wires.firstWhere((wire) => wire.from == 'daily' && wire.to == 'forecast'), heard = Heard();
+    await tester.open(Bed(flow: flow, colours: {wire: 'blue'}, editing: heard.editing()));
+    final canvas = Look.of(tester.element(find.byType(Canvas))).canvas, blue = canvas.wires['blue']!;
+    // How many pixels high the line is right beside its arrow, wherever it has all of its colour.
+    Future<int> thick(Color colour) async {
+      final middle = tester.inWindow(middleOf(tester.scene.ways[wire]!.points));
+      var most = 0;
+      for (var x = -20.0; x < -8; x++) {
+        var count = 0;
+        for (var y = -12.0; y < 12; y++) {
+          if ((await coloursIn(tester, Rect.fromLTWH(middle.dx.floor() + x, middle.dy.floor() + y, 1, 1))).contains(colour)) count++;
+        }
+        if (count > most) most = count;
+      }
+      return most;
+    }
+    final plain = await thick(blue);
+    expect(plain, greaterThan(0));
+    tester.bed.choose('forecast');
+    await tester.pump();
+    final own = await thick(blue);
+    tester.scene.picked = wire;
+    await tester.pump();
+    expect([own, await thick(blue)], everyElement(greaterThan(plain)));
+    tester.scene.picked = null;
+    tester.bed.choose('sales');
+    await tester.pump();
+    expect(await thick(blue), 0);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final theme in ['dark', 'light']) {
+    testWidgets('how wires with colours look, $theme', (tester) async {
+      final flow = cafeFlow(hasChart: true), heard = Heard(), wires = flow.wires;
+      Wire wire(String from, String to) => wires.firstWhere((wire) => wire.from == from && wire.to == to);
+      final colours = {wire('daily', 'chart'): 'teal', wire('daily', 'cups'): 'purple', wire('forecast', 'shopping'): 'orange', wire('sales', 'daily'): 'blue'};
+      await tester.open(Bed(
+        flow: flow, editing: heard.editing(), colours: colours,
+        face: (_, card) => Builder(builder: (context) => Center(child: Text(card.kind, style: Look.of(context).words()))),
+      ), theme: theme, size: const Size(1200, 640));
+      await tester.pump(const Duration(seconds: 1));
+      await see(tester, 'wires-$theme');
+      await tester.click(tester.onWire(wire('daily', 'forecast')));
+      await see(tester, 'wires-bar-$theme');
+      tester.bed.colour(wire('daily', 'forecast'), 'pink');
+      await tester.key(LogicalKeyboardKey.tab);
+      await see(tester, 'wires-picked-$theme');
+      tester.scene.picked = null;
+      tester.bed.choose('forecast');
+      await tester.pump();
+      await see(tester, 'wires-chosen-$theme');
+      expect(tester.takeException(), null);
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
 
   testWidgets('without somebody who edits, wires are only there to look at', (tester) async {
     final flow = cafeFlow();

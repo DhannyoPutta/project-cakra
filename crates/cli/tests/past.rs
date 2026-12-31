@@ -286,16 +286,20 @@ fn two_runs_are_compared() {
     );
 }
 
+const WIRE: &str = "layout/wire-x-start-start-output.toml";
+
 #[test]
 fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     let demo = demo();
     demo.write("layout/x.toml", "after = \"start\"\nby = [4, 0]\n");
+    demo.write(WIRE, "colour = \"teal\"\n");
     demo.write("stories/x.md", "As it is.");
     run(&demo);
     demo.write("nodes/x.sql", "SELECT a * 10 AS a FROM start");
     demo.write("stories/x.md", "Ten times.");
     demo.write("views/week.toml", "title = \"This week\"\n");
     fs::remove_file(demo.folder.path().join("layout/x.toml")).expect("delete");
+    demo.write(WIRE, "colour = \"pink\"\n");
     run(&demo);
     // This one never ran.
     demo.write("nodes/x.sql", "SELECT a * 20 AS a FROM start");
@@ -304,7 +308,7 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     let project = load(&demo);
     let now = present(&demo, Some(&project));
     let back = old.back(&demo, now);
-    let changed = vec!["nodes/x.sql", "stories/x.md"];
+    let changed = vec![WIRE, "nodes/x.sql", "stories/x.md"];
     assert_eq!(back.files(), (changed, vec!["layout/x.toml"]));
     assert_eq!(back.stays, BTreeSet::from(["views/week.toml".to_owned()]));
     assert_eq!(back.missing, BTreeSet::new());
@@ -318,6 +322,7 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
         read(&demo, "layout/x.toml"),
         "after = \"start\"\nby = [4, 0]\n"
     );
+    assert_eq!(read(&demo, WIRE), "colour = \"teal\"\n");
     assert_eq!(read(&demo, "views/week.toml"), "title = \"This week\"\n");
     assert_eq!(read(&demo, "stories/x.md"), "As it is.");
     let text = fs::read_to_string(before.join("nodes/x.sql")).expect("the version before");
@@ -336,7 +341,7 @@ fn bringing_a_run_back_writes_its_files_and_keeps_the_present_ones() {
     assert!(old.back(&demo, now).is_empty());
     let mine = Old::new(&demo, 3);
     let back = mine.back(&demo, now);
-    assert_eq!(back.files().0, ["nodes/x.sql", "stories/x.md"]);
+    assert_eq!(back.files().0, [WIRE, "nodes/x.sql", "stories/x.md"]);
     back.write(demo.home.path(), now, &demo.store, &mut own)
         .expect("written");
     assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 20 AS a FROM start");
@@ -809,8 +814,10 @@ fn the_command_lists_and_compares() {
 #[test]
 fn a_run_comes_back_after_a_yes() {
     let demo = demo();
+    demo.write(WIRE, "colour = \"teal\"\n");
     run(&demo);
     demo.write("nodes/x.sql", "SELECT a * 10 AS a FROM start");
+    demo.write(WIRE, "colour = \"pink\"\n");
     run(&demo);
     let back = |answer| {
         let answers = [("Bring it back? [y/N] ", answer)];
@@ -819,6 +826,9 @@ fn a_run_comes_back_after_a_yes() {
     let (code, screen) = back("n\n");
     assert_eq!(code, Some(0), "{screen}");
     assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 10 AS a FROM start");
+    let colours = "Colours on the board as they were then: 1 wire";
+    assert!(screen.contains(colours), "{screen}");
+    assert!(!screen.contains("1 card"), "{screen}");
     let (code, screen) = back("y\n");
     assert_eq!(code, Some(0), "{screen}");
     assert!(
