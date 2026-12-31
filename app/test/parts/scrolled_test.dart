@@ -66,4 +66,12 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     expect(copied, text);
   });
+
+  testWidgets('the right button has a menu to copy what is marked', (tester) async {
+    await show(tester, Scrolled.one(isText: true, const Text('one two')), size: const Size(500, 400));
+    await tester.tapAt(tester.getCenter(find.text('one two')), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+    await tester.pump();
+    expect(find.text('Select all'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.desktop());
 }

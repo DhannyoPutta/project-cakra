@@ -150,7 +150,7 @@ class ScrolledState extends State<Scrolled> {
     all = isText
         ? DefaultSelectionStyle(
             selectionColor: main.withValues(alpha: 0.4), mouseCursor: SystemMouseCursors.text,
-            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region),
+            child: SelectableRegion(focusNode: _focus, selectionControls: _controls, contextMenuBuilder: (_, region) => _TextMenu(region),
                 child: all),
           )
         : Focus(focusNode: _focus, child: GestureDetector(excludeFromSemantics: true, onTap: _focus.requestFocus, child: all));
@@ -192,6 +192,11 @@ class _High extends InheritedWidget {
   @override
   bool updateShouldNotify(_High old) => old.high != high;
 }
+
+/// Without handles. Flutter shows our menu only for controls of this kind.
+class _Controls extends EmptyTextSelectionControls with TextSelectionHandleControls {}
+
+final _controls = _Controls();
 
 /// Behind the right button, for words that can be marked.
 class _TextMenu extends StatelessWidget {
