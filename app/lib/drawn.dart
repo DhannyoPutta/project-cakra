@@ -39,7 +39,8 @@ final cardParts = CardParts(
   page: (context, page) => _pageOr(page.bytes, '${page.result} of ${page.step}'),
 );
 
-Widget cardOf(BuildContext context, Shown card, {required Project state, required Set<String> coming}) => ViewCard(shows: card, state: state, coming: coming, parts: cardParts);
+Widget cardOf(BuildContext context, Shown card, {required Project state, required Set<String> coming, ({CardNow card, Widget? more})? signs}) =>
+    ViewCard(shows: card, state: state, coming: coming, parts: cardParts, card: signs?.card, more: signs?.more);
 
 /// A result that is a page or a drawing.
 Widget pageOf(Seen step, Result result) => Load<Uint8List>(

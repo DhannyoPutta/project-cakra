@@ -19,6 +19,7 @@ import 'core/here.dart';
 import 'core/server.dart';
 import 'desk.dart';
 import 'drawn.dart';
+import 'giving/giving.dart';
 import 'history/history_tab.dart';
 import 'history/then.dart';
 import 'history/top.dart';
@@ -83,6 +84,8 @@ class _BoardState extends State<Board> {
   /// Around the canvas, and around that and all tabs.
   final _cards = FocusNode(skipTraversal: true, canRequestFocus: false), _inside = FocusNode(skipTraversal: true, canRequestFocus: false);
 
+  late final _giving = Giving(desk.toasts);
+
   late final _onlyProject = BarOf.ofProjectOnly();
 
   /// Of all of it, which has more than the window shows if that `_isLow`.
@@ -104,6 +107,7 @@ class _BoardState extends State<Board> {
   @override
   void dispose() {
     widget.leaving.remove(widget.at);
+    _giving.dispose();
     desk.dispose();
     _way.dispose();
     _cards.dispose();
@@ -125,10 +129,10 @@ class _BoardState extends State<Board> {
   }
 
   @override
-  Widget build(BuildContext context) => Here(server: widget.server, child: Stack(children: [
+  Widget build(BuildContext context) => Here(server: widget.server, child: CanGive(giving: _giving, child: Stack(children: [
     Positioned.fill(child: ListenableBuilder(listenable: desk, builder: (context, _) => _whole())),
     Positioned.fill(child: Toast(desk.toasts, above: desk.around)),
-  ]));
+  ])));
 
   Widget _whole() {
     final top = _top(), hasCards = desk.good != null || desk.then != null || desk.state.mistakes != null;

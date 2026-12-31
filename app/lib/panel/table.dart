@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/here.dart';
 import '../core/server.dart';
+import '../giving/of_step.dart';
 import '../hold.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
@@ -93,7 +94,7 @@ class _ResultTableState extends State<ResultTable> {
     final canSift = !sift.isNothing || table.rows.length > 1;
     return Stack(children: [
       TableGrid(
-        table, isBand: true, bar: SiftBar(title: title, canSift: canSift, sifter: sifter, table: table), below: said,
+        table, isBand: true, bar: SiftBar(title: title, canSift: canSift, sifter: sifter, table: table, give: giveTable(_server!, widget.step, widget.result, sifter)), below: said,
         after: table.rows.isEmpty ? (sift.isPart ? 'No row fits.' : 'No rows.') : null, onEnd: table.hasMore && problem == null ? sifter.more : null,
         head: !canSift ? null : (column) => _Head(
           column: column.name, type: _typeOf(column), sort: sift.sort, isFiltered: sift.filters.any((one) => one.column == column.name), isOpen: _open == column.name,

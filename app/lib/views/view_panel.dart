@@ -7,12 +7,13 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
 import '../state.dart';
+import 'card_parts.dart' show CardNow;
 import 'views.dart' show Shown, WrongLine;
 
 /// What is on a card, without the ground that it stands on. `coming` are the steps that a proposal
 /// changes: what is not there or wrong now can be there after it. The results come from
-/// `Here.of(context)`.
-typedef CardOf = Widget Function(BuildContext context, Shown card, {required Project state, required Set<String> coming});
+/// `Here.of(context)`. With `signs`, one can copy and save its chart.
+typedef CardOf = Widget Function(BuildContext context, Shown card, {required Project state, required Set<String> coming, ({CardNow card, Widget? more})? signs});
 
 /// What is wrong in a view, and where in its file.
 class WrongInView extends StatelessWidget {

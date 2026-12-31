@@ -144,6 +144,9 @@ abstract final class Signs {
   static const tick = 'm3 8.5l3.4 3.4l6.6-7.6';
   /// Some of several are ticked.
   static const some = 'm3.5 8h9';
+  /// Two sheets, and an arrow into a tray.
+  static const copy = 'M6.5 5.5h6q1 0 1 1v6q0 1-1 1h-6q-1 0-1-1v-6q0-1 1-1zM3.5 10.5q-1 0-1-1v-6q0-1 1-1h6q1 0 1 1';
+  static const download = 'M8 2.5v7.5m-3-3l3 3l3-3M2.8 11.5v1.2q0 1 1 1h8.4q1 0 1-1v-1.2';
   /// Beside the name of a column.
   static const filter = 'm2 3h12l-4.7 5.6v4.6l-2.6-1.4v-3.2z';
 }

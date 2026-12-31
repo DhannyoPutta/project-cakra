@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/door.dart';
 import '../core/here.dart';
+import '../giving/give_buttons.dart';
 import '../look/path.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
@@ -17,6 +18,7 @@ import '../parts/field.dart';
 import '../parts/hint.dart';
 import '../parts/menu.dart';
 import '../parts/message.dart';
+import '../parts/on_line.dart';
 import '../parts/popup.dart';
 import '../parts/tag.dart';
 import '../state.dart';
@@ -28,13 +30,14 @@ const roomy = 620.0;
 
 /// What the table is, and the search and the filters.
 class SiftBar extends StatefulWidget {
-  const SiftBar({super.key, required this.title, required this.canSift, required this.sifter, required this.table});
+  const SiftBar({super.key, required this.title, required this.canSift, required this.sifter, required this.table, this.give});
   final ({String name, String from}) title;
 
   /// Nobody searches one row.
   final bool canSift;
   final Sifter sifter;
   final Rows table;
+  final Give? give;
 
   static const height = Heights.row + 2 * Gaps.s;
 
@@ -53,12 +56,12 @@ class _SiftBarState extends State<SiftBar> {
 
   @override
   Widget build(BuildContext context) {
-    final SiftBar(:title, :canSift, :sifter, :table) = widget;
+    final SiftBar(:title, :canSift, :sifter, :table, :give) = widget;
     final look = Look.of(context), colours = look.colours, sift = sifter.sift, filters = sift.filters;
     Widget words(String words, TextStyle style) =>
         Hint(words: words, child: Text(words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: style));
     return Container(
-      height: SiftBar.height, padding: const EdgeInsets.only(left: Gaps.l, right: Gaps.xxl), color: colours.panel,
+      height: SiftBar.height, padding: const EdgeInsets.symmetric(horizontal: Gaps.l), color: colours.panel,
       child: CustomMultiChildLayout(delegate: _InBar(), children: [
         LayoutId(id: 'sign', child: CustomPaint(size: const Size.square(18), painter: _TableSign(colours.main, colours.panel))),
         LayoutId(id: 'name', child: Semantics(header: true, child: words(title.name, look.words(size: Fonts.title, line: 22, weight: Fonts.strong)))),
@@ -79,10 +82,11 @@ class _SiftBarState extends State<SiftBar> {
               }),
           ]),
         ))),
-        LayoutId(id: 'many', child: Semantics(liveRegion: true, child: Text(
+        LayoutId(id: 'many', child: OrNothing(child: Semantics(liveRegion: true, child: Text(
           sifter.isSlow ? 'Reading all rows…' : sizeWords(sift, table), maxLines: 1, softWrap: false,
           style: look.words(size: Fonts.small, line: 22, colour: colours.soft),
-        ))),
+        )))),
+        if (give != null) LayoutId(id: 'give', child: OnLine(child: GiveButtons(give))),
         if (sifter.isSlow) LayoutId(id: 'stop', child: Button('Stop', isLow: true, onPress: sifter.stop)),
       ]),
     );
@@ -90,10 +94,10 @@ class _SiftBarState extends State<SiftBar> {
 }
 
 /// In one line. Where it is narrow, first the place of the file gets shorter, then the filters and
-/// the search, and then the name.
+/// the search, and then the name. If that is not enough, it does not say how large the table is.
 class _InBar extends MultiChildLayoutDelegate {
   _InBar();
-  static const _search = 200.0, _least = 120.0, _called = 0.45;
+  static const _search = 200.0, _least = 120.0, _called = 0.45, _leastName = 48.0;
 
   @override
   void performLayout(Size size) {
@@ -102,13 +106,19 @@ class _InBar extends MultiChildLayoutDelegate {
     void put(String id, double x, double high) => positionChild(id, Offset(x, ((size.height - high) / 2).roundToDouble()));
     var x = lay('sign', size.width) + Gaps.s, end = size.width;
     put('sign', 0, 18);
-    for (final (id, high) in [('stop', Heights.low), ('many', 22.0)]) {
-      if (!hasChild(id)) continue;
-      end -= lay(id, size.width);
-      put(id, end, high);
+    void atEnd(String id, double high, [double most = double.infinity]) {
+      final wide = lay(id, most);
+      if (wide == 0) return;
+      put(id, end -= wide, high);
       end -= Gaps.s;
     }
-    final most = _called * size.width, name = lay('name', most);
+
+    atEnd('give', Fonts.line);
+    atEnd('stop', Heights.low);
+    // What the search needs, with what is around it.
+    final others = hasChild('search') ? _least + 2 * Gaps.s : 0.0;
+    atEnd('many', 22, max(0, end - x - _leastName - others));
+    final most = min(_called * size.width, max(0.0, end - x - others)), name = lay('name', most);
     put('name', x, 22);
     x += name + Gaps.s;
     if (hasChild('from')) {

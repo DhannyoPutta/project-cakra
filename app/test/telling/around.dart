@@ -3,7 +3,9 @@
 import 'dart:typed_data';
 
 import 'package:cakrawala_app/core/here.dart';
+import 'package:cakrawala_app/giving/giving.dart';
 import 'package:cakrawala_app/look/theme.dart';
+import 'package:cakrawala_app/parts/toast.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/saving/save.dart';
 import 'package:cakrawala_app/views/card_parts.dart';
@@ -44,9 +46,10 @@ final parts = CardParts(
 
 /// Shows it in a window with a page that scrolls, as the panel does.
 Future<void> put(WidgetTester tester, Told core, Widget child, {Size size = const Size(1100, 900), String theme = 'dark', bool scrolls = true}) async {
-  await show(
-    tester, Here(server: core.server, child: scrolls ? SingleChildScrollView(padding: const EdgeInsets.all(Gaps.l), child: child) : child), size: size, theme: theme,
-  );
+  final toasts = Toasts(), giving = Giving(toasts);
+  addTearDown(toasts.dispose);
+  addTearDown(giving.dispose);
+  await show(tester, Here(server: core.server, child: CanGive(giving: giving, child: scrolls ? SingleChildScrollView(padding: const EdgeInsets.all(Gaps.l), child: child) : child)), size: size, theme: theme);
   await settle(tester);
 }
 

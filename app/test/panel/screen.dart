@@ -8,6 +8,7 @@ import 'package:cakrawala_app/code/edits.dart';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/here.dart';
 import 'package:cakrawala_app/core/server.dart';
+import 'package:cakrawala_app/giving/giving.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/panel/areas.dart';
 import 'package:cakrawala_app/panel/arranging.dart';
@@ -19,6 +20,7 @@ import 'package:cakrawala_app/parts/field.dart';
 import 'package:cakrawala_app/parts/press.dart';
 import 'package:cakrawala_app/parts/scrolled.dart';
 import 'package:cakrawala_app/parts/tabs.dart';
+import 'package:cakrawala_app/parts/toast.dart';
 import 'package:cakrawala_app/state.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,6 +45,7 @@ class Screen {
     changes = Changes(server, save: (_) async => null, forget: (_) {}, onGone: (_, _) {});
     edits = Edits(server, 'code');
     telling = Edits(server, 'story');
+    giving = Giving(toasts);
   }
 
   Project state;
@@ -52,6 +55,8 @@ class Screen {
   late final Arranging arranging;
   late final Changes changes;
   late final Edits edits, telling;
+  final toasts = Toasts();
+  late final Giving giving;
   RunThis runThis;
   Widget? question;
   OpenTabs open = (picked: const [], before: const []);
@@ -77,6 +82,8 @@ class Screen {
     changes.dispose();
     edits.dispose();
     telling.dispose();
+    giving.dispose();
+    toasts.dispose();
   }
 }
 
@@ -97,7 +104,7 @@ class ScreenViewState extends State<ScreenView> {
   @override
   Widget build(BuildContext context) {
     final of = widget.of, colours = Look.of(context).colours;
-    return Here(server: of.server, child: ColoredBox(color: colours.page, child: Padding(padding: widget.padding, child: Areas(
+    return Here(server: of.server, child: CanGive(giving: of.giving, child: ColoredBox(color: colours.page, child: Padding(padding: widget.padding, child: Areas(
       arranging: of.arranging, question: of.question, openOf: (tabs) => shownIn(of.seen, tabs, of.order).tab, onMoved: (tab) => again(() => of.pick(tab)),
       cards: Container(key: const ValueKey('the cards'), decoration: BoxDecoration(color: colours.panel, borderRadius: BorderRadius.circular(8))),
       area: (bar) {
@@ -114,7 +121,7 @@ class ScreenViewState extends State<ScreenView> {
           ),
         );
       },
-    ))));
+    )))));
   }
 }
 

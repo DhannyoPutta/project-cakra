@@ -15,6 +15,7 @@ import '../look/wear.dart';
 import '../named.dart';
 import '../parts/far.dart';
 import '../parts/hint.dart';
+import '../parts/on_line.dart';
 import '../parts/photo.dart';
 import '../state.dart';
 import 'card_parts.dart';
@@ -115,10 +116,7 @@ class TitleLine extends StatelessWidget {
             ?age,
           ],
         )),
-        // Higher than the line that it stands in, and makes that no higher.
-        if (more != null) SizedBox(width: Gaps.s + Heights.low - Gaps.xs, height: Fonts.line, child: OverflowBox(
-          alignment: Alignment.centerLeft, maxWidth: double.infinity, maxHeight: Heights.low, child: Padding(padding: const EdgeInsets.only(left: Gaps.s), child: more),
-        )),
+        if (more case final more?) OnLine(child: Padding(padding: const EdgeInsets.only(left: Gaps.s), child: more)),
       ]),
     );
   }
@@ -169,7 +167,7 @@ class ViewCard extends StatelessWidget {
   /// Hears which chart shows, for whoever saves it.
   final CardNow? card;
 
-  /// The dots of its menu.
+  /// What one can do with it: its signs at the right.
   final Widget? more;
 
   /// The steps that a proposal changes. What is not there or wrong now can be there after it.

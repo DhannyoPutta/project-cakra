@@ -56,6 +56,19 @@ void main() {
     hold.dispose();
   });
 
+  testWidgets('its charts can be copied and saved, and nothing else', (tester) async {
+    text = '# As it was\n\n$_card';
+    final before = core.answer;
+    core.answer = (path, body) => path == '/stories/cards'
+        ? {'cards': [{'title': 'Cups then', 'across': 'day', 'draw': [{'way': 'line', 'from': 'daily', 'columns': ['cups']}]}]} : before!(path, body);
+    final hold = tester.ensureSemantics();
+    await show_(tester);
+    expect(press('Copy the chart, the card Cups then'), findsOne);
+    expect(press('Download the chart, the card Cups then'), findsOne);
+    expect(find.bySemanticsLabel(RegExp('More about')), findsNothing);
+    hold.dispose();
+  });
+
   testWidgets('the keyboard scrolls it, also after a click in its words', (tester) async {
     text = [for (var i = 1; i < 60; i++) 'Line $i.'].join('\n\n');
     await show_(tester);

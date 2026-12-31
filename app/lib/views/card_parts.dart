@@ -61,13 +61,13 @@ class CardNow {
 
   void dispose() => isTaken.dispose();
 
-  Future<Uint8List?> picture() async {
+  Future<Uint8List?> picture({double at = sharp}) async {
     isTaken.value = true;
     try {
       await WidgetsBinding.instance.endOfFrame;
       final place = around.currentContext?.findRenderObject();
       if (place is! RenderRepaintBoundary) return null;
-      final seen = await place.toImage(pixelRatio: sharp), recorder = PictureRecorder();
+      final seen = await place.toImage(pixelRatio: at), recorder = PictureRecorder();
       Canvas(recorder)
         ..drawColor(paper, BlendMode.src)
         ..drawImage(seen, Offset.zero, Paint());

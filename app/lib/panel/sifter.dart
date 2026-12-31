@@ -64,6 +64,9 @@ class Sifter extends Teller {
 
   Sift get sift => _sift;
 
+  /// The order and the filters of the rows that are there now.
+  Sift get shown => _shown.sift;
+
   /// The rows until now. They can be of an earlier question while the next ones are on their way.
   Rows? get table => _table;
   String? get problem => _problem;

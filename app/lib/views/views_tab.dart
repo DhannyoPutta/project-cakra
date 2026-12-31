@@ -112,7 +112,7 @@ class _One extends StatelessWidget {
       // If somebody else changes the file, another card can stand here.
       about: jsonEncode(showsOf(card)),
       onChange: mistake == null ? () => viewing.begin(view, at) : null, onDelete: () => viewing.deleteCard(view, at), isSending: viewing.isSending,
-      saves: saves, onSave: (card, way) => parts.give(card, title: saves!, way: way),
+      saves: saves, onSave: (card, way) => parts.give(card, title: saves!, way: way), what: ('view', view.name, at),
       builder: (context, now, more, below) => RepaintBoundary(key: now.around, child: CardGround(
         isWrong: mistake != null, label: title ?? 'Card ${at + 1}',
         child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
