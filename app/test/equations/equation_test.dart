@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:cakrawala_app/equations/equation.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:flutter/rendering.dart';
@@ -79,5 +81,54 @@ void main() {
     await show(tester, const Equation(r'\frac{a}{b}'), theme: 'light');
     expect(tester.getSize(find.byType(SingleChildScrollView)).height, greaterThan(before.height));
     expect(tester.takeException(), isNull);
+  });
+
+  group('what it paints stays near its place', () {
+    /// Where anything is painted that is not there with another text of the same size.
+    Future<Rect> painted(WidgetTester tester, Widget widget) async {
+      Future<Uint8List> pixels(Widget shown) async {
+        await show(tester, Center(child: SizedBox(width: 600, child: Column(mainAxisSize: MainAxisSize.min, children: [shown]))));
+        expect(tester.takeException(), isNull);
+        final boundary = tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first);
+        return (await tester.runAsync(() async => (await (await boundary.toImage()).toByteData())!.buffer.asUint8List()))!;
+      }
+
+      final own = await pixels(widget), empty = await pixels(const SizedBox());
+      var place = Rect.zero;
+      for (var i = 0; i < own.length; i += 4) {
+        if (own[i] == empty[i] && own[i + 1] == empty[i + 1] && own[i + 2] == empty[i + 2]) continue;
+        final one = Rect.fromLTWH((i ~/ 4 % 1440).toDouble(), (i ~/ 4 ~/ 1440).toDouble(), 1, 1);
+        place = place == Rect.zero ? one : place.expandToInclude(one);
+      }
+      return place;
+    }
+
+    const large = r'\Huge\smash{\color{red}\rule[-15em]{30em}{30em}}';
+    // A wider one can be moved, and shows only in its place.
+    const small = r'x\smash{\rule[-15em]{20em}{30em}}';
+    testWidgets('on its own line', (tester) async {
+      final place = await painted(tester, const Equation('$small\\rlap{$large}'));
+      expect(place.height, inInclusiveRange(20, 120));
+      expect([place.left >= 380, place.right <= 1060], [true, true], reason: '$place');
+    });
+
+    testWidgets('between words', (tester) async {
+      for (final text in [large, '\\rlap{$large}', '\\llap{$large}', r'\kern-30em\rule{30em}{1em}\kern30em']) {
+        await show(tester, Align(child: SizedBox(width: 600, child: Builder(builder: (context) => Text.rich(TextSpan(children: equationSpans(text, Look.of(context))))))));
+        final line = tester.getRect(find.byType(RichText).first), place = await painted(tester, Builder(builder: (context) => Text.rich(TextSpan(children: equationSpans(text, Look.of(context))))));
+        expect(line.inflate(50).expandToInclude(place) == line.inflate(50), isTrue, reason: '$text: $place around $line');
+      }
+    });
+
+    testWidgets('but nothing usual is cut', (tester) async {
+      for (final (one, other) in [
+        (r'\smash{\int_0^1 x\,dx}', r'\int_0^1 x\,dx'), (r'\smash{\begin{pmatrix}a\\b\\c\end{pmatrix}}', r'\begin{pmatrix}a\\b\\c\end{pmatrix}'),
+        (r'\smash[b]{\underbrace{a+b}_{n}}', r'\underbrace{a+b}_{n}'), (r'\smash{\frac{\frac{a}{b}}{\frac{c}{d}}}', r'\frac{\frac{a}{b}}{\frac{c}{d}}'),
+        (r'\rlap{\text{ by the first rule}}', r'\text{ by the first rule}'), (r'\llap{\text{by the first rule }}', r'\text{by the first rule }'),
+      ]) {
+        final cut = await painted(tester, Equation(one)), whole = await painted(tester, Equation(other));
+        expect([cut.width, cut.height], [closeTo(whole.width, 1.1), closeTo(whole.height, 1.1)], reason: one);
+      }
+    });
   });
 }
