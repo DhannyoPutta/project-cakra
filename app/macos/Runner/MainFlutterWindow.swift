@@ -10,6 +10,9 @@ class MainFlutterWindow: NSWindow {
   private let isAway = !(ProcessInfo.processInfo.environment["APP_AWAY"] ?? "").isEmpty
   private var channel: FlutterMethodChannel?
 
+  // Where somebody can take the window, from its top left corner (`lib/system/own_frame.dart`).
+  private var free: [NSRect] = []
+
   override var canBecomeKey: Bool { !isAway }
   override var canBecomeMain: Bool { !isAway }
   // The Mac would move it back onto the screen.
@@ -21,6 +24,12 @@ class MainFlutterWindow: NSWindow {
     let view = FlutterViewController()
     contentViewController = view
     title = "Cakrawala"
+    // The app draws the whole window, and the Mac only its three round buttons above that.
+    styleMask.insert(.fullSizeContentView)
+    titlebarAppearsTransparent = true
+    titleVisibility = .hidden
+    // Or the Mac would move the window also where somebody takes a tab.
+    isMovable = false
     setContentSize(NSSize(width: 1440, height: 900))
     center()
     if isAway {
@@ -41,6 +50,11 @@ class MainFlutterWindow: NSWindow {
       self.answer(call.method, call.arguments as? [Any?] ?? [], on: view, result)
     }
     self.channel = channel
+    for (name, isFull) in [(NSWindow.didEnterFullScreenNotification, true), (NSWindow.willExitFullScreenNotification, false)] {
+      NotificationCenter.default.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+        self?.channel?.invokeMethod("full", arguments: [isFull])
+      }
+    }
     registerForDraggedTypes([.fileURL])
     super.awakeFromNib()
   }
@@ -60,6 +74,19 @@ class MainFlutterWindow: NSWindow {
     case "look":
       appearance = NSAppearance(named: with[0] as? Bool == true ? .darkAqua : .aqua)
       show(page: with[1] as? Int ?? 0, on: view)
+      result(nil)
+    case "frame":
+      let sides = with[0] as? [Double] ?? []
+      free = stride(from: 0, to: sides.count - 3, by: 4).map { NSRect(x: sides[$0], y: sides[$0 + 1], width: sides[$0 + 2] - sides[$0], height: sides[$0 + 3] - sides[$0 + 1]) }
+      result(nil)
+    case "toggle":
+      toggleFullScreen(nil)
+      result(nil)
+    case "minimize":
+      miniaturize(nil)
+      result(nil)
+    case "close":
+      performClose(nil)
       result(nil)
     case "folder":
       let panel = NSOpenPanel()
@@ -90,11 +117,26 @@ class MainFlutterWindow: NSWindow {
     }
   }
 
+  // On a free place, the window does what it does with a bar of its own. All else is for Flutter.
+  override func sendEvent(_ event: NSEvent) {
+    // The Mac counts from below.
+    let at = NSPoint(x: event.locationInWindow.x, y: (contentView?.frame.height ?? 0) - event.locationInWindow.y)
+    guard event.type == .leftMouseDown, free.contains(where: { $0.contains(at) }) else { return super.sendEvent(event) }
+    if event.clickCount == 1 {
+      performDrag(with: event)
+    } else if event.clickCount == 2 {
+      switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+      case "None": break
+      case "Minimize": performMiniaturize(nil)
+      default: performZoom(nil)
+      }
+    }
+  }
+
   // Files that somebody drags above the window, and lets go there.
   @objc func draggingEntered(_ drag: NSDraggingInfo) -> NSDragOperation { .copy }
   @objc func performDragOperation(_ drag: NSDraggingInfo) -> Bool {
     let files = drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-    // The Mac counts from below.
     let at = drag.draggingLocation, height = contentView?.frame.height ?? 0
     channel?.invokeMethod("dropped", arguments: [Double(at.x), Double(height - at.y), files.map(\.path)])
     return !files.isEmpty
