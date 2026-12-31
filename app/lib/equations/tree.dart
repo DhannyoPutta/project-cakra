@@ -223,12 +223,12 @@ class Grid extends Node {
   final List<List<List<Node>>> rows;
   final List<Column> columns;
 
-  /// What is added below each row, and how many lines are before each row and after the last.
+  /// What is added below each row, and the lines before each row and after the last. `true` is a dashed one.
   final List<Space?> gaps;
-  final List<int> lines;
+  final List<List<bool>> lines;
 
-  /// How many lines stand before a column, and after the last.
-  final Map<int, int> bars;
+  /// The lines that stand before a column, and after the last.
+  final Map<int, List<bool>> bars;
   final int level;
   final double stretch;
 

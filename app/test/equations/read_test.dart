@@ -132,7 +132,7 @@ void main() {
       r'\frac', r'\sqrt', '{', '}', '[', ']', '^', '_', "'", r'\left(', r'\right)', r'\left', r'\right', r'\middle|', r'\begin{matrix}', r'\end{matrix}',
       r'\begin{cases}', r'\end{cases}', '&', r'\\', 'x', '1', '+', '=',
       r'\text', r'\sum', r'\limits', r'\int', r'\hat', r'\color{red}', r'\displaystyle', ' ', r'$', r'\mathbf', '😀', 'é', r'\', '%', '\n', r'\substack',
-      r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\dots', ',',
+      r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\hdashline', r'\begin{array}{c:c}', r'\begin{drcases}', r'\end{drcases}', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
       r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\cancel', r'\sout', r'\colorbox{red}', r'\fcolorbox', r'\rule{1em}', r'\rule[-9em]', '{2pt}', r'\smash', '[t]', r'\mathstrut',
       r'\underbar', r'\bra', r'\Ket', r'\Braket', r'\Set', r'\set', '|', r'\|', r'\vdots', r'\bmod', r'\iff', '~',

@@ -585,16 +585,10 @@ class _Reader {
 
   // ---- Rows and columns.
 
-  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<int> lines) grid) {
+  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<List<bool>> lines) grid) {
     if (++depth > _deepest) throw const Mistake('it is too deep');
-    final rows = <List<List<Node>>>[], gaps = <Space?>[], lines = <int>[];
-    int linesHere() {
-      var count = 0;
-      while (_skip(r'\hline')) {
-        count++;
-      }
-      return count;
-    }
+    final rows = <List<List<Node>>>[], gaps = <Space?>[], lines = <List<bool>>[];
+    List<bool> linesHere() => [for (var next = _peek(); next == r'\hline' || next == r'\hdashline'; next = _peek()) _take() == r'\hdashline'];
 
     lines.add(linesHere());
     var row = <List<Node>>[];
@@ -616,7 +610,7 @@ class _Reader {
       rows.removeLast();
       gaps.removeLast();
     } else {
-      lines.add(0);
+      lines.add(const []);
     }
     depth--;
     return grid(rows, gaps, lines);
@@ -639,10 +633,10 @@ class _Reader {
       switch (plain) {
         case 'array' || 'darray':
           final spec = _raw().replaceAll(' ', '');
-          final columns = <Column>[], bars = <int, int>{};
+          final columns = <Column>[], bars = <int, List<bool>>{};
           for (final letter in spec.split('')) {
             if (letter == '|' || letter == ':') {
-              bars[columns.length] = (bars[columns.length] ?? 0) + 1;
+              (bars[columns.length] ??= []).add(letter == ':');
             } else if (const {'l', 'c', 'r'}.contains(letter)) {
               columns.add((side: letter, before: null, after: null));
             } else {
@@ -658,12 +652,12 @@ class _Reader {
             rows: rows, gaps: gaps, lines: lines, level: 2, stretch: 0.5, isSmall: true,
             columns: [for (var i = 0; i < _width(rows); i++) (side: 'c', before: i == 0 ? 0 : null, after: i == _width(rows) - 1 ? 0 : null)],
           ));
-        case 'cases' || 'dcases' || 'rcases':
+        case 'cases' || 'dcases' || 'rcases' || 'drcases':
           final grid = _rows((rows, gaps, lines) => Grid(
-            rows: rows, gaps: gaps, lines: lines, level: plain == 'dcases' ? 0 : 1, stretch: 1.2,
+            rows: rows, gaps: gaps, lines: lines, level: plain.startsWith('d') ? 0 : 1, stretch: 1.2,
             columns: const [(side: 'l', before: 0, after: 1), (side: 'l', before: 0, after: 0)],
           ));
-          node = Fenced(plain == 'rcases' ? '' : '{', [grid], plain == 'rcases' ? '}' : '');
+          node = plain.contains('r') ? Fenced('', [grid], '}') : Fenced('{', [grid], '');
         case 'aligned' || 'align' || 'split' || 'alignedat' || 'alignat':
           final isAt = plain.endsWith('at');
           if (isAt) _raw();

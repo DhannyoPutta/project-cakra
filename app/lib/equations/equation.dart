@@ -201,6 +201,13 @@ class _RenderDrawn extends RenderBox {
         final line = max(1.0, frame * _em), paint = Paint()..color = _in(colour)..style = PaintingStyle.stroke..strokeWidth = line;
         final rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em).deflate(line / 2);
         strokes.add((canvas, offset) => canvas.drawRect(rect.shift(offset), paint));
+      case Rule(:final colour, isDashed: true):
+        final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, y * _em);
+        strokes.add((canvas, offset) {
+          for (final piece in _dashes(_sharp(rect.shift(offset)))) {
+            canvas.drawRect(piece, paint);
+          }
+        });
       case Rule(:final colour, :final isJoined):
         final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em);
         strokes.add((canvas, offset) => canvas.drawRect(isJoined ? rect.shift(offset) : _sharp(rect.shift(offset)), paint));
@@ -217,6 +224,16 @@ class _RenderDrawn extends RenderBox {
           canvas.restore();
         });
     }
+  }
+
+  /// Pieces three times as long as the line is thick, with nearly as much between them. It starts and ends with one.
+  static Iterable<Rect> _dashes(Rect line) {
+    final isUp = line.width < line.height, long = isUp ? line.height : line.width, piece = 3 * (isUp ? line.width : line.height);
+    final count = ((long / piece - 1) / 2).ceil().clamp(1, 1000), step = (long - piece) / count;
+    return [
+      for (var i = 0; i <= count; i++)
+        isUp ? Rect.fromLTWH(line.left, line.top + i * step, line.width, piece) : Rect.fromLTWH(line.left + i * step, line.top, piece, line.height),
+    ];
   }
 
   /// A thin line is at least one pixel thick and starts at a whole one. Between two, it would be grey.

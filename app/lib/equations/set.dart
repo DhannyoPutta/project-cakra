@@ -49,12 +49,13 @@ class Empty extends Box {
 
 /// A straight line, or a frame with a line of this thickness.
 class Rule extends Box {
-  Rule(this.colour, double width, double height, {double depth = 0, this.frame, this.isJoined = false}) : super(width, height, depth);
+  Rule(this.colour, double width, double height, {double depth = 0, this.frame, this.isJoined = false, this.isDashed = false}) : super(width, height, depth);
   final int? colour;
   final double? frame;
 
   /// It goes on from a sign, so that it has to stay where it is.
   final bool isJoined;
+  final bool isDashed;
 }
 
 /// A drawing from `shapes.dart`: `path` with its first point at the top left, `across` and `down` for
@@ -841,12 +842,12 @@ class _Setter {
   Box _grid(Grid grid, _Way way) {
     final scale = way.scale, rule = 0.04 * scale, apart = grid.isSmall ? 0.2778 * 0.7 : 0.5 * scale;
     final skip = grid.stretch * 1.2 * scale, inner = way.to(level: grid.level);
-    final rows = <({double y, List<Box> cells})>[], lines = <double>[];
+    final rows = <({double y, List<Box> cells})>[], lines = <({double y, bool isDashed})>[];
     var total = 0.0;
     void linesBefore(int row) {
-      for (var i = 0; i < (grid.lines.elementAtOrNull(row) ?? 0); i++) {
+      for (final (i, isDashed) in (grid.lines.elementAtOrNull(row) ?? const <bool>[]).indexed) {
         if (i > 0) total += 0.25 * scale;
-        lines.add(total);
+        lines.add((y: total, isDashed: isDashed));
       }
     }
 
@@ -876,9 +877,9 @@ class _Setter {
     final parts = <({double x, double y, Box box})>[];
     var x = 0.0;
     void bars(int column) {
-      for (var i = 0; i < (grid.bars[column] ?? 0); i++) {
+      for (final (i, isDashed) in (grid.bars[column] ?? const <bool>[]).indexed) {
         if (i > 0) x += 0.2 * scale;
-        parts.add((x: x - rule / 2, y: total - middle, box: Rule(way.colour, rule, total)));
+        parts.add((x: x - rule / 2, y: total - middle, box: Rule(way.colour, rule, total, isDashed: isDashed)));
       }
     }
 
@@ -899,7 +900,7 @@ class _Setter {
     for (var column = count; column <= grid.columns.length; column++) {
       bars(column);
     }
-    parts.addAll([for (final line in lines) (x: 0, y: line - middle, box: Rule(way.colour, x, rule))]);
-    return Pile(parts, x, max(0, middle + (lines.firstOrNull == 0 ? rule : 0)), max(0, total - middle));
+    parts.addAll([for (final line in lines) (x: 0, y: line.y - middle, box: Rule(way.colour, x, rule, isDashed: line.isDashed))]);
+    return Pile(parts, x, max(0, middle + (lines.firstOrNull?.y == 0 ? rule : 0)), max(0, total - middle));
   }
 }

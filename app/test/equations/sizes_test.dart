@@ -76,6 +76,8 @@ const List<Sized> blocks = [
   (r'''\bra{\phi} \ket{\psi} \braket{\phi | \psi} x \bra{a}^2''', 7.7905, 0.954, 0.25),
   (r'''\Bra{\frac{a}{b}} \Ket{\frac{a}{b}} \Braket{ \phi | \frac{\partial^2}{\partial t^2} | \psi }''', 9.4626, 1.4911, 0.95),
   (r'''\set{x | x<5} \Set{ x \in \mathbb{R} | \frac{x|y}{2} < 5 } \Set{x \| y} \Braket{a || b}''', 20.3889, 1.45, 0.95),
+  (r'''\begin{array}{c:c|c} a & b & c \\ \hdashline d & e & f \\ \hline \hdashline \end{array}''', 4.5946, 1.575, 1.075),
+  (r'''f = \begin{drcases} \frac{a}{b} & x \\ c & y \end{drcases} g''', 5.8778, 1.8668, 1.3668),
 ];
 
 const List<Sized> inLines = [
