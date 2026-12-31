@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../mark.dart';
 import '../see.dart';
+import '../system/fake.dart';
 
 Widget column(List<Widget> children) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: children);
 
@@ -25,6 +26,19 @@ void main() {
     await copy(tester);
     // The signs around words from right to left are only for the screen.
     expect(copied(), 'cups 12\nmilk\nשלום tea');
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('the middle button elsewhere gets what was marked last', (tester) async {
+    final fake = useFakeSystem();
+    await show(tester, Marking(child: column([const Text('milk'), const Text('tea')])));
+    await tester.tap(find.text('milk'), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(fake.isMarked, isNull);
+    await mark(tester, find.text('milk'), find.text('tea'));
+    expect(fake.isMarked, 'milk\ntea');
+    await tester.tap(find.text('milk'), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(fake.isMarked, 'milk\ntea');
   }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('a double click marks a word, and the right button copies it', (tester) async {

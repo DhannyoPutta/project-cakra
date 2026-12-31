@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../system/system.dart';
 import 'above.dart';
 import 'menu.dart';
 
@@ -41,12 +42,18 @@ class _MarkingState extends State<Marking> {
   final _own = MarkingFocus(skipTraversal: true);
   MarkingFocus get _focus => widget.focus ?? _own;
 
+  final _lines = _Lines();
+
+  /// Since the mouse went down.
+  bool _isNew = false;
+
   /// Where the keyboard was before somebody marked something.
   FocusNode? _before;
 
   @override
   void initState() {
     super.initState();
+    _lines.addListener(() => _isNew = true);
     FocusManager.instance.addListener(_onFocus);
     _onFocus();
   }
@@ -74,16 +81,23 @@ class _MarkingState extends State<Marking> {
   void dispose() {
     FocusManager.instance.removeListener(_onFocus);
     _own.dispose();
+    _lines.dispose();
     super.dispose();
   }
+
+  /// The middle button can paste it then. Flutter marks the last letter only after this.
+  void _onUp(PointerUpEvent _) => scheduleMicrotask(() {
+    if (!mounted || !_isNew) return;
+    if (_lines.getSelectedContent() case final all? when all.plainText.isNotEmpty) system.keepMarked(all.plainText);
+  });
 
   @override
   Widget build(BuildContext context) => isAmongWords(context) ? InLines(child: widget.child) : DefaultSelectionStyle(
     selectionColor: Look.of(context).colours.main.withValues(alpha: 0.4), mouseCursor: SystemMouseCursors.text,
-    child: SelectableRegion(
+    child: Listener(onPointerDown: (_) => _isNew = false, onPointerUp: _onUp, child: SelectableRegion(
       focusNode: _focus, selectionControls: _controls, contextMenuBuilder: (_, region) => _TextMenu(region),
-      child: InLines(child: widget.child),
-    ),
+      child: SelectionContainer(delegate: _lines, child: widget.child),
+    )),
   );
 }
 

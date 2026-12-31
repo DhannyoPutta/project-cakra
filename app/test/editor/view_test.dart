@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../see.dart';
+import '../system/fake.dart';
 
 const _sql = '''-- What each city sold.
 select city, count(*) as many, sum(total_eur) as "all"
@@ -88,6 +89,7 @@ void main() {
   });
 
   testWidgets('the mouse chooses letters, words and lines', (tester) async {
+    final fake = useFakeSystem();
     final code = await open(tester, _sql, isFocused: false);
     final mouse = await tester.startGesture(at(1, 7), kind: PointerDeviceKind.mouse);
     await mouse.moveTo(at(2, 4));
@@ -100,10 +102,13 @@ void main() {
       await tester.pump();
     }
 
+    final dragged = code.selectedText;
     await click(at(2, 7.2));
     expect('${code.selection}', '2:7-2:7');
+    expect(fake.isMarked, dragged, reason: 'the middle button still pastes what was marked last');
     await click(at(2, 7.2));
     expect('${code.selection}', '2:5-2:11');
+    expect(fake.isMarked, 'orders');
     await click(at(2, 7.2));
     expect('${code.selection}', '2:0-3:0');
     await tester.pump(const Duration(seconds: 1));

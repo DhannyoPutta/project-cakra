@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../look/wear.dart';
 import '../parts/edit_menu.dart';
 import '../parts/menu.dart';
+import '../system/system.dart';
 import 'code_line.dart';
 import 'controller.dart';
 import 'field.dart';
@@ -491,6 +492,7 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
   }
 
   void _onUp(PointerEvent _) {
+    if (_base != null && !_code.selection.isCollapsed) system.keepMarked(_code.selectedText);
     _base = null;
     _dragging?.cancel();
     _dragging = null;
