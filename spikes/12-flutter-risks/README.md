@@ -36,7 +36,8 @@ Written on 31 December 2026, after all of it ran. The marks above are as they we
 
 What is still weak:
 
-- **Boards with 300 cards** have single frames of up to 26 ms where 7 ms would be right. Whether the graphics card draws them in time is not known, because it was busy during all runs.
+- **Boards with 300 cards** had single frames of up to 26 ms where 7 ms would be right. After repairs only one is left, of up to 8.8 ms, when a card is let go. Whether the graphics card draws such boards in time is not known, because it was busy during all runs.
+- **10,000 lines at once** in the terminal have one frame of up to 11.5 ms.
 - **The browser that Windows has crashes one of its own helpers** in the box of the viewer. It is the one that reports crashes. Nobody sees it and the page works, but the box cannot allow it. The owner decides about that before the viewer ships.
 - **Pages with scripts** worked in the test. In the app scripts stay off until the owner decides.
 

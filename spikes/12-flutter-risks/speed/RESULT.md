@@ -122,6 +122,18 @@ The same program on Linux, before (8cf22809) and after (f53498a4). The longest f
 
 **What is left when a card is let go** is spread over the whole board, which is built again as a whole after each change. No single part of it is large any more. To build only the parts that changed would be a larger change of `lib/board.dart`.
 
+### Again on Windows after the repairs
+
+Run D, 31 December 2026, 4 rounds with the code of b27b313c. The overlay was still running, and no try was quiet. The proof held (18.8 and 20.0 of 20 ms). All letters arrived, and 32 of 32 texts put together step by step were whole.
+
+| 300 cards, worst frame of our own work, ms | Before | Run D |
+| --- | --- | --- |
+| A zoom ends | 26.2 | **4.1** |
+| Drag a card | 11.9 | **5.0** |
+| Let it go | 16.1 | 8.8, still above 7. 95 of 100 are within 4.4 |
+
+The café stays within 2.3 ms. 10,000 lines have one frame of up to 11.5 ms, which was not changed.
+
 ## What does not count
 
 The time between two frames, in milliseconds. Even the empty window was late: the screen shows a new picture each 5.6 ms, and in the empty window 95 of 100 came within 29.8 ms in a usual try. So these numbers cannot tell the app from the rest of the computer.
