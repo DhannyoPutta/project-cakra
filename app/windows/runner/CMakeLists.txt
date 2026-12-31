@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.14)
 project(runner LANGUAGES CXX)
 
-add_executable(${BINARY_NAME} WIN32 "copying.cpp" "main.cpp" "place.cpp" "system.cpp" "text.cpp" "window.cpp" "Runner.rc" "runner.exe.manifest")
+add_executable(${BINARY_NAME} WIN32 "copying.cpp" "frame.cpp" "main.cpp" "place.cpp" "system.cpp" "text.cpp" "window.cpp" "Runner.rc" "runner.exe.manifest")
 apply_standard_settings(${BINARY_NAME})
 target_compile_definitions(${BINARY_NAME} PRIVATE
   "NOMINMAX"
   "FLUTTER_VERSION=\"${FLUTTER_VERSION}\""
   "VERSION_AS_NUMBER=${FLUTTER_VERSION_MAJOR},${FLUTTER_VERSION_MINOR},${FLUTTER_VERSION_PATCH},${FLUTTER_VERSION_BUILD}"
 )
-target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app dwmapi shlwapi windowscodecs)
+target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app comctl32 dwmapi shlwapi windowscodecs)
 add_dependencies(${BINARY_NAME} flutter_assemble)

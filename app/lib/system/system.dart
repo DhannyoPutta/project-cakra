@@ -64,8 +64,24 @@ abstract interface class System {
   /// What the window is called, also in the bar with all windows.
   void setTitle(String title);
 
-  /// The theme, for the bar above the window, and what shows before the first picture.
+  /// The theme, for the edge of the window, and what shows before the first picture.
   void setLook({required bool isDark, required Color page});
+
+  /// The window has no bar of the system above it. The app draws its own (`own_frame.dart`), and says here where
+  /// somebody can take the window in it, in the points of the app. There the system does all that it does with a
+  /// bar of its own: moving, a double click, the menu of the window. Windows shows its ways to place the window
+  /// beside `full`, the button for that.
+  void setFrame(List<Rect> free, {Rect? full});
+
+  /// Whether the window fills the screen.
+  ValueListenable<bool> get isFull;
+
+  /// Makes it fill the screen, or puts it back.
+  void toggleFull();
+  void minimize();
+
+  /// As if somebody had closed it in any other way. The app can still ask.
+  void close();
 }
 
 /// The one that the app uses. A test puts its own one here.
@@ -83,14 +99,23 @@ class NativeSystem implements System {
 
   bool get _isLinux => defaultTargetPlatform == TargetPlatform.linux;
 
-  late final StreamController<Drop> _dropped = StreamController.broadcast(onListen: () => _channel.setMethodCallHandler((call) async {
-    if ((call.method, call.arguments) case ('dropped', [final double x, final double y, final List<Object?> paths]) when paths.isNotEmpty) {
-      _dropped.add((at: Offset(x, y) / larger.value, pictures: () => readPictures(paths.cast())));
+  final _dropped = StreamController<Drop>.broadcast();
+  final _isFull = ValueNotifier(false);
+
+  /// What the system says by itself.
+  late final void _hearing = _channel.setMethodCallHandler((call) async {
+    switch ((call.method, call.arguments)) {
+      case ('dropped', [final double x, final double y, final List<Object?> paths]) when paths.isNotEmpty:
+        _dropped.add((at: Offset(x, y) / larger.value, pictures: () => readPictures(paths.cast())));
+      case ('full', [final bool isFull]): _isFull.value = isFull;
     }
-  }));
+  });
 
   @override
-  Stream<Drop> get dropped => _dropped.stream;
+  Stream<Drop> get dropped {
+    _hearing;
+    return _dropped.stream;
+  }
 
   Future<T?> _ask<T>(String what, List<Object?> about) async {
     try {
@@ -152,6 +177,25 @@ class NativeSystem implements System {
 
   @override
   void setLook({required bool isDark, required Color page}) => _tell('look', [isDark, page.toARGB32() & 0xffffff]);
+
+  @override
+  void setFrame(List<Rect> free, {Rect? full}) {
+    _hearing;
+    List<double> four(Rect one) => [for (final side in [one.left, one.top, one.right, one.bottom]) side * larger.value];
+    _tell('frame', [[for (final one in free) ...four(one)], if (full == null) null else four(full)]);
+  }
+
+  @override
+  ValueListenable<bool> get isFull => _isFull;
+
+  @override
+  void toggleFull() => _tell('toggle', const []);
+
+  @override
+  void minimize() => _tell('minimize', const []);
+
+  @override
+  void close() => _tell('close', const []);
 }
 
 /// Those that a story can have (`images.rs`).

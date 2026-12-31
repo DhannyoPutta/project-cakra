@@ -6,6 +6,7 @@ import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/panel.dart';
 import 'package:cakrawala_app/parts/press.dart' show RingPainter;
 import 'package:cakrawala_app/projects.dart';
+import 'package:cakrawala_app/tabs/look_menu.dart';
 import 'package:cakrawala_app/tabs/row.dart';
 import 'package:cakrawala_app/tabs/tab_row.dart' show TabRow;
 import 'package:flutter/gestures.dart';
@@ -70,10 +71,11 @@ void main() {
     final wearing = Wearing(core, readLooks({'theme': theme}), say: (_) {}), key = GlobalKey<ProjectsState>();
     addTearDown(following.dispose);
     addTearDown(wearing.dispose);
-    await show(tester, Projects(
+    // The window has the button for how it looks (`App.window`).
+    await show(tester, Stack(fit: StackFit.expand, children: [Projects(
       key: key, following: following, wearing: wearing, leaving: leaving,
       build: (at, state, {required isUnderTab, required isShown}) => Panel(isUnderTab: isUnderTab, child: Text('inside $at')),
-    ), size: size, theme: theme);
+    ), Align(alignment: Alignment.topRight, child: LookMenu(wearing))]), size: size, theme: theme);
     core.say('row', _row(tabs));
     await tester.pump();
     await tester.pump();

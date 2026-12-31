@@ -6,6 +6,8 @@
 
 #include <initializer_list>
 
+#include "frame.h"
+
 namespace {
 
 GtkWindow* window = nullptr;
@@ -75,6 +77,7 @@ gboolean OnTick(gpointer) {
 }
 
 void Give(GdkEvent* event) {
+  if (TakeForFrame(event)) return;
   gtk_main_do_event(event);
   if (!IsKey(event) || window == nullptr) return;
   is_busy = true;

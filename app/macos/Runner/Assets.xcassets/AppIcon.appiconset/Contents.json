@@ -3,52 +3,62 @@
     {
       "size": "16x16",
       "idiom": "mac",
-      "scale": "1x"
+      "scale": "1x",
+      "filename": "16.png"
     },
     {
       "size": "16x16",
       "idiom": "mac",
-      "scale": "2x"
+      "scale": "2x",
+      "filename": "32.png"
     },
     {
       "size": "32x32",
       "idiom": "mac",
-      "scale": "1x"
+      "scale": "1x",
+      "filename": "32.png"
     },
     {
       "size": "32x32",
       "idiom": "mac",
-      "scale": "2x"
+      "scale": "2x",
+      "filename": "64.png"
     },
     {
       "size": "128x128",
       "idiom": "mac",
-      "scale": "1x"
+      "scale": "1x",
+      "filename": "128.png"
     },
     {
       "size": "128x128",
       "idiom": "mac",
-      "scale": "2x"
+      "scale": "2x",
+      "filename": "256.png"
     },
     {
       "size": "256x256",
       "idiom": "mac",
-      "scale": "1x"
+      "scale": "1x",
+      "filename": "256.png"
     },
     {
       "size": "256x256",
       "idiom": "mac",
-      "scale": "2x"
+      "scale": "2x",
+      "filename": "512.png"
     },
     {
       "size": "512x512",
       "idiom": "mac",
-      "scale": "1x"
+      "scale": "1x",
+      "filename": "512.png"
     },
     {
       "size": "512x512",
       "idiom": "mac",
-      "scale": "2x"
+      "scale": "2x",
+      "filename": "1024.png"
     }
   ],
   "info": {

@@ -33,6 +33,8 @@ bool Window::Create(const flutter::DartProject& project) {
   WNDCLASSW kind = {};
   kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   kind.hInstance = GetModuleHandleW(nullptr);
+  // In `Runner.rc`.
+  kind.hIcon = LoadIconW(kind.hInstance, MAKEINTRESOURCEW(1));
   kind.lpszClassName = L"CAKRAWALA";
   kind.lpfnWndProc = Receive;
   RegisterClassW(&kind);
@@ -43,10 +45,11 @@ bool Window::Create(const flutter::DartProject& project) {
   const RECT inside = Inside(window_);
   view_ = std::make_unique<flutter::FlutterViewController>(inside.right, inside.bottom, project);
   if (!view_->engine() || !view_->view()) return false;
-  system_ = std::make_unique<System>(window_, view_->engine()->messenger());
+  system_ = std::make_unique<System>(window_, &frame_, view_->engine()->messenger());
   HWND drawn = view_->view()->GetNativeWindow();
   SetParent(drawn, window_);
   MoveWindow(drawn, 0, 0, inside.right, inside.bottom, TRUE);
+  frame_.Begin(window_, drawn);
   if (!is_away_) SetFocus(drawn);
 
   // Before that, there would be an empty window for a moment.
@@ -75,6 +78,7 @@ LRESULT Window::Handle(UINT message, WPARAM wide, LPARAM data) noexcept {
   if (view_) {
     if (const std::optional<LRESULT> answer = view_->HandleTopLevelWindowProc(window_, message, wide, data)) return *answer;
   }
+  if (const std::optional<LRESULT> answer = frame_.Handle(window_, message, wide, data)) return *answer;
   switch (message) {
     // Everything is saved, and the core has ended. Flutter would take itself apart now, and it breaks
     // there for some seconds when a screen reader has read a sentence that was called out.
@@ -99,8 +103,13 @@ LRESULT Window::Handle(UINT message, WPARAM wide, LPARAM data) noexcept {
       if (view_ && wide != SIZE_MINIMIZED) {
         const RECT inside = Inside(window_);
         MoveWindow(view_->view()->GetNativeWindow(), 0, 0, inside.right, inside.bottom, TRUE);
+        if (system_) system_->TellFull(wide == SIZE_MAXIMIZED);
       }
       return 0;
+    // Windows brings a full one back onto a screen, whatever the window says, and nobody wants to see it there.
+    case WM_SYSCOMMAND:
+      if (is_away_ && (wide & 0xFFF0) == SC_MAXIMIZE) return 0;
+      break;
     case WM_ACTIVATE:
       if (view_ && LOWORD(wide) != WA_INACTIVE) SetFocus(view_->view()->GetNativeWindow());
       return 0;

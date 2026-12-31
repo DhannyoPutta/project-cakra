@@ -3,6 +3,9 @@
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
+// Windows shows the first one for the file, and `window.cpp` takes it for the window.
+1 ICON "cakrawala.ico"
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION VERSION_AS_NUMBER
  PRODUCTVERSION VERSION_AS_NUMBER

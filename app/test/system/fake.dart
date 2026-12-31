@@ -105,6 +105,28 @@ class FakeSystem implements System {
 
   @override
   void setLook({required bool isDark, required Color page}) => look = (isDark: isDark, page: page);
+
+  /// Where somebody can take the window.
+  List<Rect> free = const [];
+  Rect? full;
+
+  @override
+  void setFrame(List<Rect> free, {Rect? full}) {
+    this.free = free;
+    this.full = full;
+  }
+
+  @override
+  final ValueNotifier<bool> isFull = ValueNotifier(false);
+
+  @override
+  void toggleFull() => asked.add('full');
+
+  @override
+  void minimize() => asked.add('minimize');
+
+  @override
+  void close() => asked.add('close');
 }
 
 /// The app has this one until the test is over.

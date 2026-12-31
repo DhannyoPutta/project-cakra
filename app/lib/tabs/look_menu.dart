@@ -5,12 +5,12 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
-import '../parts/button.dart';
 import '../parts/choice.dart';
 import '../parts/menu.dart';
 import '../parts/popup.dart';
 import '../parts/swatches.dart';
 import 'row.dart';
+import 'window_row.dart';
 
 const _themes = [('dark', 'Dark'), ('light', 'Light'), ('computer', 'Same as this computer')];
 
@@ -47,7 +47,7 @@ class _LookMenuState extends State<LookMenu> {
           onPick: (canvas) => wearing.canvas(side, canvas),
         ),
       ],
-      child: SignButton(words: 'How the board looks', sign: Signs.looks, focus: _opener, ring: 0, isOpen: _isOpen, onPress: () => setState(() => _isOpen = !_isOpen)),
+      child: WindowButton(words: 'How the board looks', sign: Signs.looks, focus: _opener, isOpen: _isOpen, onPress: () => setState(() => _isOpen = !_isOpen)),
     );
   }
 }

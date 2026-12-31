@@ -236,4 +236,23 @@ void main() {
     await pumpEventQueue();
     expect([for (final call in asked) (call.method, '${call.arguments}')], [('look', '[true, 2631720]'), ('title', '[cafe]')]);
   });
+
+  test('where the window can be taken goes to the system in the points of the screen, and its answers come back', () async {
+    final asked = answer((_) => null);
+    larger.value = 1.5;
+    addTearDown(() => larger.value = 1);
+    native
+      ..setFrame(const [Rect.fromLTRB(0, 0, 10, 8), Rect.fromLTRB(20, 8, 30, 42)], full: const Rect.fromLTRB(40, 0, 60, 34))
+      ..setFrame(const [])
+      ..toggleFull()
+      ..minimize()
+      ..close();
+    await pumpEventQueue();
+    expect([for (final call in asked) (call.method, '${call.arguments}')], [
+      ('frame', '[[0.0, 0.0, 15.0, 12.0, 30.0, 12.0, 45.0, 63.0], [60.0, 0.0, 90.0, 51.0]]'), ('frame', '[[], null]'), ('toggle', '[]'), ('minimize', '[]'), ('close', '[]'),
+    ]);
+    expect(native.isFull.value, isFalse);
+    await binding.defaultBinaryMessenger.handlePlatformMessage(_channel.name, const StandardMethodCodec().encodeMethodCall(const MethodCall('full', [true])), null);
+    expect(native.isFull.value, isTrue);
+  });
 }

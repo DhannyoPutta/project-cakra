@@ -1,4 +1,4 @@
-// Tells the system how the app looks, so that the bar above the window goes with it.
+// Tells the system how the app looks, so that the edge of the window goes with it.
 
 import 'package:flutter/widgets.dart';
 
