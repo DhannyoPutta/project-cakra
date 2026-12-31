@@ -49,7 +49,7 @@ void main() {
     // How far the colours are apart, from 0 to 255 over the whole picture. The edges of letters and
     // lines are never quite the same. Those of R are without their words, whose letters are not here.
     const apart = {
-      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'r-svglite': 0.5, 'r-svglite-mask': 0.5,
+      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'matplotlib-triangles': 1.0, 'r-cairo': 1.0, 'r-svglite': 0.5, 'r-svglite-mask': 0.5,
     };
     for (final MapEntry(key: name, value: most) in apart.entries) {
       testWidgets(name, (tester) async {
@@ -177,6 +177,41 @@ void main() {
     });
   });
 
+  testWidgets('filters for shadows, colours and parts that are put together', (tester) async {
+    await tester.runAsync(() async {
+      // A square from 20 to 60 with this filter, on white.
+      String filtered(String steps, {String more = 'color-interpolation-filters="sRGB"', String fill = 'red'}) =>
+          '<filter id="f" x="-1" y="-1" width="3" height="3" $more>$steps</filter><rect x="20" y="20" width="40" height="40" fill="$fill" filter="url(#f)"/>';
+      expect(await at('<rect width="9" height="9"/>${filtered('')}', 40, 40), white, reason: 'one without steps shows nothing');
+      final moved = filtered('<feOffset dx="30"/>');
+      expect([await at(moved, 25, 40), await at(moved, 80, 40)], [white, red]);
+      final shadow = filtered('<feGaussianBlur in="SourceAlpha" stdDeviation="2"/><feOffset dx="20" dy="20"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>');
+      expect([await at(shadow, 40, 40), (await at(shadow, 70, 70)).r < 0.05, await at(shadow, 90, 40)], [red, true, white]);
+      final short = await at(filtered('<feDropShadow dx="20" dy="20" stdDeviation="1" flood-color="blue" flood-opacity=".5"/>'), 70, 70);
+      expect([short.r, short.b], [closeTo(0.5, 0.01), 1]);
+      final blurred = await at(filtered('<feGaussianBlur stdDeviation="4"/>'), 20, 40);
+      expect(blurred.g, closeTo(0.5, 0.05));
+      expect(await at(filtered('<feColorMatrix values="0 0 0 0 0  0 0 0 0 0  1 0 0 0 0  0 0 0 1 0"/>'), 40, 40), blue);
+      expect(await at(filtered('<feColorMatrix type="hueRotate" values="0"/>'), 40, 40), red);
+      // With light: half as much of it still looks quite bright.
+      const half = '<feColorMatrix values=".5 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>';
+      expect((await at(filtered(half), 40, 40)).r, closeTo(0.5, 0.01));
+      expect((await at(filtered(half, more: ''), 40, 40)).r, closeTo(0.735, 0.01));
+      expect((await at(filtered('<feComponentTransfer><feFuncA type="linear" slope=".5"/></feComponentTransfer>'), 40, 40)).g, closeTo(0.5, 0.01));
+      expect(await at(filtered('<feFlood flood-color="blue"/><feComposite in2="SourceAlpha" operator="in"/>'), 40, 40), blue);
+      expect(await at(filtered('<feFlood flood-color="blue"/><feComposite in2="SourceAlpha" operator="in"/>'), 70, 40), white);
+      expect(await at(filtered('<feFlood flood-color="blue" result="b"/><feBlend mode="multiply" in="SourceGraphic" in2="b"/>'), 40, 40), const Color(0xff000000));
+      // Cairo puts two parts of the file together, for an R plot with a picture in it.
+      final both = filtered(
+        '<feImage href="#one" result="a"/><feImage href="#two" result="b"/><feComposite in="a" in2="b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0"/>', fill: 'black',
+      );
+      expect(await at('<defs><rect id="one" x="20" y="20" width="20" height="40" fill="red"/><rect id="two" x="40" y="20" width="20" height="40" fill="blue"/></defs>$both', 30, 40), red);
+      expect(await at('<defs><rect id="one" x="20" y="20" width="20" height="40" fill="red"/><rect id="two" x="40" y="20" width="20" height="40" fill="blue"/></defs>$both', 50, 40), blue);
+      expect(await at('<rect width="50" height="50" filter="url(#none)" fill="red"/>', 20, 20), red);
+      expect(await missingIn(shadow + both), isEmpty);
+    });
+  });
+
   testWidgets('its size and proportions', (tester) async {
     await tester.runAsync(() async {
       Future<Size> size(String start) async {
@@ -197,7 +232,7 @@ void main() {
   testWidgets('what it does not show is said', (tester) async {
     await tester.runAsync(() async {
       expect(await missingIn(''), isEmpty);
-      expect(await missingIn('<filter id="f"/><g filter="url(#f)"><path d="M0 0h9" marker-end="url(#x)"/></g>'), ['filters', 'signs at the ends of lines']);
+      expect(await missingIn('<filter id="f"><feTurbulence/></filter><g filter="url(#f)"><path d="M0 0h9" marker-end="url(#x)"/></g><g filter="blur(2px)"/>'), ['filters', 'signs at the ends of lines']);
       expect(await missingIn('<mask id="m" maskContentUnits="objectBoundingBox"/><g mask="url(#m)"/><g mask="linear-gradient(red, blue)"/>'), ['a mask by the size of a group', 'masks of another kind']);
       expect(await missingIn('<script>alert(1)</script><foreignObject><p>x</p></foreignObject>'), ['parts of a web page', 'scripts']);
       expect(await missingIn('<image href="https://example.org/a.png" width="9" height="9"/><image href="/etc/a.png"/><image href="file:///a.png"/>'), ['pictures from outside']);
@@ -241,6 +276,11 @@ void main() {
       await ends('masks', svg('<mask id="a"><rect mask="url(#b)" width="9" height="9"/></mask><mask id="b" mask="url(#a)"/><rect mask="url(#a)" width="9" height="9"/>'), inItself);
       final masks = [for (var i = 1; i < 30; i++) '<mask id="m$i">${'<rect mask="url(#m${i - 1})" width="9" height="9"/>' * 2}</mask>'].join();
       await ends('laughs with masks', svg('<mask id="m0"><rect width="9" height="9"/></mask>$masks<rect mask="url(#m29)" width="9" height="9"/>'), over);
+      await ends('filters', svg('<filter id="a"><feImage href="#r"/></filter><rect id="r" filter="url(#a)" width="9" height="9"/>'), inItself);
+      final steps = [for (var i = 1; i < 30; i++) '<feMerge result="r$i">${'<feMergeNode in="r${i - 1}"/>' * 10}</feMerge>'].join();
+      await ends('laughs with filters', svg('<filter id="a"><feOffset result="r0"/>$steps</filter><rect filter="url(#a)" width="9" height="9"/>'), null);
+      final shown = [for (var i = 1; i < 30; i++) '<filter id="f$i"><feImage href="#g${i - 1}" result="a"/><feMerge>${'<feMergeNode in="a"/>' * 10}</feMerge></filter><g id="g$i" filter="url(#f$i)"/>'].join();
+      await ends('laughs with pictures', svg('<rect id="g0" width="9" height="9"/>$shown'), many);
       final uses = [for (var i = 1; i < 12; i++) '<g id="u$i">${'<use href="#u${i - 1}"/>' * 10}</g>'].join();
       await ends('laughs with use', svg('<g id="u0"><rect width="1" height="1"/></g>$uses'), many);
       await ends('unclosed', '<svg xmlns="http://www.w3.org/2000/svg"><g>', 'it is not whole, or it is no SVG');
@@ -273,6 +313,9 @@ void main() {
       await ends('long line', svg('<path d="$wild" fill="none" stroke="red"/>'), null);
       await ends('large masks', svg('<mask id="m"><rect $full fill="white"/></mask>${'<rect $full mask="url(#m)"/>' * 5000}'), over);
       await ends('group masks', svg('<mask id="m"><rect width="9" height="9" fill="white"/></mask>${'<g mask="url(#m)"><rect width="9" height="9"/></g>' * 20000}'), null);
+      const blur = '<filter id="b" x="-9" y="-9" width="99" height="99"><feGaussianBlur stdDeviation="1e9"/></filter>';
+      await ends('blurs', svg('$blur${'<g filter="url(#b)"><rect width="9" height="9"/></g>' * 5000}'), null);
+      await ends('large blurs', svg('$blur${'<rect $full filter="url(#b)"/>' * 5000}'), over);
       await ends('layers', svg('<g opacity=".5"><rect width="9" height="9"/></g>' * 20000), null);
     });
   });

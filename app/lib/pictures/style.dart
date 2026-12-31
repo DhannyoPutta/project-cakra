@@ -26,6 +26,13 @@ class Turn {
 
   /// How much larger it makes things, over all directions.
   double get size => sqrt((a * d - b * c).abs());
+
+  /// What undoes it. Only for one that is not flat.
+  Turn get back {
+    final size = a * d - b * c;
+    return Turn(d / size, -b / size, -c / size, a / size, 0, 0).after(Turn.move(-e, -f));
+  }
+
   bool get isFlat => !size.isFinite || size < 1e-12 || ![a, b, c, d, e, f].every((one) => one.isFinite);
   Float64List get matrix => Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
 
@@ -101,7 +108,7 @@ class Wearing {
       isEvenOdd = other.isEvenOdd, isClipEvenOdd = other.isClipEvenOdd,
       families = other.families, letter = other.letter, weight = other.weight, isSlanted = other.isSlanted, anchor = other.anchor, isVisible = other.isVisible,
       keepsSpaces = other.keepsSpaces, between = other.between, betweenWords = other.betweenWords, line = other.line,
-      isSharp = other.isSharp, isUnderlined = other.isUnderlined;
+      isSharp = other.isSharp, isSmooth = other.isSmooth, isUnderlined = other.isUnderlined;
 
   Ink fill = (colour: const Color(0xff000000), id: null), stroke = (colour: null, id: null);
   Color colour = const Color(0xff000000);
@@ -112,7 +119,7 @@ class Wearing {
   String? dashes;
   StrokeCap cap = StrokeCap.butt;
   StrokeJoin join = StrokeJoin.miter;
-  bool isEvenOdd = false, isClipEvenOdd = false, isSlanted = false, isVisible = true, keepsSpaces = false, isSharp = false, isUnderlined = false;
+  bool isEvenOdd = false, isClipEvenOdd = false, isSlanted = false, isVisible = true, keepsSpaces = false, isSharp = false, isUnderlined = false, isSmooth = true;
   List<String> families = const ['serif'];
   int weight = 400;
 
@@ -179,6 +186,8 @@ class Wearing {
         keepsSpaces = value.startsWith('pre') || value == 'break-spaces';
       case 'image-rendering':
         isSharp = const {'pixelated', 'crisp-edges', 'optimizeSpeed', '-webkit-optimize-contrast'}.contains(value);
+      case 'shape-rendering':
+        isSmooth = value != 'crispEdges' && value != 'optimizeSpeed';
       case 'text-decoration' || 'text-decoration-line':
         isUnderlined = value.contains('underline');
       case 'font-family':
@@ -224,7 +233,7 @@ const outside = {
   'fill', 'stroke', 'color', 'fill-opacity', 'stroke-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
   'stroke-dasharray', 'stroke-dashoffset', 'fill-rule',
   'clip-rule', 'visibility', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'letter-spacing', 'word-spacing',
-  'image-rendering', 'text-decoration', 'font-family', 'font-size',
+  'image-rendering', 'shape-rendering', 'text-decoration', 'font-family', 'font-size',
   'font-weight', 'font-style', 'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
   'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
 };

@@ -14,6 +14,7 @@ import 'package:flutter/painting.dart';
 import '../look/path.dart';
 import '../look/theme.dart';
 import '../parts/photo.dart' show mostPoints;
+import 'filters.dart';
 import 'style.dart';
 import 'xml.dart';
 
@@ -108,7 +109,8 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
   return (Turn(scale, 0, 0, scale, x - box.left * scale, y - box.top * scale), isSlice);
 }
 
-const _inItself = Unreadable('a part of it is in itself');
+const _inItself = Unreadable('a part of it is in itself'), _tooMuch = Unreadable('too much of it lies on each other');
+
 /// How often the whole view may be covered by what lets others through.
 const _mostCover = 300;
 const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
@@ -163,10 +165,12 @@ class _Reader {
   Size _place = Size.zero;
   double _covered = 0, _allowed = 0;
 
-  static double _sizeOf(Canvas canvas) {
+  static Turn _turnOf(Canvas canvas) {
     final now = canvas.getTransform();
-    return Turn(now[0], now[1], now[4], now[5], 0, 0).size;
+    return Turn(now[0], now[1], now[4], now[5], now[12], now[13]);
   }
+
+  static double _sizeOf(Canvas canvas) => _turnOf(canvas).size;
 
   /// Counts what is painted, because a small file can cover the view many thousand times.
   /// `line` is the thickness of a line along `path`, which covers less than its bounds.
@@ -180,7 +184,7 @@ class _Reader {
       // A line that goes up and down takes a few times longer than an area of that size.
       if (long.isFinite) area = min(area, long * 4);
     }
-    if ((_covered += area * weight) > _allowed) throw const Unreadable('too much of it lies on each other');
+    if ((_covered += area * weight) > _allowed) throw _tooMuch;
   }
 
   static double _weightOf(Paint paint) => paint.shader != null ? 2 : paint.color.a < 1 ? 1 : 0.1;
@@ -376,7 +380,8 @@ class _Reader {
     bool has(String name) => own[name] != null && own[name] != 'none';
     final maskId = has('mask') ? idIn(own['mask']) : null, maskPart = _ids[maskId], mask = maskPart?.name == 'mask' ? maskPart : null;
     if (has('mask') && maskId == null) _missing.add('masks of another kind');
-    if (has('filter')) _missing.add('filters');
+    final filterId = has('filter') ? idIn(own['filter']) : null, filterPart = _ids[filterId], filter = filterPart?.name == 'filter' ? filterPart : null;
+    if (has('filter') && filterId == null) _missing.add('filters');
     if (has('marker') || has('marker-start') || has('marker-mid') || has('marker-end')) _missing.add('signs at the ends of lines');
     if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
     final needsSave = turn != null || clip != null, needsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
@@ -397,7 +402,9 @@ class _Reader {
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
     _alpha = needsLayer ? 1 : alpha;
+    final after = filter == null ? null : _filter(filter, boundsOf == null ? null : () => boundsOf(look));
     return (look: look, leave: () {
+      after?.call();
       if (isLayer && mask != null) _hide(mask, boundsOf?.call(look));
       if (isLayer) _canvas.restore();
       if (needsSave) _canvas.restore();
@@ -577,7 +584,7 @@ class _Reader {
     if (paint == null) return;
     _painted++;
     _cover(bounds, _weightOf(paint));
-    _canvas.drawPath(shape, paint);
+    _canvas.drawPath(shape, paint..isAntiAlias = wear.isSmooth);
   }
 
   void _stroke(Path shape, Rect bounds, Wearing wear, {bool isEven = false}) {
@@ -591,7 +598,7 @@ class _Reader {
     }
     _painted++;
     _cover(bounds, max(1, _weightOf(paint)), line: paint.strokeWidth, path: shape);
-    _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint);
+    _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint..isAntiAlias = wear.isSmooth);
   }
 
   double _thicknessOf(Wearing wear) => lengthOf(wear.width, whole: _slope, letter: wear.letter) ?? 1;
@@ -723,8 +730,7 @@ class _Reader {
     final turn = Turn.read(values['patternTransform']);
     if (width > 0 && height > 0 && !turn.isFlat) {
       // Which tiles are needed: where the corners of the shape are in the pattern.
-      final size = turn.a * turn.d - turn.b * turn.c;
-      final back = Turn(turn.d / size, -turn.b / size, -turn.c / size, turn.a / size, 0, 0).after(Turn.move(-turn.e, -turn.f));
+      final back = turn.back;
       final corners = [
         for (final one in [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight])
           Offset(back.a * one.dx + back.c * one.dy + back.e, back.b * one.dx + back.d * one.dy + back.f),
@@ -908,6 +914,69 @@ class _Reader {
       ..restore()
       ..restore();
     _open.remove(mask);
+  }
+
+  // ---- Filters.
+
+  /// Keeps what is painted from now on, until the function that it gives is called.
+  void Function(Canvas canvas) Function() _keep() {
+    final outer = _canvas, turn = _turnOf(outer), recorder = ui.PictureRecorder(), work = _work, covered = _covered;
+    // As large as it will be, for all that depends on its size.
+    _canvas = Canvas(recorder)..transform(turn.matrix);
+    return () {
+      _canvas = outer;
+      final picture = recorder.endRecording(), workOfIt = _work - work, coveredByIt = _covered - covered;
+      _pieces.add(picture);
+      // It was counted once, and can be painted more often or never.
+      _covered = covered;
+      return (canvas) {
+        _step(1 + workOfIt);
+        if ((_covered += coveredByIt) > _allowed) throw _tooMuch;
+        if (turn.isFlat) return;
+        canvas
+          ..save()
+          ..transform(turn.back.matrix)
+          ..drawPicture(picture)
+          ..restore();
+      };
+    };
+  }
+
+  /// Everything painted until the function that it gives is called goes through a filter.
+  void Function() _filter(Part part, Rect Function()? boundsOf) {
+    if (!_open.add(part)) throw _inItself;
+    _open.remove(part);
+    final done = _keep();
+    return () {
+      final source = done(), region = _regionOf(part, 'filterUnits', boundsOf?.call());
+      if (!_open.add(part)) throw _inItself;
+      final made = filtered(
+        _joined(part, (one) => one.parts.any((step) => step.name.startsWith('fe'))).$2.parts.toList(), part,
+        source: source, pictureOf: _shownIn, region: region, onLayer: (weight) => _cover(region ?? Offset.zero & const Size(1e9, 1e9), weight),
+      );
+      _open.remove(part);
+      if (region == null) _layers += max(0, (made?.cost ?? 0) - 1);
+      if (made == null || _layers > _mostLayers) {
+        _missing.add('filters');
+        return source(_canvas);
+      }
+      _canvas.save();
+      if (region != null) _canvas.clipRect(region);
+      made.paint(_canvas);
+      _canvas.restore();
+    };
+  }
+
+  /// A part of the file as one step of a filter. Cairo puts whole plots together like this.
+  Made? _shownIn(Part image) {
+    final shown = _shownBy(image), wear = Wearing();
+    if (shown == null) return null;
+    final place = Offset(_across(image, 'x', wear) ?? 0, _down(image, 'y', wear) ?? 0), done = _keep();
+    final width = _across(image, 'width', wear), height = _down(image, 'height', wear);
+    if (width != null && height != null) _canvas.clipRect(place & Size(max(0, width), max(0, height)));
+    _canvas.translate(place.dx, place.dy);
+    _draw(shown, wear);
+    return (paint: done(), cost: 1);
   }
 
   // ---- Pictures.

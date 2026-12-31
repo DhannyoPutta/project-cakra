@@ -53,7 +53,7 @@ void main() {
 
   for (final theme in ['dark', 'light']) {
     testWidgets('what does not show of it is said, $theme', (tester) async {
-      await give(tester, drawing(300, 200, '<script>1</script><rect width="99" height="99" fill="#3b8eea" filter="url(#a)"/>'), room: const Size(400, 120), theme: theme);
+      await give(tester, drawing(300, 200, '<script>1</script><rect width="99" height="99" fill="#3b8eea" filter="url(#a)"/><filter id="a"><feTurbulence/></filter>'), room: const Size(400, 120), theme: theme);
       await read(tester);
       expect(allWords(tester), 'Not everything of it shows here: filters, scripts.');
       expect(tester.getSize(shown()).height, lessThan(120));
