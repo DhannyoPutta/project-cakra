@@ -511,6 +511,15 @@ impl Session {
         now.is_elsewhere || now.run.as_ref().is_some_and(|run| !run.is_light)
     }
 
+    /// Whether something that the user started here would stop with the core. A run in a terminal goes on.
+    pub fn ends_with_the_core(&self) -> bool {
+        let runs = lock(&self.now)
+            .run
+            .as_ref()
+            .is_some_and(|run| !run.is_light);
+        runs || self.tries.is_running()
+    }
+
     /// Whether light SQL may start here without a click.
     pub fn runs_light(&self) -> bool {
         let is_on = lock(&self.now).light.is_on && !self.is_quiet.load(Ordering::SeqCst);

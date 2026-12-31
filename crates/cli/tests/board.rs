@@ -1775,6 +1775,8 @@ fn closing_a_tab_stops_nothing_and_ctrl_c_ends_all() {
     assert_eq!(close.status, 200, "{}", close.text());
     assert_eq!(names(&board), ["demo"]);
     std::thread::sleep(std::time::Duration::from_millis(600));
+    // A launcher can ask before it ends the core, although no tab shows it.
+    assert_eq!(board.tabs()["running"][0]["name"], "other");
     // The same one, and it still runs.
     cakrawala(&demo, &["board", "--no-open", path], "", false);
     assert_eq!(board.tabs()["tabs"][1]["at"], 2);
@@ -1793,6 +1795,7 @@ fn a_tab_says_what_goes_on() {
     let board = Board::start(&demo, false);
     board.state();
     assert_eq!(board.tabs()["tabs"][0]["is"], Value::Null);
+    assert_eq!(board.tabs()["running"], json!([]));
     board.post("/api/at/1/run", &json!({}));
     until_tabs(&board, "failed", |tabs| tabs["tabs"][0]["is"] == "failed");
     // Half a sentence is a mistake, and the name stays.
@@ -2053,6 +2056,9 @@ fn a_run_in_a_terminal_is_seen_while_it_goes_on() {
     until_seen(&board, "a run elsewhere", |state| {
         state["is_running_elsewhere"] == true && state["run"].is_null()
     });
+    // That one does not end with the board.
+    assert_eq!(board.tabs()["tabs"][0]["is"], "running");
+    assert_eq!(board.tabs()["running"], json!([]));
     let refused = board.post("/api/at/1/run", &json!({}));
     assert_eq!(refused.status, 409, "{}", refused.text());
     assert_eq!(refused.json()["error"], "busy");

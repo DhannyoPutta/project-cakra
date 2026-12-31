@@ -60,7 +60,7 @@ Lines that begin with `:` say nothing. Whoever is slow gets only the newest. Aft
 
 | Call | What it does |
 |---|---|
-| `GET /api/tabs` | `tabs` (each with `at`, its number in all calls), `wanted` (the tab that somebody just asked for), `arrangement`, `has_terminal`. |
+| `GET /api/tabs` | `tabs` (each with `at`, its number in all calls), `running` (projects, each with `name` and `folder`, in which something runs that stops when the core ends, also if their tab is closed: ask before you end it), `wanted` (the tab that somebody just asked for), `arrangement`, `has_terminal`. |
 | `GET /api/changes` | See above. |
 | `GET /api/known` | Projects that were open before: `id`, `name`, `folder`. |
 | `POST /api/open` | `{id}` of a known one. Gives `{at}`. No call takes a path. For another folder, start the core once more. |

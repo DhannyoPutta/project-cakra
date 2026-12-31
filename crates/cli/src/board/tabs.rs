@@ -180,8 +180,14 @@ impl Tabs {
             brief["at"] = tab.at.into();
             brief
         });
+        // Also those whose tab is closed.
+        let running = open
+            .tabs
+            .iter()
+            .filter(|tab| tab.session.ends_with_the_core());
         json!({
             "tabs": tabs.collect::<Vec<_>>(),
+            "running": running.map(|tab| tab.session.brief()).collect::<Vec<_>>(),
             "wanted": { "at": open.wanted.0, "times": open.wanted.1 },
             "arrangement": *lock(&self.arrangement),
             "has_terminal": self.has_terminal,
