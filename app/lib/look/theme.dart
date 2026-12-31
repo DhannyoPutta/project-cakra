@@ -54,8 +54,9 @@ abstract final class Shapes {
   static const roundBar = 2.0, roundTrack = 4.0;
   static const line = 1.0, lineChosen = 2.0, lineWire = 2.0;
 
-  /// One that was clicked.
-  static const lineWirePicked = 3.5;
+  /// One that was clicked, and a coloured one at the chosen card, which does not get the colour of
+  /// what is chosen.
+  static const lineWirePicked = 3.5, lineWireOwn = 3.0;
 
   /// How strong the others are while a card is chosen.
   static const calmWire = 0.2;

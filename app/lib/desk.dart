@@ -15,6 +15,7 @@ import 'change.dart';
 import 'charts/charting.dart';
 import 'charts/charts.dart';
 import 'code/edits.dart';
+import 'colouring.dart';
 import 'core/door.dart';
 import 'core/server.dart';
 import 'core/teller.dart';
@@ -61,6 +62,7 @@ class Desk extends Teller {
   Desk(this.server, this._state, {required this.hasTerminal, required this.arranging, required this.isTelling}) {
     _hearAll([opened, runs, history, proposing, changes, turns, charting, trying, viewing, pictures, _picturesThen]);
     placing.addListener(_onMoved);
+    colouring.addListener(_onMoved);
     isTelling.addListener(_again);
     _put(_state);
   }
@@ -103,6 +105,7 @@ class Desk extends Teller {
     _offerBack(id, [_plain('Deleted the chart '), _name(title), _plain('.')], [_name(title), _plain(' is back.')], idOf(chart.name));
   });
   late final placing = Placing(server);
+  late final colouring = Colouring(server, say: say);
   late final trying = Trying(server, _triesOf(_state), say: say);
   late final viewing = Viewing(server, _viewsOf(_state.views), say: say);
   late final pictures = CardPictures(), _picturesThen = CardPictures();
@@ -155,6 +158,8 @@ class Desk extends Teller {
   Map<String, ui.Image> get picturesNow => then == null ? pictures.images : _picturesThen.images;
   Map<String, Offset> get places => then == null ? placing.places : _placesThen;
   Map<String, Offset> _placesThen = const {};
+  Map<Wire, String> get colours => then == null ? colouring.colours : _coloursThen;
+  Map<Wire, String> _coloursThen = const {};
   Map<String, String> get stories => _stories;
   Map<String, String> _stories = const {};
 
@@ -198,7 +203,7 @@ class Desk extends Teller {
   /// While all of them get the new state, only the last one has to be heard.
   bool _isPutting = false;
 
-  /// Where a card is changes nothing about it.
+  /// Where a card is changes nothing about it, and neither does the colour of a wire.
   void _onMoved() => _isPutting || isGone ? null : tell();
 
   void _again() {
@@ -216,11 +221,13 @@ class Desk extends Teller {
     _now = _cardsOf(_shown!, charting.charts, pictures, _now, marks: marksOf(proposing.all));
     pictures.show(_now.steps, server);
     placing.show(_shown!, _now.cards, _now.wires);
+    colouring.show(_shown!);
     final then = this.then;
     if (then != null) {
       _then = _cardsOf(then, _viewsOf(then.charts), _picturesThen, _then, isThen: true);
       _picturesThen.show(_then.steps, history.server);
       _placesThen = placesOf(then, _then.cards, _then.wires);
+      _coloursThen = coloursIn(then);
     } else if (_then != _none) {
       _then = _none;
       _picturesThen.show(const [], server);
@@ -542,7 +549,7 @@ class Desk extends Teller {
       one.removeListener(_again);
     }
     super.dispose();
-    for (final one in [placing..removeListener(_onMoved), ..._heard.reversed]) {
+    for (final one in [placing..removeListener(_onMoved), colouring..removeListener(_onMoved), ..._heard.reversed]) {
       one.dispose();
     }
     shell?.dispose();

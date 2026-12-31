@@ -327,7 +327,10 @@ extension type Project(Json json) {
   /// The cards that were moved by hand (`canvas/layout.dart`).
   Json get places => json['places'] ?? const {};
 
-  /// How often a launcher moved cards.
+  /// The wires that somebody gave a colour (`colouring.dart`).
+  List<Json> get wireColours => (json['wire_colours'] as List? ?? const []).cast();
+
+  /// How often a launcher moved cards or coloured wires.
   int get placed => json['placed'];
 
   /// The steps whose cards show their settings.

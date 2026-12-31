@@ -225,7 +225,8 @@ class _BoardState extends State<Board> {
   Widget _canvas() {
     final Desk(:cards, :placing, :then, :turns) = desk;
     return Canvas(
-      isOld: desk.isOld && then == null, cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onUnchoose: desk.unchoose, onFold: desk.opened.turn,
+      isOld: desk.isOld && then == null, cards: cards.cards, wires: cards.wires, colours: desk.colours,
+      places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onUnchoose: desk.unchoose, onFold: desk.opened.turn,
       onPlace: then == null ? placing.put : null, isSnapping: placing.isSnapping, onSnap: placing.snap, tidyWords: placing.isTidied ? 'Put back' : 'Tidy up', onTidy: placing.tidy,
       telling: (stories: desk.stories, isOn: desk.isTelling.value, onTurn: (isOn) => desk.isTelling.value = isOn, onOpen: (name) => desk.showTab(name, 'Story')),
       editing: then == null ? _editing() : null, turning: then == null ? (onTurn: turns.turn, onMore: (name) => desk.showTab(name, 'Setup')) : null, face: _face,
@@ -263,7 +264,7 @@ class _BoardState extends State<Board> {
     void open(String is_) => desk.menu = (is_: is_, from: null, at: null, to: null);
     bool isOpen(String is_) => menu?.is_ == is_ && menu?.from == null;
     return Editing(
-      onConnect: desk.connect, onPull: desk.pull, onCut: desk.cut, onCloseMenu: () => desk.menu = null,
+      onConnect: desk.connect, onPull: desk.pull, onCut: desk.cut, onColour: desk.colouring.pick, onCloseMenu: () => desk.menu = null,
       buttons: [for (final (is_, words) in const [('step', '+ Step'), ('data', '+ Data'), ('chart', '+ Chart')]) Button(words, isLow: true, isOpen: isOpen(is_), onPress: () => open(is_))],
       menu: menu == null ? null : (at: menu.at, from: menu.from, isWide: menu.is_ == 'chart', content: _inMenu(menu)),
     );

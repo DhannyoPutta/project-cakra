@@ -72,6 +72,18 @@ void main() {
     expect((desk.places['chart'], told, identical(desk.stories, stories)), (at, 1, true));
   });
 
+  test('a wire that gets a colour is told once, and nothing else is worked out again', () async {
+    begin();
+    answer = (_) => {'placed': 99};
+    final before = desk.cards, wire = before.wires.first;
+    var told = 0;
+    desk
+      ..addListener(() => told += 1)
+      ..colouring.pick(wire, 'teal');
+    await pumpEventQueue();
+    expect((desk.colours[wire], told, identical(desk.cards, before)), ('teal', 1, true));
+  });
+
   test('with a mistake, the cards stay as they were', () {
     begin();
     desk.state = cafeState({'steps': null, 'mistakes': [{'file': 'cakrawala.toml', 'line': 3, 'message': 'no'}]});

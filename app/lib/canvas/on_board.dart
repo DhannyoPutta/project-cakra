@@ -1,4 +1,4 @@
-// What lies above the board at one of its places: a menu, and the button of a wire. It goes along
+// What lies above the board at one of its places: a menu, and the bar of a wire. It goes along
 // when the board moves, and never outside of what can be seen.
 
 import 'dart:math';
@@ -15,8 +15,8 @@ import 'view.dart';
 /// Air between a menu and the edge of the board, and between it and the buttons.
 const _edge = 8.0, _aboveButtons = 12.0;
 
-/// So far above a wire its button is.
-const _aboveWire = 12.0;
+/// So far from the middle of a wire its bar is.
+const _besideWire = 14.0;
 
 /// As near to where it is wanted as there is room.
 double _inside(double wanted, double own, double space) => max(_edge, min(wanted, space - own - _edge));
@@ -34,8 +34,8 @@ class _AtPlace extends SingleChildLayoutDelegate {
   bool shouldRelayout(_AtPlace old) => true;
 }
 
-/// The button of a wire that was clicked. The middle of a long wire can be out of sight, and then
-/// the button is at the edge that is closest.
+/// The bar of a wire that was clicked, below its middle, or above it if there is no room. The middle
+/// of a long wire can be out of sight, and then the bar is at the edge that is closest.
 class AtWire extends StatelessWidget {
   const AtWire({super.key, required this.scene, required this.child});
   final Scene scene;
@@ -44,9 +44,10 @@ class AtWire extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CustomSingleChildLayout(
     delegate: _AtPlace(scene, placeOf: (own, space) {
-      final at = scene.middleOfPicked ?? Offset.zero;
+      final at = scene.middleOfPicked ?? Offset.zero, below = at.dy + _besideWire;
       // Not over the buttons of the board, or a click meant for them would remove the wire.
-      return Offset(_inside(at.dx - own.width / 2, own.width, space.width), _inside(at.dy - _aboveWire - own.height, own.height, space.height - buttonsHeight));
+      final lowest = space.height - buttonsHeight, isBelow = below + own.height + _edge <= lowest;
+      return Offset(_inside(at.dx - own.width / 2, own.width, space.width), _inside(isBelow ? below : at.dy - _besideWire - own.height, own.height, lowest));
     }),
     child: child,
   );

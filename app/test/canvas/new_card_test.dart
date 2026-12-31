@@ -20,7 +20,7 @@ class _Files extends Answers {
 Widget _onBoard(Widget content, {Server? server, VoidCallback? onClose}) => Here(server: server ?? _Files(), child: Bed(
   flow: madeUp(4),
   editing: Editing(
-    onConnect: (_, _, _) {}, onPull: (_, _) {}, onCut: (_) {}, buttons: const [], onCloseMenu: onClose ?? () {},
+    onConnect: (_, _, _) {}, onPull: (_, _) {}, onCut: (_) {}, onColour: (_, _) {}, buttons: const [], onCloseMenu: onClose ?? () {},
     menu: (at: const Offset(200, 260), from: (step: 'orders_1', result: 'output'), isWide: false, content: content),
   ),
 ));

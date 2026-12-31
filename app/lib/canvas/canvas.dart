@@ -35,6 +35,7 @@ import 'pull.dart';
 import 'scene.dart';
 import 'view.dart';
 import 'wheel.dart';
+import 'wire_bar.dart';
 import 'world.dart';
 
 /// What to do when somebody changes a value on a card. `onMore` is for all values of a step, because
@@ -44,14 +45,20 @@ typedef Turning = ({Turn onTurn, ValueChanged<String> onMore});
 /// The layer that shows how the story of each card begins. `onOpen` is for all of it.
 typedef Telling = ({Map<String, String> stories, bool isOn, ValueChanged<bool> onTurn, ValueChanged<String> onOpen});
 
-/// What to do when somebody pulls a wire out of a card, or takes one away.
+/// What to do when somebody pulls a wire out of a card, gives one a colour or takes one away.
 class Editing {
-  const Editing({required this.onConnect, required this.onPull, required this.onCut, required this.buttons, required this.menu, required this.onCloseMenu});
+  const Editing({
+    required this.onConnect, required this.onPull, required this.onCut, required this.onColour,
+    required this.buttons, required this.menu, required this.onCloseMenu,
+  });
 
   /// It was let go on a card, or on an empty place of the board.
   final void Function(Start from, String to, Offset at) onConnect;
   final void Function(Start from, Offset at) onPull;
   final ValueChanged<Wire> onCut;
+
+  /// Without a colour, it looks as usual again.
+  final void Function(Wire wire, String? colour) onColour;
 
   /// At the left of the strip at the bottom.
   final List<Widget> buttons;
@@ -87,11 +94,14 @@ class Canvas extends StatefulWidget {
   const Canvas({
     super.key, required this.cards, required this.wires, required this.places, required this.chosen, required this.onChoose, required this.isSnapping,
     required this.onSnap, required this.tidyWords, required this.onTidy, this.onPlace, this.telling, this.editing, this.turning, this.onFold, this.face,
-    this.pictures = const {}, this.isOld = false, this.onUnchoose,
+    this.pictures = const {}, this.colours = const {}, this.isOld = false, this.onUnchoose,
   });
 
   final List<Card> cards;
   final List<Wire> wires;
+
+  /// Of the wires that somebody gave one, each a name of `Colours.wires`.
+  final Map<Wire, String> colours;
 
   /// Whether the project is not like that any more. Then all of it is dim, but not the ground and the buttons.
   final bool isOld;
@@ -162,6 +172,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
 
   final _board = FocusNode(debugLabel: 'board');
   final _corner = FocusNode(debugLabel: 'corner', canRequestFocus: false, skipTraversal: true), _menu = FocusNode(debugLabel: 'menu');
+  final _bar = FocusNode(debugLabel: 'bar', canRequestFocus: false, skipTraversal: true);
   final _nodes = <String, FocusNode>{};
 
   /// Cards are no widgets, so those of the steps are put into the tree of the focus by hand.
@@ -246,7 +257,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     _turnedLater?.cancel();
     _ticks?.cancel();
     _edge.dispose();
-    for (final node in [..._nodes.values, _corner, _menu, _board]) {
+    for (final node in [..._nodes.values, _corner, _menu, _bar, _board]) {
       node.dispose();
     }
     scene.dispose();
@@ -256,8 +267,11 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   }
 
   void _show() {
-    final Canvas(:cards, :wires, :places, :chosen, :isSnapping, :telling, :editing, :pictures) = widget;
-    scene.show(cards: cards, wires: wires, places: places, chosen: chosen, isSnapping: isSnapping, stories: telling != null && telling.isOn ? telling.stories : const {});
+    final Canvas(:cards, :wires, :colours, :places, :chosen, :isSnapping, :telling, :editing, :pictures) = widget;
+    scene.show(
+      cards: cards, wires: wires, colours: colours, places: places, chosen: chosen, isSnapping: isSnapping,
+      stories: telling != null && telling.isOn ? telling.stories : const {},
+    );
     scene.waiting = switch (editing?.menu) { (:final at?, :final from?, isWide: _, content: _) => (from: from, at: at), _ => null };
     _drawings.show(scene, Look.of(context), pictures);
     _tieNodes();
@@ -304,12 +318,14 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   /// The card with the keyboard. What is on a chart has it for itself.
   String? get _focused => _nodes.entries.where((one) => one.value.hasPrimaryFocus).firstOrNull?.key;
 
-  /// First the board, then its steps, the charts and what is on them, the buttons, and a menu.
+  /// First the board, then the bar of a wire, the steps, the charts and what is on them, the buttons,
+  /// and a menu.
   int _rankOf(FocusNode node) {
     if (node == _board) return 0;
-    if (node.ancestors.contains(_menu)) return 4;
-    if (node.ancestors.contains(_corner)) return 3;
-    return _attached.values.isNotEmpty && identical(node.context, context) ? 1 : 2;
+    if (node.ancestors.contains(_bar)) return 1;
+    if (node.ancestors.contains(_menu)) return 5;
+    if (node.ancestors.contains(_corner)) return 4;
+    return _attached.values.isNotEmpty && identical(node.context, context) ? 2 : 3;
   }
 
   void _onSeldom() {
@@ -436,7 +452,19 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     scene.picked = wire;
     if (note != null) widget.telling?.onOpen(note);
     if (note == null && wire == null) _unchoose();
-    if (wire != null) _say('The wire from ${wire.from} to ${wire.to}. Delete removes it.');
+    if (wire != null) _sayWire(wire);
+  }
+
+  void _sayWire(Wire wire) {
+    final to = scene.byName[wire.to]!, colour = widget.colours[wire];
+    _say('The wire from ${wire.from} to ${to.chart == null ? to.name : to.kind}${colour == null ? '' : ', $colour'}. '
+        'Tab goes to its colours.${scene.canCut(wire) ? ' Delete removes it.' : ''}');
+  }
+
+  /// Whoever was on the bar of the wire goes on with the board.
+  void _leaveWire() {
+    if (_bar.hasFocus) _askFor(_board);
+    scene.picked = null;
   }
 
   void _end() {
@@ -567,9 +595,9 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter when name != null:
         if (event is KeyDownEvent) _pick(name);
       case LogicalKeyboardKey.delete || LogicalKeyboardKey.backspace when picked != null:
-        widget.editing?.onCut(picked);
+        if (scene.canCut(picked)) _cut(picked);
       case LogicalKeyboardKey.escape when picked != null:
-        scene.picked = null;
+        _leaveWire();
       case LogicalKeyboardKey.escape when widget.chosen != null && widget.onUnchoose != null:
         _unchoose();
       case _ when letter == '+' || letter == '=' || key == LogicalKeyboardKey.numpadAdd:
@@ -586,6 +614,11 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
         return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
+  }
+
+  void _cut(Wire wire) {
+    if (_bar.hasFocus) _askFor(_board);
+    widget.editing?.onCut(wire);
   }
 
   /// It chooses a card when it is let go, unless the board was moved with it.
@@ -744,8 +777,10 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   ),
                 ),
                 Positioned(left: 0, top: 0, width: 1, height: 1, child: Semantics(container: true, liveRegion: true, label: _said, child: const SizedBox.expand())),
-                if (editing != null && scene.picked != null && !scene.isHolding)
-                  AtWire(scene: scene, child: Over(child: Button('Remove wire', isLow: true, onPress: () => editing.onCut(scene.picked!)))),
+                if (scene.picked case final wire? when editing != null && !scene.isHolding)
+                  AtWire(scene: scene, child: Focus(focusNode: _bar, includeSemantics: false, child: Over(child: WireBar(
+                    colour: widget.colours[wire], onPick: (colour) => editing.onColour(wire, colour), onCut: scene.canCut(wire) ? () => _cut(wire) : null,
+                  )))),
                 if (menu != null)
                   OnBoard(
                     scene: scene, at: menu.at, isWide: menu.isWide, focus: _menu, child: menu.content,
