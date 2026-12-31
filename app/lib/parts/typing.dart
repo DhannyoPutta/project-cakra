@@ -66,6 +66,14 @@ class Typing extends StatefulWidget {
   State<Typing> createState() => TypingState();
 }
 
+/// Builds and lays out what waits for the next frame. A key can come before the letters ahead of it are
+/// drawn, and Flutter asks what is drawn where a line ends, and even for the text when it goes up or down.
+void drawNow(EditableTextState editable) {
+  final all = WidgetsBinding.instance;
+  all.buildOwner!.buildScope(all.rootElement!);
+  editable.renderEditable.owner!.flushLayout();
+}
+
 class TypingState extends State<Typing> implements TextSelectionGestureDetectorBuilderDelegate {
   late final _text = TextEditingController(text: widget.value);
   final _scroll = ScrollController();
@@ -156,14 +164,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
     if (_menu.currentState!.onKey(event)) return KeyEventResult.handled;
     // Enter and the arrows belong to the signs that are put together.
     if (_isComposing) return KeyEventResult.ignored;
-    // Where a line ends is asked of what is drawn, and the last letters may not be drawn yet.
-    final drawn = _editable.renderEditable;
-    if (drawn.plainText != _text.text) {
-      drawn
-        ..text = _editable.buildTextSpan()
-        // Asking for a place is what lays it out.
-        ..getLocalRectForCaret(_text.selection.extent);
-    }
+    if (_editable.renderEditable.plainText != _text.text) drawNow(_editable);
     if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.contextMenu ||
         (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed))) {
       _menu.currentState!.open(_focus.rect.bottomLeft);

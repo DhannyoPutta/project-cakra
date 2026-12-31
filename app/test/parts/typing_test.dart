@@ -319,6 +319,16 @@ void main() {
     expect(text(tester).selection.extentOffset, 3);
   }, variant: linux);
 
+  testWidgets('an arrow up or down takes no letter with it that is not drawn yet', (tester) async {
+    await show(tester, Kept('ab\ncd', builder: (now, set) => LongField(words: 'Name', value: now, onType: set)));
+    await tap(tester, typed);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'abx\ncd', selection: TextSelection.collapsed(offset: 3)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect((text(tester).text, text(tester).selection.extentOffset), ('abx\ncd', 6));
+    await tester.pump();
+    expect(now(tester), 'abx\ncd');
+  }, variant: linux);
+
   testWidgets('an arrow counts on from the number that was just typed', (tester) async {
     num now = 1;
     await show(tester, StatefulBuilder(builder: (context, set) => NumberField(words: 'Rows', from: 0, to: 100, value: now, onType: (next) => set(() => now = next))));

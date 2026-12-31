@@ -100,6 +100,36 @@ void main() {
     hold.dispose();
   });
 
+  testWidgets('a line ends where it ends now, also before it is drawn', (tester) async {
+    final tab = Tab('One\n\nTwo {total} cups\nThree');
+    await tab.show_(tester);
+    await at(tester, 'One');
+    final all = textOf(tester);
+    void type(String letter) => tester.testTextInput.updateEditingValue(TextEditingValue(
+      text: all.text.replaceRange(all.selection.start, all.selection.end, letter), selection: TextSelection.collapsed(offset: all.selection.start + letter.length),
+    ));
+    all.selection = const TextSelection.collapsed(offset: 3);
+    await settle(tester);
+    type('s');
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    expect(all.selection.extentOffset, 4);
+    await settle(tester);
+    // The value shows again as soon as the cursor is not in it, so there is one more thing in the text.
+    await at(tester, '{total}');
+    all.selection = TextSelection.collapsed(offset: all.text.indexOf('{total}'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    type('x');
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    expect(all.selection.extentOffset, all.text.indexOf('\nThree'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(all.selection.extentOffset, all.text.length);
+    type('!');
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    expect(all.selection.extentOffset, all.text.indexOf('Three'));
+    await settle(tester);
+    expect(tester.takeException(), null);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('one sees what it looks like while one writes, and Ctrl-Z takes back one click', (tester) async {
     final hold = tester.ensureSemantics(), tab = Tab('');
     await tab.show_(tester);

@@ -13,6 +13,7 @@ import '../look/wear.dart' hide Looks;
 import '../parts/hint.dart';
 import '../parts/menu.dart';
 import '../parts/scrolled.dart';
+import '../parts/typing.dart' show drawNow;
 import 'draw.dart';
 import 'read.dart' show EquationInset, Range;
 import 'read.dart' as pieces show Inset;
@@ -235,9 +236,14 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     if (!_focus.hasFocus) _writing?.onSave();
   }
 
+  /// Not drawn yet.
+  bool _isNew = false;
+
   void _onChange() {
     final before = _before, now = _before = _text.value;
     if (before.text != now.text) {
+      if (!_isNew) WidgetsBinding.instance.addPostFrameCallback((_) => _isNew = false);
+      _isNew = true;
       _forgetLink();
       if (!_isOurs) {
         _undoing.did(before, now, isTyped: true);
@@ -343,6 +349,11 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     const SingleActivator(LogicalKeyboardKey.tab, shift: true): (text, chosen) => shift(text, chosen, -1),
   };
 
+  /// They ask where the lines are.
+  static final _ofLines = {
+    LogicalKeyboardKey.arrowUp, LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.home, LogicalKeyboardKey.end, LogicalKeyboardKey.pageUp, LogicalKeyboardKey.pageDown,
+  };
+
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent || _writing == null || !_focus.hasFocus) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance, key = event.logicalKey, isMod = keys.isControlPressed || keys.isMetaPressed, composing = _text.value.composing;
@@ -358,6 +369,10 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     }
     for (final MapEntry(key: activator, value: how) in _keys.entries) {
       if (activator.accepts(event, keys)) return change(how) ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (_isNew && (_ofLines.contains(key) || isMod)) {
+      drawNow(_editable);
+      _isNew = false;
     }
     final isArrow = key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowUp;
     if (!isArrow || isMod || keys.isShiftPressed || keys.isAltPressed || !_text.selection.isCollapsed) return KeyEventResult.ignored;
