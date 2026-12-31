@@ -1,5 +1,7 @@
 // Which tabs stand together, where they go and how large each area gets.
 
+import 'dart:convert';
+
 import 'package:cakrawala_app/panel/areas.dart';
 import 'package:cakrawala_app/panel/arranging.dart';
 import 'package:flutter/widgets.dart' show Offset, Rect;
@@ -205,6 +207,11 @@ void main() {
 
   test('whoever never moved anything gets the new places, and nobody else', () {
     Part of(Part areas, {bool isHidden = false}) => Arranging(madeUp((_) => null).$2, Arrangement.of(areas, isHidden: isHidden)).areas;
+    // Word for word what the core says, with the fields in its order.
+    final fromCore = Arrangement(jsonDecode('{"areas":{"is":"split","parts":[{"is":"cards"},'
+        '{"is":"tabs","tabs":["Result","Code","Setup","Output","Why","Story","Scratchpad","Views","History","Proposals","Terminal"]}],'
+        '"sizes":[3.0,2.0],"way":"column"},"is_hidden":false}'));
+    expect(drawn(Arranging(madeUp((_) => null).$2, fromCore).areas), drawn(usual()));
     expect(drawn(of(together())), drawn(usual()));
     expect(drawn(of(together(), isHidden: true)), drawn(together()));
     final own = resized(together(), laid(together(), room).edges.single, 300, room);

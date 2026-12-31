@@ -3,7 +3,6 @@
 //
 // A tab is its name, one of `tabs`. Where the cards can be meant too, that is `cards`.
 
-import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
 
@@ -76,7 +75,10 @@ Part usual() => Part.split('row', [
 Part together() => Part.split('column', [Part.cards(), Part.tabs(tabs)], _shares);
 
 /// What the core gives as long as nobody moved anything.
-bool isUntouched(Arrangement now) => !now.isHidden && jsonEncode(now.areas) == jsonEncode(together());
+bool isUntouched(Arrangement now) {
+  final Part(:isSplit, :isAllFolded) = now.areas;
+  return !now.isHidden && isSplit && !isAllFolded && '${_shapeOf(now.areas)}${now.areas.sizes}' == '${_shapeOf(together())}$_shares';
+}
 
 /// Only which tabs stand where.
 Object _shapeOf(Part part) => part.isSplit ? [part.way, for (final one in part.parts) _shapeOf(one)] : part.tabs;
