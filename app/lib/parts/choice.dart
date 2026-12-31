@@ -40,6 +40,9 @@ class _OneByState extends State<OneBy> {
   bool _isByKey = false;
   int? _over;
 
+  /// Where a key went that no frame shows yet. The next one goes on from there.
+  int? _gone;
+
   @override
   void initState() {
     super.initState();
@@ -59,8 +62,11 @@ class _OneByState extends State<OneBy> {
     final by = key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.arrowDown ? 1 : key == LogicalKeyboardKey.arrowLeft
       || key == LogicalKeyboardKey.arrowUp ? -1 : 0;
     if (by != 0) {
+      final at = _gone ?? widget.at, next = at < 0 ? (by > 0 ? 0 : count - 1) : (at + by) % count;
+      if (_gone == null) WidgetsBinding.instance.addPostFrameCallback((_) => _gone = null);
       setState(() => _isByKey = true);
-      widget.onPick(widget.at < 0 ? (by > 0 ? 0 : count - 1) : (widget.at + by) % count);
+      _gone = next;
+      widget.onPick(next);
     } else if (key == LogicalKeyboardKey.space) {
       if (widget.at < 0) widget.onPick(0);
     } else if (widget.onEnter case final send? when event is KeyDownEvent && (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter)) {

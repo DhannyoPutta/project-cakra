@@ -219,6 +219,11 @@ void main() {
     expect(page.period, 'month');
     await tap(tester, find.descendant(of: period, matching: find.text('Day')));
     expect(page.period, 'day');
+    // Two keys before the next frame are two steps.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(page.period, 'month');
     await tap(tester, find.text('Show the range'));
     expect(page.isTicked, true);
     await focus(tester, find.byType(Switch));
