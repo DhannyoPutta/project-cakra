@@ -192,7 +192,9 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
       selectionColor: _hasFocus ? colours.main.withValues(alpha: 0.4) : null,
       selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true,
       mouseCursor: SystemMouseCursors.text,
-      inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (make != null) _Makes(make), if (most != null) LengthLimitingTextInputFormatter(most)],
+      inputFormatters: [
+        if (only != null) FilteringTextInputFormatter.allow(only), if (make != null) _Makes(make), if (most != null) LengthLimitingTextInputFormatter(most),
+      ],
       autocorrect: false, enableSuggestions: false, onChanged: _onType,
       // Enter does not take the keyboard away.
       onEditingComplete: () {},
