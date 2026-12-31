@@ -408,7 +408,10 @@ class _Setter {
     Words(:final font, :final parts) => _finish(_rowOf(parts, _wordsWay(font, way)), 'ord', way),
     Phantom(:final parts, :final hasWidth) => _finish(_smashed(_rowOf(parts, way), hasWidth), 'ord', way),
     Lap(:final side, :final body) => _finish(_lap(side, _box(body, way)), 'ord', way),
-    Boxed(:final body) => _finish(_boxed(body, way), 'ord', way),
+    final Boxed boxed => _finish(_boxed(boxed, way), 'ord', way),
+    final Struck struck => _finish(_struck(struck, way), 'ord', way),
+    final Bar bar => _finish(_bar(bar, way), 'ord', way),
+    Smashed(:final body, :final hasHeight, :final hasDepth) => _finish(_smash(_box(body, way), hasHeight, hasDepth), 'ord', way),
     final Grid grid => _finish(_grid(grid, way), 'ord', way),
     Styled() || Sized() || Coloured() || Choice() || Space() || Strut() || Break() => _finish(_row(_parts(node, way)), 'ord', way),
   };
@@ -784,11 +787,54 @@ class _Setter {
     ]);
   }
 
-  Box _boxed(Node inner, _Way way) {
-    final body = _box(inner, way), scale = way.scale, rule = 0.04 * scale, room = 0.3 * scale, more = room + rule;
+  Box _boxed(Boxed boxed, _Way way) {
+    final Boxed(:isFramed, :isFilled, :frame, :fill) = boxed;
+    final body = _box(boxed.body, way), scale = way.scale, rule = 0.04 * scale, room = 0.3 * scale, more = room + (isFramed ? rule : 0);
     final width = body.width + 2 * room, height = body.height + more, depth = body.depth + more;
-    return Pile([(x: room, y: 0, box: body), (x: 0, y: 0, box: Rule(way.colour, width, height, depth: depth, frame: rule))], width, height, depth);
+    return Pile([
+      if (isFilled) (x: 0, y: 0, box: Rule(fill, width, height, depth: depth, isJoined: true)),
+      (x: room, y: 0, box: body),
+      if (isFramed) (x: 0, y: 0, box: Rule(frame ?? way.colour, width, height, depth: depth, frame: rule)),
+    ], width, height, depth);
   }
+
+  Box _struck(Struck struck, _Way way) {
+    final Struck(:mark, body: inner) = struck;
+    final body = _box(inner, way), scale = way.scale;
+    if (mark == '-') {
+      const thick = 0.08;
+      final line = (x: 0.0, y: (thick / 2 - 0.5 * _xHeight) * scale, box: Rule(way.colour, body.width, thick * scale));
+      return Pile([(x: 0, y: 0, box: body), line], body.width, max(body.height, (0.5 * _xHeight + 0.04) * scale), body.depth);
+    }
+    // The line goes over the edges: of one sign above and below, and of a longer one at its sides.
+    final isOne = _isOneSign(inner), up = isOne ? 0.2 * scale : 0.0, side = isOne ? 0.0 : 0.2 * scale;
+    final width = body.width + 2 * side, height = body.height + body.depth + 2 * up, long = sqrt(width * width + height * height);
+    if (long <= 0) return body;
+    final x = 0.023 * scale * height / long, y = 0.023 * scale * width / long;
+    Box line(bool isUp) {
+      final start = isUp ? height : 0.0, end = isUp ? 0.0 : height, turn = isUp ? 1.0 : -1.0;
+      final corners = [(x, start + turn * y), (width + x, end + turn * y), (width - x, end - turn * y), (-x, start - turn * y)];
+      final path = 'M${[for (final (across, down) in corners) '${(across * 1000).toStringAsFixed(2)} ${(down * 1000).toStringAsFixed(2)}'].join('L')}z';
+      return Shape(path, way.colour, width, height);
+    }
+
+    return Pile([
+      (x: 0, y: 0, box: body),
+      if (mark != r'\') (x: -side, y: body.depth + up, box: line(true)),
+      if (mark != '/') (x: -side, y: body.depth + up, box: line(false)),
+    ], body.width, body.height, body.depth);
+  }
+
+  Box _bar(Bar bar, _Way way) {
+    double size(Space space) => _space(space.size, space.unit, way).width;
+    final width = max(0.0, size(bar.across)), height = size(bar.up), shift = bar.shift == null ? 0.0 : size(bar.shift!);
+    // One without a width is only there to make a line higher.
+    if (width == 0 || height <= 0) return Empty(width, height + shift, -shift);
+    return Pile([(x: 0, y: -shift, box: Rule(way.colour, width, height))], width, height + shift, -shift);
+  }
+
+  static Box _smash(Box box, bool hasHeight, bool hasDepth) =>
+      Pile([(x: 0, y: 0, box: box)], box.width, hasHeight ? box.height : 0, hasDepth ? box.depth : 0);
 
   // ---- Rows and columns.
 

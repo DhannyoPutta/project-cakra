@@ -177,9 +177,33 @@ class Lap extends Node {
   final Node body;
 }
 
+/// With a frame, a colour behind it, or both. A colour is `null` when nobody knows its name, or for that of the letters.
 class Boxed extends Node {
-  const Boxed(this.body);
+  const Boxed(this.body, {this.isFramed = true, this.isFilled = false, this.frame, this.fill});
   final Node body;
+  final bool isFramed, isFilled;
+  final int? frame, fill;
+}
+
+/// With a line through it: `mark` is `/`, `\`, `x` for both of them or `-`.
+class Struck extends Node {
+  const Struck(this.mark, this.body);
+  final String mark;
+  final Node body;
+}
+
+/// A black rectangle, `shift` above the line.
+class Bar extends Node {
+  const Bar(this.across, this.up, this.shift);
+  final Space across, up;
+  final Space? shift;
+}
+
+/// Shows, and for what is around it is not high, not deep, or both.
+class Smashed extends Node {
+  const Smashed(this.body, {required this.hasHeight, required this.hasDepth});
+  final Node body;
+  final bool hasHeight, hasDepth;
 }
 
 /// A new line of the whole equation.

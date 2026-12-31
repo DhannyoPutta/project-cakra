@@ -202,7 +202,7 @@ class _RenderDrawn extends RenderBox {
         final rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em).deflate(line / 2);
         strokes.add((canvas, offset) => canvas.drawRect(rect.shift(offset), paint));
       case Rule(:final colour, :final isJoined):
-        final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, y * _em);
+        final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em);
         strokes.add((canvas, offset) => canvas.drawRect(isJoined ? rect.shift(offset) : _sharp(rect.shift(offset)), paint));
       case Shape(:final colour, :final from, :final to):
         final paint = Paint()..color = _in(colour), left = x * _em, top = (y - box.height) * _em;

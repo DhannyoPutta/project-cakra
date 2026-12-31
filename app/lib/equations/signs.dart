@@ -104,6 +104,7 @@ const Map<String, String> shorts = {
   'ℝ': r'\mathbb{R}', 'ℕ': r'\mathbb{N}', 'ℤ': r'\mathbb{Z}', 'ℂ': r'\mathbb{C}', 'ℚ': r'\mathbb{Q}', 'ℙ': r'\mathbb{P}', 'ℍ': r'\mathbb{H}',
   '𝔼': r'\mathbb{E}', '𝕍': r'\mathbb{V}',
   'ℎ': 'h', '≠': r'\neq', '∉': r'\notin', '⋮': r'\vdots', '≔': r'\coloneqq', '≕': r'\eqqcolon', '√': r'\surd', '′': "'", '″': "''", '⟂': r'\perp',
+  r'\mathstrut': r'\vphantom{(}',
   r'\iff': r'\;\Longleftrightarrow\;', r'\implies': r'\;\Longrightarrow\;', r'\impliedby': r'\;\Longleftarrow\;',
   r'\neq': r'\mathrel{\not=}', r'\ne': r'\mathrel{\not=}', r'\notin': r'\mathrel{{\in}\mathllap{/\mskip1mu}}', r'\notni': r'\mathrel{\not\ni}',
   r'\coloneqq': r'\mathrel{\vcentcolon\mskip-1.2mu=}', r'\colonequals': r'\mathrel{\vcentcolon\mskip-1.2mu=}',

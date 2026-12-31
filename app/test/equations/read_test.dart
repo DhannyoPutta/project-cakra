@@ -102,13 +102,17 @@ void main() {
     expect(wrong(r'\tiny' * 150 + 'x'), 'it is too deep');
     expect(wrong('\\text{${r'\tiny' * 150}x}'), 'it is too deep');
     expect(joined(setEquation(readEquation(r'\Huge{\Huge{\Huge x}}'), isBlock: true).single).height, lessThan(1.1), reason: 'they do not add up');
+    expect(wrong(r'\colorbox{red}{' * 110 + '}' * 110), 'it is too deep');
+    expect(wrong(r'\colorbox{url(x)}{a}'), 'url(x) is not a colour');
+    final rule = setEquation(readEquation(r'\rule[9999em]{9999in}{9999em}'), isBlock: true).single.single;
+    expect([rule.width, rule.height], [30, 60]);
     expect(joined(setEquation(readEquation(r'\genfrac(){9999em}0ab'), isBlock: true).single).height, lessThan(60));
     expect(setEquation(readEquation(r'\kern9999999em'), isBlock: true).single.single.width, 30);
   });
 
   test('many things in each other take no longer for each more', () {
     final watch = Stopwatch()..start();
-    for (final one in [r'\hat', r'\widehat', r'\underbrace', r'\sqrt', r'\overset{a}', r'\frac{a}', r'\mathop', r'\boxed', r'\mathbf', r'\cfrac a']) {
+    for (final one in [r'\hat', r'\widehat', r'\underbrace', r'\sqrt', r'\overset{a}', r'\frac{a}', r'\mathop', r'\boxed', r'\mathbf', r'\cfrac a', r'\cancel', r'\xcancel', r'\smash', r'\sout']) {
       expect(wrong('${'$one{' * 90}x${'}^2_3' * 90}'), null, reason: one);
       expect(wrong(one * 150 + ' x'), null, reason: one);
     }
@@ -123,7 +127,8 @@ void main() {
       r'\text', r'\sum', r'\limits', r'\int', r'\hat', r'\color{red}', r'\displaystyle', ' ', r'$', r'\mathbf', '😀', 'é', r'\', '%', '\n', r'\substack',
       r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
-      r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\vdots', r'\bmod', r'\iff', '~',
+      r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\cancel', r'\sout', r'\colorbox{red}', r'\fcolorbox', r'\rule{1em}', r'\rule[-9em]', '{2pt}', r'\smash', '[t]', r'\mathstrut',
+      r'\underbar', r'\vdots', r'\bmod', r'\iff', '~',
     ];
     for (var i = 0; i < 20000; i++) {
       final text = [for (var n = random.nextInt(14); n >= 0; n--) pieces[random.nextInt(pieces.length)]].join(random.nextBool() ? ' ' : '');

@@ -389,7 +389,25 @@ class _Reader {
       case r'\begin':
         return [_begin(_raw())];
       case r'\boxed' || r'\fbox':
-        return [Boxed(command == r'\boxed' ? Styled(0, _partsOf(_argument())) : Words(r'\text', _words()))];
+        return [Boxed(command == r'\boxed' ? Styled(0, _partsOf(_argument())) : _wordsOnly())];
+      case r'\colorbox':
+        return [Boxed(isFramed: false, isFilled: true, fill: _colour(_raw()), _wordsOnly())];
+      case r'\fcolorbox':
+        final frame = _colour(_raw()), fill = _colour(_raw());
+        return [Boxed(isFilled: true, frame: frame, fill: fill, _wordsOnly())];
+      case r'\cancel' || r'\bcancel' || r'\xcancel' || r'\sout':
+        return [Struck(const {r'\cancel': '/', r'\bcancel': r'\', r'\xcancel': 'x'}[command] ?? '-', _argument())];
+      case r'\rule':
+        final shift = _size();
+        return [Bar(_spaceHere(), _spaceHere(), shift)];
+      case r'\smash':
+        final sides = RegExp(r'\s*\[\s*([^\]]*?)\s*\]').matchAsPrefix(text, at);
+        if (sides != null) at = sides.end;
+        // With another letter, nothing is taken away.
+        final said = sides?[1] ?? 'tb', isKnown = RegExp(r'^[tb]*$').hasMatch(said);
+        return [Smashed(_argument(), hasHeight: !isKnown || !said.contains('t'), hasDepth: !isKnown || !said.contains('b'))];
+      case r'\underbar':
+        return [Line(Words(r'\text', _words()), isOver: false)];
       case r'\textcolor':
         final colour = _colour(_raw());
         return [Coloured(colour, _partsOf(_argument()))];
@@ -455,6 +473,12 @@ class _Reader {
 
   // ---- Words.
 
+  /// As large in a script as anywhere else.
+  Node _wordsOnly() => Styled(1, [Words(r'\text', _words())]);
+
+  /// Commands that words can have too.
+  static const _inWords = {r'\fbox', r'\colorbox', r'\fcolorbox', r'\rule'};
+
   List<Node> _words() {
     if (!_skip('{')) return [Sign(_take(), 'ord', isWord: true)];
     if (++depth > _deepest) throw const Mistake('it is too deep');
@@ -496,6 +520,10 @@ class _Reader {
         add(' ');
       } else if (wordFonts.contains(piece)) {
         parts.add(Words(piece, _words()));
+      } else if (_inWords.contains(piece)) {
+        parts.addAll(_other(piece));
+      } else if (piece == r'\sout') {
+        parts.add(Struck('-', Group(_words())));
       } else if (_sizes[piece] case final size?) {
         at = _afterSpaces(at);
         if (++depth > _deepest) throw const Mistake('it is too deep');

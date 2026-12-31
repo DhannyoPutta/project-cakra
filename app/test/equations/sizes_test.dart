@@ -66,6 +66,13 @@ const List<Sized> blocks = [
   (r'''{n \choose k} + {a \atop b} + {a \brace b} + {a \brack b} + {a+b \above{2pt} c}''', 13.7649, 1.7277, 0.95),
   (r'''\genfrac{(}{]}{0pt}{}{n}{k} \genfrac{}{}{}{1}{a}{b} \genfrac{[}{\}}{1.5pt}{0}{a}{b} \genfrac{\langle}{.}{.1em}{2}{a}{b} \genfrac..{0pt}3ab''', 5.641, 1.45, 0.9694),
   (r'''x^{n \choose k} \genfrac{\{}{\rangle}{4pt}{3}{a}{b}''', 3.157, 1.3078, 0.8222),
+  (r'''\cancel{x} + \cancel{5y+2} + \bcancel{x} \xcancel{ab} \cancel{\frac{a}{b}} \sout{abc}''', 9.455, 1.1076, 0.686),
+  (r'''\colorbox{yellow}{a $x^2$ b} \fcolorbox{red}{#eef}{$\frac{a}{b}$} \fbox{a} + x_{\fbox{a}} + \text{\colorbox{aqua}{q} b}''', 11.3588, 1.1141, 0.685),
+  (r'''\rule{1em}{2pt} + \rule[-0.3em]{3mm}{1em} + \rule[1ex]{2em}{1ex} x_{\rule{1em}{1em}} \text{a\rule{1em}{1ex}}''', 9.4198, 0.862, 0.6552),
+  (r'''\smash{\frac{a}{b}} + \smash[t]{\int_0^1} + \underline{\smash[b]{y}}''', 5.1401, 0.5834, 0.9119),
+  (r'''\sqrt{\mathstrut a} + \sqrt{\mathstrut y} + \underbar{X y} \underbar{ab}''', 8.0836, 0.9839, 0.3944),
+  (r'''\smash[b]{\frac{a}{b}} + \cancel{\smash{\frac{a}{b}}}''', 2.7604, 1.1076, 0.0833),
+  (r'''\large \cancel{ab} \sout{x} \colorbox{red}{b} \rule{1em}{1ex}''', 4.423, 1.1933, 0.36),
 ];
 
 const List<Sized> inLines = [
