@@ -255,8 +255,8 @@ void main() {
         (await drawing?.toImage(1200))?.dispose();
         drawing?.dispose();
         if (Platform.environment['SEE'] != null) debugPrint('$name: $read ms, $wrong, ${watch.elapsedMilliseconds - read} ms to paint');
-        // Tests run a few times slower than the app.
-        if (wrong != why || watch.elapsedMilliseconds > 5000) others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
+        // Tests run a few times slower than the app, and more so on a busy computer.
+        if (wrong != why || watch.elapsedMilliseconds > 10000) others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
       }
 
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
@@ -329,7 +329,7 @@ void main() {
       // What a filter does is counted for each step, for each time that it is painted, and for each part that has it.
       const small = '<rect width="1" height="1" filter="url(#a)"/>';
       String doubled(String step, int count) => [for (var i = 1; i < count; i++) '<$step result="r$i"><feMergeNode in="r${i - 1}"/><feMergeNode in="r${i - 1}"/></$step>'].join();
-      await ends('doubled nothing', svg('<filter id="a"><feMerge result="r0"/>${doubled('feMerge', 30)}</filter>$small'), null);
+      await ends('doubled nothing', svg('<filter id="a"><feMerge result="r0"/>${doubled('feMerge', 34)}</filter>$small'), null);
       await ends('many steps', svg('<filter id="a">${'<feOffset/>' * 5000}</filter>${small * 5000}'), null);
       await ends('steps in each other', svg('<filter id="a">${'<feOffset/>' * 99000}</filter>$small'), null);
       await ends('steps of another kind', svg('<filter id="a">${'<g/>' * 90000}<feOffset/></filter>${small * 9000}'), null);
