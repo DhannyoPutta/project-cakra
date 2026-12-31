@@ -14,6 +14,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../core/door.dart';
 import 'address.dart';
 import 'larger.dart';
+import 'saving.dart';
 
 /// Files that somebody let go above the window, `at` this place in it. Whoever is there asks for the
 /// pictures, and only then they are read. Like `choosePictures`, it can throw a `Refusal`.
@@ -25,6 +26,16 @@ abstract interface class System {
 
   /// Asks where the file goes, and only then for its bytes. Gives where it is now.
   Future<String?> saveFile(String title, {required String name, required FutureOr<Uint8List> Function() bytes});
+
+  /// Asks where a file goes. The dialog itself asks before it takes the name of one that is there.
+  Future<String?> chooseFile(String title, {required String name});
+
+  /// Writes it there, all of it or nothing (`saving.dart`).
+  Future<void> writeFile(String path, Stream<List<int>> bytes);
+
+  /// Puts a picture on the clipboard, so that other programs can paste it. `drawing` is the same one as SVG,
+  /// for those that take that too.
+  Future<void> copyPicture(Uint8List png, {Uint8List? drawing});
 
   /// Lets the user choose one or more pictures, and reads them. The core still looks at what is in
   /// them. Without SVG, because that can have a program in it.
@@ -97,16 +108,20 @@ class NativeSystem implements System {
 
   @override
   Future<String?> saveFile(String title, {required String name, required FutureOr<Uint8List> Function() bytes}) async {
-    final path = _isAway ? _said['APP_CHOICE'] : await _ask<String>('file', [title, fileName(name)]);
+    final path = await chooseFile(title, name: name);
     if (path == null) return null;
-    final all = await bytes();
-    try {
-      await File(path).writeAsBytes(all, flush: true);
-    } on FileSystemException catch (error) {
-      throw Refusal('not_saved', 'It could not be saved: ${error.osError?.message ?? error.message}');
-    }
+    await writeFile(path, Stream.value(await bytes()));
     return path;
   }
+
+  @override
+  Future<String?> chooseFile(String title, {required String name}) async => _isAway ? _said['APP_CHOICE'] : await _ask<String>('file', [title, fileName(name)]);
+
+  @override
+  Future<void> writeFile(String path, Stream<List<int>> bytes) => writeWhole(path, bytes);
+
+  @override
+  Future<void> copyPicture(Uint8List png, {Uint8List? drawing}) => _ask('copy', [png, drawing]);
 
   @override
   Future<List<Uint8List>?> choosePictures(String title) async {
