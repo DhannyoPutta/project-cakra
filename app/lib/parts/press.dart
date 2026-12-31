@@ -21,7 +21,7 @@ bool get isToldLess => defaultTargetPlatform == TargetPlatform.windows;
 class Press extends StatefulWidget {
   const Press({
     super.key, required this.builder, required this.onPress, this.about, this.hint, this.isOff = false, this.isOpen, this.isOn, this.isFirst = false,
-    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.isLink = false, this.onOver, this.onKey, this.kind = 'button',
+    this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.aside = 0, this.isLink = false, this.onOver, this.onKey, this.kind = 'button',
     this.isSome = false,
     this.value,
   });
@@ -53,6 +53,9 @@ class Press extends StatefulWidget {
   /// Below 0 it is inside, for what is cut at its edge. Without `ring`, whoever builds it shows it.
   final double round;
   final double? ring;
+
+  /// How much further that ring is away on the left and on the right.
+  final double aside;
   final bool isLink;
 
   /// What a screen reader calls it: `button`, `tick`, `switch`, `one` of several, or `tab`.
@@ -145,7 +148,7 @@ class _PressState extends State<Press> {
             },
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: () => _wasOff ? null : _press(),
             child: CustomPaint(
-              foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring) : null,
+              foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring, aside: widget.aside) : null,
               child: ExcludeSemantics(excluding: about != null, child: widget.builder(context,
                 (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
             ),
@@ -190,15 +193,21 @@ final _beside = {
 
 /// The ring around what the keyboard is on, `away` from its edge.
 class RingPainter extends CustomPainter {
-  const RingPainter(this.colour, {required this.round, this.away = Shapes.focus});
+  const RingPainter(this.colour, {required this.round, this.away = Shapes.focus, this.aside = 0});
   final Color colour;
   final double round, away;
 
+  /// So much further away on the left and on the right.
+  final double aside;
+
+  /// The middle of its line, around something.
+  Rect around(Rect what) => what.inflate(_far)._wider(aside);
+  double get _far => away + Shapes.focus / 2;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final far = away + Shapes.focus / 2;
     canvas.drawRRect(
-      RRect.fromRectAndRadius((Offset.zero & size).inflate(far), Radius.circular((round + far).clamp(0, double.infinity))),
+      RRect.fromRectAndRadius(around(Offset.zero & size), Radius.circular((round + _far).clamp(0, double.infinity))),
       Paint()
         ..color = colour
         ..style = PaintingStyle.stroke
@@ -207,5 +216,9 @@ class RingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(RingPainter old) => old.colour != colour || old.round != round || old.away != away;
+  bool shouldRepaint(RingPainter old) => old.colour != colour || old.round != round || old.away != away || old.aside != aside;
+}
+
+extension on Rect {
+  Rect _wider(double by) => Rect.fromLTRB(left - by, top, right + by, bottom);
 }

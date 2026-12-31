@@ -102,8 +102,11 @@ class Button extends StatelessWidget {
 class SignButton extends StatelessWidget {
   const SignButton({
     super.key, required this.words, required this.sign, required this.onPress, this.about, this.isLow = false, this.isOff = false, this.isOpen, this.isOn,
-    this.isFirst = false, this.focus, this.isBare = false,
+    this.isFirst = false, this.focus, this.isBare = false, this.ring = Shapes.focus,
   });
+
+  /// How far the ring of the keyboard is from its edge.
+  final double ring;
 
   final String words, sign;
   final VoidCallback? onPress;
@@ -120,7 +123,7 @@ class SignButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Press(
-    onPress: onPress, isOff: isOff, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: words, about: about ?? words, focus: focus,
+    onPress: onPress, isOff: isOff, isOpen: isOpen, isOn: isOn, isFirst: isFirst, hint: words, about: about ?? words, focus: focus, ring: ring,
     builder: (context, now) {
       final colours = Look.of(context).colours, size = isLow ? Heights.low : Heights.row;
       final isActive = now.isOver || (isOpen ?? false), isPressed = isOn ?? false;

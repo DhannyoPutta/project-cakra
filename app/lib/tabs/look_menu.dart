@@ -47,7 +47,7 @@ class _LookMenuState extends State<LookMenu> {
           onPick: (canvas) => wearing.canvas(side, canvas),
         ),
       ],
-      child: SignButton(words: 'How the board looks', sign: Signs.looks, focus: _opener, isOpen: _isOpen, onPress: () => setState(() => _isOpen = !_isOpen)),
+      child: SignButton(words: 'How the board looks', sign: Signs.looks, focus: _opener, ring: 0, isOpen: _isOpen, onPress: () => setState(() => _isOpen = !_isOpen)),
     );
   }
 }

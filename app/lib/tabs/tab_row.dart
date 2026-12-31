@@ -215,7 +215,7 @@ class _AdderState extends State<_Adder> {
           const TextSpan(text: ' in a terminal. It opens here as a tab.'),
         ]))),
       ],
-      child: SignButton(words: 'Open another project', sign: Signs.add, focus: _opener, isOpen: known != null, onPress: () => known == null ? unawaited(_open()) : _close()),
+      child: SignButton(words: 'Open another project', sign: Signs.add, focus: _opener, ring: 0, isOpen: known != null, onPress: () => known == null ? unawaited(_open()) : _close()),
     );
   }
 }

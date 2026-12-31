@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/panel.dart';
+import 'package:cakrawala_app/parts/press.dart' show RingPainter;
 import 'package:cakrawala_app/projects.dart';
 import 'package:cakrawala_app/tabs/row.dart';
+import 'package:cakrawala_app/tabs/tab_row.dart' show TabRow;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -218,5 +221,30 @@ void main() {
     // It asks once more, and hears that there is nobody.
     await tester.pump(const Duration(seconds: 1));
     expect(following.lost, contains('has ended'));
+  });
+
+  testWidgets('the ring of the keyboard lies around the words of a tab, and none is cut off', (tester) async {
+    await begin(tester, [_tab(1, 'cafe'), _tab(2, 'taxi')], theme: 'light', size: const Size(600, 200));
+    Rect ring() {
+      final all = tester.renderObjectList<RenderCustomPaint>(find.byType(CustomPaint)).where((one) => one.foregroundPainter is RingPainter);
+      return (all.single.foregroundPainter! as RingPainter).around(all.single.localToGlobal(Offset.zero) & all.single.size);
+    }
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await see(tester, 'ring tab');
+    final words = tester.getRect(find.text('cafe').first), row = tester.getRect(find.byType(TabRow));
+    expect(ring().bottom + 1, lessThanOrEqualTo(row.bottom));
+    expect(ring().deflate(2).contains(words.topLeft) && ring().deflate(2).contains(words.bottomRight), isTrue, reason: '${ring()} around $words');
+    for (final button in ['Open another project', 'How the board looks']) {
+      final place = tester.getRect(find.bySemanticsLabel(button));
+      for (var i = 0; i < 6 && !ring().overlaps(place); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(ring().overlaps(place), isTrue);
+      await see(tester, 'ring $button');
+      expect(ring().bottom + 1, lessThanOrEqualTo(row.bottom));
+    }
   });
 }

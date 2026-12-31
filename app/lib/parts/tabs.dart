@@ -314,7 +314,9 @@ class _TabState extends State<Tab> {
     final place = context.dependOnInheritedWidgetOfExactType<_InTabs>(), isTop = place?.isTop ?? false, isApart = widget.isApart && !(place?.isFirst ?? true);
     _focus.skipTraversal = !isOn;
     Widget tab = Press(
-      about: words, kind: 'tab', isOn: isOn, onPress: onPress, onKey: _onKey, hint: hint, focus: _focus, round: 0, ring: -Shapes.focus,
+      about: words, kind: 'tab', isOn: isOn, onPress: onPress, onKey: _onKey, hint: hint, focus: _focus,
+      // There is room beside the words, but none above or below them.
+      round: isTop ? Shapes.roundItem + Gaps.xs + 1 : Shapes.roundButton, ring: isTop ? -Shapes.focus - Gaps.xs : -Shapes.focus - Shapes.line, aside: isTop ? Gaps.s + 1 : Gaps.s,
       builder: (context, now) {
         final look = Look.of(context), colours = look.colours;
         // At the top, the row says which colour they have.
