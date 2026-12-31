@@ -61,6 +61,9 @@ class Following extends ChangeNotifier {
   void _hear(News news) {
     if (news is LostNews) {
       _lost = news.why;
+      // What ran has ended with it. If it is only slow, it says all of it again.
+      _states.updateAll((_, state) => withoutRun(state));
+      if (_row case final row?) _row = withoutRuns(row);
       return notifyListeners();
     }
     _lost = null;

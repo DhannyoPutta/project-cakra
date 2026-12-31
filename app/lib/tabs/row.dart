@@ -31,6 +31,11 @@ extension type ProjectTab(Json json) {
 /// happened.
 typedef Wanted = ({int at, int times});
 
+/// Nothing runs any more, because the core has ended.
+TabsRow withoutRuns(TabsRow row) => TabsRow({
+  ...row.json, 'tabs': [for (final tab in row.tabs) tab.is_ == 'running' ? {...tab.json, 'is': null} : tab.json],
+});
+
 extension type TabsRow(Json json) {
   List<ProjectTab> get tabs => listOf(json['tabs'], ProjectTab.new);
   Wanted get wanted => (at: json['wanted']['at'] as int, times: json['wanted']['times'] as int);

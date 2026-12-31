@@ -520,6 +520,16 @@ Project withRun(Project state, RunNow now) => Project({
       : [for (final step in state.steps!) now.steps[step.name] == null ? step.json : {...step.json, 'standing': now.steps[step.name]}],
 });
 
+/// The same when the core has ended, and with it all that ran.
+Project withoutRun(Project state) => Project({
+  ...state.json,
+  'run': null,
+  'steps': state.steps == null ? null : [
+    for (final step in state.steps!)
+      const {'running', 'waiting'}.contains(step.standing.is_) ? {...step.json, 'standing': {'is': 'stopped', 'word': 'stopped', 'more': ''}} : step.json,
+  ],
+});
+
 const _open = {'asks_first', 'would_run', 'may_run', 'failed', 'stopped', 'skipped', 'not_run', 'unknown', 'waiting'};
 
 /// What the button at the top says, and whether it can be used.

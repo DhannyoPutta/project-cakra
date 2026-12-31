@@ -25,8 +25,17 @@ class _Core extends Door {
   @override
   Stream<({String name, String data})> events(String path, {Signal? signal}) {
     followed.add(path);
+    if (_hasEnded) return Stream.error(const Refusal('stranger', 'Cakrawala has ended. Start it again'));
     return (_news = StreamController()).stream;
   }
+
+  /// The core ends, and whoever asks again hears that.
+  Future<void> end() async {
+    _hasEnded = true;
+    await _news!.close();
+  }
+
+  bool _hasEnded = false;
 
   void say(String name, Object data) => _news!.add((name: name, data: jsonEncode(data)));
 
@@ -186,5 +195,28 @@ void main() {
     await begin(tester, [for (var i = 1; i <= 20; i++) _tab(i, 'project number $i')], size: const Size(900, 300));
     expect(tester.takeException(), isNull);
     await see(tester, 'many tabs');
+  });
+
+  testWidgets('when the core has ended, nothing runs any more', (tester) async {
+    await begin(tester, [_tab(1, 'cafe', is_: 'running')]);
+    Json standing(String is_) => {'is': is_, 'word': is_, 'more': '', 'progress': {'part': 0.5}};
+    final state = cafeState(), run = {'step': null, 'is_light': false, 'seconds': 1, 'is_stopping': false, 'has_started': true};
+    core.say('state', {...state.json, 'run': run, 'steps': [
+      for (final step in state.steps!) {...step.json, if (step.name == 'forecast') 'standing': standing('running'), if (step.name == 'chart') 'standing': standing('waiting')},
+    ]});
+    await tester.pump();
+    expect(following.stateOf(1)!.run, isNotNull);
+    expect(find.text('running'), findsOneWidget);
+    await core.end();
+    await tester.pump();
+    await tester.pump();
+    final now = following.stateOf(1)!;
+    expect(following.lost, contains('It may have ended'));
+    expect(now.run, isNull);
+    expect({for (final step in now.steps!) step.name: step.standing.is_}, {'sales': 'data', 'daily': 'up_to_date', 'forecast': 'stopped', 'chart': 'stopped', 'shopping': 'up_to_date'});
+    expect(find.text('running'), findsNothing);
+    // It asks once more, and hears that there is nobody.
+    await tester.pump(const Duration(seconds: 1));
+    expect(following.lost, contains('has ended'));
   });
 }
