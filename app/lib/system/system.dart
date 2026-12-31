@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
@@ -41,6 +42,13 @@ abstract interface class System {
   /// ask for the text first.
   Future<Uint8List?> copiedPicture();
 
+  /// The words that were marked last, here or in another program, which the middle button pastes. Only Linux knows
+  /// them, elsewhere it is null.
+  Future<String?> marked();
+
+  /// Keeps words for that. Elsewhere it does nothing.
+  void keepMarked(String words);
+
   /// What the window is called, also in the bar with all windows.
   void setTitle(String title);
 
@@ -60,6 +68,8 @@ class NativeSystem implements System {
   /// For tests of the whole app. Then nothing comes up on the screen: `APP_CHOICE` is what a dialog
   /// gives, and no browser starts.
   late final bool _isAway = (_said['APP_AWAY'] ?? '').isNotEmpty;
+
+  bool get _isLinux => defaultTargetPlatform == TargetPlatform.linux;
 
   late final StreamController<Drop> _dropped = StreamController.broadcast(onListen: () => _channel.setMethodCallHandler((call) async {
     if ((call.method, call.arguments) case ('dropped', [final double x, final double y, final List<Object?> paths]) when paths.isNotEmpty) {
@@ -114,6 +124,12 @@ class NativeSystem implements System {
 
   @override
   Future<Uint8List?> copiedPicture() => _ask('picture', const []);
+
+  @override
+  Future<String?> marked() async => _isLinux ? await _ask('marked', const []) : null;
+
+  @override
+  void keepMarked(String words) => _isLinux ? _tell('mark', [words]) : null;
 
   @override
   void setTitle(String title) => _tell('title', [title]);

@@ -87,6 +87,11 @@ void OnPicture(GtkClipboard*, GdkPixbuf* picture, gpointer data) {
   Give(call, is_there ? fl_value_new_uint8_list(reinterpret_cast<uint8_t*>(bytes), length) : fl_value_new_null());
 }
 
+void OnMarked(GtkClipboard*, const char* text, gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  Give(call, text != nullptr ? fl_value_new_string(text) : fl_value_new_null());
+}
+
 // Somebody let go of files above the window.
 void OnDrop(GtkWidget*, GdkDragContext*, int x, int y, GtkSelectionData* data, guint, guint, gpointer) {
   g_auto(GStrv) addresses = gtk_selection_data_get_uris(data);
@@ -130,6 +135,11 @@ void OnCall(FlMethodChannel*, FlMethodCall* call, gpointer) {
     Browse(call, Words(with, 0));
   } else if (strcmp(name, "picture") == 0) {
     gtk_clipboard_request_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), OnPicture, g_object_ref(call));
+  } else if (strcmp(name, "mark") == 0) {
+    gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_PRIMARY), Words(with, 0), -1);
+    Give(call, fl_value_new_null());
+  } else if (strcmp(name, "marked") == 0) {
+    gtk_clipboard_request_text(gtk_clipboard_get(GDK_SELECTION_PRIMARY), OnMarked, g_object_ref(call));
   } else {
     fl_method_call_respond_not_implemented(call, nullptr);
   }
