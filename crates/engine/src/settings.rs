@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 
-use toml_edit::{Document, Item};
+use toml_edit::{Document, DocumentMut, Item, Value};
 
 use crate::complexity::Grade;
 use crate::database;
@@ -36,6 +36,28 @@ pub struct Settings {
     /// Whether the user decided about the memory, also if it was for no limit.
     says_memory: bool,
     disk: Option<u64>,
+    /// Whether an app that shows the board has a terminal. A page in a browser never looks here.
+    pub terminal: bool,
+}
+
+/// What somebody chose in an app. What is missing stays as it is, and `Some(None)` is as usual.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub ask_from: Option<String>,
+    pub time: Option<Option<String>>,
+    pub memory: Option<Option<String>>,
+    pub disk: Option<Option<String>>,
+    pub terminal: Option<bool>,
+}
+
+/// What the file says, in its own words. Nothing for a limit is as usual.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Words {
+    pub ask_from: String,
+    pub time: Option<String>,
+    pub memory: Option<String>,
+    pub disk: Option<String>,
+    pub terminal: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +68,7 @@ impl Default for Settings {
             memory: None,
             says_memory: false,
             disk: None,
+            terminal: false,
         }
     }
 }
@@ -53,17 +76,7 @@ impl Default for Settings {
 impl Settings {
     /// `home` is the user's own folder. Without the file, everything is as usual.
     pub fn read(home: &Path) -> Result<Self, String> {
-        let file = home.join(FILE);
-        let shown = file.display();
-        let text = match fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(format!("could not read {shown}: {error}")),
-        };
-        parse(&text).map_err(|(place, message)| {
-            let line = place.map(|place| format!(":{}", line_at(&text, place.start)));
-            format!("{shown}{}: {message}", line.unwrap_or_default())
-        })
+        check(home, &text_of(home)?)
     }
 
     /// The limits for each step. Those of the computer hold where the user said nothing.
@@ -119,6 +132,97 @@ impl Settings {
     }
 }
 
+/// The text of the file, or nothing if there is none.
+pub fn text_of(home: &Path) -> Result<String, String> {
+    let file = home.join(FILE);
+    match fs::read_to_string(&file) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(format!("could not read {}: {error}", file.display())),
+    }
+}
+
+/// Reads the text of the file in `home`. A mistake is told with its place.
+fn check(home: &Path, text: &str) -> Result<Settings, String> {
+    parse(text).map_err(|(place, message)| {
+        let shown = home.join(FILE);
+        let line = place.map(|place| format!(":{}", line_at(text, place.start)));
+        format!("{}{}: {message}", shown.display(), line.unwrap_or_default())
+    })
+}
+
+/// What the text of the file says. A text with a mistake is refused.
+pub fn words(home: &Path, text: &str) -> Result<Words, String> {
+    let settings = check(home, text)?;
+    let document: DocumentMut = text.parse().unwrap_or_default();
+    let limits = document.get("limits").and_then(Item::as_table_like);
+    let limit = |name| Some(limits?.get(name)?.as_str()?.to_owned());
+    Ok(Words {
+        ask_from: settings
+            .ask_from
+            .map_or_else(|| NEVER.to_owned(), |grade| grade.to_string()),
+        time: limit("time"),
+        memory: limit("memory"),
+        disk: limit("disk"),
+        terminal: settings.terminal,
+    })
+}
+
+/// The text of the file after a change. Everything else in it stays, also what the user noted
+/// beside it. A text with a mistake is not touched.
+pub fn changed(home: &Path, text: &str, change: &Change) -> Result<String, String> {
+    check(home, text)?;
+    let mut document: DocumentMut = text
+        .parse()
+        .map_err(|error: toml_edit::TomlError| error.message().to_owned())?;
+    if let Some(word) = &change.ask_from {
+        put(document.as_table_mut(), "ask_from", word.as_str().into());
+    }
+    if let Some(is_on) = change.terminal {
+        put(document.as_table_mut(), "terminal", is_on.into());
+    }
+    let limits = [
+        ("time", &change.time),
+        ("memory", &change.memory),
+        ("disk", &change.disk),
+    ];
+    for (name, limit) in limits {
+        let Some(limit) = limit else { continue };
+        if limit.is_some() && document.get("limits").is_none() {
+            document["limits"] = Item::Value(Value::InlineTable(toml_edit::InlineTable::new()));
+        }
+        let Some(all) = document.get_mut("limits").and_then(Item::as_table_like_mut) else {
+            continue;
+        };
+        match limit {
+            Some(limit) => put(all, name, limit.as_str().into()),
+            None => {
+                all.remove(name);
+            }
+        }
+        if all.is_empty() {
+            document.remove("limits");
+        }
+    }
+    let new = document.to_string();
+    // A wrong word would stop every run until somebody repairs the file.
+    parse(&new).map_err(|(_, message)| message)?;
+    Ok(new)
+}
+
+/// What stands beside the old value stays.
+fn put(table: &mut dyn toml_edit::TableLike, name: &str, mut value: Value) {
+    if let Some(old) = table.get(name).and_then(Item::as_value) {
+        *value.decor_mut() = old.decor().clone();
+    }
+    match table.get_mut(name) {
+        Some(item) => *item = Item::Value(value),
+        None => {
+            table.insert(name, Item::Value(value));
+        }
+    }
+}
+
 /// Reads the word for a grade.
 pub fn grade(text: &str) -> Option<Grade> {
     GRADES.into_iter().find(|grade| grade.to_string() == text)
@@ -147,6 +251,11 @@ fn parse(text: &str) -> Result<Settings, Mistake> {
                     })?),
                 };
             }
+            "terminal" => {
+                settings.terminal = item
+                    .as_bool()
+                    .ok_or_else(|| mistake("`terminal` must be true or false".to_owned()))?;
+            }
             "limits" => {
                 let limits = item.as_table_like().ok_or_else(|| {
                     mistake(
@@ -168,7 +277,7 @@ fn parse(text: &str) -> Result<Settings, Mistake> {
                         .map_err(|message| mistake(format!("`{name}` {message}")))?;
                 }
             }
-            _ => return Err(mistake(unknown(key, "`ask_from` and `limits`"))),
+            _ => return Err(mistake(unknown(key, "`ask_from`, `limits` and `terminal`"))),
         }
     }
     Ok(settings)
@@ -262,11 +371,92 @@ mod tests {
                 "[limits]\nmemory = \"0 GB\"",
                 ":2: `memory` must be more than 0",
             ),
+            ("terminal = \"yes\"", ":1: `terminal` must be true or false"),
             ("a = = 1", ":1: "),
         ] {
             let message = read(text).expect_err(text);
             assert!(message.starts_with(expected), "{text}: {message}");
         }
+    }
+
+    fn change(text: &str, change: &Change) -> Result<String, String> {
+        changed(Path::new("home"), text, change)
+    }
+
+    fn limit(text: &str) -> Option<Option<String>> {
+        Some(Some(text.to_owned()))
+    }
+
+    /// An app changes the same file that the user writes by hand.
+    #[test]
+    fn a_change_keeps_everything_else_in_the_file() {
+        let more = Change {
+            ask_from: Some("heavy".to_owned()),
+            time: limit("2 h"),
+            terminal: Some(true),
+            ..Change::default()
+        };
+        assert_eq!(
+            change("", &more).expect("a text"),
+            "ask_from = \"heavy\"\nterminal = true\nlimits = { time = \"2 h\" }\n"
+        );
+        let own = "# mine\nask_from = \"light\" # careful\n\n[limits]\n# at night\ntime = \"1 h\"\ndisk = \"5 GB\"\n";
+        assert_eq!(change(own, &Change::default()).as_deref(), Ok(own));
+        assert_eq!(
+            change(own, &more).expect("a text"),
+            "# mine\nask_from = \"heavy\" # careful\nterminal = true\n\n[limits]\n# at night\ntime = \"2 h\"\ndisk = \"5 GB\"\n"
+        );
+        let less = Change {
+            time: Some(None),
+            disk: Some(None),
+            ..Change::default()
+        };
+        let text = "ask_from = \"light\"\nlimits = { time = \"1 h\", disk = \"5 GB\" }\n";
+        assert_eq!(change(text, &less).as_deref(), Ok("ask_from = \"light\"\n"));
+        assert_eq!(change("", &less).as_deref(), Ok(""));
+    }
+
+    #[test]
+    fn a_wrong_change_and_a_file_with_a_mistake_are_refused() {
+        let time = |text: &str| Change {
+            time: limit(text),
+            ..Change::default()
+        };
+        for text in ["", "0 h", "2", "2 h\" }\nterminal = true #"] {
+            let message = change("", &time(text)).expect_err(text);
+            assert!(message.starts_with("`time` "), "{text}: {message}");
+        }
+        let ask = Change {
+            ask_from: Some("sometimes".to_owned()),
+            ..Change::default()
+        };
+        assert!(change("", &ask).is_err());
+        let message = change("ask = 1", &time("2 h")).expect_err("a mistake");
+        assert!(message.contains(":1: there is no setting"), "{message}");
+    }
+
+    #[test]
+    fn the_file_is_told_in_its_own_words() {
+        let words = |text| words(Path::new("home"), text);
+        let usual = Words {
+            ask_from: "extreme".to_owned(),
+            time: None,
+            memory: None,
+            disk: None,
+            terminal: false,
+        };
+        assert_eq!(words(""), Ok(usual));
+        let own =
+            "ask_from = \"never\"\nterminal = true\n[limits]\ntime = \"90 min\"\nmemory = \"none\"";
+        let expected = Words {
+            ask_from: "never".to_owned(),
+            time: Some("90 min".to_owned()),
+            memory: Some("none".to_owned()),
+            disk: None,
+            terminal: true,
+        };
+        assert_eq!(words(own), Ok(expected));
+        assert!(words("limits = 1").is_err());
     }
 
     #[test]
