@@ -155,6 +155,8 @@ abstract final class Signs {
   /// Beside a number.
   static const less = 'm12 2.5v11l-9-5.5z';
   static const greater = 'm4 2.5v11l9-5.5z';
+  /// Two arrows that pull a corner open.
+  static const closer = 'M9.5 2.5h4v4m0-4l-5 5M6.5 13.5h-4v-4m0 4l5-5';
   static const search = 'm2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0zm8 3.5l3.5 3.5';
   static const tick = 'm3 8.5l3.4 3.4l6.6-7.6';
   /// Some of several are ticked.

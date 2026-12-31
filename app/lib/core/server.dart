@@ -27,7 +27,7 @@ class Server {
   String _of(String step, String part, [Json about = const {}]) => '$_start/steps/${_name(step)}/$part${queryOf({...about, 'past': past})}';
 
   /// Asks for something to be done.
-  Future<dynamic> post(String path, Object body) => door.post(_start + path, body);
+  Future<dynamic> post(String path, Object body, {Signal? signal}) => door.post(_start + path, body, signal: signal);
 
   /// Asks for something about the project.
   Future<dynamic> get(String path, {Json about = const {}, Signal? signal}) => door.get('$_start$path${queryOf(about)}', signal: signal);

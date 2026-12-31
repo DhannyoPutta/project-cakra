@@ -15,6 +15,7 @@ import 'canvas/pull.dart' show Start;
 import 'change.dart';
 import 'charts/charting.dart';
 import 'charts/charts.dart';
+import 'closer/closer.dart';
 import 'code/edits.dart';
 import 'colouring.dart';
 import 'core/door.dart';
@@ -61,7 +62,7 @@ const Cards _none = (steps: [], byName: {}, cards: [], wires: []);
 
 class Desk extends Teller {
   Desk(this.server, this._state, {required bool hasTerminal, required this.arranging, required this.isTelling}) : _hasTerminal = hasTerminal {
-    _hearAll([opened, runs, history, proposing, changes, turns, charting, trying, viewing, pictures, _picturesThen]);
+    _hearAll([opened, runs, history, proposing, changes, turns, charting, trying, viewing, pictures, _picturesThen, closer]);
     placing.addListener(_onMoved);
     colouring.addListener(_onMoved);
     isTelling.addListener(_again);
@@ -126,6 +127,19 @@ class Desk extends Teller {
   late final colouring = Colouring(server, say: say);
   late final trying = Trying(server, _triesOf(_state), say: say);
   late final viewing = Viewing(server, _viewsOf(_state.views), say: say);
+  late final closer = Closer(() => then == null ? server : history.server);
+
+  /// How the sides stand now: around the cards, or around what somebody looks closer at.
+  Arranging get room => closer.isOpen ? closer.arrangingWith(hasTerminal: hasTerminal) : arranging;
+
+  /// Lets a result fill the middle, or the first one that can.
+  void lookCloser(String name, [String? result]) {
+    final step = cards.byName[name];
+    if (step == null || lookable(step, result) == null) return;
+    if (name != this.step?.name) goTo(name);
+    unawaited(closer.open(step, result: result));
+  }
+
   late final pictures = CardPictures(), _picturesThen = CardPictures();
 
   /// Nothing while the terminal is switched off.
@@ -254,6 +268,7 @@ class Desk extends Teller {
     // While there are mistakes, the stories are newer than the steps.
     _stories = beginningsOf(then ?? Project({..._shown!.json, 'stories': _state.json['stories']}));
     _settle();
+    closer.follow(step);
     _isPutting = false;
   }
 
@@ -344,8 +359,8 @@ class Desk extends Teller {
 
   /// Opens a tab of the project, also if the panel is hidden.
   void showOfProject(String tab) {
-    arranging.show(tab);
-    pick(tab, tabsWith(arranging.areas, tab));
+    room.show(tab);
+    pick(tab, tabsWith(room.areas, tab));
   }
 
   /// Shows a tab of a step. In the panel, a hidden one stays hidden.
@@ -356,7 +371,7 @@ class Desk extends Teller {
   }
 
   void showTab(String name, String tab) {
-    arranging.show(tab);
+    room.show(tab);
     open(name, tab);
   }
 

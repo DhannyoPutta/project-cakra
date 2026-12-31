@@ -14,6 +14,9 @@ const ofProject = ['Scratchpad', 'Views', 'History', 'Proposals', 'Terminal'];
 
 const ofStep = ['Result', 'Code', 'Setup', 'Output', 'Why', 'Story'];
 
+/// Only while somebody looks closer at a result (`closer/`).
+const ofLooking = ['Groups', 'Overview', 'Picked'];
+
 /// Always in this order, wherever they stand.
 const tabs = [...ofStep, ...ofProject];
 
@@ -92,7 +95,7 @@ List<String> tabsWith(Part part, String tab) {
   return part.parts.map((one) => tabsWith(one, tab)).where((all) => all.isNotEmpty).firstOrNull ?? const [];
 }
 
-List<String> _sorted(Iterable<String> some) => [for (final tab in tabs) if (some.contains(tab)) tab];
+List<String> _sorted(Iterable<String> some) => [for (final tab in const [...ofLooking, ...tabs]) if (some.contains(tab)) tab];
 double _sum(Iterable<double> numbers) => numbers.fold(0, (a, b) => a + b);
 
 /// With each part changed, and without what is empty then.

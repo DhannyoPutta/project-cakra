@@ -18,7 +18,7 @@ import '../parts/scrolled.dart';
 import '../parts/tabs.dart';
 import '../parts/tag.dart';
 import '../state.dart';
-import 'areas.dart' show isOfProject;
+import 'areas.dart' show isOfProject, ofLooking;
 import 'rail.dart';
 import 'results.dart';
 import 'room.dart';
@@ -33,7 +33,7 @@ class Others {
   const Others({
     required this.code, required this.story, required this.scratchpad, required this.views, required this.history, required this.proposals,
     required this.terminal,
-    required this.page,
+    required this.page, this.onCloser, this.closer,
   });
 
   final Widget Function(Seen step) code, story;
@@ -44,6 +44,10 @@ class Others {
 
   /// A result that is a page or a drawing.
   final PageOf page;
+
+  /// Lets somebody look closer at a result, and what the tabs around it show then.
+  final void Function(String step, String result)? onCloser;
+  final Widget Function(String tab)? closer;
 }
 
 class StepPanel extends StatefulWidget {
@@ -114,7 +118,7 @@ class _StepPanelState extends State<StepPanel> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           LayoutBuilder(builder: (context, room) {
             final wide = room.maxWidth, row = _row(wide, there, tabs, tab, isFirst: isFirst, onPick: isFolded ? open : (tab) => pick(tab, bar.tabs));
-            final more = wide >= _roomy || isFolded || isApart || step == null || there.isEmpty || then != null ? null : _more(tab, step);
+            final more = wide >= _roomy || isFolded || isApart || ofLooking.contains(tab) || step == null || there.isEmpty || then != null ? null : _more(tab, step);
             return more == null ? row : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [row, more]);
           }),
           if (!isFolded)
@@ -192,7 +196,8 @@ class _StepPanelState extends State<StepPanel> {
   Widget _ofStep(String tab, Seen step) {
     final StepPanel(:state, :runThis, :changes, :turn, :open, :others) = widget;
     return switch (tab) {
-      'Result' => Results(step: step, state: state, runThis: runThis, page: others.page),
+      _ when ofLooking.contains(tab) => others.closer!(tab),
+      'Result' => Results(step: step, state: state, runThis: runThis, page: others.page, onCloser: others.onCloser),
       'Code' => others.code(step),
       'Setup' => SetupTab(step: step, state: state, send: changes.send, turn: turn, open: open),
       'Output' => Output(step: step),
@@ -206,7 +211,8 @@ class _StepPanelState extends State<StepPanel> {
     final StepPanel(:state, :others) = widget;
     final message = step.standing.message;
     return switch (tab) {
-      'Result' => Results(step: step, state: state, runThis: null, page: others.page),
+      _ when ofLooking.contains(tab) => others.closer!(tab),
+      'Result' => Results(step: step, state: state, runThis: null, page: others.page, onCloser: others.onCloser),
       'Code' => others.code(step),
       'Setup' => SetupThen(step: step, state: state),
       'Output' => Scrolled.one(

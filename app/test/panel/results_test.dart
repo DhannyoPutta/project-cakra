@@ -75,7 +75,7 @@ void main() {
     expect(find.text('This picture is broken.'), findsOne);
   });
 
-  testWidgets('a page and a drawing are shown by somebody else, and what nobody can show is named', (tester) async {
+  testWidgets('a page and a drawing are shown by somebody else, and files are named', (tester) async {
     await showScreen(tester, Screen(state: having('daily', {'results': [
       result('page', 'html', name: 'report'), result('picture', 'svg', name: 'plan'), result('file', 'bin', name: 'model'),
       result('nothing', 'folder', name: 'all'),
@@ -88,8 +88,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.end);
     await wait(tester);
     await wait(tester);
-    expect(find.text('A file that the board cannot show (bin).'), findsOne);
-    expect(find.text('A folder. The board cannot show it yet.'), findsOne);
+    expect(find.text('A file (bin).'), findsOne);
+    expect(find.text('A folder with files.'), findsOne);
   });
 
   testWidgets('without a result it says why, and the button runs it', (tester) async {

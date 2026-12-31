@@ -16,7 +16,10 @@ class Arranging extends Teller {
   Arranging(this._door, Arrangement first)
       : _now = isUntouched(first) ? Arrangement.of(usual(), isHidden: false) : Arrangement.of(whole(first.areas), isHidden: first.isHidden);
 
-  final Door _door;
+  /// For something that is there only for a while, and nobody keeps where it stood.
+  Arranging.passing(this._now) : _door = null;
+
+  final Door? _door;
   Arrangement _now;
   Timer? _timer;
 
@@ -75,14 +78,14 @@ class Arranging extends Teller {
   void _change(Arrangement next) {
     _now = next;
     _timer?.cancel();
-    _timer = Timer(_quiet, _keep);
+    if (_door != null) _timer = Timer(_quiet, _keep);
     tell();
   }
 
   void _keep() {
     _timer = null;
     // If that fails, the areas are somewhere else the next time, and nothing is lost.
-    unawaited(keepArrangement(_door, _now.json).then<void>((_) {}, onError: (_) {}));
+    unawaited(keepArrangement(_door!, _now.json).then<void>((_) {}, onError: (_) {}));
   }
 
   /// Does not wait for the pause, because the app closes.

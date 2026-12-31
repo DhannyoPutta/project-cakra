@@ -137,11 +137,18 @@ void main() {
     await showScreen(tester, screen);
     expect(press('Copy the page, report of daily'), findsNothing);
     expect(press('Download the page, report of daily'), findsOne);
-    expect(find.text('A folder. The board cannot show it yet.'), findsOne);
+    expect(find.text('A folder with files.'), findsOne);
     expect(press('Download the file, pictures of daily'), findsNothing);
     await use(tester, 'Download the file, model of daily');
     expect(system.asked.last, 'file daily-model.bin');
     expect(system.saved['/m.bin'], [7]);
+  });
+
+  testWidgets('a file that is the only result can be saved too', (tester) async {
+    useFakeSystem(choice: '/m.bin');
+    await showScreen(tester, Screen(state: having('daily', {'results': [result('file', 'bin')]}), answer: answer));
+    expect(find.text('A file (bin).'), findsOne);
+    expect(find.bySemanticsLabel(RegExp('^Download the file')), findsOne);
   });
 
   testWidgets('data that is no table has no signs, because the core gives none of it', (tester) async {

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
 
 import 'asking.dart';
@@ -14,6 +15,8 @@ import 'change.dart';
 import 'charts/chart_face.dart';
 import 'charts/charts.dart';
 import 'charts/new_chart.dart';
+import 'closer/stage.dart';
+import 'closer/table_lens.dart' show TableHere;
 import 'code/code.dart';
 import 'core/here.dart';
 import 'core/server.dart';
@@ -32,6 +35,7 @@ import 'panel/room.dart';
 import 'panel/seen.dart';
 import 'panel/setup.dart' show codeFor, nameFor;
 import 'panel/step_panel.dart';
+import 'panel/table.dart' show ResultTable;
 import 'parts/button.dart';
 import 'parts/choice.dart';
 import 'parts/message.dart';
@@ -99,6 +103,7 @@ class _BoardState extends State<Board> {
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addLateKeyEventHandler(_onKey);
     widget.leaving[widget.at] = (show) async => await desk.leave(show) && await _giving.leave(show);
   }
 
@@ -111,6 +116,7 @@ class _BoardState extends State<Board> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_onKey);
     widget.leaving.remove(widget.at);
     _giving.dispose();
     desk.dispose();
@@ -138,10 +144,13 @@ class _BoardState extends State<Board> {
   }
 
   @override
-  Widget build(BuildContext context) => Here(server: widget.server, child: CanGive(giving: _giving, child: Stack(children: [
+  Widget build(BuildContext context) {
+    _isSeen = Visibility.of(context);
+    return Here(server: widget.server, child: CanGive(giving: _giving, child: Stack(children: [
     Positioned.fill(child: ListenableBuilder(listenable: desk, builder: (context, _) => _whole())),
     Positioned.fill(child: Toast(desk.toasts, above: desk.around)),
-  ])));
+    ])));
+  }
 
   Widget _whole() {
     final top = _top(), hasCards = desk.good != null || desk.then != null || desk.state.mistakes != null;
@@ -162,8 +171,8 @@ class _BoardState extends State<Board> {
   List<Widget> _slivers(List<Widget> top, {required bool hasCards}) => [
     SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
     if (hasCards)
-      SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
-        final least = desk.isBare ? lowest : max(lowest, leastOf(desk.arranging.shown).height);
+      SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.room, builder: (context, _) {
+        final least = desk.isBare ? lowest : max(lowest, leastOf(desk.room.shown).height);
         return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
       })),
   ];
@@ -210,9 +219,32 @@ class _BoardState extends State<Board> {
   Widget _flow() => Focus(focusNode: _inside, child: desk.isBare ? _question() ?? _panel(_onlyProject) : _areas());
 
   Widget _areas() => Areas(
-    arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
-    cards: Focus(focusNode: _cards, child: _canvas()),
+    arranging: desk.room, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
+    cards: Stack(children: [
+      // The cards stay where they are until somebody comes back to them.
+      Positioned.fill(child: Visibility(visible: !desk.closer.isOpen, maintainState: true, child: Focus(focusNode: _cards, child: _canvas()))),
+      if (desk.closer.isOpen) Positioned.fill(child: Here(server: desk.then == null ? widget.server : desk.history.server, child: TableHere(
+        table: _table, child: Stage(closer: desk.closer, state: desk.then ?? desk.shown, onStep: desk.lookCloser),
+      ))),
+    ]),
   );
+
+  Widget _table(String name, String result) {
+    final step = desk.cards.byName[name];
+    return step == null ? const SizedBox() : Scrolled(padding: EdgeInsets.zero, slivers: [SliverToBoxAdapter(child: ResultTable(step: _seenOf(step), result: result))]);
+  }
+
+  /// L looks closer at the step that is chosen.
+  KeyEventResult _onKey(KeyEvent event) {
+    final keys = HardwareKeyboard.instance, step = desk.chosen == null ? null : desk.step;
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyL || step == null || desk.closer.isOpen || !_isSeen || isTyping()) return KeyEventResult.ignored;
+    if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
+    desk.lookCloser(step.name);
+    return KeyEventResult.handled;
+  }
+
+  /// Several projects can be open, and only one of them hears the keyboard.
+  bool _isSeen = true;
 
   /// What has to be answered first, in place of the largest area.
   Widget? _question() {
@@ -310,15 +342,17 @@ class _BoardState extends State<Board> {
     return Story(step: step.name, state: shown, edits: telling, version: '${step.timesOfCode} ${story?.version} ${story?.trouble}', parts: cardParts);
   }
 
+  Seen _seenOf(Step step) => Seen.of(step, times: desk.then == null ? '${desk.state.looks}' : 'run ${desk.then!.past.id}', timesOfCode: desk.state.looks);
+
   Widget _panel(BarOf bar) {
     final Desk(:step, :then, :state, :shown, :history, :order) = desk;
     Widget soft(String words) => Scrolled.one(isText: true, Note(words));
     return StepPanel(
-      step: step == null ? null : Seen.of(step, times: then == null ? '${state.looks}' : 'run ${then.past.id}', timesOfCode: state.looks),
+      step: step == null ? null : _seenOf(step),
       state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
       edits: desk.edits, telling: desk.telling,
       others: Others(
-        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave, onSettings: widget.onSettings), page: pageOf,
+        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave, onSettings: widget.onSettings), page: pageOf, onCloser: desk.lookCloser, closer: (tab) => Around(tab, closer: desk.closer),
         scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : Scratchpad(state: shown, trying: desk.trying, onStep: (name) => desk.goTo(name, 'Result')),
         views: (_) => Scrolled.one(isText: true, then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
         history: (_) => Scrolled.one(isText: true, HistoryTab(history: history, state: shown, pictureOf: pictureOf)),

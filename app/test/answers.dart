@@ -16,7 +16,7 @@ class Answers extends Server {
   final files = <String>[];
 
   @override
-  Future<dynamic> post(String path, Object body) async {
+  Future<dynamic> post(String path, Object body, {Signal? signal}) async {
     posts.add((path, body));
     return await onPost?.call(path, body);
   }

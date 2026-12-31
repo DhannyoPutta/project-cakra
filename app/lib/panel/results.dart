@@ -31,11 +31,14 @@ typedef RunThis = ({String words, bool isOff, VoidCallback start})?;
 typedef PageOf = Widget Function(Seen step, Result result);
 
 class Results extends StatelessWidget {
-  const Results({super.key, required this.step, required this.state, required this.runThis, required this.page});
+  const Results({super.key, required this.step, required this.state, required this.runThis, required this.page, this.onCloser});
   final Seen step;
   final Project state;
   final RunThis runThis;
   final PageOf page;
+
+  /// Lets a result fill the middle of the board.
+  final void Function(String step, String result)? onCloser;
 
   static Widget _box(Widget child, {double above = 0}) =>
       SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(Gaps.l, above, Gaps.l, 0), child: child));
@@ -72,7 +75,7 @@ class Results extends StatelessWidget {
               ))));
       }
     }
-    final all = _All(step: step, results: shown, page: page), hasAbove = slivers.isNotEmpty, isTable = shown.firstOrNull?.shows == 'rows';
+    final all = _All(step: step, results: shown, page: page, onCloser: onCloser), hasAbove = slivers.isNotEmpty, isTable = shown.firstOrNull?.shows == 'rows';
     if (shown.isNotEmpty) {
       slivers.add(!areOld ? all : SliverPadding(padding: const EdgeInsets.only(top: Gaps.l), sliver: SliverOpacity(opacity: 0.6, sliver: all)));
     }
@@ -85,25 +88,27 @@ class Results extends StatelessWidget {
 }
 
 class _All extends StatelessWidget {
-  const _All({required this.step, required this.results, required this.page});
+  const _All({required this.step, required this.results, required this.page, required this.onCloser});
   final Seen step;
   final List<Result> results;
   final PageOf page;
+  final void Function(String step, String result)? onCloser;
 
   @override
   Widget build(BuildContext context) => SliverMainAxisGroup(slivers: [
     for (final (i, result) in results.indexed) ...[
       if (i > 0) SliverToBoxAdapter(child: SizedBox(height: result.shows == 'rows' ? Gaps.xs : Gaps.l)),
-      KeyedSubtree(key: ValueKey(result.name), child: _Shown(step: step, result: result, page: page)),
+      KeyedSubtree(key: ValueKey(result.name), child: _Shown(step: step, result: result, page: page, onCloser: onCloser == null ? null : () => onCloser!(step.name, result.name))),
     ],
   ]);
 }
 
 /// A line with what one can do with a result at its end.
 class _Head extends StatelessWidget {
-  const _Head({required this.words, required this.give});
+  const _Head({required this.words, required this.give, this.onCloser});
   final Widget words;
   final Give? give;
+  final VoidCallback? onCloser;
 
   /// With one line of words.
   static const high = Fonts.line + Gaps.s;
@@ -113,6 +118,9 @@ class _Head extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: Gaps.s),
     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(child: words),
+      if (onCloser case final onCloser?) OnLine(child: Padding(
+        padding: const EdgeInsets.only(left: Gaps.s), child: SignButton(words: 'Look closer (L)', sign: Signs.closer, isLow: true, onPress: onCloser),
+      )),
       if (give case final give?) OnLine(child: Padding(padding: const EdgeInsets.only(left: Gaps.s), child: GiveButtons(give))),
     ]),
   );
@@ -121,27 +129,34 @@ class _Head extends StatelessWidget {
 const _nothing = SliverToBoxAdapter();
 
 class _Shown extends StatelessWidget {
-  const _Shown({required this.step, required this.result, required this.page});
+  const _Shown({required this.step, required this.result, required this.page, required this.onCloser});
   final Seen step;
   final Result result;
   final PageOf page;
+  final VoidCallback? onCloser;
 
   Object get _what => (result.name, step.version);
 
   /// The name of the result, if there are several. What has none only gets the signs, or no line at all.
-  Widget _head(BuildContext context, {Widget? words}) {
+  Widget _head(BuildContext context, {Widget? words, bool isBelow = false}) {
     final give = giveOf(Here.of(context), step, result), hasName = step.results.length > 1;
     if (!hasName && words == null && (give == null || Giving.of(context) == null)) return _nothing;
-    return Results._box(_Head(give: give, words: words ?? (hasName
+    // One word or number has nothing more to see.
+    return Results._box(_Head(give: give, onCloser: isBelow || result.type == 'value' || result.type == 'choice' ? null : onCloser, words: words ?? (hasName
         ? Semantics(header: true, child: Text(result.name, style: Look.of(context).words(size: Fonts.point, line: Fonts.line, weight: Fonts.strong, isCode: true)))
         : const SizedBox())));
   }
 
   Widget _with(Widget head, Widget child) => SliverMainAxisGroup(slivers: [head, child]);
 
-  /// A sentence instead of the result.
-  Widget _only(BuildContext context, String words) => step.results.length > 1
-      ? _with(_head(context), Results._box(Note(words))) : _head(context, words: Note(words, below: 0));
+  /// For what has more in it than there is room for here. A large button below says so, instead of
+  /// the small one in the head.
+  Widget _inside(BuildContext context, String words) {
+    final hasName = step.results.length > 1, button = onCloser == null ? null : Button('Look closer', kind: 'main', isLow: true, onPress: onCloser);
+    return _with(_head(context, words: hasName ? null : Note(words, below: 0), isBelow: true), Results._box(Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [if (hasName) Note(words), ?button],
+    )));
+  }
 
   /// As high as the panel with its head, but not lower than one can see something.
   Widget _asHigh(Widget Function(double high) child) =>
@@ -157,8 +172,8 @@ class _Shown extends StatelessWidget {
     'picture' when result.type == 'svg' => _with(_head(context), _page(give: giveOf(Here.of(context), step, result))),
     'picture' => _with(_head(context), _picture(giveOf(Here.of(context), step, result))),
     'page' => _with(_head(context), _page()),
-    'file' => _only(context, 'A file that the board cannot show (${result.type}).'),
-    _ => _only(context, 'A folder. The board cannot show it yet.'),
+    'file' => _inside(context, 'A file (${result.type}).'),
+    _ => _inside(context, 'A folder with files.'),
   };
 
   Widget _textOf(BuildContext context, Json value) {

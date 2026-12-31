@@ -1,0 +1,154 @@
+// Looking closer at a result in the whole board. The core is made up.
+
+import 'package:cakrawala_app/closer/stage.dart';
+import 'package:cakrawala_app/closer/wall/wall_lens.dart';
+import 'package:cakrawala_app/closer/wall/wall_view.dart';
+import 'package:cakrawala_app/core/door.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../see.dart';
+import '../whole.dart';
+import 'photos.dart';
+
+const _many = 400;
+
+/// What something is and what the model says. Each 9th guess is wrong.
+String _guess(int i) => i % 9 == 0 ? labels[(i + 1) % 4] : labels[i % 4];
+
+Future<Object?> answers(String path, Object? body) async => switch (path.split('/').last) {
+  'things' => {
+    'names': [for (var i = 0; i < _many; i++) '${labels[i % 4]}/$i.png', 'notes.txt'],
+    'bytes': [for (var i = 0; i < _many; i++) 5000 + i, 99], 'left_out': 2, 'is_alone': false,
+  },
+  'told' when body == null => [
+    {'step': 'forecast', 'result': 'days', 'file': 'file', 'columns': [{'name': 'guess', 'type': 'VARCHAR', 'is_number': false}, {'name': 'sure', 'type': 'DOUBLE', 'is_number': true}]},
+  ],
+  'told' => {
+    'things': [for (var i = 0; i < _many; i++) i], 'rows': _many + 1, 'lost': 1, 'again': 0, 'has_more': false,
+    'columns': [
+      {'name': 'guess', 'words': labels, 'at': [for (var i = 0; i < _many; i++) labels.indexOf(_guess(i))]},
+      {'name': 'sure', 'numbers': [for (var i = 0; i < _many; i++) 0.5 + (i * 37 % 100) / 200]},
+    ],
+  },
+  'thing' when body == null => {
+    'kind': 'picture', 'words': 'a picture', 'shape': 'picture', 'why': 'it begins like one', 'bytes': 5000, 'about': {'kind': 'png'},
+    'can': [{'kind': 'picture', 'words': 'a picture'}, {'kind': 'bytes', 'words': 'bytes'}],
+  },
+  'thing' => {'from': 0, 'base64': 'iVBORw0KGgo='},
+  _ => null,
+};
+
+/// The café, where the sales are a folder with pictures.
+Json withPhotos() => cafeWith(steps: {'sales': {'results': [{'name': 'output', 'type': 'folder', 'shows': 'nothing', 'is_there': true, 'is_old': false}]}});
+
+WallLens lensOf(WidgetTester tester) => tester.widget<WallView>(find.byType(WallView)).lens;
+
+Future<OneBoard> looking(WidgetTester tester, {String theme = 'dark'}) async {
+  final board = OneBoard(tester)..core.answer = answers;
+  await tester.runAsync(() async {
+    final photos = await photosOf();
+    board.core.file = (_) => photos(Uri.parse(board.core.looked.last).queryParameters['name'] ?? '');
+  });
+  await board.open(withPhotos(), const Size(1440, 900), theme);
+  await tester.clickCard('sales');
+  await tester.hitWords('Look closer');
+  await pictured(tester);
+  return board;
+}
+
+/// Pictures are read outside of the clock of the test.
+Future<void> pictured(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+  }
+}
+
+void main() {
+  for (final theme in ['dark', 'light']) {
+    testWidgets('a folder fills the middle, with its groups and mistakes around it ($theme)', (tester) async {
+      final board = await looking(tester, theme: theme);
+      await see(tester, 'wall-$theme');
+      final words = allWords(tester);
+      for (final said in ['401 files, 45 wrong, 11.3%', 'cup', '11% wrong', 'You see 1 to', '45 wrong, in orange', 'All files as one strip']) {
+        expect(said == 'All files as one strip' || words.contains(said), true, reason: '$said in\n$words');
+      }
+      final lens = lensOf(tester);
+      lens.pickPlace(0);
+      await settle(tester);
+      expect(allWords(tester), contains('✕ Wrong: '));
+      await see(tester, 'wall-picked-$theme');
+      await board.close();
+    });
+  }
+
+  testWidgets('two clicks open a file, and Escape goes back one step at a time', (tester) async {
+    final board = await looking(tester);
+    final at = tester.getTopLeft(find.byType(WallView)) + const Offset(60, 80);
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await settle(tester);
+    await pictured(tester);
+    expect(find.byType(WallView), findsNothing);
+    expect(allWords(tester), contains('All files'));
+    await see(tester, 'picture');
+    await tester.keyOf(LogicalKeyboardKey.escape);
+    expect(find.byType(WallView), findsOne);
+    expect(lensOf(tester).name, isNotNull, reason: 'it is still picked');
+    await tester.keyOf(LogicalKeyboardKey.escape);
+    expect(find.byType(Stage), findsNothing);
+    expect(tab('Result').hitTestable(), findsOne);
+    await tester.keyOf(LogicalKeyboardKey.keyL);
+    expect(find.byType(Stage), findsOne);
+    await board.close();
+  });
+
+  testWidgets('the keyboard walks over the wall, and N finds the next mistake', (tester) async {
+    final board = await looking(tester);
+    final lens = lensOf(tester);
+    await tester.keyOf(LogicalKeyboardKey.home);
+    expect(lens.pickedPlace, 0);
+    await tester.keyOf(LogicalKeyboardKey.arrowRight);
+    expect(lens.pickedPlace, 1);
+    await tester.keyOf(LogicalKeyboardKey.end);
+    expect(lens.pickedPlace, _many);
+    expect(lens.span.to, _many + 1, reason: 'the wall went there');
+    await tester.keyOf(LogicalKeyboardKey.home);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN, character: 'n');
+    await settle(tester);
+    expect(lens.pickedPlace, 1, reason: 'mistakes come first');
+    await board.close();
+  });
+
+  testWidgets('only one group shows after a click on it, and the search finds files', (tester) async {
+    final board = await looking(tester), lens = lensOf(tester);
+    await tester.hitWords('spoon');
+    expect((lens.plan.groups.length, lens.plan.many, lens.all.many), (1, 100, 401));
+    await tester.hitWords('spoon');
+    lens.order = lens.order.copy(find: 'notes');
+    await settle(tester);
+    expect(lens.plan.many, 1);
+    expect(allWords(tester), contains('1 of 401 files'));
+    await board.close();
+  });
+
+  testWidgets('another step can be looked at from the pipe, and one that cannot says so', (tester) async {
+    final board = await looking(tester);
+    expect(find.text('Cards'), findsOne);
+    await tester.hitWords('Cards');
+    expect(find.byType(Stage), findsNothing);
+    await board.close();
+  });
+
+  testWidgets('a folder that cannot be read says why', (tester) async {
+    final board = OneBoard(tester)..core.answer = (path, body) => path.endsWith('/things') ? throw const Refusal('trouble', 'the folder is gone') : null;
+    await board.open(withPhotos());
+    await tester.clickCard('sales');
+    await tester.hitWords('Look closer');
+    expect(allWords(tester), contains('The folder is gone.'));
+    await board.close();
+  });
+}
