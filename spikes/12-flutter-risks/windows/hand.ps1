@@ -4,8 +4,8 @@
 #
 #   . hand.ps1; show "C:\folder"; press 'Run 4 steps'; await 'All steps ran'; shot one; stop
 #
-# It needs a copy of the finished folder of `just app-windows` ($app) and a place for pictures ($out).
-param([string]$app = "$env:LOCALAPPDATA\cakra-win\flutter-app\whole\cakrawala-app.exe",
+# It needs the app as `app/test/pictured.dart` with the core beside it ($app), and a place for pictures ($out).
+param([string]$app = "$env:LOCALAPPDATA\cakra-win\flutter-app\pictured\cakrawala-app.exe",
       [string]$out = "$env:LOCALAPPDATA\cakra-win\flutter-app\try")
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -55,11 +55,43 @@ public static class Hand {
   public static void Down(int x, int y) { PostMessage(View, 0x201, (IntPtr)1, At(x, y)); Thread.Sleep(30); }
   public static void Up(int x, int y) { PostMessage(View, 0x202, IntPtr.Zero, At(x, y)); Thread.Sleep(30); }
   public static void Size(int w, int h) { R r; GetWindowRect(Top, out r); SetWindowPos(Top, IntPtr.Zero, r.l, r.t, w, h, 0x14); }
+  // As when the window comes to a screen with another scaling.
+  public static void Scaled() { PostMessage(View, 0x2E2, IntPtr.Zero, IntPtr.Zero); Thread.Sleep(200); }
   public static void Close() { PostMessage(Top, 0x10, IntPtr.Zero, IntPtr.Zero); }
   public static int[] Place() { R r; GetWindowRect(View, out r); return new[] { r.l, r.t, r.r - r.l, r.b - r.t }; }
+  // What the picture of the window has: how many colours, and a number that is another one for another picture.
+  public static int Colours; public static long Seen;
+  public static void Watch() {
+    R r; GetWindowRect(Top, out r); using (var b = new Bitmap(r.r - r.l, r.b - r.t)) { using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(Top, dc, 2); g.ReleaseHdc(dc); }
+      var set = new System.Collections.Generic.HashSet<int>(); long sum = 17; var all = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+      for (var y = 40; y < b.Height - 12; y += 2) for (var x = 12; x < b.Width - 12; x += 2) { var c = Marshal.ReadInt32(all.Scan0, y * all.Stride + 4 * x) & 0xFFFFFF; set.Add(c); sum = unchecked(sum * 31 + c); }
+      b.UnlockBits(all); Colours = set.Count; Seen = sum; }
+  }
   public static void Shot(string file) {
     R r; GetWindowRect(Top, out r); using (var b = new Bitmap(r.r - r.l, r.b - r.t)) { using (var g = Graphics.FromImage(b)) { var dc = g.GetHdc(); PrintWindow(Top, dc, 2); g.ReleaseHdc(dc); } b.Save(file); }
   }
+}
+"@ }
+# What the app calls out by itself, such as a card that changed. Only from its own program.
+if (-not ('Ears' -as [type])) { Add-Type @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
+public static class Ears {
+  delegate void Heard(IntPtr hook, uint kind, IntPtr h, int of, int child, uint thread, uint time);
+  [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr m, Heard f, uint pid, uint thread, uint flags);
+  [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h); [DllImport("user32.dll")] static extern int GetMessageW(out Msg m, IntPtr h, uint a, uint b); [DllImport("user32.dll")] static extern bool PostThreadMessageW(uint t, uint m, IntPtr w, IntPtr l); [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromEvent(IntPtr h, int of, int child, [MarshalAs(UnmanagedType.IDispatch)] out object acc, out object c);
+  struct Msg { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public int x, y; }
+  static readonly Dictionary<uint, string> kinds = new Dictionary<uint, string> { { 2, "alert" }, { 0x8005, "focus" }, { 0x800A, "state" }, { 0x800C, "name" }, { 0x800E, "value" }, { 0x8019, "live" } };
+  static Heard keep; static uint own; public static List<string> All = new List<string>();
+  static string NameOf(IntPtr h, int of, int child) { object a, c; try { if (AccessibleObjectFromEvent(h, of, child, out a, out c) != 0) return "?"; return (string)a.GetType().InvokeMember("accName", System.Reflection.BindingFlags.GetProperty, null, a, new object[] { c }) ?? ""; } catch (Exception) { return "?"; } }
+  public static void Listen(int pid) {
+    var ready = new ManualResetEvent(false);
+    var t = new Thread(() => { own = GetCurrentThreadId(); keep = (k, kind, h, of, child, th, time) => { if (kinds.ContainsKey(kind)) lock (All) All.Add(kinds[kind] + " '" + NameOf(h, of, child).Replace("\n", "|") + "'"); };
+      var hook = SetWinEventHook(1, 0x8030, IntPtr.Zero, keep, (uint)pid, 0, 0); ready.Set(); Msg m; while (GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) { } UnhookWinEvent(hook); });
+    t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start(); ready.WaitOne();
+  }
+  public static string[] Take() { lock (All) { var now = All.ToArray(); All.Clear(); return now; } }
+  public static void Over() { PostThreadMessageW(own, 0x12, IntPtr.Zero, IntPtr.Zero); }
 }
 "@ }
 $null = New-Item -ItemType Directory -Force $out
@@ -113,14 +145,20 @@ public static class Eyes {
 }
 "@
 }
+# Set before anything starts, and for all that starts: a second app without it would stand on the screen and write into the owner's own folder.
+$env:APP_AWAY = '1'; $env:CAKRAWALA_HOME = "$out\home"; $env:APP_PICTURES = $out
 $script:run = $null; $script:before = [Hand]::GetForegroundWindow()
 function show($folder, [switch]$terminal, $choice) {
-  $env:APP_AWAY = '1'; $env:APP_CHOICE = $choice; $env:CAKRAWALA_HOME = "$out\home"
+  $env:APP_CHOICE = $choice
   $with = @(); if ($terminal) { $with += '--terminal' }; if ($folder) { $with += "`"$folder`"" }
   $script:run = if ($with) { Start-Process $app -ArgumentList $with -PassThru } else { Start-Process $app -PassThru }
   $end = (Get-Date).AddSeconds(20); while (-not [Hand]::Find($run.Id)) { if ((Get-Date) -gt $end -or $run.HasExited) { "NO WINDOW, ended: $($run.HasExited)"; return }; Start-Sleep -Milliseconds 100 }
   [Eyes]::Look([Hand]::View); [Hand]::Focus()
 }
+# The one that is still open from the script before.
+function join { $script:run = Get-Process | Where-Object { $_.Path -eq $app } | Select-Object -First 1; if (-not $run -or -not [Hand]::Find($run.Id)) { 'NOT OPEN'; return }; [Eyes]::Look([Hand]::View) }
+# One more, while the first is open. It gives its number.
+function second($folder) { $env:APP_PICTURES = $null; $p = Start-Process $app -ArgumentList "`"$folder`"" -PassThru; $env:APP_PICTURES = $out; $p }
 # Everything that a screen reader can come to: kind, name, value, state.
 function read { foreach ($one in [Eyes]::All()) { $one.Said } }
 # One by its name: exact, or `*` for the rest.
@@ -140,12 +178,25 @@ function key($what, $times = 1) { $parts = $what -split '\+'; $last = $parts[-1]
 function words($text) { [Hand]::Type($text); Start-Sleep -Milliseconds 200 }
 # What has the keyboard, as a screen reader would say it.
 function focused { foreach ($one in [Eyes]::All()) { if ($one.IsFocused) { $one.Said } } }
-function shot($name) { [Hand]::Shot("$out\$name.png") }
-# Only what this app started: the core, its steps and its shell.
+# The app takes the picture itself (`app/test/pictured.dart`), without the frame of its window. Windows does not always hand it out.
+function shot($name) { $null = New-Item -ItemType File -Force "$out\$name.now"; foreach ($i in 1..100) { if (-not (Test-Path "$out\$name.now")) { return }; Start-Sleep -Milliseconds 50 }; "  NO PICTURE: $name" }
+# Only what this app started: the core, its steps and its shell. Windows gives numbers again, so what is older than its parent is somebody else's.
 function mine { $here = Split-Path $app; $list = @(Get-CimInstance Win32_Process); $ids = @(($list | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($here) }).ProcessId) + $script:known
-  do { $n = $ids.Count; $ids += @($list | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($ids.Count -gt $n)
+  do { $n = $ids.Count; $ids += @($list | Where-Object { $one = $_; $ids -contains $one.ParentProcessId -and $ids -notcontains $one.ProcessId -and ($list | Where-Object { $_.ProcessId -eq $one.ParentProcessId -and $_.CreationDate -le $one.CreationDate }) } | ForEach-Object ProcessId) } while ($ids.Count -gt $n)
   $script:known = @($ids | Where-Object { $_ } | Select-Object -Unique); $list | Where-Object { $known -contains $_.ProcessId } }
 $script:known = @()
+# From the start of the program: when its window shows, when something is drawn in it, and when the board can be read.
+function first($folder, $name, $app = $script:app) {
+  $t = [Diagnostics.Stopwatch]::StartNew(); $script:run = Start-Process $app -ArgumentList "`"$folder`"" -PassThru
+  while (-not [Hand]::Find($run.Id)) { if ($t.ElapsedMilliseconds -gt 30000) { 'NO WINDOW'; return }; Start-Sleep -Milliseconds 5 }; $window = $t.ElapsedMilliseconds
+  $said = @("window $window"); $old = $null; $rows = $null; [Eyes]::Look([Hand]::View)
+  while ($t.ElapsedMilliseconds -lt 12000) {
+    [Hand]::Watch(); if ([Hand]::Seen -ne $old) { $old = [Hand]::Seen; $said += "$([Hand]::Colours) colours $($t.ElapsedMilliseconds)" }
+    if (-not $rows -and ($n = [Eyes]::All().Count) -gt 40) { $rows = 1; $said += "readable $($t.ElapsedMilliseconds)" }
+    Start-Sleep -Milliseconds 20
+  }
+  "  ${name}: $($said -join ', ')"
+}
 function stop([switch]$kill) {
   $all = @(mine); $running = $all.Count; $names = $all.Name -join ', '; $t = [Diagnostics.Stopwatch]::StartNew(); if ($kill) { Stop-Process -Id $run.Id -Force } else { [Hand]::Close() }
   $null = $run.WaitForExit(12000); $gone = $t.ElapsedMilliseconds; while ($t.ElapsedMilliseconds -lt 15000 -and (mine)) { Start-Sleep -Milliseconds 100 }
