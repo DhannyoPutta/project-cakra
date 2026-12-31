@@ -4,6 +4,8 @@
 // so this does. `tool/typed/run.sh` tries it.
 #include "order.h"
 
+#include <initializer_list>
+
 namespace {
 
 GtkWindow* window = nullptr;
@@ -104,6 +106,25 @@ void OnEvent(GdkEvent* event, gpointer) {
   g_timeout_add(kTick, OnTick, nullptr);
 }
 
+// Whether the input method said that it begins to put something together, and nothing is ready since then.
+bool is_begun = false;
+
+// Ibus, when one waits for it, does not say that a word is over, and so not that the next one begins. Flutter
+// would put that one in a wrong place and leave half of it there. This comes before Flutter hears of it.
+gboolean OnCompose(GSignalInvocationHint* hint, guint, const GValue* values, gpointer) {
+  GObject* object = G_OBJECT(g_value_get_object(values));
+  if (!GTK_IS_IM_MULTICONTEXT(object)) return TRUE;
+  const char* name = g_signal_name(hint->signal_id);
+  if (g_str_equal(name, "preedit-changed")) {
+    g_autofree char* words = nullptr;
+    gtk_im_context_get_preedit_string(GTK_IM_CONTEXT(object), &words, nullptr, nullptr);
+    if (!is_begun && words != nullptr && *words != 0) g_signal_emit_by_name(object, "preedit-start");
+  } else {
+    is_begun = g_str_equal(name, "preedit-start");
+  }
+  return TRUE;
+}
+
 }  // namespace
 
 void WaitForInputPrograms() {
@@ -117,6 +138,9 @@ void WaitForInputPrograms() {
   static GtkIMContext* first = gtk_im_multicontext_new();
   g_autofree char* words = nullptr;
   gtk_im_context_get_preedit_string(first, &words, nullptr, nullptr);
+  for (const char* name : {"preedit-start", "preedit-changed", "preedit-end", "commit"}) {
+    g_signal_add_emission_hook(g_signal_lookup(name, GTK_TYPE_IM_CONTEXT), 0, OnCompose, nullptr, nullptr);
+  }
   // They are not for the core, the steps and the shell, which the app starts.
   for (int i = 0; i < 2; i++) {
     if (is_ours[i]) g_unsetenv(names[i]);
