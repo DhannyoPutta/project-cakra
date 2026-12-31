@@ -104,22 +104,33 @@ List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? m
   return lines;
 }
 
-/// The style around a part. `level` is as in `Styled`.
+/// How large the letters of each size are, and which size a script has in each, and a script in it.
+const _large = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.44, 1.728, 2.074, 2.488];
+const _inScript = [(1, 1), (1, 1), (1, 1), (2, 1), (2, 1), (3, 1), (4, 2), (6, 3), (7, 6), (8, 7), (10, 9)];
+
+/// The style around a part. `level` is as in `Styled`, and `size` as in `Sized`.
 class _Way {
-  const _Way({required this.level, this.isCramped = false, this.font, this.isBold = false, this.isItalic = false, this.wordFont = 'Main', this.colour});
-  final int level;
+  const _Way({required this.level, this.size = 6, this.isCramped = false, this.font, this.isBold = false, this.isItalic = false, this.wordFont = 'Main', this.colour});
+  final int level, size;
   final bool isCramped, isBold, isItalic;
   final String? font;
   final String wordFont;
   final int? colour;
 
-  double get scale => const [1.0, 1.0, 0.7, 0.5][level];
+  int get _own => switch (level) { 2 => _inScript[size - 1].$1, 3 => _inScript[size - 1].$2, _ => size };
+  double get scale => _large[_own - 1];
+
+  /// Of the letters that are in no script. What is as long as some of them does not get shorter in one.
+  _Way get outside => isTight ? to(level: 1) : this;
+
+  /// How much larger than usual the letters are.
+  double get times => scale / const [1.0, 1.0, 0.7, 0.5][level];
   bool get isBlock => level == 0;
   bool get isTight => level >= 2;
-  _Sizes get _in => _sizes[max(0, level - 1)];
+  _Sizes get _in => _sizes[_own >= 5 ? 0 : _own >= 3 ? 1 : 2];
 
-  _Way to({int? level, bool? isCramped, String? font, bool? isBold, bool? isItalic, String? wordFont, int? colour}) => _Way(
-    level: level ?? this.level, isCramped: isCramped ?? this.isCramped, font: font ?? this.font, isBold: isBold ?? this.isBold,
+  _Way to({int? level, int? size, bool? isCramped, String? font, bool? isBold, bool? isItalic, String? wordFont, int? colour}) => _Way(
+    level: level ?? this.level, size: size ?? this.size, isCramped: isCramped ?? this.isCramped, font: font ?? this.font, isBold: isBold ?? this.isBold,
         isItalic: isItalic ?? this.isItalic,
     wordFont: wordFont ?? this.wordFont, colour: colour ?? this.colour,
   );
@@ -238,15 +249,15 @@ class _Setter {
     }
     if (last?.kind == 'bin') last!.kind = 'ord';
 
-    // The spaces are as large as the style around them, or that of the only part.
-    final outside = nodes.length == 1 && nodes.single is Styled ? way.to(level: (nodes.single as Styled).level) : way;
+    // The spaces are those of the style around them, or of the only part, as in KaTeX.
+    final quad = switch (nodes) { [Styled(:final level)] => way.to(level: level), [Sized(:final size)] => _sized(way, size), _ => way }._in.quad;
     final spaced = <Box>[];
     before = isFenced ? 'open' : 'start';
     var afterLast = 0;
     for (final box in boxes) {
       if (box.kind != 'space') {
         final space = _between(before, box.kind, box.isTight);
-        if (space > 0) spaced.insert(afterLast, _space(space, 'mu', outside));
+        if (space > 0) spaced.insert(afterLast, Empty(space * quad / 18 * way.scale)..kind = 'space');
         before = box.kind;
       }
       spaced.add(box);
@@ -261,7 +272,7 @@ class _Setter {
   Box _box(Node? node, _Way way) {
     if (node == null) return Empty();
     if (node is Group) return _finish(_rowOf(node.parts, way), node.kind, way);
-    if (node is Styled || node is Coloured || node is Choice) {
+    if (node is Styled || node is Sized || node is Coloured || node is Choice) {
       final row = _rowOf([node], way);
       return _finish(row, row.parts.lastOrNull?.box.kind ?? 'ord', way);
     }
@@ -277,9 +288,9 @@ class _Setter {
   Box _space(double size, String unit, _Way way, {bool canBreak = false}) {
     final width = switch (unit) {
       'mu' => size * way._in.quad / 18 * way.scale,
-      'ex' => size * _xHeight,
+      'ex' => size * _xHeight * way.outside.scale,
       'pt' => size / _pointsInOne,
-      _ => size,
+      _ => size * way.outside._in.quad * way.outside.scale,
     };
     return Empty(width)
       ..kind = 'space'
@@ -347,11 +358,16 @@ class _Setter {
 
   // ---- What each part of the tree becomes.
 
+  /// It is as large in a script as anywhere else.
+  static _Way _sized(_Way way, int size) => way.outside.to(size: size);
+
   /// More than one, when its parts belong to the row around it.
   List<Box> _parts(Node node, _Way way) {
     switch (node) {
       case Styled(:final level, :final parts):
         return [for (final part in parts) ..._parts(part, way.to(level: level))];
+      case Sized(:final size, :final parts):
+        return [for (final part in parts) ..._parts(part, _sized(way, size))];
       case Coloured(:final colour, :final parts):
         return [for (final part in parts) ..._parts(part, way.to(colour: colour))];
       case Phantom(:final parts, hasWidth: true, hasHeight: true):
@@ -361,7 +377,7 @@ class _Setter {
       case Space(:final size, :final unit, :final canBreak):
         return [_space(size, unit, way, canBreak: canBreak)];
       case Strut(:final height):
-        return [Empty(0, height)..kind = 'space'];
+        return [Empty(0, height * way.outside.scale)..kind = 'space'];
       case Break():
         return const [];
       default:
@@ -391,7 +407,7 @@ class _Setter {
     Lap(:final side, :final body) => _finish(_lap(side, _box(body, way)), 'ord', way),
     Boxed(:final body) => _finish(_boxed(body, way), 'ord', way),
     final Grid grid => _finish(_grid(grid, way), 'ord', way),
-    Styled() || Coloured() || Choice() || Space() || Strut() || Break() => _finish(_row(_parts(node, way)), 'ord', way),
+    Styled() || Sized() || Coloured() || Choice() || Space() || Strut() || Break() => _finish(_row(_parts(node, way)), 'ord', way),
   };
 
   static _Way _wordsWay(String font, _Way way) => switch (font) {
@@ -542,7 +558,7 @@ class _Setter {
     }
     final width = max(above.width, below.width);
     final body = _stack([(down: down, box: below), if (hasLine) (down: rule / 2 - axis, box: Rule(way.colour, width, rule)), (down: -up, box: above)]);
-    final size = way.isBlock ? sizes.delim1 : _sizes[way.level == 3 ? 1 : max(0, way.level - 1)].delim2;
+    final size = way.isBlock ? sizes.delim1 : (way.level == 3 ? way.to(level: 2)._in : sizes).delim2;
     return _row([
       left.isEmpty ? Empty(_noBracket) : _bracket(left, size, way),
       body,
@@ -555,22 +571,23 @@ class _Setter {
     if (body.height == 0) body.height = _xHeight * scale;
     final thin = sizes.rule * scale, rule = 0.04 * scale;
     var clear = thin + (way.isBlock ? _xHeight * scale : thin) / 4;
-    final least = body.height + body.depth + clear + thin;
+    // Its signs are chosen as for usual letters, and then as large as these are.
+    final times = way.times, least = (body.height + body.depth + clear + thin) / times;
     // How high the sign is, how far it goes to the right, and what draws it.
     final double high, wide;
     final Box Function(double width) sign;
     Letter drawn(String font, double size) => _letter('√', font, way, scale: size)!;
     if (least < 1) {
-      final size = least / scale < 1 ? scale : least / scale < 1.4 ? scale / 0.7 : 1.0;
+      final size = least / (scale / times) < 1 ? scale : least / (scale / times) < 1.4 ? scale / 0.7 : times;
       (high, wide) = (size, 0.833 * size);
       sign = (width) => _rootOf(drawn('Main-Regular', size), wide, width, rule, way);
     } else {
       final large = [1.2, 1.8, 2.4, 3.0].indexWhere((size) => size > least) + 1;
       if (large > 0) {
-        (high, wide) = ([1.2, 1.8, 2.4, 3.0][large - 1], 1.0);
-        sign = (width) => _rootOf(drawn('Size$large-Regular', 1), wide, width, rule, way);
+        (high, wide) = ([1.2, 1.8, 2.4, 3.0][large - 1] * times, times);
+        sign = (width) => _rootOf(drawn('Size$large-Regular', times), wide, width, rule, way);
       } else {
-        (high, wide) = (least, 1.056 * scale);
+        (high, wide) = (least * times, 1.056 * scale);
         sign = (width) {
           final path = tallRoot(high / scale * 1000, (wide + width) / scale * 1000);
           return Shape(path, way.colour, wide + width, high, across: scale / 1000, down: scale / 1000);

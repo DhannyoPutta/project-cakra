@@ -57,6 +57,12 @@ const List<Sized> blocks = [
   (r'''\underset{\theta}{\operatorname{arg\,max}} \; \prod\nolimits_{i=1}^n \hat{\theta}_{\text{MLE}}''', 8.5839, 1.1043, 0.9465),
   (r'''\begin{array}{l|r} \hline a & b \\[4pt] \hline \hline ccc & ddd \\ \hline \end{array}''', 4.8691, 1.815, 1.275),
   (r'''\mathfrak{g} \mathfrak{ABC xyz 123} + x_{\mathfrak{p}} + \frak{a b}''', 9.9337, 0.6914, 0.2823),
+  (r'''a {\large b^2 + \frac{a}{b}} {\tiny c \kern1em d \kern1ex e} x_{\Large y}''', 6.7876, 1.3291, 0.8232),
+  (r'''\Huge \sum_{i=1}^n \sqrt{x} \left( \frac{a}{b} \right) \small z''', 11.3522, 4.2518, 3.3981),
+  (r'''\large \sqrt{\frac{a}{b}} + \sqrt[3]{x} \hat{x} \overbrace{ab}^c \binom{n}{k}''', 10.237, 2.1954, 1.0744),
+  (r'''{\scriptsize \begin{pmatrix} a & b \\ c & d \end{pmatrix}} \footnotesize \int_0^1 f \LARGE \big( \text{ab }''', 7.305, 1.2, 0.7498),
+  (r'''\text{a {\small b c} \Large d} \normalsize \huge x^{2^2}_1''', 5.5319, 2.1526, 0.5123),
+  (r'''\sixptsize \sqrt{\begin{matrix} 1 \\ 2 \\ 3 \\ 4 \end{matrix}} \dfrac{a}{b} \boxed{x}''', 2.1936, 1.7348, 1.2927),
 ];
 
 const List<Sized> inLines = [

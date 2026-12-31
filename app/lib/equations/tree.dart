@@ -112,6 +112,13 @@ class Styled extends Node {
   final List<Node> parts;
 }
 
+/// The rest of a group in other letters: `size` from 1 for `\tiny` to 11 for `\Huge`, 6 is the usual one.
+class Sized extends Node {
+  const Sized(this.size, this.parts);
+  final int size;
+  final List<Node> parts;
+}
+
 /// One of four, by the style around it.
 class Choice extends Node {
   const Choice(this.ways);

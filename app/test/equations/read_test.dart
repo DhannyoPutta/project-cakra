@@ -96,6 +96,9 @@ void main() {
     expect(wrong('x' * 2001), 'it is too long');
     expect(wrong('{' * 200 + '}' * 200), 'it is too deep');
     expect(wrong(r'\text{' * 200 + '}' * 200), 'it is too deep');
+    expect(wrong(r'\tiny' * 150 + 'x'), 'it is too deep');
+    expect(wrong('\\text{${r'\tiny' * 150}x}'), 'it is too deep');
+    expect(joined(setEquation(readEquation(r'\Huge{\Huge{\Huge x}}'), isBlock: true).single).height, lessThan(1.1), reason: 'they do not add up');
     expect(setEquation(readEquation(r'\kern9999999em'), isBlock: true).single.single.width, 30);
   });
 
@@ -116,7 +119,7 @@ void main() {
       r'\text', r'\sum', r'\limits', r'\int', r'\hat', r'\color{red}', r'\displaystyle', ' ', r'$', r'\mathbf', '😀', 'é', r'\', '%', '\n', r'\substack',
       r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
-      r'\rm', r'\widehat', r'\vdots', r'\bmod', r'\iff', '~',
+      r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\vdots', r'\bmod', r'\iff', '~',
     ];
     for (var i = 0; i < 20000; i++) {
       final text = [for (var n = random.nextInt(14); n >= 0; n--) pieces[random.nextInt(pieces.length)]].join(random.nextBool() ? ' ' : '');

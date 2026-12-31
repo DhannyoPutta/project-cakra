@@ -40,6 +40,10 @@ const _small = {
   'ₖ': 'k', 'ₜ': 't',
 };
 const _levels = {r'\displaystyle': 0, r'\textstyle': 1, r'\scriptstyle': 2, r'\scriptscriptstyle': 3};
+const _sizes = {
+  r'\tiny': 1, r'\sixptsize': 2, r'\scriptsize': 3, r'\footnotesize': 4, r'\small': 5, r'\normalsize': 6, r'\large': 7, r'\Large': 8, r'\LARGE': 9,
+  r'\huge': 10, r'\Huge': 11,
+};
 const _kinds = {
   r'\mathord': 'ord', r'\mathbin': 'bin', r'\mathrel': 'rel', r'\mathopen': 'open', r'\mathclose': 'close', r'\mathpunct': 'punct', r'\mathinner': 'inner',
 };
@@ -129,6 +133,11 @@ class _Reader {
       if (_levels[next] case final level?) {
         _take();
         parts.add(Styled(level, _list(isCell: isCell, isOption: isOption)));
+        break;
+      }
+      if (_sizes[next] case final size?) {
+        _take();
+        parts.add(Sized(size, _list(isCell: isCell, isOption: isOption)));
         break;
       }
       if (switches[next] case final font?) {
@@ -462,6 +471,11 @@ class _Reader {
         add(' ');
       } else if (wordFonts.contains(piece)) {
         parts.add(Words(piece, _words()));
+      } else if (_sizes[piece] case final size?) {
+        at = _afterSpaces(at);
+        if (++depth > _deepest) throw const Mistake('it is too deep');
+        parts.add(Sized(size, _wordsHere()));
+        depth--;
       } else if (wordSigns[piece] case final sign?) {
         if (RegExp(r'[a-zA-Z]$').hasMatch(piece)) at = _afterSpaces(at);
         add(sign);
