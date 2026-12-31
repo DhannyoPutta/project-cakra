@@ -22,7 +22,8 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/canvas/`, `lib/panel/`, `lib/code/`, `lib/story/`, `lib/history/`, `lib/proposals/`, `lib/scratch/`, `lib/terminal/` | One part of the board each. |
 | `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
-| `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. |
+| `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. No system draws a bar above ours (`own_frame.dart`, and `frame` in each runner). |
+| `lib/tabs/` | The row on top: the tabs, the logo, and the buttons of the window (`window_row.dart`). |
 | `tool/` | Checks the licences, and measures how smoothly a chart with very many points moves. |
 | `viewer/` | The closed viewer, which shows pages that a step made on Windows. |
 | `tool/speed/` | A program of its own that types, moves and drags in our real board and measures it in a release build. It is never part of the app. |
@@ -55,6 +56,7 @@ What knows nothing of widgets stays that way: figures and words in one file, wid
 - `Math.round` in JavaScript rounds .5 up, Dart away from 0. Use `(x + 0.5).floor()`. `sort` in Dart does not keep the order of equals. `Number("")` is 0.
 - Texts and values from a project are plain text and nothing else. They never become markup or code.
 - Everything that is pressed can be reached with the keyboard and has words for a screen reader. Colour never says something alone.
+- The window can be taken only where a `Grip` lies (`lib/system/own_frame.dart`). Whoever adds something to the row on top puts it beside one and never over it. The system does the rest there: moving, a double click, the menu of the window.
 - Clean up: every controller, node, timer, signal and subscription ends in `dispose`. After an `await` in a widget, check `mounted`.
 - Speed: a frame has 7 ms. What moves often paints itself (`CustomPainter` with a `repaint` listenable) and does not build widgets. Long lists build only what shows.
 - Write as the rest of the code: short names in plain words, booleans as `isOpen`, comments only for what the code does not say, in short simple sentences. Lines up to 160 letters. Do not run `dart format`.
