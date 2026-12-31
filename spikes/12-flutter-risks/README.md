@@ -16,3 +16,28 @@ Written on 31 December 2026, before anything ran. The owner chose Flutter for th
 Marks 7 and 8 use charts of our own in Dart. A mark that needs a graphics card counts on Windows only. The rest of the test, on the Linux laptop of the owner, comes after it.
 
 Not tested here: a Mac, phones, a real input program for Chinese or Japanese, and a real screen reader.
+
+## What came out
+
+Written on 31 December 2026, after all of it ran. The marks above are as they were before the first run. Each part tells more: [the closed viewer](viewer/RESULT.md), [charts](charts/RESULT.md), [the whole app on Windows](windows/RESULT.md) and [speed](speed/RESULT.md).
+
+| Mark | Result |
+| --- | --- |
+| 1. Another launcher | **Passes**, twice. The second time it used the door as it is written down in `docs/DOOR.md`, and ran the café from the start to the end |
+| 2. Our own copies | **Passes in the app.** It has no package besides Flutter, and its editor, terminal and colours for SQL, Python and shell code are our own |
+| 3. The terminal | **Failed at first on Windows, passes after a repair.** A letter typed half a second after the last one could send the whole line again |
+| 4. The editor | **Passes:** 95 of 100 letters are drawn within 13.7 ms. The way from there to the screen is not in it |
+| 5. Chinese and Japanese | **One case failed in the trial's editor. In the app all 32 pass**, with input programs that are imitated |
+| 6. A screen reader | **Failed at first, passes after repairs.** The words inside the terminal are not told |
+| 7. A view of ours | **Passes** |
+| 8. A chart with 100,000 points | **The chart of the trial failed:** it held in 3 of 5 runs. **The one in the app passes** in 5 of 5. The right point is named in both |
+| 9. The closed viewer | **Passes** since it runs in a box of Windows without a network (AppContainer). Before, two of its walls were switches that Microsoft does not promise to keep |
+| 10. Licences | **Passes.** The check looks at Flutter's own parts too |
+
+What is still weak:
+
+- **Boards with 300 cards** have single frames of up to 26 ms where 7 ms would be right. Whether the graphics card draws them in time is not known, because it was busy during all runs.
+- **The browser that Windows has crashes one of its own helpers** in the box of the viewer. It is the one that reports crashes. Nobody sees it and the page works, but the box cannot allow it. The owner decides about that before the viewer ships.
+- **Pages with scripts** worked in the test. In the app scripts stay off until the owner decides.
+
+Not tested: a Mac, phones, Linux with a graphics card, a real input program for Chinese or Japanese, Narrator or NVDA itself, Windows 10, and a computer without WebView2.
