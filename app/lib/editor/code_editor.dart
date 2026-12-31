@@ -14,6 +14,7 @@ import 'code_line.dart';
 import 'controller.dart';
 import 'field.dart';
 import 'keys.dart';
+import 'unseen.dart';
 
 class CodeEditor extends StatefulWidget {
   const CodeEditor({
@@ -76,6 +77,7 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
   FocusNode? _own;
   FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
   late final _down = ScrollController(initialScrollOffset: widget.controller.top), _across = ScrollController();
+  late final _moves = Listenable.merge([_code, _down, _across]);
   Ink? _ink;
   bool _hasFocus = false;
   Timer? _blinking, _escaped;
@@ -513,7 +515,9 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
       ),
     );
     return EditMenu(key: _menu, opener: _focus, acts: () => _acts, child: Focus(
-      focusNode: _focus, autofocus: widget.autofocus, onKeyEvent: _onKey, includeSemantics: false, child: MouseRegion(cursor: SystemMouseCursors.text, child: code),
+      focusNode: _focus, autofocus: widget.autofocus, onKeyEvent: _onKey, includeSemantics: false, child: MouseRegion(
+        cursor: SystemMouseCursors.text, child: UnseenHint(find: (point) => _field.unseenAt(point), moves: _moves, child: code),
+      ),
     ));
   }
 }
