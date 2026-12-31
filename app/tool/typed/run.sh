@@ -92,6 +92,8 @@ for speed in ${SPEEDS:-12,0 60,0 12,30 60,100}; do
   try story 'a b End c ctrl+s Return' 'abc'
   say closing 'a b c d e f g h i j k l alt+F4' 'abcdefghijkl'
 done
+# A close waits for the letters, and not for ever.
+say silent 'a alt+F4' 'a'
 say started '' ''
 IBUS_ENABLE_SYNC_MODE=0 say started '' 'IBUS_ENABLE_SYNC_MODE=0'
 exit $wrong

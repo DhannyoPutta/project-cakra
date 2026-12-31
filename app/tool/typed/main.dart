@@ -3,6 +3,7 @@
 //
 //   flutter build linux --release -t tool/typed/main.dart
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
@@ -22,7 +23,7 @@ final _said = File(Platform.environment['SAID']!), _slow = int.parse(Platform.en
 void _say(String what) => _said.writeAsStringSync('${jsonEncode(what)}\n', mode: FileMode.append, flush: true);
 
 void main() async {
-  AppBinding();
+  Platform.environment['PLACE'] == 'silent' ? _Silent() : AppBinding();
   FocusManager.instance.addEarlyKeyEventHandler((_) {
     final since = Stopwatch()..start();
     while (since.elapsedMilliseconds < _slow) {}
@@ -36,10 +37,16 @@ void main() async {
     'code' => _Code(),
     'story' => const _Story(),
     'started' => const SizedBox(),
-    final place => _Field(isName: place == 'name', saysAtEnd: place == 'closing'),
+    final place => _Field(isName: place == 'name', saysAtEnd: place == 'closing' || place == 'silent'),
   }));
   // What a program hears that the app starts.
   if (Platform.environment['PLACE'] == 'started') _say(((await Process.run('env', const [])).stdout as String).split('\n').where((one) => one.contains('SYNC_MODE')).join(' '));
+}
+
+/// Never says that a key is done.
+class _Silent extends AppBinding {
+  @override
+  Future<void> handleSystemMessage(Object message) => (message as Map)['type'] == 'typed' ? Completer<void>().future : super.handleSystemMessage(message);
 }
 
 class _Code extends StatelessWidget {
