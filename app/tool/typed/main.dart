@@ -20,13 +20,16 @@ final _said = File(Platform.environment['SAID']!), _slow = int.parse(Platform.en
 
 void _say(String what) => _said.writeAsStringSync('${jsonEncode(what)}\n', mode: FileMode.append, flush: true);
 
-void main() {
+void main() async {
   AppBinding();
   FocusManager.instance.addEarlyKeyEventHandler((_) {
     final since = Stopwatch()..start();
     while (since.elapsedMilliseconds < _slow) {}
     return KeyEventResult.ignored;
   });
+  // As in the app, what is typed into comes after the first picture.
+  runApp(const App(child: SizedBox()));
+  await WidgetsBinding.instance.endOfFrame;
   runApp(App(child: switch (Platform.environment['PLACE']) {
     'terminal' => TerminalView(Terminal(onOutput: _say), autofocus: true),
     'code' => _Code(),
