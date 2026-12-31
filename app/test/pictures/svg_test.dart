@@ -246,16 +246,17 @@ void main() {
 
   testWidgets('a hostile one ends with a reason, and soon', (tester) async {
     await tester.runAsync(() async {
+      final others = <String>[];
       Future<void> ends(String name, String text, String? why) async {
+        if (Platform.environment['ONLY'] case final only? when only != name) return;
         final watch = Stopwatch()..start();
         final (:drawing, :wrong) = await readSvg(bytesOf(text));
         final read = watch.elapsedMilliseconds;
         (await drawing?.toImage(1200))?.dispose();
         drawing?.dispose();
         if (Platform.environment['SEE'] != null) debugPrint('$name: $read ms, $wrong, ${watch.elapsedMilliseconds - read} ms to paint');
-        expect(wrong, why, reason: name);
         // Tests run a few times slower than the app.
-        expect(watch.elapsedMilliseconds, lessThan(5000), reason: name);
+        if (wrong != why || watch.elapsedMilliseconds > 5000) others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
       }
 
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
@@ -322,6 +323,16 @@ void main() {
       await ends('blurs', svg('$blur${'<g filter="url(#b)"><rect width="9" height="9"/></g>' * 5000}'), null);
       await ends('large blurs', svg('$blur${'<rect $full filter="url(#b)"/>' * 5000}'), over);
       await ends('layers', svg('<g opacity=".5"><rect width="9" height="9"/></g>' * 20000), null);
+      // A long value is read once, or never.
+      final long = '0 ' * 200000;
+      await ends('long styles', svg('<g id="b" style="${'a:b;' * 100000}"><rect width="9" height="9"/></g>${'<use href="#b"/>' * 3000}'), null);
+      final wide = 'M0 0${'L9 9L5 0' * 1000}';
+      await ends('long boxes', svg('<marker id="a" viewBox="0 0 9 9 $long"><circle r="3"/></marker><path marker-mid="url(#a)" d="$wide"/>'), null);
+      await ends('long turns', svg('<marker id="a" orient="$long"><circle r="3"/></marker><path marker-mid="url(#a)" d="$wide"/>'), null);
+      // Classes are cut apart once.
+      final classes = 'b ' * 260000;
+      await ends('long classes', svg('<style>${[for (var i = 0; i < 1000; i++) '.b .c$i path{x:y}'].join()}</style><g class="$classes"><path d="M0 0h9v9z"/></g>'), null);
+      expect(others, isEmpty);
     });
   });
 

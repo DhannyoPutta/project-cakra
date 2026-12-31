@@ -25,11 +25,16 @@ class Part {
 
   /// Parts and words, as they come.
   final List<Object> inside = [];
-  Iterable<Part> get parts => inside.whereType<Part>();
+
+  /// Only the parts. Asked for once all of it is read, and then often.
+  late final List<Part> parts = inside.whereType<Part>().toList(growable: false);
   String get words => inside.whereType<String>().join();
 }
 
 const mostBytes = 12 * 1024 * 1024, mostParts = 100000, _deepest = 200, _mostValues = 300;
+
+/// Values that can be long. Any other is read again and again, and one that is so long has no meaning.
+const _long = {'d', 'points', 'style', 'href', 'class', 'x', 'y', 'dx', 'dy'}, _usualLength = 1000;
 const _svg = 'http://www.w3.org/2000/svg', _links = 'http://www.w3.org/1999/xlink';
 
 /// From UTF-8 or UTF-16, or the old letters of Windows if it says so.
@@ -147,7 +152,8 @@ class _Xml {
     if (isRoot && own != 'svg') return null;
     return Part(own, {
       for (final MapEntry(:key, :value) in values.entries)
-        if (!key.contains(':')) ...{if (key != 'xmlns') key: value}
+        if (value.length > _usualLength && !_long.contains(key) && !key.endsWith(':href')) ...const {}
+        else if (!key.contains(':')) ...{if (key != 'xmlns') key: value}
         else if (key.endsWith(':href') && (spaces[key.substring(0, key.length - 5)] ?? _links) == _links) ...{if (!values.containsKey('href')) 'href': value}
         else if (key == 'xml:space') 'space': value,
     });

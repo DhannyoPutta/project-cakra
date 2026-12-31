@@ -118,7 +118,7 @@ const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 2
 /// What a part has that does not go on to the parts in it.
 const _own = {
   'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'mix-blend-mode', 'mask-type',
+  'mix-blend-mode', 'mask-type', 'flood-color', 'flood-opacity', 'color-interpolation-filters',
 };
 
 /// These are for other parts, or for nobody who looks.
@@ -242,12 +242,13 @@ class _Reader {
 
   // ---- The whole.
 
-  static Rect? _boxOf(Part part) {
+  final _boxes = <Part, Rect?>{};
+  Rect? _boxOf(Part part) => _boxes.putIfAbsent(part, () {
     final box = part.values['viewBox'];
     if (box == null) return null;
     final numbers = numbersIn(box);
     return numbers.length < 4 || numbers[2] <= 0 || numbers[3] <= 0 ? null : Rect.fromLTWH(numbers[0], numbers[1], numbers[2], numbers[3]);
-  }
+  });
 
   Future<Drawing> read() async {
     double? side(String name) {
@@ -340,23 +341,35 @@ class _Reader {
   // ---- How a part looks.
 
   _Look _lookOf(Part part, Wearing around) {
-    final values = part.values;
-    final all = <String, String>{
-      for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
-      for (final (key, value) in _rules.about(part, _step)) key: value,
-      if (values['style'] case final style?) for (final (key, value) in Rules.valuesIn(style)) key: value,
-    };
-    final space = values['space'];
-    if (all.isEmpty && space == null) return (wear: around, own: const {});
-    final wear = Wearing.of(around), own = <String, String>{};
+    final (:own, :worn, :work) = _saidOf(part);
+    final space = part.values['space'];
+    if (worn.isEmpty && space == null) return (wear: around, own: own);
+    _step(work);
+    final wear = Wearing.of(around);
     if (space != null) wear.keepsSpaces = space == 'preserve';
-    // Other values can depend on these.
-    for (final first in const ['color', 'font', 'font-size']) {
-      if (all.remove(first) case final value?) wear.put(first, value);
+    for (final (key, value) in worn) {
+      wear.put(key, value);
     }
-    all.forEach((key, value) => _own.contains(key) ? own[key] = value : wear.put(key, value));
     return (wear: wear, own: own);
   }
+
+  /// What each part says, read once, because a part can be shown many thousand times. `worn` goes on to the parts in it.
+  final _said = <Part, ({Map<String, String> own, List<(String, String)> worn, int work})>{};
+  ({Map<String, String> own, List<(String, String)> worn, int work}) _saidOf(Part part) => _said[part] ??= () {
+    final all = _rules.saidOf(part, _step);
+    // Other values can depend on these.
+    const first = ['color', 'font', 'font-size'];
+    final own = {for (final MapEntry(:key, :value) in all.entries) if (_own.contains(key)) key: value};
+    final worn = [
+      for (final name in first) if (all[name] case final value?) (name, value),
+      for (final MapEntry(:key, :value) in all.entries) if (!_own.contains(key) && !first.contains(key)) (key, value),
+    ];
+    return (own: own, worn: worn, work: worn.fold(0, (sum, one) => sum + one.$2.length) ~/ 100);
+  }();
+
+  /// A long one can be read for each of many parts.
+  final _turns = <String, Turn>{};
+  Turn _turnIn(String? text) => text == null ? Turn.none : _turns[text] ??= Turn.read(text);
 
   /// Does `draw` with the place, the clip and the opacity of a part. `boundsOf` is there when it has a
   /// size of its own, and `isOne` when it paints only once, so that it needs no layer for its opacity.
@@ -374,7 +387,7 @@ class _Reader {
     if (own['display'] == 'none') return null;
     final alpha = own['opacity'] == null ? 1.0 : (lengthOf(own['opacity'], whole: 1) ?? 1).clamp(0.0, 1.0);
     if (alpha == 0) return null;
-    final turn = own['transform'] == null ? null : Turn.read(own['transform']);
+    final turn = own['transform'] == null ? null : _turnIn(own['transform']);
     if (turn != null && turn.isFlat) return null;
     final clip = own['clip-path'];
     bool has(String name) => own[name] != null && own[name] != 'none';
@@ -616,8 +629,9 @@ class _Reader {
   }
 
   Path _dashedLike(Path shape, Wearing wear, double thick) {
-    if (wear.dashes == null) return shape;
-    final sides = [for (final one in wear.dashes!.split(RegExp(r'[\s,]+'))) if (one.isNotEmpty) lengthOf(one, whole: _slope, letter: wear.letter) ?? -1.0];
+    if (wear.dashes.isEmpty) return shape;
+    _step(wear.dashes.length ~/ 8);
+    final sides = [for (final one in wear.dashes) lengthOf(one, whole: _slope, letter: wear.letter) ?? -1.0];
     final round = sides.fold(0.0, (sum, one) => sum + one);
     if (sides.isEmpty || sides.any((one) => one < 0) || round <= 0) return shape;
     final long = shape.computeMetrics().fold(0.0, (sum, one) => sum + one.length), pieces = long / round * sides.length;
@@ -653,6 +667,7 @@ class _Reader {
       case 'line' || 'polyline' || 'polygon':
         double at(String name, double whole) => lengthOf(part.values[name], whole: whole, letter: wear.letter) ?? 0;
         final isLine = part.name == 'line';
+        if (!isLine) _stepAlong(part, part.values['points'] ?? '');
         final numbers = isLine ? [at('x1', _view.width), at('y1', _view.height), at('x2', _view.width), at('y2', _view.height)] : numbersIn(part.values['points'] ?? '');
         if (numbers.length < 4) return;
         // The same as a path.
@@ -735,7 +750,7 @@ class _Reader {
     final values = <String, String>{}, seen = <Part>{};
     Part? holder;
     for (Part? one = part; one != null; one = _shownBy(one)) {
-      _step();
+      _step(1 + one.values.length ~/ 10 + one.parts.length ~/ 50);
       if (!seen.add(one)) throw _inItself;
       one.values.forEach((key, value) => values.putIfAbsent(key, () => value));
       if (holder == null && hasInside(one)) holder = one;
@@ -777,7 +792,7 @@ class _Reader {
     final whole = isOwn ? _view : const Size(1, 1);
     double x(String name, String other) => lengthOf(values[name] ?? other, whole: whole.width) ?? 0;
     double y(String name, String other) => lengthOf(values[name] ?? other, whole: whole.height) ?? 0;
-    var turn = Turn.read(values['gradientTransform']);
+    var turn = _turnIn(values['gradientTransform']);
     if (!isOwn) turn = Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).after(turn);
     if (turn.isFlat) return null;
     final tile = switch (values['spreadMethod']) { 'reflect' => TileMode.mirror, 'repeat' => TileMode.repeated, _ => TileMode.clamp };
@@ -807,7 +822,7 @@ class _Reader {
     double x(String name) => (lengthOf(values[name], whole: whole.width) ?? 0) * (isOwn ? 1 : bounds.width);
     double y(String name) => (lengthOf(values[name], whole: whole.height) ?? 0) * (isOwn ? 1 : bounds.height);
     final width = x('width'), height = y('height'), left = x('x') + (isOwn ? 0 : bounds.left), top = y('y') + (isOwn ? 0 : bounds.top);
-    final turn = Turn.read(values['patternTransform']);
+    final turn = _turnIn(values['patternTransform']);
     if (width > 0 && height > 0 && !turn.isFlat) {
       // Which tiles are needed: where the corners of the shape are in the pattern.
       final back = turn.back;
@@ -904,7 +919,7 @@ class _Reader {
         final shown = _shownBy(one);
         if (shown == null) return;
         final (:wear, :own) = _lookOf(one, around);
-        turn = turn.after(Turn.read(own['transform'])).after(Turn.move(_across(one, 'x', wear) ?? 0, _down(one, 'y', wear) ?? 0));
+        turn = turn.after(_turnIn(own['transform'])).after(Turn.move(_across(one, 'x', wear) ?? 0, _down(one, 'y', wear) ?? 0));
         (shape, around) = (shown, wear);
       } else {
         shape = one;
@@ -927,7 +942,7 @@ class _Reader {
       _step(10);
     }
 
-    var turn = Turn.read(look.own['transform']);
+    var turn = _turnIn(look.own['transform']);
     if (isBySize) {
       final bounds = boundsOf?.call();
       if (bounds == null) {
