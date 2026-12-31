@@ -87,7 +87,7 @@ class Canvas extends StatefulWidget {
   const Canvas({
     super.key, required this.cards, required this.wires, required this.places, required this.chosen, required this.onChoose, required this.isSnapping,
     required this.onSnap, required this.tidyWords, required this.onTidy, this.onPlace, this.telling, this.editing, this.turning, this.onFold, this.face,
-    this.pictures = const {}, this.isOld = false,
+    this.pictures = const {}, this.isOld = false, this.onUnchoose,
   });
 
   final List<Card> cards;
@@ -103,6 +103,9 @@ class Canvas extends StatefulWidget {
   final void Function(String name, Offset at)? onPlace;
   final String? chosen;
   final ValueChanged<String> onChoose;
+
+  /// Then none is chosen any more.
+  final VoidCallback? onUnchoose;
 
   /// Whether cards land on the lines of the grid.
   final bool isSnapping;
@@ -432,6 +435,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     final note = scene.noteAt(at), wire = widget.editing != null && note == null ? scene.wireNear(at) : null;
     scene.picked = wire;
     if (note != null) widget.telling?.onOpen(note);
+    if (note == null && wire == null) _unchoose();
     if (wire != null) _say('The wire from ${wire.from} to ${wire.to}. Delete removes it.');
   }
 
@@ -512,6 +516,8 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     widget.onChoose(name);
   }
 
+  void _unchoose() => widget.chosen == null ? null : widget.onUnchoose?.call();
+
   void _place(String name, Offset at) {
     widget.onPlace!(name, at);
     final to = snap(at) / square;
@@ -547,7 +553,8 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     final key = event.logicalKey, isStep = name != null && scene.byName[name]!.chart == null;
     if (key == LogicalKeyboardKey.space && (name != null || _board.hasPrimaryFocus)) return _onSpace(event, isStep ? name : null);
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (_usesPointer) setState(() => _usesPointer = false);
+    // Escape after a click only leaves something. With a ring, the card would look chosen again.
+    if (_usesPointer && key != LogicalKeyboardKey.escape) setState(() => _usesPointer = false);
     final keys = HardwareKeyboard.instance;
     // Others have a meaning for the whole app.
     if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
@@ -563,6 +570,8 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
         widget.editing?.onCut(picked);
       case LogicalKeyboardKey.escape when picked != null:
         scene.picked = null;
+      case LogicalKeyboardKey.escape when widget.chosen != null && widget.onUnchoose != null:
+        _unchoose();
       case _ when letter == '+' || letter == '=' || key == LogicalKeyboardKey.numpadAdd:
         scene.zoomBy(_zoomPerKey);
       case _ when letter == '-' || key == LogicalKeyboardKey.numpadSubtract:
@@ -597,7 +606,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   }
 
   String get _help => [
-    'Tab goes to the next card, Enter shows it${widget.onPlace == null ? '.' : ', and the arrow keys move it by one square, or by five with Shift. Escape cancels a drag.'}',
+    'Tab goes to the next card, Enter shows it${widget.onPlace == null ? '.' : ', and the arrow keys move it by one square, or by five with Shift. Escape cancels a drag, and leaves the chosen card.'}',
     'On the board itself, the arrow keys move the view.',
     if (widget.editing != null) 'Delete removes a wire that was clicked. The Setup tab of a step does it without a mouse.',
     if (widget.onFold != null) 'S opens or folds the settings on a card.',

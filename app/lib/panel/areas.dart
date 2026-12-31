@@ -12,15 +12,17 @@ import '../state.dart';
 /// These belong to the project and not to the step.
 const ofProject = ['Scratchpad', 'Views', 'History', 'Proposals', 'Terminal'];
 
+const ofStep = ['Result', 'Code', 'Setup', 'Output', 'Why', 'Story'];
+
 /// Always in this order, wherever they stand.
-const tabs = ['Result', 'Code', 'Setup', 'Output', 'Why', 'Story', ...ofProject];
+const tabs = [...ofStep, ...ofProject];
 
 bool isOfProject(String tab) => ofProject.contains(tab);
 
 /// The cards, some tabs in one row, or parts next to each other. The core keeps it as it is.
 extension type Part(Json json) {
   Part.cards() : this({'is': 'cards'});
-  Part.tabs(List<String> tabs) : this({'is': 'tabs', 'tabs': tabs});
+  Part.tabs(List<String> tabs, {bool isFolded = false}) : this({'is': 'tabs', 'tabs': tabs, if (isFolded) 'is_folded': true});
   Part.split(String way, List<Part> parts, List<double> sizes) : this({'is': 'split', 'way': way, 'parts': parts, 'sizes': sizes});
 
   /// `cards`, `tabs` or `split`.
@@ -34,6 +36,16 @@ extension type Part(Json json) {
     'split' => [for (final part in parts) ...part.tabs],
     _ => const [],
   };
+
+  /// Whether only the names of its tabs show. Of a split: whether that is so for all of it.
+  bool get isFolded => switch (is_) { 'tabs' => json['is_folded'] ?? false, 'split' => parts.every((part) => part.isFolded), _ => false };
+
+  /// Nothing but the cards is open.
+  bool get isAllFolded => leaves.every((leaf) => leaf.isCards || leaf.isFolded);
+
+  /// The cards and the areas, in their order in the room.
+  List<Part> get leaves => isSplit ? [for (final part in parts) ...part.leaves] : [this];
+  bool get hasCards => isCards || (isSplit && parts.any((part) => part.hasCards));
 
   /// Of a split: `row` or `column`.
   String get way => json['way'];
@@ -52,8 +64,21 @@ extension type Arrangement(Json json) {
 /// The cards and what is next to them.
 const _shares = [3.0, 2.0];
 
-/// As it is at first.
-Part usual() => Part.split('column', [Part.cards(), Part.tabs(tabs)], _shares);
+/// As it is at first: the project on the left, the step on the right, and below what needs to be wide.
+Part usual() => Part.split('row', [
+  Part.tabs(const ['Views', 'History', 'Proposals']),
+  Part.split('column', [Part.cards(), Part.tabs(const ['Scratchpad', 'Terminal'], isFolded: true)], _shares),
+  Part.tabs(ofStep),
+], const [280, 676, 452]);
+
+/// All in one row below the cards.
+Part together() => Part.split('column', [Part.cards(), Part.tabs(tabs)], _shares);
+
+/// What the core gives as long as nobody moved anything.
+bool isUntouched(Arrangement now) {
+  final Part(:isSplit, :isAllFolded) = now.areas;
+  return !now.isHidden && isSplit && !isAllFolded && '${_shapeOf(now.areas)}${now.areas.sizes}' == '${_shapeOf(together())}$_shares';
+}
 
 /// Only which tabs stand where.
 Object _shapeOf(Part part) => part.isSplit ? [part.way, for (final one in part.parts) _shapeOf(one)] : part.tabs;
@@ -93,12 +118,56 @@ Part? _changed(Part part, Part Function(Part leaf) how) {
   return parts.length < 2 ? parts.firstOrNull : Part.split(part.way, parts, sizes);
 }
 
+/// The same area with other tabs.
+Part _with(Part leaf, List<String> tabs) => Part.tabs(_sorted(tabs), isFolded: leaf.isFolded);
+
+/// With each area folded or open.
+Part folding(Part part, bool Function(Part leaf) isFolded) => _changed(part, (leaf) => leaf.isCards ? leaf : Part.tabs(leaf.tabs, isFolded: isFolded(leaf)))!;
+
+/// Folded as another one, which has the same areas.
+Part foldedAs(Part part, Part other) {
+  final folded = tabsFolded(other);
+  return folding(part, (leaf) => folded.contains(leaf.tabs.first));
+}
+
+/// So wide the cards are at least before something beside them folds by itself.
+const _wideCards = 420.0;
+
+/// As much of it open as there is room for. The areas on the left fold first, then those on the right, the
+/// results as the last ones, and never the area with the tab `last`, which somebody opened just now.
+Part fitting(Part part, Rect box, String? last) {
+  final left = tabsAt(part, 'left'), right = tabsAt(part, 'right');
+  int turnOf(Part leaf) => leaf.tabs.any(left.contains) ? 0 : leaf.tabs.contains('Result') ? 2 : 1;
+  final beside = [for (final leaf in part.leaves) if (!leaf.isFolded && !leaf.tabs.contains(last) && leaf.tabs.any([...left, ...right].contains)) leaf];
+  for (final turn in const [0, 1, 2]) {
+    for (final next in beside.where((leaf) => turnOf(leaf) == turn)) {
+      if (laid(part, box).leaves.firstWhere((leaf) => leaf.tabs == null).box.width >= _wideCards) return part;
+      part = folding(part, (leaf) => leaf.isFolded || leaf.tabs.contains(next.tabs.first));
+    }
+  }
+  return part;
+}
+
+/// All tabs of which only the names show.
+List<String> tabsFolded(Part part) => [for (final leaf in part.leaves) if (leaf.isFolded) ...leaf.tabs];
+
+/// All tabs on one side of the cards. The side is that of the split that parts them.
+List<String> tabsAt(Part part, String side) {
+  if (!part.isSplit || !part.hasCards) return const [];
+  final (before, after) = part.way == 'row' ? ('left', 'right') : ('top', 'bottom');
+  final parts = part.parts, own = parts.indexWhere((one) => one.hasCards);
+  return [
+    for (final (i, one) in parts.indexed)
+      if (i == own) ...tabsAt(one, side) else if ((i < own ? before : after) == side) ...one.tabs,
+  ];
+}
+
 /// As it was kept, together with the tabs that are new since then.
 Part whole(Part part) {
   final there = part.tabs, missing = [for (final tab in tabs) if (!there.contains(tab)) tab];
   if (missing.isEmpty) return part;
   if (there.isEmpty) return usual();
-  return _changed(part, (leaf) => leaf.tabs.contains(there.last) ? Part.tabs(_sorted([...leaf.tabs, ...missing])) : leaf)!;
+  return _changed(part, (leaf) => leaf.tabs.contains(there.last) ? _with(leaf, [...leaf.tabs, ...missing]) : leaf)!;
 }
 
 /// Where tabs can go: into the row of the tab `at`, or with a `side`, to a new area next to it.
@@ -114,7 +183,7 @@ String goalWords(Goal goal) => goal.side == null ? 'Together with ${goal.at}' : 
 Part moved(Part part, List<String> some, Goal goal) {
   final area = Part.tabs(_sorted(some));
   return _changed(part, (leaf) {
-    final rest = leaf.isCards ? leaf : Part.tabs([for (final tab in leaf.tabs) if (!some.contains(tab)) tab]);
+    final rest = leaf.isCards ? leaf : _with(leaf, [for (final tab in leaf.tabs) if (!some.contains(tab)) tab]);
     final hasGoal = rest.isCards ? goal.at == 'cards' : rest.tabs.contains(goal.at), side = goal.side;
     if (!hasGoal) return rest;
     if (side == null) return rest.isCards ? rest : Part.tabs(_sorted([...rest.tabs, ...some]));
@@ -141,6 +210,7 @@ const _leastCards = Size(260, 172), _leastTabs = Size(220, 110);
 
 /// What a part needs.
 Size leastOf(Part part) {
+  if (part.isFolded) return const Size(row, row);
   if (!part.isSplit) return part.isCards ? _leastCards : _leastTabs;
   final each = [for (final one in part.parts) leastOf(one)], gaps = gap * (each.length - 1);
   final wide = each.map((size) => size.width), high = each.map((size) => size.height);
@@ -152,8 +222,9 @@ Size leastOf(Part part) {
 /// that can be.
 typedef Edge = ({Rect box, String way, List<int> path, int after, double size, double least, double most});
 
-/// `tabs` is nothing for the cards.
-typedef Leaf = ({Rect box, List<String>? tabs});
+/// `tabs` is nothing for the cards. `fold` is nothing while it is open, and else what is left of it: a
+/// `rail` as high as the room, or a `row`. `side` is where it stands, as the one who folds it sees it.
+typedef Leaf = ({Rect box, List<String>? tabs, String? fold, String side});
 typedef Laid = ({List<Leaf> leaves, List<Edge> edges});
 
 /// The part of a box that begins there along its way.
@@ -161,27 +232,38 @@ Rect _along(String way, Rect box, double at, double size) =>
     way == 'row' ? Rect.fromLTWH(at, box.top, size, box.height) : Rect.fromLTWH(box.left, at, box.width, size);
 double _startOf(String way, Rect box) => way == 'row' ? box.left : box.top;
 
-/// What each part of a split needs, and what it gets in this box.
+/// What each part of a split needs, and what it gets in this box. One that is folded gets no more than it needs.
 ({List<double> leasts, List<double> sizes}) _sizesOf(Part split, List<Part> parts, Rect box) {
-  final isRow = split.way == 'row';
+  final isRow = split.way == 'row', isAll = split.isFolded, folded = [for (final one in parts) !isAll && one.isFolded];
   final leasts = [for (final one in parts) isRow ? leastOf(one).width : leastOf(one).height];
-  return (leasts: leasts, sizes: _shared(split.sizes, leasts, (isRow ? box.width : box.height) - gap * (parts.length - 1)));
+  List<T> open<T>(List<T> all) => [for (final (i, one) in all.indexed) if (!folded[i]) one];
+  final room = (isRow ? box.width : box.height) - gap * (parts.length - 1) - row * folded.where((is_) => is_).length;
+  final shared = _shared(open(split.sizes), open(leasts), max(0, room)).iterator;
+  return (leasts: leasts, sizes: [for (final is_ in folded) is_ ? row : (shared..moveNext()).current]);
 }
 
 /// Where everything is.
-Laid laid(Part part, Rect box, [List<int> path = const []]) {
-  if (!part.isSplit) return (leaves: [(box: box, tabs: part.isCards ? null : part.tabs)], edges: []);
-  final way = part.way, parts = part.parts;
+Laid laid(Part part, Rect box) => _laid(part, box, const [], 'column', 'bottom');
+
+/// `foldWay` is the way of the split in which a part folds, and `side` where the part stands in it.
+Laid _laid(Part part, Rect box, List<int> path, String foldWay, String side) {
+  if (!part.isSplit) {
+    final fold = !part.isFolded ? null : foldWay == 'row' ? 'rail' : 'row';
+    return (leaves: [(box: box, tabs: part.isCards ? null : part.tabs, fold: fold, side: side)], edges: []);
+  }
+  final way = part.way, parts = part.parts, isAll = part.isFolded, own = max(0, parts.indexWhere((one) => one.hasCards));
+  final (before, after) = way == 'row' ? ('left', 'right') : ('top', 'bottom');
   final (:leasts, :sizes) = _sizesOf(part, parts, box);
   final leaves = <Leaf>[], edges = <Edge>[];
   var at = _startOf(way, box);
   for (final (i, one) in parts.indexed) {
-    final mine = sizes[i], inner = laid(one, _along(way, box, at, mine), [...path, i]);
+    final mine = sizes[i], inner = _laid(one, _along(way, box, at, mine), [...path, i], isAll ? foldWay : way, isAll ? side : i > own || (i == own && i > 0) ? after : before);
     leaves.addAll(inner.leaves);
     edges.addAll(inner.edges);
     at += mine;
     if (i == parts.length - 1) break;
-    edges.add((
+    // What is folded has no size to change.
+    if (!one.isFolded && !parts[i + 1].isFolded) edges.add((
       box: _along(way, box, at, gap), way: way, path: path, after: i, size: mine,
       least: min(mine, leasts[i]), most: max(mine, mine + sizes[i + 1] - leasts[i + 1]),
     ));
@@ -190,19 +272,10 @@ Laid laid(Part part, Rect box, [List<int> path = const []]) {
   return (leaves: leaves, edges: edges);
 }
 
-/// While the areas are hidden, only the row of the step is left.
-Laid laidHidden(Rect box) => (
-  leaves: [
-    (box: Rect.fromLTWH(box.left, box.top, box.width, box.height - row - gap), tabs: null),
-    (box: Rect.fromLTWH(box.left, box.bottom - row, box.width, row), tabs: tabs),
-  ],
-  edges: [],
-);
-
 /// The largest area. A question stands there, because nobody should have to look for it.
 Leaf? largestOf(Laid now) {
   double surface(Leaf leaf) => leaf.box.width * leaf.box.height;
-  return now.leaves.where((leaf) => leaf.tabs != null).fold(null, (best, leaf) => best == null || surface(leaf) > surface(best) ? leaf : best);
+  return now.leaves.where((leaf) => leaf.tabs != null && leaf.fold == null).fold(null, (best, leaf) => best == null || surface(leaf) > surface(best) ? leaf : best);
 }
 
 double _round(double size) => (size + 0.5).floorToDouble();
@@ -245,11 +318,14 @@ Part resized(Part part, Edge edge, double size, Rect box) {
 
 /// With the line where it would be at first.
 Part evened(Part part, Edge edge, Rect box) {
-  double share(Part one) => _shares[one.isCards ? 0 : 1];
   final after = edge.after;
+  var first = usual();
+  final isFirst = isUsual(part);
+  if (isFirst) edge.path.forEach((i) => first = first.parts[i]);
+  double share(Part split, int i) => isFirst ? first.sizes[i] : _shares[split.parts[i].hasCards ? 0 : 1];
   return _atPath(part, box, edge.path, (split, sizes) {
-    final first = share(split.parts[after]), second = share(split.parts[after + 1]);
-    return _withFirst(split, sizes, after, _round((sizes[after] + sizes[after + 1]) * first / (first + second)));
+    final one = share(split, after), other = share(split, after + 1);
+    return _withFirst(split, sizes, after, _round((sizes[after] + sizes[after + 1]) * one / (one + other)));
   });
 }
 
@@ -263,7 +339,14 @@ Part _withFirst(Part split, List<double> sizes, int after, double mine) {
 Part _atPath(Part part, Rect box, List<int> path, Part Function(Part split, List<double> sizes) how) {
   if (!part.isSplit) return part;
   final way = part.way, parts = part.parts, sizes = _sizesOf(part, parts, box).sizes;
-  if (path.isEmpty) return how(part, sizes);
+  if (path.isEmpty) {
+    // What is folded keeps the size that it has when it opens, measured as the others are now.
+    var now = 0.0, wished = 0.0;
+    for (final (i, one) in parts.indexed) {
+      if (!one.isFolded) (now, wished) = (now + sizes[i], wished + part.sizes[i]);
+    }
+    return how(part, [for (final (i, one) in parts.indexed) one.isFolded ? part.sizes[i] * now / wished : sizes[i]]);
+  }
   final first = path.first, at = _startOf(way, box) + _sum(sizes.take(first)) + gap * first;
   final inner = _along(way, box, at, sizes[first]);
   return Part.split(way, [for (final (i, one) in parts.indexed) i == first ? _atPath(one, inner, path.sublist(1), how) : one], part.sizes);
@@ -282,7 +365,7 @@ const _near = 0.28;
     if (outside < least) (leaf, least) = (one, outside);
   }
   if (leaf == null) return null;
-  final (:box, tabs: there) = leaf;
+  final (:box, tabs: there, :fold, side: _) = leaf;
   final far = {
     'left': (at.dx - box.left) / box.width,
     'right': (box.right - at.dx) / box.width,
@@ -294,7 +377,7 @@ const _near = 0.28;
   // Nothing would stay there.
   final other = there.where((tab) => !some.contains(tab)).firstOrNull;
   if (other == null) return null;
-  if (at.dy < box.top + row || far[side]! > _near) return some.every(there.contains) ? null : (goal: (at: other, side: null), box: box);
+  if (fold != null || at.dy < box.top + row || far[side]! > _near) return some.every(there.contains) ? null : (goal: (at: other, side: null), box: box);
   return (goal: (at: other, side: side), box: _cutOf(box, side, 1 / 2));
 }
 

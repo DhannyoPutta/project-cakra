@@ -178,6 +178,25 @@ void main() {
     expect(tester.bed.places, places);
   });
 
+  testWidgets('a click beside the cards and Escape leave the card that was chosen', (tester) async {
+    await tester.open(Bed(flow: madeUp(6)));
+    final name = tester.scene.cards[1].name, empty = tester.corner + const Offset(30, 30);
+    await tester.click(tester.gripOf(name));
+    // Moving the board is no click.
+    final hand = await tester.grab(empty);
+    await tester.goTo(hand, empty + const Offset(50, 20));
+    await hand.up();
+    expect(tester.bed.chosen, name);
+    await tester.click(empty);
+    expect(tester.bed.chosen, null);
+    await tester.click(tester.gripOf(name));
+    expect(tester.bed.chosen, name);
+    await tester.key(LogicalKeyboardKey.escape);
+    expect((tester.bed.chosen, tester.focused), (null, name), reason: 'the keyboard goes on from there');
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((one) => one.painter).whereType<WorldPainter>().first;
+    expect(painter.world.focused, null, reason: 'with a ring, it would look chosen');
+  });
+
   testWidgets('with Space, a drag moves the board from a card, and Space alone chooses it', (tester) async {
     await tester.open(Bed(flow: madeUp(6)));
     final name = tester.scene.cards.first.name, before = tester.seen, home = tester.placeOf(name);

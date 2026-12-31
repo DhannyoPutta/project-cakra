@@ -184,7 +184,7 @@ void main() {
     await showScreen(tester, Screen(), size: const Size(500, 900));
     expect(find.text('58 MB of work'), findsNothing);
     // What stands at the end is at the right also below.
-    final row = tester.getRect(find.byType(Bar)), last = tester.getRect(press('Hide (P)'));
+    final row = tester.getRect(find.byType(Bar)), last = tester.getRect(press('Fold the bottom (P)'));
     expect(row.right - last.right, 8);
     expect(tester.takeException(), null);
   });

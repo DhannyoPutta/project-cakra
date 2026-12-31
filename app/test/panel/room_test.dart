@@ -3,6 +3,7 @@
 
 import 'package:cakrawala_app/hold.dart';
 import 'package:cakrawala_app/panel/areas.dart';
+import 'package:cakrawala_app/panel/rail.dart';
 import 'package:cakrawala_app/panel/room.dart';
 import 'package:cakrawala_app/panel/step_panel.dart';
 import 'package:cakrawala_app/parts/field.dart';
@@ -131,7 +132,7 @@ void main() {
   });
 
   testWidgets('the line between two areas moves only them', (tester) async {
-    final first = Arrangement.of(moved(usual(), ['Code'], (at: 'Result', side: 'left')), isHidden: false), screen = Screen(first: first);
+    final first = Arrangement.of(moved(together(), ['Code'], (at: 'Result', side: 'left')), isHidden: false), screen = Screen(first: first);
     await showScreen(tester, screen);
     final before = tester.getSize(find.byType(StepPanel).first), high = tester.getSize(cards);
     final between = line.evaluate().map((one) => tester.getRect(find.byElementPredicate((other) => other == one))).firstWhere((box) => box.height > box.width);
@@ -155,8 +156,6 @@ void main() {
     }
 
     await open('Code');
-    // Everything is where it was at first.
-    expect(find.text('Put everything back'), findsNothing);
     await key(tester, LogicalKeyboardKey.escape);
     expect(find.byType(Popup), findsNothing);
     expect(withKeyboard(), 'Move Code');
@@ -169,8 +168,12 @@ void main() {
     expect(tabsNow(tester), '*Result Code | *Setup Output Why Story $rest');
     await open('Setup');
     await tap(tester, find.text('Put everything back'));
-    expect(find.byType(StepPanel), findsOne);
+    expect(tabsNow(tester), '*Views History Proposals | Scratchpad Terminal | *Result Code Setup Output Why Story');
     expect(withKeyboard(), 'Setup');
+    // Everything is where it is at first.
+    await open('Result');
+    expect(find.text('Put everything back'), findsNothing);
+    await key(tester, LogicalKeyboardKey.escape);
 
     // The button closes it too.
     for (final isThere in [true, false, true, false]) {
@@ -185,11 +188,6 @@ void main() {
     await tester.tapAt(tester.getCenter(cards));
     await wait(tester);
     expect(find.byType(Popup), findsNothing);
-    await tap(tester, press('Move to the right'));
-    expect(tester.getTopLeft(find.byType(StepPanel)).dx, greaterThan(700));
-    await tap(tester, press('Move to the bottom'));
-    expect(tester.getTopLeft(find.byType(StepPanel)).dx, tester.getTopLeft(cards).dx);
-    expect(tabsNow(tester), alone);
   });
 
   testWidgets('the areas can be hidden and come back', (tester) async {
@@ -198,7 +196,7 @@ void main() {
     await tap(tester, tabOf('Code'));
     await key(tester, LogicalKeyboardKey.keyP);
     // The keyboard was on something that is gone.
-    expect(withKeyboard(), 'Show (P)');
+    expect(withKeyboard(), 'Open the bottom (P)');
     expect(tester.getSize(cards).height, greaterThan(high + 200));
     expect(tester.getSize(find.byType(StepPanel)).height, 38);
     // Another card is named, and the areas stay hidden.
@@ -206,13 +204,20 @@ void main() {
     await wait(tester);
     expect(find.descendant(of: find.byType(Name), matching: find.text('sales')), findsOne);
     expect(screen.arranging.isHidden, true);
-    await tester.tapAt(tester.getCenter(find.byType(Bar)));
+    bool isOpen() => !screen.arranging.shown.isAllFolded;
+    await tester.tapAt(tester.getTopLeft(find.byType(Bar)) + const Offset(8, 4));
     await wait(tester);
-    expect(screen.arranging.isHidden, false);
-    await tap(tester, press('Hide (P)'));
-    expect(screen.arranging.isHidden, true);
-    await tap(tester, press('Show (P)'));
-    expect(screen.arranging.isHidden, false);
+    expect(isOpen(), true);
+    await tap(tester, press('Fold the bottom (P)'));
+    expect(isOpen(), false);
+    await tap(tester, press('Open the bottom (P)'));
+    expect(isOpen(), true);
+    // Also with the name of a tab, which shows then.
+    await tap(tester, press('Fold the bottom (P)'));
+    await tap(tester, tabOf('Setup'));
+    expect(tabsNow(tester), '*Result Setup Story $rest'.replaceFirst('*Result Setup', 'Result *Setup'));
+    expect(withKeyboard(), 'Setup');
+    await tap(tester, tabOf('Result'));
     // In a field it is a letter.
     view.again(() => screen.step = 'daily');
     await wait(tester);
@@ -220,6 +225,60 @@ void main() {
     await wait(tester);
     await key(tester, LogicalKeyboardKey.keyP);
     expect(screen.arranging.isHidden, false);
+  });
+
+  testWidgets('each side folds on its own, with its button, its key and the names on it', (tester) async {
+    final screen = Screen(first: Arrangement.of(usual(), isHidden: false));
+    await showScreen(tester, screen);
+    final wide = tester.getSize(cards).width;
+    String folded() => tabsFolded(screen.arranging.shown).join(' ');
+    // Both stand next to the cards.
+    final board = tester.getRect(cards), left = tester.getRect(press('Fold the left side ([)')), right = tester.getRect(press('Fold the right side (])'));
+    expect((board.left - left.right, right.left - board.right), (20, 20));
+    await see(tester, 'sides');
+    await tap(tester, press('Fold the left side ([)'));
+    expect(folded(), 'Views History Proposals Scratchpad Terminal');
+    expect(tester.getSize(find.byType(Rail)).width, 38);
+    expect(tester.getSize(cards).width, greaterThan(wide + 100));
+    // The same place opens it again, also with the keyboard.
+    expect(tester.widget<Press>(press('Open the left side ([)')).focus!.hasPrimaryFocus, true);
+    await key(tester, LogicalKeyboardKey.enter);
+    expect(folded(), 'Scratchpad Terminal');
+    expect(tester.getSize(cards).width, wide);
+    for (final (sign, side) in [('[', 'left'), (']', 'right')]) {
+      await tester.sendKeyEvent(sign == '[' ? LogicalKeyboardKey.bracketLeft : LogicalKeyboardKey.bracketRight, character: sign);
+      await wait(tester);
+      expect(press('Open the $side side ($sign)'), findsOne);
+    }
+    await see(tester, 'sides folded');
+    // A name on it opens it with this tab, and the keyboard goes there.
+    await tap(tester, press('Open Why'));
+    expect((tabsNow(tester), withKeyboard()), (' | Scratchpad Terminal | Result Code Setup Output *Why Story', 'Why'));
+    await tap(tester, press('Open History'));
+    expect(tabsNow(tester), startsWith('Views *History Proposals |'));
+    // What is dragged onto a folded one opens it.
+    await tap(tester, press('Fold the left side ([)'));
+    await drag(tester, tester.getCenter(tabOf('Code')), tester.getCenter(find.byType(Rail)));
+    expect(tabsNow(tester), startsWith('*Code Views History Proposals |'));
+    expect(tester.takeException(), null);
+  });
+
+  testWidgets('where two projects share the window, a side makes room for the other one', (tester) async {
+    final screen = Screen(first: Arrangement.of(usual(), isHidden: false));
+    await showScreen(tester, screen, size: const Size(698, 780));
+    expect(tester.getSize(cards).width, tester.getSize(find.byType(Areas)).width - 2 * (38 + 12));
+    await tap(tester, press('Open Result'));
+    expect(tabsNow(tester), contains('*Result'));
+    expect(find.byType(Rail), findsOne);
+    await tap(tester, press('Open Views'));
+    expect((tabsNow(tester).startsWith('*Views'), press('Open Result').evaluate().length), (true, 1));
+    // In a large window both were open all the time.
+    expect(tabsFolded(screen.arranging.areas), ['Scratchpad', 'Terminal']);
+    // The key does what one sees.
+    await tester.sendKeyEvent(LogicalKeyboardKey.bracketLeft, character: '[');
+    await wait(tester);
+    expect(find.byType(Rail), findsNWidgets(2));
+    expect(press('Open Views'), findsOne);
   });
 
   testWidgets('two projects that show hide their areas together', (tester) async {
@@ -236,7 +295,7 @@ void main() {
   });
 
   testWidgets('a question shows although the areas are hidden', (tester) async {
-    final screen = Screen(first: Arrangement.of(usual(), isHidden: true)), view = await showScreen(tester, screen);
+    final screen = Screen(first: Arrangement.of(together(), isHidden: true)), view = await showScreen(tester, screen);
     expect(tester.getSize(find.byType(StepPanel)).height, 38);
     view.again(() => screen.question = const Text('May it run?'));
     await wait(tester);

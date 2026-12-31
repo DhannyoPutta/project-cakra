@@ -55,7 +55,7 @@ class BedState extends State<Bed> {
     child: Padding(
       padding: EdgeInsets.all(widget.air),
       child: Canvas(
-        cards: widget.flow.cards, wires: widget.flow.wires, places: places, chosen: chosen, onChoose: choose,
+        cards: widget.flow.cards, wires: widget.flow.wires, places: places, chosen: chosen, onChoose: choose, onUnchoose: () => choose(null),
         onPlace: widget.isFixed ? null : (name, at) => setState(() => places = {...places, name: at}),
         isSnapping: isSnapping, onSnap: (isOn) => setState(() => isSnapping = isOn), tidyWords: 'Tidy up', onTidy: () => setState(() => places = widget.flow.places),
         telling: widget.telling, editing: widget.editing, turning: widget.turning, onFold: widget.onFold, face: widget.face, pictures: widget.pictures,

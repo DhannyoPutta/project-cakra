@@ -585,8 +585,8 @@ void main() {
     await hand.moveBy(const Offset(0, 90));
     await hand.up();
     await tester.pump();
-    // Once for its card, and once for the panel.
-    expect(last.asked.where((name) => name == 'standing').length, lessThan(3));
+    // Once for its card, and once for each of the three areas.
+    expect(last.asked.where((name) => name == 'standing').length, lessThan(5));
     await board.close();
   });
 
