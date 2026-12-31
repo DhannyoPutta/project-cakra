@@ -1225,3 +1225,12 @@ Asked for by the owner, so that most things need no restart and no flag, and agr
 - **They do not go through the door** (`docs/DOOR.md`), but through the input of the core, where only the program that started it can write. So whoever gets hold of the address and the key still cannot switch the terminal on or take a limit away.
 - **Not in there on purpose:** passwords of databases, and what an agent may spend. Both still need a yes in a terminal.
 - **Known limit:** a run that goes on keeps the limits that it began with.
+
+### D70. A wire can have a colour, if somebody wants that (31 December 2026)
+Asked for by the owner, as a choice and never forced, and agreed to from a drawing.
+
+- **A click on a wire shows five colours and "as usual".** Without a choice, every wire looks as before.
+- **Blue, teal, purple, pink and orange.** No green, yellow or red, because they mean something on the board. A launcher decides how each looks, and the app has its own shades for the light and the dark theme.
+- **A coloured wire keeps its colour** when its card is chosen. It then only gets thicker, and the others get calmer, as before.
+- **Each has a small file in `layout/`,** beside the places of the cards, so the colours come along with Git and with the project. They follow a new name of a step, a result or an input, go with the wire, and come back with undo or an earlier run. They never decide whether a step runs.
+- **The board in a browser does not show them.** Only the app does, and any launcher can (`docs/DOOR.md`).
