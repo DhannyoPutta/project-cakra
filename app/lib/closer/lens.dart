@@ -59,6 +59,8 @@ class Newest {
   bool _isWorking = false, _isGone = false;
   Future<void> Function(Signal signal)? _next;
 
+  bool get isBusy => _isWorking;
+
   /// While one is on its way, only the last of the others is asked for after it.
   Future<void> ask(Future<void> Function(Signal signal) work) async {
     _next = work;

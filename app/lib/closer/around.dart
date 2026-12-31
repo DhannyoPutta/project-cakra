@@ -109,6 +109,22 @@ class _SharePainter extends CustomPainter {
   bool shouldRepaint(_SharePainter old) => (old.share, old.wrong, old.back, old.main) != (share, wrong, back, main);
 }
 
+/// What a colour on the stage or in the strip means.
+class Means extends StatelessWidget {
+  const Means(this.colour, this.words, {super.key});
+  final Color colour;
+  final String words;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = Look.of(context);
+    return Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs + 1, children: [
+      SizedBox.square(dimension: Gaps.s, child: DecoratedBox(decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(Shapes.roundBar)))),
+      Text(words, maxLines: 1, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: look.colours.soft)),
+    ]);
+  }
+}
+
 /// What is known about the picked thing: names on the left, and what each is on the right.
 class Facts extends StatelessWidget {
   const Facts(this.all, {super.key});
