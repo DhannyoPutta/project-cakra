@@ -15,9 +15,11 @@ import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/desk.dart';
 import 'package:cakrawala_app/history/history.dart' show whenOf;
+import 'package:cakrawala_app/look/wear.dart' show Look;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
+import 'package:cakrawala_app/parts/button.dart' show Button;
 import 'package:cakrawala_app/parts/chart/answering.dart' show PlotPicture;
 import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
 import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, Pieced;
@@ -33,7 +35,7 @@ import 'charts_test.dart' show chart, show;
 import 'history/history_test.dart' show past;
 import 'history/looking_test.dart' show back;
 import 'runs_test.dart' show asks, question, run;
-import 'see.dart' show see;
+import 'see.dart' show brightest, coloursIn, see;
 import 'telling/told.dart' show Told;
 import 'whole.dart';
 
@@ -106,6 +108,11 @@ void main() {
     expect(said, contains('busiest: 2026-12-19'));
     expect(tester.scene.cards, hasLength(5));
     expect(find.text('Up to date'), findsNothing);
+    // Only the cards and the wires are of before, and not the buttons and the ground.
+    final colours = Look.of(tester.element(find.byType(Canvas)));
+    expect(brightest(await coloursIn(tester, tester.getRect(find.widgetWithText(Button, 'See all')))), greaterThan(0.7));
+    expect(await coloursIn(tester, tester.getRect(find.byType(Canvas))), contains(colours.canvas.back));
+    expect(brightest(await coloursIn(tester, bed.Board(tester).boxOf('sales').deflate(4))), lessThan(0.6));
     // It is right again.
     await board.say(cafeWith(changed: {'looks': 3}));
     expect(allWords(tester), isNot(contains('mistake')));
@@ -410,13 +417,6 @@ void main() {
     await board.close();
   });
 
-  testWidgets('a chart on the board: the panel is about the step that feeds it', (tester) async {
-    final board = OneBoard(tester);
-    await board.open(cafeWith(changed: {'charts': [chart('cups', {...show('bars', {'from': 'daily', 'of': 'cups'}), 'title': 'Cups per day'}).json]}));
-    await see(tester, 'chart');
-    expect(tester.scene.cards, hasLength(6));
-    final id = tester.scene.cards.last.name;
-    await tester.clickCard(id);
   testWidgets('something said about the project leaves the way back after a delete', (tester) async {
     final board = OneBoard(tester);
     board.core.answer = (path, _) => path.endsWith('/change') ? {'undo': 7} : null;
@@ -435,6 +435,13 @@ void main() {
     await board.close();
   });
 
+  testWidgets('a chart on the board: the panel is about the step that feeds it', (tester) async {
+    final board = OneBoard(tester);
+    await board.open(cafeWith(changed: {'charts': [chart('cups', {...show('bars', {'from': 'daily', 'of': 'cups'}), 'title': 'Cups per day'}).json]}));
+    await see(tester, 'chart');
+    expect(tester.scene.cards, hasLength(6));
+    final id = tester.scene.cards.last.name;
+    await tester.clickCard(id);
     expect((tester.scene.chosen, deskOf(tester).step?.name), (id, 'daily'));
     // After it is gone, the panel stays there.
     await board.say(cafeWith(changed: {'looks': 2}));

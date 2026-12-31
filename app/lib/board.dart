@@ -198,7 +198,7 @@ class _BoardState extends State<Board> {
 
   Widget _areas() => Areas(
     arranging: desk.arranging, question: _question(), onMoved: (tab) => desk.pick(tab, [tab]), openOf: (tabs) => shownIn(desk.step, tabs, desk.order).tab, area: _panel,
-    cards: Focus(focusNode: _cards, child: Opacity(opacity: desk.isOld && desk.then == null ? 0.55 : 1, child: _canvas())),
+    cards: Focus(focusNode: _cards, child: _canvas()),
   );
 
   /// What has to be answered first, in place of the largest area.
@@ -221,7 +221,7 @@ class _BoardState extends State<Board> {
   Widget _canvas() {
     final Desk(:cards, :placing, :then, :turns) = desk;
     return Canvas(
-      cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onFold: desk.opened.turn,
+      isOld: desk.isOld && then == null, cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onFold: desk.opened.turn,
       onPlace: then == null ? placing.put : null, isSnapping: placing.isSnapping, onSnap: placing.snap, tidyWords: placing.isTidied ? 'Put back' : 'Tidy up', onTidy: placing.tidy,
       telling: (stories: desk.stories, isOn: desk.isTelling.value, onTurn: (isOn) => desk.isTelling.value = isOn, onOpen: (name) => desk.showTab(name, 'Story')),
       editing: then == null ? _editing() : null, turning: then == null ? (onTurn: turns.turn, onMore: (name) => desk.showTab(name, 'Setup')) : null, face: _face,

@@ -86,11 +86,14 @@ class Canvas extends StatefulWidget {
   const Canvas({
     super.key, required this.cards, required this.wires, required this.places, required this.chosen, required this.onChoose, required this.isSnapping,
     required this.onSnap, required this.tidyWords, required this.onTidy, this.onPlace, this.telling, this.editing, this.turning, this.onFold, this.face,
-    this.pictures = const {},
+    this.pictures = const {}, this.isOld = false,
   });
 
   final List<Card> cards;
   final List<Wire> wires;
+
+  /// Whether the project is not like that any more. Then all of it is dim, but not the ground and the buttons.
+  final bool isOld;
 
   /// Where each card is, on the grid.
   final Map<String, Offset> places;
@@ -140,12 +143,12 @@ class _Press {
   final int? pointer;
   final String? name, fold;
   final Start? point;
-  Offset before;
-  bool isDrag = false;
-}
 
   /// The middle button and Space do nothing without a drag.
   final bool isOnlyDrag;
+  Offset before;
+  bool isDrag = false;
+}
 
 @visibleForTesting
 class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
@@ -664,9 +667,9 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final look = Look.of(context), editing = widget.editing, menu = editing?.menu, focused = _focused;
+    final look = Look.of(context), editing = widget.editing, menu = editing?.menu, focused = _focused, strength = widget.isOld ? oldStrength : 1.0;
     final world = World(
-      scene: scene, drawings: _drawings, look: look, pixel: MediaQuery.devicePixelRatioOf(context), focused: _usesPointer ? null : focused, secondsOf: _secondsOf,
+      scene: scene, drawings: _drawings, look: look, pixel: MediaQuery.devicePixelRatioOf(context), focused: _usesPointer ? null : focused, secondsOf: _secondsOf, strength: strength,
     );
     final charts = [for (final card in widget.cards) if (card.chart != null) card];
     final fields = [for (final card in widget.cards) if (_hasFields(card)) card];
@@ -702,7 +705,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   child: Stack(fit: StackFit.expand, children: [
                     cards,
                     IgnorePointer(child: said),
-                    Far(isFar: scene.isFar, child: Flow(
+                    Opacity(opacity: strength, child: Far(isFar: scene.isFar, child: Flow(
                       delegate: _OnWorld(scene, [
                         for (final card in charts) (name: card.name, size: card.size, down: 0.0),
                         for (final card in fields) (name: card.name, size: sizeOnTop(card), down: topOfKnobs(card)),
@@ -715,7 +718,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                             onTyping: (isTyping) => _onTyping(card.name, isTyping),
                           ),
                       ],
-                    )),
+                    ))),
                     IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: WorldPainter(world, isHeld: true)))),
                   ]),
                 ),

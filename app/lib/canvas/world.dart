@@ -21,6 +21,9 @@ const strongLine = 5;
 /// How strong a card is where a wire cannot end, and one that is held.
 const closedStrength = 0.38, heldStrength = 0.9;
 
+/// Of what the project was before a mistake.
+const oldStrength = 0.55;
+
 /// How far the word of a wire is above its arrow.
 const _aboveArrow = 11.0;
 
@@ -120,7 +123,7 @@ Paint _stroke(Color colour, double width) => Paint()
 
 /// What it needs to paint besides the scene. `focused` is the card with the keyboard, if somebody uses that.
 class World {
-  const World({required this.scene, required this.drawings, required this.look, required this.pixel, required this.focused, required this.secondsOf});
+  const World({required this.scene, required this.drawings, required this.look, required this.pixel, required this.focused, required this.secondsOf, this.strength = 1});
   final Scene scene;
   final Drawings drawings;
   final Look look;
@@ -131,6 +134,9 @@ class World {
 
   /// How long the step of a card runs by now.
   final double Function(Card card) secondsOf;
+
+  /// Below 1, all that is on the ground is dim.
+  final double strength;
 
   void _onBoard(Canvas canvas, void Function() paint) {
     canvas
@@ -144,6 +150,7 @@ class World {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = look.canvas.back);
     _paintGrid(canvas, size);
+    if (strength < 1) canvas.saveLayer(Offset.zero & size, Paint()..color = Color.fromRGBO(0, 0, 0, strength));
     _onBoard(canvas, () {
       final seen = seenIn(scene.view, size);
       if (scene.drag case final drag?) _paintLanding(canvas, drag);
@@ -162,12 +169,13 @@ class World {
         canvas.drawPath(dashed(way, Shapes.dash), _stroke(look.canvas.main, Shapes.lineWire));
       }
     });
+    if (strength < 1) canvas.restore();
   }
 
   /// The card that is dragged is above everything else, also above the charts.
   void paintHeld(Canvas canvas) {
     final card = scene.byName[scene.held?.name];
-    if (card != null && card.chart == null) _onBoard(canvas, () => _paintFaded(canvas, [card], heldStrength));
+    if (card != null && card.chart == null) _onBoard(canvas, () => _paintFaded(canvas, [card], heldStrength * strength));
   }
 
   /// Every line is on whole dots of the screen, so that all are equally sharp.
@@ -249,6 +257,7 @@ class World {
     frame(canvas, box, isChosen || isFailed ? Shapes.lineChosen : Shapes.line, isChosen ? colours.main : isFailed ? colours.extreme : look.canvas.edge);
     // Larger than it is, the image would not be sharp, and then there are few cards.
     drawings.faces.of(card).draw(canvas, isFar: isFar, isZooming: scene.isZooming && scene.view.zoom <= 1);
+    if (!isFar && card.name == scene.overFold && !scene.isHolding) drawFoldOver(canvas, card, look);
     if (!isFar && card.foot.seconds != null) drawClock(canvas, card, look, secondsOf(card));
     if (card.name == focused) paintRing(canvas, box, look.canvas.text);
     canvas.restore();
@@ -257,7 +266,6 @@ class World {
 
 /// Around the card that has the keyboard.
 void paintRing(Canvas canvas, Rect box, Color colour) => canvas.drawRRect(
-    if (!isFar && card.name == scene.overFold && !scene.isHolding) drawFoldOver(canvas, card, look);
   RRect.fromRectAndRadius(box.inflate(1.5 * Shapes.focus), const Radius.circular(Shapes.round + 1.5 * Shapes.focus)),
   _stroke(colour, Shapes.focus),
 );
