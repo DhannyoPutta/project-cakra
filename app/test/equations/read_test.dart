@@ -74,6 +74,25 @@ void main() {
     expect(wrong(r'\Braket'), 'something is missing at its end, such as a }');
   });
 
+  test('a tag of the equation and of its rows', () {
+    List<Tagged> tags(String text) {
+      final tags = <Tagged>[];
+      setEquation(readEquation(text), isBlock: true, tags: tags);
+      return tags;
+    }
+
+    expect(tags(r'a \tag{1} = b').map((tag) => (tag.line, tag.down)), [(0, 0)]);
+    double width(String text) => joined(setEquation(readEquation(text), isBlock: true).single).width;
+    expect(tags(r'a \tag{x 1}').single.box.width, closeTo(width(r'\text{(x 1)}'), 0.001));
+    expect(tags(r'a \tag*{x 1}').single.box.width, closeTo(width(r'\text{x 1}'), 0.001));
+    expect(tags(r'a \\ b \tag{1}').single.line, 1);
+    final rows = tags(r'\begin{align} a &= b \tag{1} \\ c &= d \\ e &= f \tag{3} \end{align}');
+    expect([rows.length, rows.first.down < -1, rows.last.down > 1], [2, true, true]);
+    expect(tags(r'\begin{aligned} a \\ b \tag{1} \end{aligned}').map((tag) => tag.down), [0]);
+    expect(wrong(r'a \tag{1} \tag{2}'), 'it has two tags');
+    expect(() => readEquation(r'a \tag{1}', isBlock: false), throwsA(isA<Mistake>().having((one) => one.why, 'why', r'\tag only works in an equation on its own line')));
+  });
+
   test('what it does not know or allow is said', () {
     expect(wrong(r'\nonsense x'), r'\nonsense is not known');
     expect(wrong(r'\href{https://a.b}{x}'), r'\href is not known');
@@ -135,12 +154,12 @@ void main() {
       r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\hdashline', r'\begin{array}{c:c}', r'\begin{drcases}', r'\end{drcases}', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
       r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\cancel', r'\sout', r'\colorbox{red}', r'\fcolorbox', r'\rule{1em}', r'\rule[-9em]', '{2pt}', r'\smash', '[t]', r'\mathstrut',
-      r'\underbar', r'\bra', r'\Ket', r'\Braket', r'\Set', r'\set', '|', r'\|', r'\vdots', r'\bmod', r'\iff', '~',
+      r'\underbar', r'\bra', r'\Ket', r'\Braket', r'\Set', r'\set', r'\tag{1}', r'\begin{align}', r'\end{align}', '|', r'\|', r'\vdots', r'\bmod', r'\iff', '~',
     ];
     for (var i = 0; i < 20000; i++) {
       final text = [for (var n = random.nextInt(14); n >= 0; n--) pieces[random.nextInt(pieces.length)]].join(random.nextBool() ? ' ' : '');
       try {
-        for (final line in setEquation(readEquation(text), isBlock: random.nextBool())) {
+        for (final line in setEquation(readEquation(text), isBlock: random.nextBool(), tags: [])) {
           final box = joined(line);
           expect(box.width.isFinite && box.height >= 0 && box.depth >= 0, true, reason: text);
         }

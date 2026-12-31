@@ -24,12 +24,14 @@ const _largest = 30.0;
 /// What gives a new command a meaning. A short text could then stand for a huge one.
 final _defining = RegExp(r'\\(?:def|gdef|edef|xdef|let|futurelet|global|long|newcommand|renewcommand|providecommand)(?![a-zA-Z@])');
 
-/// Throws a `Mistake`.
-List<Node> readEquation(String text) {
+/// Throws a `Mistake`. `isBlock` when it has a line of its own, which only one with a tag needs.
+List<Node> readEquation(String text, {bool isBlock = true}) {
   if (text.length > _longest) throw const Mistake('it is too long');
   final defining = _defining.firstMatch(text);
   if (defining != null) throw Mistake('${defining[0]} cannot be used here');
-  return _Reader(text).all();
+  final reader = _Reader(text), parts = reader.all();
+  if (reader._hasTags && !isBlock) throw const Mistake(r'\tag only works in an equation on its own line');
+  return [...parts, if (reader._tag case final tag?) Tag(tag)];
 }
 
 const _notDone = Mistake('something is missing at its end, such as a }');
@@ -63,6 +65,10 @@ class _Reader {
   _Reader(this.text, [this.depth = 0]);
   final String text;
   int at = 0, depth;
+
+  /// Of the row that is read now, or of the whole equation.
+  Words? _tag;
+  bool _hasTags = false;
 
   List<Node> all() {
     final parts = _list();
@@ -443,6 +449,13 @@ class _Reader {
         // With another letter, nothing is taken away.
         final said = sides?[1] ?? 'tb', isKnown = RegExp(r'^[tb]*$').hasMatch(said);
         return [Smashed(_argument(), hasHeight: !isKnown || !said.contains('t'), hasDepth: !isKnown || !said.contains('b'))];
+      case r'\tag':
+        final isAlone = _skip('*'), words = _words();
+        if (_tag != null) throw const Mistake('it has two tags');
+        const open = Sign('(', 'ord', isWord: true), close = Sign(')', 'ord', isWord: true);
+        _tag = Words(r'\text', isAlone ? words : [open, ...words, close]);
+        _hasTags = true;
+        return const [];
       case r'\underbar':
         return [Line(Words(r'\text', _words()), isOver: false)];
       case r'\textcolor':
@@ -585,7 +598,8 @@ class _Reader {
 
   // ---- Rows and columns.
 
-  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<List<bool>> lines) grid) {
+  /// Each row can have a tag of its own if it gets `tags`.
+  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<List<bool>> lines) grid, {List<Words?>? tags}) {
     if (++depth > _deepest) throw const Mistake('it is too deep');
     final rows = <List<List<Node>>>[], gaps = <Space?>[], lines = <List<bool>>[];
     List<bool> linesHere() => [for (var next = _peek(); next == r'\hline' || next == r'\hdashline'; next = _peek()) _take() == r'\hdashline'];
@@ -596,6 +610,10 @@ class _Reader {
       row.add(_list(isCell: true));
       if (_skip('&')) continue;
       rows.add(row);
+      if (tags != null) {
+        tags.add(_tag);
+        _tag = null;
+      }
       if (_skip(r'\\') || _skip(r'\cr')) {
         gaps.add(_size());
         lines.add(linesHere());
@@ -606,7 +624,7 @@ class _Reader {
       break;
     }
     // A last row with nothing in it is only the end of the one before.
-    if (rows.length > 1 && rows.last.length == 1 && rows.last.single.isEmpty) {
+    if (rows.length > 1 && rows.last.length == 1 && rows.last.single.isEmpty && tags?.last == null) {
       rows.removeLast();
       gaps.removeLast();
     } else {
@@ -622,6 +640,8 @@ class _Reader {
   Node _begin(String name) {
     final Node node;
     final plain = name.replaceFirst('*', '');
+    // In another part, a tag is one of the whole equation.
+    final tags = const {'align', 'alignat', 'gather', 'equation'}.contains(plain) && depth == 1 ? <Words?>[] : null;
     if (_brackets[plain] case (final left, final right)?) {
       final side = name.endsWith('*') && _peek() == '[' ? _placeOf() : 'c';
       final grid = _rows((rows, gaps, lines) => Grid(
@@ -666,12 +686,13 @@ class _Reader {
             rows: [for (final row in rows) [for (final (i, cell) in row.indexed) i.isOdd ? [const Group([]), ...cell] : cell]],
             gaps: gaps, lines: lines, level: 0, isLoose: true,
             columns: [for (var i = 0; i < _width(rows); i++) (side: i.isOdd ? 'l' : 'r', before: i.isEven && i > 0 && !isAt ? 1 : 0, after: 0)],
-          ));
+            tags: tags ?? const [],
+          ), tags: tags);
         case 'gathered' || 'gather' || 'equation':
           node = _rows((rows, gaps, lines) {
             if (_width(rows) > 1) throw const Mistake('& cannot stand there');
-            return Grid(rows: rows, gaps: gaps, lines: lines, level: 0, isLoose: plain != 'equation', columns: const [(side: 'c', before: 0, after: 0)]);
-          });
+            return Grid(rows: rows, gaps: gaps, lines: lines, level: 0, isLoose: plain != 'equation', columns: const [(side: 'c', before: 0, after: 0)], tags: tags ?? const []);
+          }, tags: tags);
         default:
           throw Mistake('\\begin{$name} is not known');
       }

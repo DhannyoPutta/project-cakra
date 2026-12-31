@@ -211,6 +211,12 @@ class Break extends Node {
   const Break();
 }
 
+/// `\tag{1}`: some words at the right end of the whole equation. It comes last.
+class Tag extends Node {
+  const Tag(this.words);
+  final Words words;
+}
+
 /// How a column stands: `l`, `c` or `r`, with the space before and after it in em. `null` is the usual one.
 typedef Column = ({String side, double? before, double? after});
 
@@ -218,7 +224,7 @@ typedef Column = ({String side, double? before, double? after});
 class Grid extends Node {
   const Grid({
     required this.rows, required this.columns, required this.gaps, required this.level, this.lines = const [], this.bars = const {},
-    this.stretch = 1, this.isSmall = false, this.isLoose = false, this.hasSides = false,
+    this.tags = const [], this.stretch = 1, this.isSmall = false, this.isLoose = false, this.hasSides = false,
   });
   final List<List<List<Node>>> rows;
   final List<Column> columns;
@@ -229,6 +235,9 @@ class Grid extends Node {
 
   /// The lines that stand before a column, and after the last.
   final Map<int, List<bool>> bars;
+
+  /// The words at the right end of each row, `null` for one without them.
+  final List<Words?> tags;
   final int level;
   final double stretch;
 

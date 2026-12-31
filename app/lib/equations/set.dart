@@ -72,8 +72,11 @@ class Shape extends Box {
 /// How wide, high and deep some letter is that the fonts of KaTeX do not have.
 typedef Measure = (double, double, double) Function(String text, double scale);
 
-/// Lines of an equation. A line has pieces, between which it can be broken.
-List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? measure}) {
+/// A tag, so far below the baseline of its line.
+typedef Tagged = ({int line, double down, Box box});
+
+/// Lines of an equation. A line has pieces, between which it can be broken. Its tags come into `tags`.
+List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? measure, List<Tagged>? tags}) {
   final setter = _Setter(measure ?? (text, scale) => (0.6 * scale, 0.7 * scale, 0.2 * scale));
   final way = _Way(level: isBlock ? 0 : 1);
   final lines = <List<Box>>[];
@@ -94,14 +97,22 @@ List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? m
       piece = [];
     }
     if (piece.isNotEmpty) pieces.add(_row(piece));
+    for (final part in line) {
+      if (part is! Grid) continue;
+      for (final (i, words) in part.tags.indexed) {
+        if (words != null) tags?.add((line: lines.length, down: setter._places[part]![i], box: setter._box(words, way)));
+      }
+    }
     lines.add(pieces);
     line = [];
   }
 
   for (final part in parts) {
-    part is Break ? end() : line.add(part);
+    if (part is Break) end();
+    if (part is! Break && part is! Tag) line.add(part);
   }
   if (line.isNotEmpty || lines.isEmpty) end();
+  if (parts.lastOrNull case Tag(:final words)) tags?.add((line: lines.length - 1, down: 0, box: setter._box(words, way)));
   return lines;
 }
 
@@ -233,6 +244,9 @@ double _between(String before, String after, bool isTight) {
 class _Setter {
   _Setter(this.measure);
   final Measure measure;
+
+  /// How far below the baseline each row is, of what has tags.
+  final _places = <Grid, List<double>>{};
 
   // ---- Rows.
 
@@ -382,7 +396,7 @@ class _Setter {
         return [_space(size, unit, way, canBreak: canBreak)];
       case Strut(:final height):
         return [Empty(0, height * way.outside.scale)..kind = 'space'];
-      case Break():
+      case Break() || Tag():
         return const [];
       default:
         return [_one(node, way)];
@@ -414,7 +428,7 @@ class _Setter {
     final Bar bar => _finish(_bar(bar, way), 'ord', way),
     Smashed(:final body, :final hasHeight, :final hasDepth) => _finish(_smash(_box(body, way), hasHeight, hasDepth), 'ord', way),
     final Grid grid => _finish(_grid(grid, way), 'ord', way),
-    Styled() || Sized() || Coloured() || Choice() || Space() || Strut() || Break() => _finish(_row(_parts(node, way)), 'ord', way),
+    Styled() || Sized() || Coloured() || Choice() || Space() || Strut() || Break() || Tag() => _finish(_row(_parts(node, way)), 'ord', way),
   };
 
   static _Way _wordsWay(String font, _Way way) => switch (font) {
@@ -874,6 +888,7 @@ class _Setter {
     }
 
     final middle = total / 2 + _axis * scale;
+    if (grid.tags.isNotEmpty) _places[grid] = [for (final row in rows) row.y - middle];
     final parts = <({double x, double y, Box box})>[];
     var x = 0.0;
     void bars(int column) {
