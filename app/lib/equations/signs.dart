@@ -4,7 +4,8 @@
 // fonts/KaTeX-LICENSE.txt).
 
 /// A sign and what it is: `letter`, `ord`, `bin`, `rel`, `open`, `close`, `punct` or `inner`. A letter
-/// leans, all others stand. `isAms` when it is in the font of the AMS.
+/// leans, all others stand. `isAms` when it is in the font of the AMS. The signs of `\imath` and `\jmath`
+/// show as boxes here: they are at U+E131 and U+E237, places of KaTeX's own fonts.
 typedef Known = ({String text, String kind, bool isAms});
 
 const Map<String, String> _named = {
@@ -55,7 +56,7 @@ const Map<String, String> _named = {
       r'\blacktriangledown ▼ \blacksquare ■ \blacklozenge ⧫ \bigstar ★ \sphericalangle ∢ \complement ∁ \eth ð \diagup ╱ \diagdown ╲ \square □ \Box □ '
       r'\Diamond ◊ \yen ¥ \checkmark ✓ \beth ℶ \daleth ℸ \gimel ℷ \digamma ϝ \varkappa ϰ \varnothing ∅ \maltese ✠',
   'letter':
-      r'\alpha α \beta β \gamma γ \delta δ \epsilon ϵ \zeta ζ \eta η \theta θ \iota ι \kappa κ \lambda λ \mu μ \nu ν \xi ξ \omicron ο \pi π \rho ρ \sigma σ '
+      r'\imath  \jmath  \alpha α \beta β \gamma γ \delta δ \epsilon ϵ \zeta ζ \eta η \theta θ \iota ι \kappa κ \lambda λ \mu μ \nu ν \xi ξ \omicron ο \pi π \rho ρ \sigma σ '
       r'\tau τ \upsilon υ \phi ϕ \chi χ \psi ψ \omega ω \varepsilon ε \vartheta ϑ \varpi ϖ \varrho ϱ \varsigma ς \varphi φ',
   'inner':
       r'\mathellipsis … \ldots … \ddots ⋱',
