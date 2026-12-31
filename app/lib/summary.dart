@@ -8,6 +8,7 @@ import 'look/wear.dart';
 import 'named.dart';
 import 'parts/button.dart';
 import 'parts/hint.dart';
+import 'parts/marking.dart';
 import 'parts/panel.dart';
 import 'parts/popup.dart';
 import 'parts/press.dart';
@@ -36,7 +37,7 @@ class Summary extends StatelessWidget {
       container: true, explicitChildNodes: true, label: 'The whole project',
       child: Panel(
         isUnderTab: isUnderTab, padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: 6),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        child: Marking(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           if (hasRow) Row(children: [
             if (overall != null) _Grade(state: state),
             const SizedBox(width: Gaps.m),
@@ -47,7 +48,7 @@ class Summary extends StatelessWidget {
             RunButton(state: state, runs: runs, isShort: isShort),
           ]),
           for (final line in lines) Padding(padding: const EdgeInsets.fromLTRB(Gaps.s, Gaps.xs, Gaps.s, Gaps.xs), child: line),
-        ]),
+        ])),
       ),
     );
   }));
@@ -104,7 +105,7 @@ class _GradeState extends State<_Grade> {
     // Something is unknown that no run would tell.
     final isOdd = notesOnTop(widget.state).any((one) => one.kind == 'unknown' || one.kind == 'open');
     return Popup(
-      title: 'How heavy this project is', opener: _own, isOpen: _isOpen, onClose: () => _open(false), wide: _wide, children: [Weights(state: widget.state)],
+      title: 'How heavy this project is', opener: _own, isOpen: _isOpen, onClose: () => _open(false), wide: _wide, children: [Marking(child: Weights(state: widget.state))],
       child: Press(
         focus: _own, isOpen: _isOpen, onPress: () => _open(!_isOpen), about: '$words. How heavy this project is',
         builder: (context, now) => Container(

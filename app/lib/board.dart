@@ -298,7 +298,7 @@ class _BoardState extends State<Board> {
 
   Widget _panel(BarOf bar) {
     final Desk(:step, :then, :state, :shown, :history, :order) = desk;
-    Widget soft(String words) => Scrolled.one(Note(words));
+    Widget soft(String words) => Scrolled.one(isText: true, Note(words));
     return StepPanel(
       step: step == null ? null : Seen.of(step, times: then == null ? '${state.looks}' : 'run ${then.past.id}', timesOfCode: state.looks),
       state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
@@ -306,10 +306,10 @@ class _BoardState extends State<Board> {
       others: Others(
         code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
         scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : Scratchpad(state: shown, trying: desk.trying, onStep: (name) => desk.goTo(name, 'Result')),
-        views: (_) => Scrolled.one(then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
-        history: (_) => Scrolled.one(HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
+        views: (_) => Scrolled.one(isText: true, then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
+        history: (_) => Scrolled.one(isText: true, HistoryTab(history: history, state: shown, pictureOf: pictureOf)),
         proposals: (_) => then != null
-            ? soft('A proposal is about the project as it is now. Click Back to now to see it.') : Scrolled.one(ProposalsTab(proposing: desk.proposing, state: shown, cardOf: cardOf)),
+            ? soft('A proposal is about the project as it is now. Click Back to now to see it.') : Scrolled.one(isText: true, ProposalsTab(proposing: desk.proposing, state: shown, cardOf: cardOf)),
       ),
     );
   }

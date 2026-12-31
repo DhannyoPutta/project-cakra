@@ -187,7 +187,7 @@ void main() {
     expect(find.textContaining('Unknown: shopping.', findRichText: true), findsOneWidget);
     await tester.tap(grade, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 200));
-    expect(tester.renderObject<RenderParagraph>(find.text(why)).didExceedMaxLines, isFalse);
+    expect(tester.renderObject<RenderParagraph>(find.descendant(of: find.text(why), matching: find.byType(RichText))).didExceedMaxLines, isFalse);
     expect(find.text('Unknown'), findsOneWidget);
     await see(tester, 'weights unknown');
   });
