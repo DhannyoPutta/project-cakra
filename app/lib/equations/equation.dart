@@ -47,6 +47,17 @@ TextStyle _styleOf(String font, double size, Color? colour) => TextStyle(
   return (width * scale, 0.75 * scale, 0.2 * scale);
 }
 
+/// Cuts what an equation paints far from its place, over the words and buttons around it. Two letters are enough for all
+/// that is usual: a sum without its height, a sign that leans, words next to it on a line of its own.
+class _Near extends CustomClipper<Rect> {
+  const _Near(this.em);
+  final double em;
+  @override
+  Rect getClip(Size size) => (Offset.zero & size).inflate(2 * em);
+  @override
+  bool shouldReclip(_Near oldClipper) => em != oldClipper.em;
+}
+
 /// An equation in the middle of its own line. A longer one than the place can be moved.
 class Equation extends StatelessWidget {
   const Equation(this.text, {super.key, this.size = Fonts.size, this.colour});
@@ -61,7 +72,9 @@ class Equation extends StatelessWidget {
     final look = Look.of(context);
     final (:lines, :tags, :wrong) = _set(text, true);
     if (wrong != null) return Text.rich(TextSpan(children: _instead(text, wrong, look, size)), textAlign: TextAlign.center);
-    return Semantics(label: text, excludeSemantics: true, child: tags.isEmpty ? _middle(look, [for (final line in lines) joined(line)]) : _tagged(look, lines, tags));
+    return Semantics(label: text, excludeSemantics: true, child: ClipRect(
+      clipper: _Near(size * _larger), child: tags.isEmpty ? _middle(look, [for (final line in lines) joined(line)]) : _tagged(look, lines, tags),
+    ));
   }
 
   Widget _drawn(Look look, List<Box> lines) =>
@@ -104,7 +117,7 @@ List<InlineSpan> equationSpans(String text, Look look, {double size = Fonts.size
   for (final (i, line) in lines.indexed) {
     if (i > 0) spans.add(const TextSpan(text: '\n'));
     for (final piece in line) {
-      final drawn = _Drawn(piece, size * _larger, colour ?? look.colours.text);
+      final drawn = ClipRect(clipper: _Near(size * _larger), child: _Drawn(piece, size * _larger, colour ?? look.colours.text));
       spans.add(WidgetSpan(
         alignment: PlaceholderAlignment.baseline, baseline: TextBaseline.alphabetic,
         // Only one piece says what the whole is.

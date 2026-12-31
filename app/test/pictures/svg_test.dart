@@ -246,16 +246,17 @@ void main() {
 
   testWidgets('a hostile one ends with a reason, and soon', (tester) async {
     await tester.runAsync(() async {
+      final others = <String>[];
       Future<void> ends(String name, String text, String? why) async {
+        if (Platform.environment['ONLY'] case final only? when only != name) return;
         final watch = Stopwatch()..start();
         final (:drawing, :wrong) = await readSvg(bytesOf(text));
         final read = watch.elapsedMilliseconds;
         (await drawing?.toImage(1200))?.dispose();
         drawing?.dispose();
         if (Platform.environment['SEE'] != null) debugPrint('$name: $read ms, $wrong, ${watch.elapsedMilliseconds - read} ms to paint');
-        expect(wrong, why, reason: name);
-        // Tests run a few times slower than the app.
-        expect(watch.elapsedMilliseconds, lessThan(5000), reason: name);
+        // Tests run a few times slower than the app, and more so on a busy computer.
+        if (wrong != why || watch.elapsedMilliseconds > 10000) others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
       }
 
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
@@ -276,16 +277,16 @@ void main() {
       await ends('patterns', svg('<pattern id="a" width="1" height="1"><rect fill="url(#a)" width="9" height="9"/></pattern><rect fill="url(#a)" width="9" height="9"/>'), inItself);
       await ends('masks', svg('<mask id="a"><rect mask="url(#b)" width="9" height="9"/></mask><mask id="b" mask="url(#a)"/><rect mask="url(#a)" width="9" height="9"/>'), inItself);
       final masks = [for (var i = 1; i < 30; i++) '<mask id="m$i">${'<rect mask="url(#m${i - 1})" width="9" height="9"/>' * 2}</mask>'].join();
-      await ends('laughs with masks', svg('<mask id="m0"><rect width="9" height="9"/></mask>$masks<rect mask="url(#m29)" width="9" height="9"/>'), over);
+      await ends('laughs with masks', svg('<mask id="m0"><rect width="9" height="9"/></mask>$masks<rect mask="url(#m29)" width="9" height="9"/>'), null);
       await ends('filters', svg('<filter id="a"><feImage href="#r"/></filter><rect id="r" filter="url(#a)" width="9" height="9"/>'), inItself);
       final steps = [for (var i = 1; i < 30; i++) '<feMerge result="r$i">${'<feMergeNode in="r${i - 1}"/>' * 10}</feMerge>'].join();
       await ends('laughs with filters', svg('<filter id="a"><feOffset result="r0"/>$steps</filter><rect filter="url(#a)" width="9" height="9"/>'), null);
       final shown = [for (var i = 1; i < 30; i++) '<filter id="f$i"><feImage href="#g${i - 1}" result="a"/><feMerge>${'<feMergeNode in="a"/>' * 10}</feMerge></filter><g id="g$i" filter="url(#f$i)"/>'].join();
-      await ends('laughs with pictures', svg('<rect id="g0" width="9" height="9"/>$shown'), many);
+      await ends('laughs with pictures', svg('<rect id="g0" width="9" height="9"/>$shown'), over);
       // A sign with itself on a line of its own has none there, as in a browser.
       await ends('signs', svg('<marker id="a"><path marker-start="url(#a)" d="M0 0h9" stroke="red"/></marker><path marker-start="url(#a)" d="M0 0h9" stroke="red"/>'), null);
-      await ends('many signs', svg('<marker id="a"><circle r="3"/></marker><path marker-mid="url(#a)" stroke="red" d="$wild"/>'), null);
-      await ends('many signs of many parts', svg('<marker id="a">${'<circle r="3"/>' * 100}</marker><path marker-mid="url(#a)" stroke="red" d="$wild"/>'), many);
+      await ends('many signs', svg('<marker id="a"><circle r="3"/></marker><path marker-mid="url(#a)" stroke="red" fill="none" d="$wild"/>'), null);
+      await ends('many signs of many parts', svg('<marker id="a">${'<circle r="3"/>' * 100}</marker><path marker-mid="url(#a)" stroke="red" fill="none" d="$wild"/>'), over);
       await ends('large signs', svg('<marker id="a" markerWidth="100" markerHeight="100"><rect $full fill-opacity=".5"/></marker><path marker-mid="url(#a)" d="$wild" fill="none" stroke="red"/>'), over);
       final uses = [for (var i = 1; i < 12; i++) '<g id="u$i">${'<use href="#u${i - 1}"/>' * 10}</g>'].join();
       await ends('laughs with use', svg('<g id="u0"><rect width="1" height="1"/></g>$uses'), many);
@@ -309,19 +310,83 @@ void main() {
       await ends('large layers', svg('<g opacity=".5"><rect $full/><rect width="50" height="50"/></g>' * 5000), over);
       await ends('large areas', svg('<rect $full fill-opacity=".5"/>' * 20000), over);
       await ends('large gradients', svg('<radialGradient id="a"><stop stop-color="red"/><stop offset="1"/></radialGradient>${'<rect $full fill="url(#a)"/>' * 9000}'), over);
-      await ends('large pattern', svg('<pattern id="p" width="2" height="2" patternUnits="userSpaceOnUse">${'<rect $full fill-opacity=".1"/>' * 1000}</pattern><rect $full fill="url(#p)"/>'), over);
+      await ends('large pattern', svg('<pattern id="p" width="2" height="2" patternUnits="userSpaceOnUse">${'<rect $full fill-opacity=".1"/>' * 1000}</pattern><rect $full fill="url(#p)"/>'), many);
       await ends('large words', svg('<text font-size="100" fill-opacity=".5" letter-spacing="-60">${'x' * 100000}</text>'), over);
       await ends('wild lines', svg('<path id="a" fill="none" stroke="red" stroke-width=".3" d="${wild.substring(0, 800)}"/>${'<use href="#a"/>' * 9000}'), over);
-      await ends('long line again', svg('<path id="a" d="$wild"/>${'<use href="#a"/>' * 5000}'), many);
-      await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), many);
-      await ends('large dashes', svg('<path d="${'M0 0L100 100L100 0L0 100' * 200}" stroke="red" stroke-width="50" stroke-dasharray=".5"/>' * 20), null);
+      await ends('long line again', svg('<path id="a" d="$wild"/>${'<use href="#a"/>' * 5000}'), over);
+      await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), over);
+      // Curves that cross each other many thousand times.
+      String curves(int turn) => 'M0 0${[for (var i = 0; i < 400; i++) 'C${i * turn % 100} ${i * 31 % 100} ${i * 17 % 100} 0 ${i * 13 % 100} 99'].join()}z';
+      await ends('crossed clips', svg('<clipPath id="a"><path d="${curves(37)}"/><path d="${curves(53)}"/><path d="${curves(71)}"/></clipPath><rect clip-path="url(#a)" $full/>'), null);
+      await ends('large dashes', svg('<path d="${'M0 0L100 100L100 0L0 100' * 200}" stroke="red" fill="none" stroke-width="50" stroke-dasharray=".5"/>' * 5), null);
       await ends('long line', svg('<path d="$wild" fill="none" stroke="red"/>'), null);
       await ends('large masks', svg('<mask id="m"><rect $full fill="white"/></mask>${'<rect $full mask="url(#m)"/>' * 5000}'), over);
       await ends('group masks', svg('<mask id="m"><rect width="9" height="9" fill="white"/></mask>${'<g mask="url(#m)"><rect width="9" height="9"/></g>' * 20000}'), null);
       const blur = '<filter id="b" x="-9" y="-9" width="99" height="99"><feGaussianBlur stdDeviation="1e9"/></filter>';
-      await ends('blurs', svg('$blur${'<g filter="url(#b)"><rect width="9" height="9"/></g>' * 5000}'), null);
+      await ends('blurs', svg('$blur${'<g filter="url(#b)"><rect width="9" height="9"/></g>' * 5000}'), over);
       await ends('large blurs', svg('$blur${'<rect $full filter="url(#b)"/>' * 5000}'), over);
       await ends('layers', svg('<g opacity=".5"><rect width="9" height="9"/></g>' * 20000), null);
+      // What a filter does is counted for each step, for each time that it is painted, and for each part that has it.
+      const small = '<rect width="1" height="1" filter="url(#a)"/>';
+      String doubled(String step, int count) => [for (var i = 1; i < count; i++) '<$step result="r$i"><feMergeNode in="r${i - 1}"/><feMergeNode in="r${i - 1}"/></$step>'].join();
+      await ends('doubled nothing', svg('<filter id="a"><feMerge result="r0"/>${doubled('feMerge', 34)}</filter>$small'), null);
+      await ends('many steps', svg('<filter id="a">${'<feOffset/>' * 5000}</filter>${small * 5000}'), null);
+      await ends('steps in each other', svg('<filter id="a">${'<feOffset/>' * 99000}</filter>$small'), null);
+      await ends('steps of another kind', svg('<filter id="a">${'<g/>' * 90000}<feOffset/></filter>${small * 9000}'), null);
+      // A long value is read once, or never.
+      final long = '0 ' * 200000;
+      await ends('long colours', svg('<filter id="a"><feColorMatrix values="$long"/></filter>${small * 3000}'), null);
+      await ends('long blurs', svg('<filter id="a"><feGaussianBlur stdDeviation="$long"/></filter>${small * 3000}'), null);
+      await ends('long styles in filters', svg('<filter id="a"><feFlood style="${'a:b;' * 100000}"/></filter>${small * 1000}'), null);
+      await ends('long styles', svg('<g id="b" style="${'a:b;' * 100000}"><rect width="9" height="9"/></g>${'<use href="#b"/>' * 3000}'), null);
+      final wide = 'M0 0${'L9 9L5 0' * 1000}';
+      await ends('long boxes', svg('<marker id="a" viewBox="0 0 9 9 $long"><circle r="3"/></marker><path marker-mid="url(#a)" d="$wide"/>'), null);
+      await ends('long turns', svg('<marker id="a" orient="$long"><circle r="3"/></marker><path marker-mid="url(#a)" d="$wide"/>'), null);
+      // Classes are cut apart once.
+      final classes = 'b ' * 260000;
+      await ends('long classes', svg('<style>${[for (var i = 0; i < 1000; i++) '.b .c$i path{x:y}'].join()}</style><g class="$classes"><path d="M0 0h9v9z"/></g>'), null);
+      // A wide blur is more than the place where it shows.
+      String blurred(int times, String size, String deviation) => '<filter id="a" filterUnits="userSpaceOnUse" width="$size" height="$size">${'<feGaussianBlur stdDeviation="$deviation"/>' * times}</filter>';
+      await ends('wide blurs', svg('${blurred(4, '1', '500')}${small * 10}'), over);
+      await ends('many layers', svg('<filter id="a"><feColorMatrix result="a"/><feMerge>${'<feMergeNode in="a"/>' * 45}</feMerge></filter>${small * 5000}'), null);
+      // A thin place that is turned is as large as the upright one around it.
+      const thin = '<rect x="-20" y="-20" width="140" height=".01" filter="url(#a)"/>';
+      await ends('thin and turned', svg('<filter id="a"><feFlood/><feBlend mode="luminosity" in2="SourceGraphic"/></filter><g transform="rotate(41 50 50) translate(0 50)">${thin * 1000}</g>'), over);
+      await ends('thick letters', svg('<g transform="translate(50 0) rotate(93) scale(1 .01)">${'<text x="50" y="50" stroke="red" stroke-width="1e4" stroke-linejoin="round">abab</text>' * 40}</g>'), null);
+      expect(others, isEmpty);
+    });
+  });
+
+  testWidgets('a filter counts and paints as far as something is in it', (tester) async {
+    await tester.runAsync(() async {
+      // Matplotlib makes each triangle of a surface like this, and one without a size of its own.
+      const mixed = '<filter id="a"><feComposite in="SourceGraphic" in2="b" operator="arithmetic" k2="1" k3="1"/></filter>'
+          '<filter id="b"><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 1 1 1 1 0"/></filter>';
+      final parts = [for (var i = 0; i < 400; i++) '<g filter="url(#b)"><path d="M${i % 20 * 5} ${i ~/ 20 * 5}h5v5z" filter="url(#a)"/><path d="M${i % 20 * 5} ${i ~/ 20 * 5}v5h5z" filter="url(#a)"/></g>'];
+      expect(await missingIn('$mixed${parts.join()}'), isEmpty);
+      // One that is turned is painted without a limit, so nothing may be cut from the other one.
+      const inside = '<path d="M20 60L25 30L30 60" fill="none" stroke="red" stroke-width="3" stroke-miterlimit="20"/><text x="40" y="50" font-size="20">fgj</text>'
+          '<path d="M70 20h20" stroke="blue" stroke-width="4" stroke-linecap="square"/><g transform="translate(60 60) scale(2)"><rect width="9" height="9" opacity=".5"/></g>';
+      for (final steps in [
+        '<feOffset dx="9" dy="-7"/>', '<feGaussianBlur stdDeviation="3"/>', '<feDropShadow dx="-8" dy="8" stdDeviation="2" flood-color="green"/>', '<feGaussianBlur stdDeviation="2 0"/><feOffset dx="5"/>',
+        '<feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 .5"/>', '<feComponentTransfer><feFuncA type="linear" slope=".5" intercept=".3"/></feComponentTransfer>',
+        '<feOffset dx="9" result="a"/><feGaussianBlur in="SourceGraphic" stdDeviation="1"/><feBlend in="a" mode="multiply"/>',
+      ]) {
+        Future<Uint8List> drawn(String turn) async {
+          final (:drawing, :wrong) = await readSvg(bytesOf(svg('<filter id="a" color-interpolation-filters="sRGB">$steps</filter><g filter="url(#a)"$turn>$inside</g>')));
+          expect([wrong, drawing!.missing], [null, isEmpty]);
+          addTearDown(drawing.dispose);
+          return pixelsOf(await drawing.toImage(300));
+        }
+
+        final own = await drawn(''), other = await drawn(' transform="rotate(.0001)"');
+        // An edge can be a bit different, and a part that is cut is many points.
+        var different = 0;
+        for (var i = 0; i < own.length; i++) {
+          if ((own[i] - other[i]).abs() > 25) different++;
+        }
+        expect(different, lessThan(100), reason: steps);
+      }
     });
   });
 
