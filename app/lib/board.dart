@@ -1,7 +1,6 @@
 // The inside of one project: its grade, its cards, and what there is about the chosen card.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show precisionErrorTolerance;
@@ -41,6 +40,7 @@ import 'parts/toast.dart';
 import 'projects.dart' show Leave;
 import 'proposals/proposals.dart';
 import 'proposals/proposals_tab.dart';
+import 'same.dart';
 import 'scratch/scratchpad.dart';
 import 'state.dart' hide cardOf;
 import 'story/on_board.dart' as told;
@@ -230,7 +230,7 @@ class _BoardState extends State<Board> {
 
   /// What is on each chart, and all that it was made of. While that is the same, it is not built again.
   /// `seen` is who said it: from the same ones, nobody has to read all of it again.
-  final _faces = <String, ({Record seen, Record madeOf, Widget face})>{};
+  final _faces = <String, ({Record seen, List<Object?> madeOf, Widget face})>{};
 
   Widget _face(BuildContext context, Card card) {
     final Desk(:charting, :then) = desk;
@@ -240,8 +240,8 @@ class _BoardState extends State<Board> {
     if (old != null && old.seen == seen) return old.face;
     final title = titleOfChart(chart, charting.parts), shows = chart.cards.firstOrNull;
     // The core says all of the project again after each change, and most of it is not about this chart.
-    final madeOf = (title, jsonEncode(chart.json), shows == null ? '' : saidFor(shows, state), then?.past.id, charting.isSending);
-    if (old != null && old.madeOf == madeOf) {
+    final madeOf = [title, chart.json, if (shows != null) saidFor(shows, state), then?.past.id, charting.isSending];
+    if (old != null && sayTheSame(old.madeOf, madeOf)) {
       _faces[card.name] = (seen: seen, madeOf: madeOf, face: old.face);
       return old.face;
     }

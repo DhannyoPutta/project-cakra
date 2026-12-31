@@ -3,6 +3,7 @@
 
 import 'dart:async';
 import 'dart:collection' show UnmodifiableMapView;
+import 'dart:convert';
 
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
@@ -46,10 +47,16 @@ const proposed = {
   'proposals': {'all': [{'at': 1798659262, 'id': 'a1', 'is_damaged': false, 'name': 'louder', 'steps': ['daily']}], 'halves': <Object>[], 'trouble': null},
 };
 
-/// A project that counts how often somebody asks for its steps.
+/// Counts how often somebody asks for its steps, and how often somebody writes all of it as text.
 class _Counted extends UnmodifiableMapView<String, dynamic> {
   _Counted(super.map);
-  int asked = 0;
+  int asked = 0, written = 0;
+
+  @override
+  void forEach(void Function(String key, dynamic value) action) {
+    written++;
+    super.forEach(action);
+  }
 
   @override
   dynamic operator [](Object? key) {
@@ -521,6 +528,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 160));
     await tester.pump();
     expect(said.asked, 0);
+    await board.close();
+  });
+
+  testWidgets('when the core says the same again, nothing is written as text to compare it', (tester) async {
+    final board = OneBoard(tester), counted = <_Counted>[];
+    // The core sends everything again, so no two of them are the same object.
+    _Counted count(Object? json) => (counted..add(_Counted((json as Map).cast()))).last;
+    Json said() {
+      final all = jsonDecode(jsonEncode(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}))) as Json;
+      return {...all, 'steps': [for (final step in all['steps'] as List) count({...step as Json, 'setup': {...step['setup'] as Json, 'knobs': [for (final knob in step['setup']['knobs'] as List) count(knob)]}})],
+        'charts': [for (final chart in all['charts'] as List) count(chart)]};
+    }
+
+    await board.open(said());
+    final face = tester.widget(find.byType(ChartFace));
+    counted.clear();
+    await board.say(said());
+    expect((counted.length > 5, identical(tester.widget(find.byType(ChartFace)), face)), (true, true));
+    // The panel is about `chart`, and takes a copy of that one step.
+    expect([for (final one in counted) if (one.written > 0 && one['name'] != 'chart') one['name']], isEmpty);
     await board.close();
   });
 
