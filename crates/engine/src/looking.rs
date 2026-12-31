@@ -21,8 +21,10 @@ use crate::complexity::{Amount, Grade};
 use crate::things::Thing;
 
 mod bytes;
+mod json;
 mod lines;
 mod picture;
+mod tree;
 
 /// How one moves through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -69,7 +71,7 @@ struct Reader {
 }
 
 /// The first one that is sure has it.
-const READERS: &[Reader] = &[picture::READER, lines::READER, bytes::READER];
+const READERS: &[Reader] = &[picture::READER, tree::READER, lines::READER, bytes::READER];
 
 /// Why there is no answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -396,6 +398,26 @@ mod tests {
         assert_eq!((count(), count(), made.get()), (3, 3, 1));
         std::fs::write(folder.path().join("a"), b"longer").expect("write");
         assert_eq!((count(), made.get()), (6, 2));
+    }
+
+    /// `LOOK_AT=file ASK='{…}' cargo test --release -p cakrawala-engine --lib how_long -- --ignored
+    /// --nocapture` says how long the core needs for a real file. All questions are asked twice.
+    #[test]
+    #[ignore = "it needs a large file"]
+    fn how_long_it_takes() {
+        let file = PathBuf::from(std::env::var("LOOK_AT").expect("LOOK_AT is a file"));
+        let asks = std::env::var("ASK").expect("ASK is what to ask, one in each line");
+        let thing = Thing::open(&Place::Alone(file), None, "it").expect("a file");
+        let stop = AtomicBool::new(false);
+        let watch = std::time::Instant::now();
+        let kind = about(&thing, None, true, &stop).expect("something")["kind"].clone();
+        println!("{kind}: {:?}", watch.elapsed());
+        for ask in asks.lines().chain(asks.lines()) {
+            let watch = std::time::Instant::now();
+            let got = read(&thing, None, ask.parse().expect("JSON"), true, &stop);
+            let got = got.expect("an answer").to_string();
+            println!("{ask}: {:?}, {} bytes", watch.elapsed(), got.len());
+        }
     }
 
     #[test]

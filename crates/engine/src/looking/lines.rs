@@ -89,7 +89,7 @@ impl Only {
 }
 
 /// Large and small letters are the same.
-fn has_words(line: &[u8], words: &str) -> bool {
+pub(super) fn has_words(line: &[u8], words: &str) -> bool {
     if words.is_empty() {
         return true;
     }
