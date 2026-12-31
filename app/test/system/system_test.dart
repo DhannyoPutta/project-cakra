@@ -109,12 +109,14 @@ void main() {
     expect(names(), ['folder.csv', 'sales.csv']);
   });
 
-  test('a link stays one, and what it leads to is written', () async {
+  // A project of a stranger can bring one that leads to a file of the user, and the dialog names only the link.
+  test('a link gives way to the file, and what it led to stays', () async {
     File(at('real.csv')).writeAsStringSync('before');
     Link(at('link.csv')).createSync(at('real.csv'));
     await native.writeFile(at('link.csv'), Stream.value([97]));
-    expect(FileSystemEntity.isLinkSync(at('link.csv')), isTrue);
-    expect(File(at('real.csv')).readAsStringSync(), 'a');
+    expect(FileSystemEntity.isLinkSync(at('link.csv')), isFalse);
+    expect(File(at('link.csv')).readAsStringSync(), 'a');
+    expect(File(at('real.csv')).readAsStringSync(), 'before');
   }, skip: Platform.isWindows ? 'only an administrator can make links there' : false);
 
   test('a picture goes to the clipboard as a PNG, and a drawing also as it is', () async {

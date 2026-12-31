@@ -10,12 +10,11 @@ import '../core/door.dart';
 /// Ends the name of a file that is not whole yet.
 const partEnding = '.part';
 
-/// Takes the bytes as fast as the disk does, so that a large file never fills the memory.
+/// Takes the bytes as fast as the disk does, so that a large file never fills the memory. A link with this
+/// name gives way to the file, because the dialog does not say where it leads.
 Future<void> writeWhole(String path, Stream<List<int>> bytes) async {
-  // Of a link, what it leads to gets the new content, and the link stays.
-  final to = await FileSystemEntity.isLink(path) ? await File(path).resolveSymbolicLinks().catchError((_) => path) : path;
   // Beside it, because only there a file gets another name in one go.
-  final part = File('${File(to).parent.path}${Platform.pathSeparator}.cakrawala-${Random.secure().nextInt(1 << 32).toRadixString(16)}$partEnding');
+  final part = File('${File(path).parent.path}${Platform.pathSeparator}.cakrawala-${Random.secure().nextInt(1 << 32).toRadixString(16)}$partEnding');
   var isOurs = false;
   try {
     await part.create(exclusive: true);
@@ -30,7 +29,7 @@ Future<void> writeWhole(String path, Stream<List<int>> bytes) async {
     } finally {
       await out.close();
     }
-    await part.rename(to);
+    await part.rename(path);
     isOurs = false;
   } on FileSystemException catch (error) {
     throw Refusal('not_saved', 'It could not be saved: ${error.osError?.message ?? error.message}');

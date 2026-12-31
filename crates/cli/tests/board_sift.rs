@@ -374,3 +374,73 @@ fn saving_ends_when_nobody_waits_for_it() {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+/// 100,000 of these rows are more than DuckDB gets as memory for it, but only the first are needed.
+#[test]
+fn the_start_of_a_table_with_long_rows_is_copied() {
+    let demo = Demo::new(
+        "[nodes.long]\ncode = \"long.sql\"\nsave = true\n",
+        &[(
+            "long.sql",
+            "SELECT range AS a, repeat('x', 30000) AS b FROM range(120000)",
+        )],
+    );
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "long" }));
+    let start = copied(&board, "long", &json!({ "sift": {} }));
+    assert_eq!(
+        (&start["rows"], &start["has_more"]),
+        (&json!(279), &json!(true))
+    );
+}
+
+/// The space for sorting is only for tables that do not fit in memory.
+#[cfg(unix)]
+#[test]
+fn a_table_is_sorted_where_nothing_can_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "copy" }));
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    let allow = |mode| std::fs::set_permissions(&drafts, PermissionsExt::from_mode(mode));
+    allow(0o500).expect("only to read");
+    let sift = json!({ "sort": { "column": "id", "down": true }, "filters": [{ "column": "id", "from": "10499" }] });
+    let text = saved(&board, "visits", &json!({ "sift": sift }));
+    allow(0o700).expect("as before");
+    let all: Vec<_> = text.lines().skip(1).map(|line| &line[..5]).collect();
+    assert_eq!(all, ["10500", "10499"]);
+}
+
+#[test]
+fn a_question_with_unknown_words_is_refused() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    for ask in ["copy", "csv"] {
+        let path = format!("/api/at/1/steps/visits/{ask}");
+        let reply = board.post(&path, &json!({ "sift": {}, "know": true }));
+        assert_eq!(reply.status, 422, "{ask}");
+    }
+}
+
+/// Two large ones can take minutes, and nobody should wonder why the third does not begin.
+#[test]
+fn a_third_table_at_once_is_refused_and_not_kept_waiting() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "large" }));
+    let path = "/api/at/1/steps/large/csv";
+    let body = json!({ "sift": {}, "knows": true });
+    let slow = [(); 2].map(|()| board.post_and_hold(path, &body));
+    let since = Instant::now();
+    let reply = board.post(path, &body);
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    assert_eq!(reply.json()["error"], "busy");
+    assert!(since.elapsed() < Duration::from_secs(10), "{since:?}");
+    drop(slow);
+    let few = json!({ "sift": { "filters": [{ "column": "c", "to": "0" }] }, "knows": true });
+    let until = Instant::now() + Duration::from_secs(20);
+    while board.post(path, &few).status == 409 {
+        assert!(Instant::now() < until, "nobody gave the place back");
+    }
+}

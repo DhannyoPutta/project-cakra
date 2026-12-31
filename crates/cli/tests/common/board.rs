@@ -169,6 +169,14 @@ impl Board {
         drop(stream);
     }
 
+    /// Waits until the answer begins, and then reads nothing more of it.
+    pub fn post_and_hold(&self, path: &str, body: &Value) -> TcpStream {
+        let headers = [("Host", &self.host[..]), ("Cakrawala-Key", &self.key)];
+        let mut stream = self.open(&format!("POST {path}"), &headers, &body.to_string());
+        stream.read_exact(&mut [0]).expect("an answer");
+        stream
+    }
+
     pub fn state(&self) -> Value {
         let reply = self.get("/api/at/1/state");
         assert_eq!(reply.status, 200, "{}", reply.text());

@@ -24,7 +24,7 @@ use cakrawala_engine::parts::{self as library, Figure, Show, look};
 use cakrawala_engine::project::{Kind, Node, Project, quoted};
 use cakrawala_engine::run::{Failure, JobInput, Source, Step, Why};
 use cakrawala_engine::shown;
-use cakrawala_engine::store::{SavedResult, Store};
+use cakrawala_engine::store::{Draft, SavedResult, Store};
 use cakrawala_engine::views::Way;
 use console::strip_ansi_codes;
 use serde::Deserialize;
@@ -324,6 +324,7 @@ pub fn values(
 
 /// A table that somebody wants as text, with its order and filters.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Taking {
     result: Option<String>,
     /// The number of an earlier run.
@@ -393,17 +394,17 @@ fn taken(
         tell(Piece::Asks(asks));
         return Ok((0, false));
     }
-    // Sorting can need more than the memory. It is deleted at the end, whatever happens.
-    let draft = wanted.sift.sort.is_some().then(|| store.draft());
-    let draft = draft
-        .transpose()
-        .map_err(|error| trouble(error.to_string()))?;
+    // Sorting can need more than the memory. It is deleted at the end, whatever happens, and not
+    // before, because the store is in use. Most tables fit without it, so it can be missing.
+    let is_sorted = wanted.sift.sort.is_some();
+    let _in_use = is_sorted.then(|| store.in_use());
+    let draft = is_sorted.then(|| store.draft().ok()).flatten();
     let writing = Writing {
         source,
         sift: wanted.sift,
         form,
         most,
-        spill: draft.as_ref().map(|draft| draft.file("sorting")),
+        spill: draft.as_ref().map(Draft::spill),
     };
     let mut part = |text| tell(Piece::Text(text));
     let written = scene.engine.write(writing, stop, &mut part);
