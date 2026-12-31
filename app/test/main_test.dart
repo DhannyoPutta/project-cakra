@@ -3,17 +3,12 @@
 import 'dart:async';
 import 'dart:ui';
 
-import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
-import 'package:cakrawala_app/code/edits.dart' show CodeRead;
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/launch.dart';
-import 'package:cakrawala_app/desk.dart';
 import 'package:cakrawala_app/history/history_tab.dart' show HistoryTab;
 import 'package:cakrawala_app/history/top.dart' show PastLine;
 import 'package:cakrawala_app/look/wear.dart' show readLooks;
-import 'package:cakrawala_app/main.dart';
-import 'package:cakrawala_app/panel/areas.dart' show Arrangement, usual;
 import 'package:cakrawala_app/parts/tabs.dart' show Tab;
 import 'package:cakrawala_app/projects.dart' show Projects;
 import 'package:cakrawala_app/tabs/closing.dart';
@@ -23,104 +18,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'running.dart';
 import 'see.dart';
-import 'system/fake.dart';
 import 'whole.dart';
 
-class _Core implements Core {
-  @override
-  final Whole door = Whole();
-  final _end = Completer<int>();
-  Object? wrongAtEnd;
-
-  /// What was sent before it was stopped.
-  List<(String, Object)>? before;
-
-  @override
-  Future<int> get end => _end.future;
-
-  @override
-  Future<void> stop() async {
-    before ??= [...door.sent];
-    door.close();
-    if (wrongAtEnd case final wrong?) throw wrong;
-    die();
-  }
-
-  /// It is gone, for whatever reason.
-  void die() => _end.isCompleted ? null : _end.complete(1);
-}
-
-Json _tab(int at, String name) => {'at': at, 'name': name, 'folder': '/home/you/$name', 'is': null, 'mistakes': 0};
-Json _row(List<Json> tabs, {int wanted = 1}) => {
-  'tabs': tabs, 'wanted': {'at': wanted, 'times': 1}, 'has_terminal': false, 'arrangement': Arrangement.of(usual(), isHidden: false).json,
-};
-
-class _App {
-  _App(this.tester);
-  final WidgetTester tester;
-  final fake = useFakeSystem(), cores = <_Core>[];
-
-  /// What the next starts give. After that, each gives a core.
-  final starts = <FutureOr<Core> Function()>[];
-  final asked = <String?>[];
-  _Core get core => cores.last;
-
-  _Core made() => (cores..add(_Core())).last;
-
-  Future<void> start({String? folder}) async {
-    await tester.runAsync(letters);
-    tester.view
-      ..physicalSize = const Size(1440, 900)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(RepaintBoundary(child: Main(folder: folder, start: ({folder, hasTerminal = false, from}) async {
-      asked.add(folder);
-      return starts.isEmpty ? made() : await starts.removeAt(0)();
-    })));
-    await settle(tester);
-  }
-
-  /// Two projects are open, and the first one shows.
-  Future<void> open() async {
-    await start();
-    core.door.say('row', _row([_tab(1, 'cafe'), _tab(2, 'taxi')]));
-    await settle(tester);
-    core.door.say('state', cafeWith());
-    await settle(tester);
-  }
-
-  Future<void> chooseTab(String title, {Json? state}) async {
-    await tester.hitWords(title);
-    core.door.say('state', state ?? cafeWith(changed: {'name': title}));
-    await settle(tester);
-  }
-
-  Future<AppExitResponse> exit() async {
-    final said = tester.binding.handleRequestAppExit();
-    await settle(tester);
-    return said;
-  }
-
-  Desk deskOf(int at) => (tester.state(find.byWidgetPredicate((one) => one is Board && one.at == at, skipOffstage: false)) as dynamic).desk as Desk;
-
-  /// Somebody typed in the code of `daily`, and the same file was changed outside before it was saved.
-  Future<void> clash(int at) async {
-    final edit = deskOf(at).edits.of('daily');
-    edit.reading()(CodeRead({'run': null, 'file': 'nodes/daily.sql', 'text': 'old', 'version': 'v old', 'why': null}));
-    edit.type('mine');
-    core.door.answer = (path, body) => !path.endsWith('/daily/code') || body == null ? null : (body as Json)['before'] != 'v theirs'
-        ? {'version': null, 'now': {'text': 'theirs', 'version': 'v theirs'}} : {'version': 'v mine', 'now': null};
-    await tester.pump(const Duration(seconds: 1));
-    await settle(tester);
-    expect(edit.standing.is_, 'changed');
-  }
-
-  Future<void> close() async {
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 10));
-  }
-}
 
 /// Only the first of these has a square corner, on which the tab stands.
 Future<void> cornersOf(List<Finder> all, WidgetTester tester) async {
@@ -136,7 +37,7 @@ Future<void> cornersOf(List<Finder> all, WidgetTester tester) async {
 
 void main() {
   testWidgets('it says that it starts, and then shows the project', (tester) async {
-    final app = _App(tester), waiting = Completer<Core>();
+    final app = Running(tester), waiting = Completer<Core>();
     app.starts.add(() => waiting.future);
     await app.start(folder: '/home/you/cafe');
     expect(app.asked, ['/home/you/cafe']);
@@ -144,7 +45,7 @@ void main() {
     waiting.complete(app.made());
     await settle(tester);
     expect(allWords(tester), 'Looking at the project…');
-    app.core.door.say('row', _row([_tab(1, 'cafe')]));
+    app.core.door.say('row', rowOf([tabOf(1, 'cafe')]));
     await settle(tester);
     expect(app.fake.title, 'cafe · Cakrawala');
     app.core.door.say('state', cafeWith());
@@ -155,7 +56,7 @@ void main() {
   });
 
   testWidgets('a core that does not start says why, and can be tried again', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     app.starts.add(() => throw const Refusal('no_core', 'Cakrawala could not be started: no such file'));
     await app.start();
     expect(allWords(tester), contains('Cakrawala could not be started: no such file'));
@@ -167,7 +68,7 @@ void main() {
   });
 
   testWidgets('windows calls out why the core did not start', (tester) async {
-    final hears = tester.ensureSemantics(), app = _App(tester)..starts.add(() => throw Exception('it is not here'));
+    final hears = tester.ensureSemantics(), app = Running(tester)..starts.add(() => throw Exception('it is not here'));
     await app.start();
     await tester.pump();
     expect([for (final one in tester.takeAnnouncements()) one.message], [contains('it is not here')]);
@@ -176,7 +77,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('a core that does not answer at first is stopped before another one starts', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     app.starts.add(() => app.made()..door.answer = (_, _) => throw const Refusal('trouble', 'Cakrawala does not answer'));
     await app.start();
     expect(allWords(tester), contains('Cakrawala does not answer'));
@@ -188,7 +89,7 @@ void main() {
   });
 
   testWidgets('a project that opened in the other window is no mistake', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     app.starts.add(() => throw const Elsewhere('cafe is now a tab in the Cakrawala that you have open.'));
     await app.start();
     expect(allWords(tester), 'cafe is now a tab in the Cakrawala that you have open.');
@@ -196,7 +97,7 @@ void main() {
   });
 
   testWidgets('when the core ends, all that was typed stays', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     await app.clash(1);
     app.core.die();
@@ -211,7 +112,7 @@ void main() {
   });
 
   testWidgets('the window closes only when nothing is lost with it', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     await app.clash(1);
     await app.chooseTab('taxi');
@@ -236,7 +137,7 @@ void main() {
   });
 
   testWidgets('where the areas are arrives before the core ends', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     final sent = Completer<void>();
     app.core.door.answer = (path, _) => path == '/api/areas' ? sent.future.then((_) => const {}) : null;
@@ -253,7 +154,7 @@ void main() {
   });
 
   testWidgets('a look that was just chosen arrives before the core ends, together with the areas', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     final areas = Completer<void>(), look = Completer<void>();
     app.core.door.answer = (path, _) => path == '/api/areas' ? areas.future.then((_) => const {}) : path == '/api/look' ? look.future.then((_) => const {}) : null;
@@ -274,7 +175,7 @@ void main() {
   });
 
   testWidgets('what was sent just now arrives before the core ends, also what waits for it', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     final waiting = <String, List<Completer<void>>>{};
     app.core.door.answer = (path, _) => !path.endsWith('/places') && !path.endsWith('/cards') ? null
@@ -301,7 +202,7 @@ void main() {
   });
 
   testWidgets('nobody waits longer than a second for that, whatever is on its way', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     app.core.door.answer = (path, _) => const ['look', 'areas', 'places'].contains(path.split('/').last) ? Completer<Object>().future : null;
     await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
@@ -318,7 +219,7 @@ void main() {
   });
 
   testWidgets('nothing is called out any more once the window closes', (tester) async {
-    final hears = tester.ensureSemantics(), app = _App(tester);
+    final hears = tester.ensureSemantics(), app = Running(tester);
     await app.open();
     tester.takeAnnouncements();
     expect(await app.exit(), AppExitResponse.exit);
@@ -332,7 +233,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('trouble at the end does not hold the window open', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     app.core.wrongAtEnd = StateError('no pipe');
     app.core.door.answer = (path, _) => path == '/api/areas' ? Completer<Object>().future : null;
@@ -344,7 +245,7 @@ void main() {
   });
 
   testWidgets('a core that comes after the window was closed ends at once', (tester) async {
-    final app = _App(tester), waiting = Completer<Core>();
+    final app = Running(tester), waiting = Completer<Core>();
     app.starts.add(() => waiting.future);
     await app.start();
     expect(await app.exit(), AppExitResponse.exit);
@@ -355,7 +256,7 @@ void main() {
   });
 
   testWidgets('a project is as it was left when its tab shows again', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     await tester.clickCard('forecast');
     await tester.hit(tab('Setup'));
@@ -382,7 +283,7 @@ void main() {
   });
 
   testWidgets('two projects next to each other work on their own, with the same areas', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     await tester.clickCard('forecast');
     final desk = app.deskOf(1), hand = await tester.startGesture(tester.getCenter(find.text('cafe').hitTestable().first), kind: PointerDeviceKind.mouse);
@@ -414,7 +315,7 @@ void main() {
   });
 
   testWidgets('a tab with a question stays until there is an answer', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     await app.clash(1);
     await app.chooseTab('taxi');

@@ -16,6 +16,7 @@ import 'parts/message.dart';
 import 'projects.dart';
 import 'story/on_board.dart';
 import 'system/aloud.dart';
+import 'system/larger.dart';
 import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/row.dart' show Wearing;
@@ -24,7 +25,7 @@ import 'viewer/viewer.dart';
 
 /// `cakrawala-app [--terminal] [FOLDER]`
 void main(List<String> words) {
-  WidgetsFlutterBinding.ensureInitialized();
+  AppBinding();
   addLicences();
   // A part that breaks says so in its place, and the rest goes on.
   ErrorWidget.builder = (_) => const _Broken();
@@ -59,6 +60,7 @@ class _MainState extends State<Main> {
     super.initState();
     _closing;
     _aloud.begin();
+    FocusManager.instance.addLateKeyEventHandler(larger.onKey);
     unawaited(_start());
   }
 
@@ -142,6 +144,7 @@ class _MainState extends State<Main> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(larger.onKey);
     _aloud.end();
     _closing.dispose();
     _following?.dispose();

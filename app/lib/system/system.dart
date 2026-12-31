@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../core/door.dart';
 import 'address.dart';
+import 'larger.dart';
 
 /// Files that somebody let go above the window, `at` this place in it. Whoever is there asks for the
 /// pictures, and only then they are read. Like `choosePictures`, it can throw a `Refusal`.
@@ -63,7 +64,7 @@ class NativeSystem implements System {
 
   late final StreamController<Drop> _dropped = StreamController.broadcast(onListen: () => _channel.setMethodCallHandler((call) async {
     if ((call.method, call.arguments) case ('dropped', [final double x, final double y, final List<Object?> paths]) when paths.isNotEmpty) {
-      _dropped.add((at: Offset(x, y), pictures: () => readPictures(paths.cast())));
+      _dropped.add((at: Offset(x, y) / larger.value, pictures: () => readPictures(paths.cast())));
     }
   }));
 

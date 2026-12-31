@@ -24,6 +24,7 @@ import '../parts/above.dart' show Over;
 import '../parts/button.dart';
 import '../parts/far.dart';
 import '../parts/press.dart' show isToldLess;
+import '../system/larger.dart' show larger;
 import 'cards.dart';
 import 'chart_card.dart';
 import 'face.dart' show turn;
@@ -691,7 +692,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
           container: true, explicitChildNodes: true, label: 'Board', hint: _help, tooltip: isToldLess ? _help : null,
           focusable: true, focused: _board.hasPrimaryFocus, onFocus: _board.requestFocus,
           child: _Settled(
-            onPlace: scene.settle,
+            onPlace: (place) => scene.settle(place, size: larger.value),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(Shapes.roundPanel),
               child: Stack(fit: StackFit.expand, children: [
