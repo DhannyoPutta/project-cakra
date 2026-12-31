@@ -16,6 +16,7 @@ import 'parts/panel.dart';
 import 'parts/popup.dart';
 import 'parts/toast.dart';
 import 'state.dart';
+import 'tabs/leaving.dart';
 import 'tabs/row.dart';
 import 'tabs/sides.dart';
 import 'tabs/tab_row.dart';
@@ -150,6 +151,7 @@ class ProjectsState extends State<Projects> {
 
   @override
   void dispose() {
+    _answer(isLeft: false);
     _following.removeListener(_hear);
     _hold.dispose();
     _held.dispose();
@@ -161,6 +163,8 @@ class ProjectsState extends State<Projects> {
   }
 
   void _hear() => setState(() {
+    // It is done, so there is nothing to ask any more, and whoever waited for it can look at it.
+    if ((_following.row?.running ?? const []).isEmpty) _answer(isLeft: false);
     final open = {for (final tab in _following.row?.tabs ?? const <ProjectTab>[]) tab.at};
     _bodies.removeWhere((at, _) => !open.contains(at));
     for (final at in _nodes.keys.where((at) => !open.contains(at)).toList()) {
@@ -180,7 +184,20 @@ class ProjectsState extends State<Projects> {
     for (final MapEntry(:key, :value) in widget.leaving.entries.toList()) {
       if (!await value(() => _change((sides) => showing(sides, key)))) return false;
     }
-    return true;
+    return _leaveRuns();
+  }
+
+  /// Waits for an answer while something runs that would stop with the window.
+  Completer<bool>? _leaving;
+  void _answer({required bool isLeft}) => _leaving?.isCompleted ?? true ? null : _leaving!.complete(isLeft);
+
+  Future<bool> _leaveRuns() async {
+    if (!mounted || (_following.row?.running ?? const []).isEmpty) return true;
+    final leaving = Completer<bool>();
+    setState(() => _leaving = leaving);
+    final isLeft = await leaving.future;
+    if (mounted) setState(() => _leaving = null);
+    return isLeft;
   }
 
   Future<void> _close(ProjectTab tab) async {
@@ -226,9 +243,11 @@ class ProjectsState extends State<Projects> {
 
   @override
   Widget build(BuildContext context) {
-    final look = Look.of(context), row = _following.row, lost = _following.lost, sides = _following.sides;
+    final look = Look.of(context), row = _following.row, lost = _following.lost, sides = _following.sides, running = row?.running ?? const <String>[];
     final waiting = Text('Looking at the project…', style: look.words(colour: look.colours.soft));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m, children: [
+      if (_leaving != null && running.isNotEmpty)
+        LeavingRun(running: running, onClose: () => _answer(isLeft: true), onStay: () => _answer(isLeft: false)),
       if (lost != null) Message(kind: 'note', isSaid: true, child: Text(lost)),
       if (row != null) Expanded(child: _all(row, sides, waiting)) else if (lost == null) waiting,
     ]);

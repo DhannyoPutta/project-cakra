@@ -15,6 +15,7 @@ import 'package:cakrawala_app/main.dart';
 import 'package:cakrawala_app/panel/areas.dart' show Arrangement, usual;
 import 'package:cakrawala_app/parts/tabs.dart' show Tab;
 import 'package:cakrawala_app/tabs/closing.dart';
+import 'package:cakrawala_app/tabs/leaving.dart';
 import 'package:cakrawala_app/summary.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -230,6 +231,74 @@ void main() {
     app.deskOf(1).edits.forget('daily');
     expect(await app.exit(), AppExitResponse.exit);
     expect(app.core.before, isNotNull);
+    await app.close();
+  });
+
+  for (final theme in ['dark', 'light']) {
+    testWidgets('the window asks before it closes while something runs, $theme', (tester) async {
+      final app = _App(tester);
+      app.starts.add(() => app.made()..door.answer = (path, body) => path == '/api/look' && body == null ? {'theme': theme} : null);
+      await app.open();
+      final tabs = [{..._tab(1, 'cafe'), 'is': 'running'}, _tab(2, 'taxi')];
+      Future<void> runs(List<String> names) async {
+        app.core.door.say('row', {..._row(tabs), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
+        await settle(tester);
+      }
+      app.core.door.say('state', cafeWith(changed: {'run': {'step': null, 'is_light': false, 'seconds': 700, 'is_stopping': false, 'has_started': true}}));
+      await runs(['cafe']);
+      AppExitResponse? said;
+      unawaited(tester.binding.handleRequestAppExit().then((answer) => said = answer));
+      await settle(tester);
+      expect(allWords(tester), contains('cafe is still running'));
+      await see(tester, 'leaving a run $theme');
+      await tester.hitWords('Keep it open');
+      expect(said, AppExitResponse.cancel);
+      expect(find.byType(LeavingRun), findsNothing);
+      await app.close();
+    });
+  }
+
+  testWidgets('it also asks for a run whose tab is closed, and no longer than something runs', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    Future<void> runs(List<String> names) async {
+      app.core.door.say('row', {..._row([_tab(1, 'cafe')]), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
+      await settle(tester);
+    }
+    AppExitResponse? said;
+    Future<void> leave() async {
+      said = null;
+      unawaited(tester.binding.handleRequestAppExit().then((answer) => said = answer));
+      await settle(tester);
+    }
+    await runs(['cafe', 'old']);
+    await leave();
+    expect(allWords(tester), contains('cafe and old are still running'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(said, AppExitResponse.cancel);
+    // While it asks, all of it is done. Then the window stays.
+    await leave();
+    expect(said, null);
+    await runs([]);
+    expect([find.byType(LeavingRun).evaluate().length, said], [0, AppExitResponse.cancel]);
+    expect(app.core.before, isNull);
+    await runs(['cafe']);
+    await leave();
+    await tester.hitWords('Stop the run and close');
+    expect(said, AppExitResponse.exit);
+    expect(app.core.before, isNotNull);
+    await app.close();
+  });
+
+  testWidgets('a core that does not answer any more is no reason to ask', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    app.core.door.say('row', {..._row([_tab(1, 'cafe')]), 'running': [{'name': 'cafe', 'folder': '/home/you/cafe'}]});
+    await settle(tester);
+    app.core.door.end();
+    await settle(tester);
+    expect(await app.exit(), AppExitResponse.exit);
     await app.close();
   });
 

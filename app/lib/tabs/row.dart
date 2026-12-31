@@ -33,11 +33,13 @@ typedef Wanted = ({int at, int times});
 
 /// Nothing runs any more, because the core has ended.
 TabsRow withoutRuns(TabsRow row) => TabsRow({
-  ...row.json, 'tabs': [for (final tab in row.tabs) tab.is_ == 'running' ? {...tab.json, 'is': null} : tab.json],
+  ...row.json, 'tabs': [for (final tab in row.tabs) tab.is_ == 'running' ? {...tab.json, 'is': null} : tab.json], 'running': const <Json>[],
 });
 
 extension type TabsRow(Json json) {
   List<ProjectTab> get tabs => listOf(json['tabs'], ProjectTab.new);
+  /// The projects in which something runs that stops with the core, also if their tab is closed.
+  List<String> get running => [for (final one in json['running'] as List? ?? const []) titleOf(Project(one))];
   Wanted get wanted => (at: json['wanted']['at'] as int, times: json['wanted']['times'] as int);
 
   /// How the user left the areas.
