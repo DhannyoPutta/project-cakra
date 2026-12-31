@@ -16,8 +16,8 @@ class TerminalSwitch extends StatefulWidget {
   const TerminalSwitch({super.key, required this.isOn, required this.busy, required this.onSwitch});
   final bool isOn;
 
-  /// The projects in whose terminal a program runs. It would end with the terminal.
-  final Future<List<String>> Function() busy;
+  /// The projects in whose terminal a program runs. It would end with the terminal. Null if nobody knows.
+  final Future<List<String>?> Function() busy;
   final Future<void> Function(bool isOn) onSwitch;
 
   @override
@@ -37,8 +37,10 @@ class _TerminalSwitchState extends State<TerminalSwitch> {
     final running = await widget.busy();
     _isBusy = false;
     if (!mounted) return;
-    if (running.isEmpty) return _go();
-    setState(() => _asks = 'A program still runs in the terminal of ${listed(running)}. It stops, and what it has not saved is lost.');
+    if (running?.isEmpty ?? false) return _go();
+    setState(() => _asks = running == null
+        ? 'Nobody could find out whether a program still runs in the terminal. If one does, it stops, and what it has not saved is lost.'
+        : 'A program still runs in the terminal of ${listed(running)}. It stops, and what it has not saved is lost.');
   }
 
   Future<void> _go() async {

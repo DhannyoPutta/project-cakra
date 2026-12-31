@@ -221,7 +221,12 @@ void main() {
     expect(allWords(tester), contains('It stops, and what it has not saved is lost.'));
     await see(tester, 'settings terminal busy');
     await tester.hitWords('Keep it on');
-    core.door.answer = null;
+    // Nobody knows whether something does.
+    core.door.answer = (path, body) => path == '/api/terminals' ? throw const Refusal('trouble', 'no') : null;
+    await turn();
+    expect(core.changes, isEmpty);
+    expect(allWords(tester), contains('Nobody could find out whether a program still runs in the terminal.'));
+    await tester.hitWords('Keep it on');
     core.door.answer = (path, body) => path == '/api/terminals' ? {'busy': <Object>[]} : null;
     await turn();
     expect(core.changes, [{'terminal': false}]);

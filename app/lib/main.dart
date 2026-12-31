@@ -198,7 +198,7 @@ class _MainState extends State<Main> {
       ),
       above: settings == null || wearing == null ? null : SettingsWindow(
         choosing: _choosing!, wearing: wearing, page: settings, onClose: () => _open(null), onPutBack: () => _arranging?.putBack(),
-        onTerminal: () => _arranging?.show('Terminal'), busy: () async => await _projects.currentState?.busyNow() ?? const [],
+        onTerminal: () => _arranging?.show('Terminal'), busy: () async => _projects.currentState?.busyNow(),
       ),
       child: problem != null
         ? _Alone(child: _Problem(problem, onAgain: _start))

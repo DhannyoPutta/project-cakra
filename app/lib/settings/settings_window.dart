@@ -46,7 +46,7 @@ class SettingsWindow extends StatefulWidget {
   final VoidCallback onTerminal;
 
   /// The projects in whose terminal a program runs.
-  final Future<List<String>> Function() busy;
+  final Future<List<String>?> Function() busy;
 
   /// Which one shows first.
   final String page;
