@@ -154,6 +154,8 @@ app-windows:
     rsync -rc --delete --exclude /target --exclude /.git --exclude /spikes --exclude node_modules \
         --exclude /app/build --exclude .dart_tool --exclude ephemeral --exclude 'generated_plugin*' ./ "$place/src/"
     cd "$place/src"
+    # These few are compiled each time. The tools of Windows overlook a changed header when it lies in this folder.
+    rm -rf app/build/windows/x64/runner/cakrawala-app.dir app/build/windows/x64/viewer/viewer.dir
     powershell.exe -NoProfile -Command '
         # Everything that it starts gets this too, so that the computer stays usable.
         [Diagnostics.Process]::GetCurrentProcess().PriorityClass = "BelowNormal"
