@@ -23,14 +23,15 @@ Uint8List drawing(int width, int height, [String inside = '<rect width="9" heigh
     utf8.encode('<svg xmlns="http://www.w3.org/2000/svg" width="$width" height="$height">$inside</svg>');
 
 void main() {
+  Finder shown() => find.byType(svg.PictureOf);
+
   Future<void> read(WidgetTester tester) async {
-    for (var i = 0; i < 4; i++) {
+    // On a busy computer, it takes longer until there is something to see. The reader also waits for the clock of the test.
+    for (var i = 0; i < 4 || i < 200 && shown().evaluate().isEmpty && allWords(tester).isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
     }
   }
-
-  Finder shown() => find.byType(svg.PictureOf);
 
   Future<void> give(WidgetTester tester, Uint8List bytes, {Size room = const Size(1000, 800), String theme = 'dark'}) => show(
     tester, theme: theme,

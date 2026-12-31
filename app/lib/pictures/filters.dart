@@ -11,75 +11,97 @@ import 'colours.dart';
 import 'style.dart';
 import 'xml.dart';
 
-/// Paints what one step of a filter gives. `cost` is how many layers and pictures it paints, with all that is in it.
-typedef Made = ({void Function(Canvas canvas) paint, int cost});
+/// How far around its place something is needed, because a blur of it comes back in.
+typedef Around = ({double across, double down});
+
+/// Paints what one step of a filter gives. `cost` is how many layers and pictures it paints, with all that is in it,
+/// and never nothing. `deep` is how many of the layers are in each other.
+typedef Made = ({void Function(Canvas canvas, Around around) paint, int cost, int deep});
 
 const _toLight = ColorFilter.srgbToLinearGamma(), _fromLight = ColorFilter.linearToSrgbGamma();
-const _mostCost = 100, _blurCost = 20;
+const _mostCost = 100, _blurCost = 20, mostSteps = 100;
+
+/// How much more work these are than to paint the same place once, as measured without a graphics card.
+const _plain = 1.0, _colours = 4.0, _light = 12.0;
 
 /// The last step of a filter, or `null` when it has something that is not known here. `source` paints
-/// the part itself, `pictureOf` what a `feImage` shows, and `onLayer` is called for each layer, with how much work it is.
-Made? filtered(List<Part> steps, Part filter, {
-  required void Function(Canvas canvas) source, required Made? Function(Part image) pictureOf, required Rect? region, required void Function(double weight) onLayer,
+/// the part itself, `widest` is the widest blur that shows anything, `pictureOf` what a `feImage` shows,
+/// and `said` what a part has by itself or by the rules. `onLayer` is called for each layer, with how
+/// much work it is, and `onStep` for each step that is painted.
+Made? filtered(List<Part> known, Part filter, {
+  required double widest, required Made source, required Made? Function(Part image) pictureOf, required Rect? region, required Map<String, String> Function(Part) said,
+  required void Function(double weight, Around around) onLayer, required void Function() onStep,
 }) {
-  final own = (paint: source, cost: 1), done = <String, Made>{};
+  if (known.length > mostSteps || filter.values['primitiveUnits'] == 'objectBoundingBox') return null;
+  final done = <String, Made>{};
   Made? last;
 
   Made all(List<Made> inside) => (
-    paint: (canvas) {
+    paint: (canvas, around) {
+      onStep();
       for (final one in inside) {
-        one.paint(canvas);
+        one.paint(canvas, around);
       }
     },
-    cost: inside.fold(0, (sum, one) => sum + one.cost),
+    cost: max(1, inside.fold(0, (sum, one) => sum + one.cost)), deep: inside.fold(0, (most, one) => max(most, one.deep)),
   );
-  Made layer(List<Made> inside, [Paint? paint, int weight = 1]) => (
-    paint: (canvas) {
-      onLayer(weight * 0.25);
-      canvas.saveLayer(null, paint ?? Paint());
-      all(inside).paint(canvas);
-      canvas.restore();
-    },
-    cost: weight + all(inside).cost,
-  );
-  Made onto(Made below, Made above, BlendMode mode) => layer([below, layer([above], Paint()..blendMode = mode)]);
-  Made coloured(Made made, ColorFilter colours) => layer([made], Paint()..colorFilter = colours);
-  Made weaker(Made made, double alpha) => alpha == 1 ? made : layer([made], Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+  Made layer(List<Made> inside, {Paint? paint, double work = _plain, int cost = 1, Around blur = (across: 0, down: 0)}) {
+    final body = all(inside);
+    return (
+      paint: (canvas, around) {
+        final own = (across: around.across + blur.across, down: around.down + blur.down);
+        onLayer(work, own);
+        canvas.saveLayer(null, paint ?? Paint());
+        body.paint(canvas, own);
+        canvas.restore();
+      },
+      cost: cost + body.cost, deep: body.deep + 1,
+    );
+  }
+  Made onto(Made below, Made above, BlendMode mode) => layer([below, layer([above], paint: Paint()..blendMode = mode)]);
+  Made coloured(Made made, ColorFilter colours) => layer([made], paint: Paint()..colorFilter = colours, work: _colours);
+  Made weaker(Made made, double alpha) => alpha == 1 ? made : layer([made], paint: Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
   Made moved(Made made, double x, double y) => (
-    paint: (canvas) {
+    paint: (canvas, around) {
+      onStep();
       canvas
         ..save()
         ..translate(x, y);
-      made.paint(canvas);
+      made.paint(canvas, around);
       canvas.restore();
     },
-    cost: made.cost,
+    cost: made.cost, deep: made.deep,
   );
   Made blurred(Made made, String? text) {
-    final numbers = numbersIn(text ?? ''), across = _near(numbers.firstOrNull ?? 0), down = _near(numbers.elementAtOrNull(1) ?? across);
-    return across == 0 && down == 0 ? made : layer([made], Paint()..imageFilter = ImageFilter.blur(sigmaX: across, sigmaY: down, tileMode: TileMode.decal), _blurCost);
+    final numbers = numbersIn(text ?? ''), across = (numbers.firstOrNull ?? 0).clamp(0.0, widest), down = (numbers.elementAtOrNull(1) ?? across).clamp(0.0, widest);
+    // Three times as far, there is nothing left of it.
+    // A narrow one is done point by point. One in a single direction has no short way.
+    final near = max(across, down) * 250 / widest, work = near < 1 ? 50.0 : min(across, down) == 0 ? 40.0 : 20.0;
+    return across == 0 && down == 0 ? made : layer(
+      [made], paint: Paint()..imageFilter = ImageFilter.blur(sigmaX: across, sigmaY: down, tileMode: TileMode.decal), work: work, cost: _blurCost,
+      blur: (across: 3 * across, down: 3 * down),
+    );
   }
 
   Made from(String? name) => switch (name) {
-    null || '' => last ?? own,
-    'SourceGraphic' => own,
-    'SourceAlpha' => coloured(own, _only(0, 0, 0, 1)),
+    null || '' => last ?? source,
+    'SourceGraphic' => source,
+    'SourceAlpha' => coloured(source, _only(0, 0, 0, 1)),
     // What is not there is the step before, as in a browser. No browser knows `BackgroundImage`.
-    _ => done[name] ?? last ?? own,
+    _ => done[name] ?? last ?? source,
   };
 
-  final known = steps.where((one) => one.name.startsWith('fe')).toList();
-  if (filter.values['primitiveUnits'] == 'objectBoundingBox') return null;
+  final light = said(filter)['color-interpolation-filters'];
   for (final step in known) {
-    final values = step.values;
+    final values = step.values, own = said(step);
     double number(String name, double other) => lengthOf(values[name]) ?? other;
     Color colour() {
-      final alpha = (lengthOf(_said(step, 'flood-opacity'), whole: 1) ?? 1).clamp(0.0, 1.0), read = readColour(_said(step, 'flood-color') ?? '') ?? const Color(0xff000000);
+      final alpha = (lengthOf(own['flood-opacity'], whole: 1) ?? 1).clamp(0.0, 1.0), read = readColour(own['flood-color'] ?? '') ?? const Color(0xff000000);
       return read.withValues(alpha: read.a * alpha);
     }
 
     // Without this, it counts with light, and not with how bright it looks.
-    final isPlain = (_said(step, 'color-interpolation-filters') ?? _said(filter, 'color-interpolation-filters')) == 'sRGB';
+    final isPlain = (own['color-interpolation-filters'] ?? light) == 'sRGB';
     final Made? made;
     switch (step.name) {
       case 'feImage':
@@ -89,16 +111,20 @@ Made? filtered(List<Part> steps, Part filter, {
       case 'feGaussianBlur':
         made = blurred(from(values['in']), values['stdDeviation']);
       case 'feFlood':
-        final own = colour();
-        made = region == null ? null : (paint: (canvas) => canvas.drawRect(region, Paint()..color = own), cost: 1);
+        final paint = Paint()..color = colour();
+        made = region == null ? null : (cost: 1, deep: 0, paint: (canvas, around) {
+          onStep();
+          onLayer(1, around);
+          canvas.drawRect(region, paint);
+        });
       case 'feDropShadow':
-        final own = colour(), body = from(values['in']);
-        final shadow = coloured(blurred(body, values['stdDeviation'] ?? '2'), _only(own.r, own.g, own.b, own.a));
+        final flood = colour(), body = from(values['in']);
+        final shadow = coloured(blurred(body, values['stdDeviation'] ?? '2'), _only(flood.r, flood.g, flood.b, flood.a));
         made = all([moved(shadow, number('dx', 2), number('dy', 2)), body]);
       case 'feMerge':
         made = all([for (final one in step.parts) if (one.name == 'feMergeNode') from(one.values['in'])]);
       case 'feBlend':
-        final mode = _said(step, 'mode') ?? 'normal', known = mode == 'normal' ? BlendMode.srcOver : _modes[mode];
+        final mode = values['mode'] ?? 'normal', known = mode == 'normal' ? BlendMode.srcOver : _modes[mode];
         made = known == null ? null : onto(from(values['in2']), from(values['in']), known);
       case 'feComposite':
         final above = from(values['in']), operator = values['operator'] ?? 'over';
@@ -118,7 +144,7 @@ Made? filtered(List<Part> steps, Part filter, {
       case 'feColorMatrix' || 'feComponentTransfer':
         final matrix = step.name == 'feColorMatrix' ? _matrixOf(values['type'] ?? 'matrix', numbersIn(values['values'] ?? '')) : _transferOf(step);
         final colours = matrix == null ? null : ColorFilter.matrix(matrix), body = from(values['in']);
-        made = colours == null ? null : isPlain || !_isMixed(matrix!) ? coloured(body, colours) : layer([body], Paint()
+        made = colours == null ? null : isPlain || !_isMixed(matrix!) ? coloured(body, colours) : layer([body], work: _light, paint: Paint()
           ..imageFilter = ImageFilter.compose(outer: _fromLight, inner: ImageFilter.compose(outer: colours, inner: _toLight)));
       default:
         made = null;
@@ -128,7 +154,36 @@ Made? filtered(List<Part> steps, Part filter, {
     if (values['result'] case final name?) done[name] = made;
   }
   // One without any step shows nothing.
-  return last ?? (paint: (_) {}, cost: 0);
+  return last ?? all(const []);
+}
+
+/// How far from what is there a filter can paint something, or `null` when it paints where nothing is.
+Around? reachOf(List<Part> steps) {
+  var across = 0.0, down = 0.0;
+  for (final step in steps) {
+    final values = step.values;
+    double number(String name, double other) => (lengthOf(values[name]) ?? other).abs();
+    switch (step.name) {
+      case 'feFlood' || 'feImage':
+        return null;
+      case 'feColorMatrix' when (_matrixOf(values['type'] ?? 'matrix', numbersIn(values['values'] ?? ''))?.last ?? 0) > 0:
+      case 'feComponentTransfer' when (_transferOf(step)?.last ?? 0) > 0:
+        return null;
+      case 'feOffset':
+        across += number('dx', 0);
+        down += number('dy', 0);
+    }
+    if (step.name == 'feDropShadow') {
+      across += number('dx', 2);
+      down += number('dy', 2);
+    }
+    if (step.name == 'feDropShadow' || step.name == 'feGaussianBlur') {
+      final numbers = numbersIn(values['stdDeviation'] ?? '2');
+      across += 3 * (numbers.firstOrNull ?? 0).abs();
+      down += 3 * (numbers.elementAtOrNull(1) ?? numbers.firstOrNull ?? 0).abs();
+    }
+  }
+  return (across: across, down: down);
 }
 
 const _modes = {
@@ -137,16 +192,6 @@ const _modes = {
   'difference': BlendMode.difference, 'exclusion': BlendMode.exclusion, 'hue': BlendMode.hue, 'saturation': BlendMode.saturation,
   'color': BlendMode.color, 'luminosity': BlendMode.luminosity,
 };
-
-/// A wider one takes very long, and shows nothing.
-double _near(double blur) => blur.clamp(0, 500);
-
-String? _said(Part part, String name) {
-  for (final (key, value) in Rules.valuesIn(part.values['style'] ?? '')) {
-    if (key == name) return value;
-  }
-  return part.values[name];
-}
 
 /// One colour everywhere, as strong as the part is there.
 ColorFilter _only(double red, double green, double blue, double alpha) =>

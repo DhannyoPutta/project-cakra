@@ -89,6 +89,9 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
     return (drawing: await reader.read(), wrong: null);
   } on Unreadable catch (wrong) {
     return (drawing: null, wrong: wrong.why);
+  } on Object {
+    // Whatever else goes wrong in a file from anybody, there is a reason to read, and not an empty place.
+    return (drawing: null, wrong: 'something in it cannot be read');
   } finally {
     // The drawing keeps what it needs of them.
     for (final image in images.values) {
@@ -112,13 +115,19 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
 const _inItself = Unreadable('a part of it is in itself'), _tooMuch = Unreadable('too much of it lies on each other');
 
 /// How often the whole view may be covered by what lets others through.
-const _mostCover = 300;
-const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
+const _mostCover = 400;
+const _mostWork = 150000, _mostLayers = 400, _mostSmallLayers = 20000, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
+
+/// Each layer in another one keeps a whole picture in the memory.
+const _mostNested = 16;
+
+/// So long can one part hold up the window. Everything is counted, so this is only for what nobody thought of.
+const _tooLong = Duration(seconds: 2);
 
 /// What a part has that does not go on to the parts in it.
 const _own = {
   'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'mix-blend-mode', 'mask-type',
+  'mix-blend-mode', 'mask-type', 'flood-color', 'flood-opacity', 'color-interpolation-filters',
 };
 
 /// These are for other parts, or for nobody who looks.
@@ -137,7 +146,6 @@ class _Reader {
     final waiting = [root];
     while (waiting.isNotEmpty) {
       final part = waiting.removeLast();
-      _many++;
       if (part.values['id'] case final id?) _ids.putIfAbsent(id, () => part);
       if (part.name == 'style') _rules.read(part.words);
       if (part.name == 'image') _pictures.add(part);
@@ -148,22 +156,38 @@ class _Reader {
 
   final Part root;
   final Map<String, ui.Image> images;
-  int _many = 0;
   final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
-  final _open = <Part>{}, _clips = <String, Path>{}, _fades = <String, _Fade?>{};
+  final _open = <Part>{}, _clips = <String, List<Path>?>{}, _fades = <String, _Fade?>{};
   final _pieces = <ui.Picture>[];
   late Canvas _canvas;
   bool _isDrawing = false;
   late Size _view;
-  int _work = 0, _layers = 0, _dashes = 0, _tiles = 0, _painted = 0, _uses = 0;
+  int _work = 0, _layers = 0, _smallLayers = 0, _dashes = 0, _tiles = 0, _painted = 0, _uses = 0;
+
+  /// How many layers are open now, and how many there were at most.
+  int _nested = 0, _deepest = 0;
 
   void _step([int count = 1]) {
     if ((_work += count) > _mostWork) throw const Unreadable('it has too many parts');
+    if (_watch.elapsed > _tooLong) throw const Unreadable('it takes too long');
   }
 
   /// The size of what is painted on now, and how much of it was, in its own units.
   Size _place = Size.zero;
   double _covered = 0, _allowed = 0;
+
+  /// The same without how much work each is. A layer is put onto what is below as far as something is in it.
+  double _seen = 0;
+
+  /// Where something was painted since the last [_keep], as it is on the screen.
+  Rect? _inked;
+
+  void _ink(Rect bounds, [double around = 0]) {
+    final place = _turnOf(_canvas).around(bounds.inflate(around)), known = _inked;
+    final all = known == null ? place : known.expandToInclude(place);
+    // What is not a number is anywhere.
+    _inked = all.left.isNaN || all.top.isNaN || all.right.isNaN || all.bottom.isNaN ? Rect.largest : all;
+  }
 
   static Turn _turnOf(Canvas canvas) {
     final now = canvas.getTransform();
@@ -173,21 +197,75 @@ class _Reader {
   static double _sizeOf(Canvas canvas) => _turnOf(canvas).size;
 
   /// Counts what is painted, because a small file can cover the view many thousand times.
-  /// `line` is the thickness of a line along `path`, which covers less than its bounds.
-  void _cover(Rect bounds, double weight, {double? line, Path? path}) {
+  /// `line` is the thickness of a line along `path`, which covers less than its bounds. A layer covers the upright place
+  /// around its bounds, also when they are thin and turned.
+  void _cover(Rect bounds, double weight, {double? line, Path? path, Around? beyond, bool isLayer = false}) {
     final now = _canvas.getTransform(), across = sqrt(now[0] * now[0] + now[1] * now[1]), down = sqrt(now[4] * now[4] + now[5] * now[5]);
     final around = bounds.inflate(line ?? 0);
-    var area = min(_place.width, around.width * across) * min(_place.height, around.height * down);
+    // What a blur needs around its place is painted too, also outside of the view.
+    final more = Size(2 * (beyond?.across ?? 0) * across, 2 * (beyond?.down ?? 0) * down);
+    final size = isLayer && !_isUpright ? _turnOf(_canvas).around(around).size : Size(around.width * across, around.height * down);
+    var area = (min(_place.width, size.width) + more.width) * (min(_place.height, size.height) + more.height);
     if (area.isNaN) area = _place.width * _place.height;
-    if (path != null && line != null && area > _allowed / _mostCover / 20) {
-      final long = path.computeMetrics().fold(0.0, (sum, one) => sum + one.length) * line * across * down / max(1e-9, min(across, down));
-      // A line that goes up and down takes a few times longer than an area of that size.
-      if (long.isFinite) area = min(area, long * 4);
+    var edges = 0.0;
+    if (path != null) {
+      final long = min(_longOf(path) * max(across, down), _cornersOf(path) * 3 * _place.longestSide);
+      if (line != null) area = min(area, long * line * max(across, down));
+      // Each edge is work of its own, as much as so many points.
+      final isUpright = _cornersOf(path) <= _box && _isUpright;
+      edges = long * _point * (isUpright ? 2 : _cornersOf(path) <= _few ? 50 : line != null ? (_cornersOf(path) <= 1000 ? 80 : 45) : (_isDense(path) ? 30 : 120) + _beside(path, long) / 50);
     }
-    if ((_covered += area * weight) > _allowed) throw _tooMuch;
+    _seen += area;
+    _spend(area * weight + edges);
   }
 
-  static double _weightOf(Paint paint) => paint.shader != null ? 2 : paint.color.a < 1 ? 1 : 0.1;
+  /// What nobody can count is as much as the whole.
+  void _spend(double area) {
+    _covered += area.isFinite ? area : _allowed / _mostCover;
+    if (_covered > _allowed) throw _tooMuch;
+  }
+
+  /// How many edges are beside each other, on average, if `long` is how long all of them are.
+  double _beside(Path path, double long) => long / max(1e-9, max(_point, path.getBounds().shortestSide * _stretch));
+
+  bool get _isUpright {
+    final now = _turnOf(_canvas);
+    return now.b == 0 && now.c == 0;
+  }
+
+  /// A clip that is not upright is work by itself, however small it is, and also for what is painted in it.
+  void _clip(Path path) {
+    if (_cornersOf(path) > _box || !_isUpright) {
+      _cover(path.getBounds(), 0.1, path: path);
+      _spend(12000 * _point * _point);
+    }
+    _canvas.clipPath(path, doAntiAlias: !_isDense(path));
+  }
+
+  void _clipTo(Rect rect) => _isUpright ? _canvas.clipRect(rect) : _clip(_count(Path()..addRect(rect), _box));
+
+  /// Whether so many edges of it are side by side that nobody sees whether each is smooth. With smooth ones it can take a
+  /// hundred times longer to fill.
+  bool _isDense(Path path) => _cornersOf(path) > 1000 && _longOf(path) * _stretch > 1000 * _place.longestSide;
+
+  /// How much larger the canvas makes things now, in the direction in which it is most.
+  double get _stretch {
+    final Turn(:a, :b, :c, :d) = _turnOf(_canvas);
+    return sqrt(max(a * a + b * b, c * c + d * d));
+  }
+
+  /// How large a point of the screen is, if the whole is 1,200 wide.
+  double _point = 1;
+
+  /// How long a path is, and how many corners it has at most.
+  final _long = Expando<double>(), _corners = Expando<int>();
+  double _longOf(Path path) => _long[path] ??= path.computeMetrics().fold<double>(0, (sum, one) => sum + one.length);
+
+  static const _box = 4, _few = 8;
+  int _cornersOf(Path path) => _corners[path] ?? _few;
+
+  /// `ink` is what the paint is from. For each point, a gradient looks through its colours.
+  double _weightOf(Paint paint, Ink ink) => paint.shader != null ? 4 + (_fades[ink.id]?.stops.length ?? 0) / 40 : paint.color.a < 1 ? 1 : 0.1;
 
   /// How long the paths were that were read, and those of each clip.
   int _letters = 0;
@@ -242,12 +320,13 @@ class _Reader {
 
   // ---- The whole.
 
-  static Rect? _boxOf(Part part) {
+  final _boxes = <Part, Rect?>{};
+  Rect? _boxOf(Part part) => _boxes.putIfAbsent(part, () {
     final box = part.values['viewBox'];
     if (box == null) return null;
     final numbers = numbersIn(box);
     return numbers.length < 4 || numbers[2] <= 0 || numbers[3] <= 0 ? null : Rect.fromLTWH(numbers[0], numbers[1], numbers[2], numbers[3]);
-  }
+  });
 
   Future<Drawing> read() async {
     double? side(String name) {
@@ -266,6 +345,7 @@ class _Reader {
       throw const Unreadable('it has no size that can be shown');
     }
     _view = _place = whole.size;
+    _point = whole.longestSide / 1200;
     _allowed = _mostCover * whole.width * whole.height;
     try {
       final picture = await _recordAll();
@@ -281,15 +361,15 @@ class _Reader {
     }
   }
 
-  /// So long nothing else in the window has to wait, if there are that many parts.
-  static const _slice = Duration(milliseconds: 6), _manyParts = 1000;
+  /// So long nothing else in the window has to wait.
+  static const _slice = Duration(milliseconds: 6);
   final _watch = Stopwatch();
 
   Future<ui.Picture> _recordAll() async {
     final recorder = ui.PictureRecorder();
     _canvas = Canvas(recorder);
     _isDrawing = true;
-    if (_many > _manyParts) _watch.start();
+    _watch.start();
     try {
       if (_enter(root, Wearing()) case (:final look, :final leave)?) {
         await _drawAll(root.parts, look.wear);
@@ -340,23 +420,35 @@ class _Reader {
   // ---- How a part looks.
 
   _Look _lookOf(Part part, Wearing around) {
-    final values = part.values;
-    final all = <String, String>{
-      for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
-      for (final (key, value) in _rules.about(part, _step)) key: value,
-      if (values['style'] case final style?) for (final (key, value) in Rules.valuesIn(style)) key: value,
-    };
-    final space = values['space'];
-    if (all.isEmpty && space == null) return (wear: around, own: const {});
-    final wear = Wearing.of(around), own = <String, String>{};
+    final (:own, :worn, :work) = _saidOf(part);
+    final space = part.values['space'];
+    if (worn.isEmpty && space == null) return (wear: around, own: own);
+    _step(work);
+    final wear = Wearing.of(around);
     if (space != null) wear.keepsSpaces = space == 'preserve';
-    // Other values can depend on these.
-    for (final first in const ['color', 'font', 'font-size']) {
-      if (all.remove(first) case final value?) wear.put(first, value);
+    for (final (key, value) in worn) {
+      wear.put(key, value);
     }
-    all.forEach((key, value) => _own.contains(key) ? own[key] = value : wear.put(key, value));
     return (wear: wear, own: own);
   }
+
+  /// What each part says, read once, because a part can be shown many thousand times. `worn` goes on to the parts in it.
+  final _said = <Part, ({Map<String, String> own, List<(String, String)> worn, int work})>{};
+  ({Map<String, String> own, List<(String, String)> worn, int work}) _saidOf(Part part) => _said[part] ??= () {
+    final all = _rules.saidOf(part, _step);
+    // Other values can depend on these.
+    const first = ['color', 'font', 'font-size'];
+    final own = {for (final MapEntry(:key, :value) in all.entries) if (_own.contains(key)) key: value};
+    final worn = [
+      for (final name in first) if (all[name] case final value?) (name, value),
+      for (final MapEntry(:key, :value) in all.entries) if (!_own.contains(key) && !first.contains(key)) (key, value),
+    ];
+    return (own: own, worn: worn, work: worn.fold(0, (sum, one) => sum + one.$2.length) ~/ 100);
+  }();
+
+  /// A long one can be read for each of many parts.
+  final _turns = <String, Turn>{};
+  Turn _turnIn(String? text) => text == null ? Turn.none : _turns[text] ??= Turn.read(text);
 
   /// Does `draw` with the place, the clip and the opacity of a part. `boundsOf` is there when it has a
   /// size of its own, and `isOne` when it paints only once, so that it needs no layer for its opacity.
@@ -374,7 +466,7 @@ class _Reader {
     if (own['display'] == 'none') return null;
     final alpha = own['opacity'] == null ? 1.0 : (lengthOf(own['opacity'], whole: 1) ?? 1).clamp(0.0, 1.0);
     if (alpha == 0) return null;
-    final turn = own['transform'] == null ? null : Turn.read(own['transform']);
+    final turn = own['transform'] == null ? null : _turnIn(own['transform']);
     if (turn != null && turn.isFlat) return null;
     final clip = own['clip-path'];
     bool has(String name) => own[name] != null && own[name] != 'none';
@@ -383,32 +475,43 @@ class _Reader {
     final filterId = has('filter') ? idIn(own['filter']) : null, filterPart = _ids[filterId], filter = filterPart?.name == 'filter' ? filterPart : null;
     if (has('filter') && filterId == null) _missing.add('filters');
     if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
-    final needsSave = turn != null || clip != null, needsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
+    final needsSave = turn != null || clip != null, wantsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
     if (needsSave) _canvas.save();
     if (turn != null) _canvas.transform(turn.matrix);
     if (clip != null && clip != 'none') {
-      final id = idIn(clip), path = id == null ? null : _clipOf(id, boundsOf == null ? null : () => boundsOf(look));
-      if (path != null) _canvas.clipPath(path);
+      final id = idIn(clip), paths = id == null ? null : _clipOf(id, boundsOf == null ? null : () => boundsOf(look));
+      for (final path in paths ?? const <Path>[]) {
+        _clip(path);
+      }
       if (id == null) _missing.add('a clip of a kind that is not known');
     }
-    final isLayer = needsLayer && _layers < _mostLayers;
-    if (needsLayer && !isLayer) _missing.add(mask == null ? 'some parts that let others through' : 'some of its many masks');
+    final isLayer = wantsLayer && _layers < _mostLayers && _smallLayers < _mostSmallLayers && _nested < _mostNested;
+    if (wantsLayer && !isLayer) _missing.add(mask == null ? 'some parts that let others through' : 'some of its many masks');
+    final size = !isLayer || boundsOf == null || _hasMarks(look.wear) ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
     if (isLayer) {
-      final size = boundsOf == null || _hasMarks(look.wear) ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
       // A mask is painted everywhere, also where there is nothing.
-      if (size == null) _layers += mask == null ? 1 : 4;
-      _cover(size ?? Offset.zero & const Size(1e9, 1e9), 0.25);
+      size == null ? _layers += mask == null ? 1 : 8 : _smallLayers++;
+      _cover(size ?? _all, 0.1, isLayer: true);
+      _deepest = max(_deepest, ++_nested);
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
-    _alpha = needsLayer ? 1 : alpha;
+    final seen = _seen;
+    _alpha = wantsLayer ? 1 : alpha;
     final after = filter == null ? null : _filter(filter, boundsOf == null ? null : () => boundsOf(look));
     return (look: look, leave: () {
       after?.call();
-      if (isLayer && mask != null) _hide(mask, boundsOf?.call(look));
-      if (isLayer) _canvas.restore();
+      if (isLayer && mask != null) _hide(mask, boundsOf?.call(look), size);
+      if (isLayer) {
+        _canvas.restore();
+        _nested--;
+        _spend(1.5 * min(_seen - seen, _place.width * _place.height));
+      }
       if (needsSave) _canvas.restore();
     });
   }
+
+  /// Larger than any view.
+  static final _all = Rect.fromCenter(center: Offset.zero, width: 1e9, height: 1e9);
 
   /// The opacity of the one thing that is painted now.
   double _alpha = 1;
@@ -418,7 +521,7 @@ class _Reader {
   void _draw(Part part, Wearing around) {
     final name = part.name;
     if (_shapes.contains(name)) return _drawShape(part, around);
-    if (_silent.contains(name)) return;
+    if (_silent.contains(name)) return _step();
     if (!_open.add(part)) throw _inItself;
     switch (name) {
       case 'g' || 'a':
@@ -433,6 +536,7 @@ class _Reader {
         _around(part, around, (look) => _drawUse(part, look.wear));
       case 'switch':
         _around(part, around, (look) {
+          _step(part.parts.length ~/ 50);
           final one = part.parts.where((one) => !_silent.contains(one.name) && one.name != 'foreignObject' && one.values['requiredExtensions'] == null)
               .firstOrNull;
           if (one != null) _draw(one, look.wear);
@@ -448,6 +552,7 @@ class _Reader {
       case 'animate' || 'animateTransform' || 'animateMotion' || 'animateColor' || 'set':
         _missing.add('movement');
       default:
+        _step();
         _missing.add('"${name.length > 40 ? name.substring(0, 40) : name}"');
     }
     _open.remove(part);
@@ -469,7 +574,7 @@ class _Reader {
     _canvas
       ..save()
       ..translate(_across(part, 'x', wear) ?? 0, _down(part, 'y', wear) ?? 0);
-    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _canvas.clipRect(Offset.zero & place);
+    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _clipTo(Offset.zero & place);
     if (box != null) _canvas.transform(_into(box, place, part.values['preserveAspectRatio']).$1.matrix);
     _view = box?.size ?? place;
     for (final one in part.parts) {
@@ -518,13 +623,13 @@ class _Reader {
       case 'path':
         final drawing = part.values['d'] ?? '';
         _stepAlong(part, drawing);
-        return drawing.trim().isEmpty ? null : _paths[part] ??= readPath(drawing);
+        return drawing.trim().isEmpty ? null : _paths[part] ??= _kept(readPath(drawing), drawing);
       case 'rect':
         final width = x('width'), height = y('height');
         if (width <= 0 || height <= 0) return null;
         final rect = Rect.fromLTWH(x('x'), y('y'), width, height);
         final ownX = _across(part, 'rx', wear), ownY = _down(part, 'ry', wear), rx = min(ownX ?? ownY ?? 0, width / 2), ry = min(ownY ?? ownX ?? 0, height / 2);
-        if (rx <= 0 || ry <= 0) return Path()..addRect(rect);
+        if (rx <= 0 || ry <= 0) return _count(Path()..addRect(rect), _box);
         // Dashes start after the corner at the top left.
         final path = Path()..moveTo(rect.left + rx, rect.top), radius = Radius.elliptical(rx, ry);
         for (final (line, corner) in [
@@ -548,11 +653,20 @@ class _Reader {
       case 'polyline' || 'polygon':
         final text = part.values['points'] ?? '';
         _stepAlong(part, text);
+        if (_paths[part] case final known?) return known;
         final numbers = numbersIn(text);
         if (numbers.length < 4) return null;
-        return Path()..addPolygon([for (var i = 0; i + 1 < numbers.length; i += 2) Offset(numbers[i], numbers[i + 1])], part.name == 'polygon');
+        return _paths[part] = _kept(Path()..addPolygon([for (var i = 0; i + 1 < numbers.length; i += 2) Offset(numbers[i], numbers[i + 1])], part.name == 'polygon'), text);
     }
     return null;
+  }
+
+  // One such as `h1` has two letters.
+  Path _kept(Path path, String drawing) => _count(path, _few + drawing.length ~/ 2);
+
+  Path _count(Path path, int corners) {
+    _corners[path] = corners;
+    return path;
   }
 
   static bool _isInk(Ink ink, double alpha) => alpha > 0 && (ink.id != null || (ink.colour?.a ?? 0) > 0);
@@ -583,8 +697,9 @@ class _Reader {
     final paint = _paintOf(wear.fill, alpha, bounds);
     if (paint == null) return;
     _painted++;
-    _cover(bounds, _weightOf(paint));
-    _canvas.drawPath(shape, paint..isAntiAlias = wear.isSmooth);
+    _cover(bounds, _weightOf(paint, wear.fill), path: shape);
+    _ink(bounds);
+    _canvas.drawPath(shape, paint..isAntiAlias = wear.isSmooth && !_isDense(shape));
   }
 
   void _stroke(Path shape, Rect bounds, Wearing wear, {bool isEven = false}) {
@@ -596,8 +711,14 @@ class _Reader {
       // As thick as in the drawing itself, however large its place is.
       paint.strokeWidth /= max(1e-6, _sizeOf(_canvas));
     }
+    // The curves of a line that is made so much larger are cut into pieces without an end.
+    if (_cornersOf(shape) > _few && bounds.longestSide * _stretch > 2000000 * _point) {
+      _missing.add('a line that is far too large');
+      return;
+    }
     _painted++;
-    _cover(bounds, max(1, _weightOf(paint)), line: paint.strokeWidth, path: shape);
+    _cover(bounds, max(1, _weightOf(paint, wear.stroke)), line: paint.strokeWidth, path: shape);
+    _ink(bounds, paint.strokeWidth * max(1, paint.strokeMiterLimit));
     _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint..isAntiAlias = wear.isSmooth);
   }
 
@@ -616,8 +737,9 @@ class _Reader {
   }
 
   Path _dashedLike(Path shape, Wearing wear, double thick) {
-    if (wear.dashes == null) return shape;
-    final sides = [for (final one in wear.dashes!.split(RegExp(r'[\s,]+'))) if (one.isNotEmpty) lengthOf(one, whole: _slope, letter: wear.letter) ?? -1.0];
+    if (wear.dashes.isEmpty) return shape;
+    _step(wear.dashes.length ~/ 8);
+    final sides = [for (final one in wear.dashes) lengthOf(one, whole: _slope, letter: wear.letter) ?? -1.0];
     final round = sides.fold(0.0, (sum, one) => sum + one);
     if (sides.isEmpty || sides.any((one) => one < 0) || round <= 0) return shape;
     final long = shape.computeMetrics().fold(0.0, (sum, one) => sum + one.length), pieces = long / round * sides.length;
@@ -653,6 +775,7 @@ class _Reader {
       case 'line' || 'polyline' || 'polygon':
         double at(String name, double whole) => lengthOf(part.values[name], whole: whole, letter: wear.letter) ?? 0;
         final isLine = part.name == 'line';
+        if (!isLine) _stepAlong(part, part.values['points'] ?? '');
         final numbers = isLine ? [at('x1', _view.width), at('y1', _view.height), at('x2', _view.width), at('y2', _view.height)] : numbersIn(part.values['points'] ?? '');
         if (numbers.length < 4) return;
         // The same as a path.
@@ -690,7 +813,7 @@ class _Reader {
       ..rotate(radians)
       ..scale(scale)
       ..translate(-(turn.a * x + turn.e), -(turn.d * y + turn.f));
-    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _canvas.clipRect(Offset.zero & Size(width, height));
+    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _clipTo(Offset.zero & Size(width, height));
     _canvas.transform(turn.matrix);
     _view = box?.size ?? Size(width, height);
     for (final one in mark.parts) {
@@ -735,7 +858,7 @@ class _Reader {
     final values = <String, String>{}, seen = <Part>{};
     Part? holder;
     for (Part? one = part; one != null; one = _shownBy(one)) {
-      _step();
+      _step(1 + one.values.length ~/ 10 + one.parts.length ~/ 50);
       if (!seen.add(one)) throw _inItself;
       one.values.forEach((key, value) => values.putIfAbsent(key, () => value));
       if (holder == null && hasInside(one)) holder = one;
@@ -757,8 +880,9 @@ class _Reader {
       final at = max(stops.lastOrNull ?? 0.0, (lengthOf(stop.values['offset'], whole: 1) ?? 0).clamp(0.0, 1.0));
       final own = colour.withValues(alpha: colour.a * alpha);
       // Between two colours that let through more and less, it goes on as the web does it: each by itself.
-      if (colours.isNotEmpty && colours.last.a != own.a && at > stops.last) {
+      if (holder.parts.length < 100 && colours.isNotEmpty && colours.last.a != own.a && at > stops.last) {
         final from = colours.last, start = stops.last;
+        _step();
         for (var i = 1; i < 12; i++) {
           double part(double a, double b) => a + (b - a) * i / 12;
           colours.add(Color.from(alpha: part(from.a, own.a), red: part(from.r, own.r), green: part(from.g, own.g), blue: part(from.b, own.b)));
@@ -773,11 +897,12 @@ class _Reader {
 
   ui.Gradient? _shaderOf(_Fade fade, Rect bounds) {
     final values = fade.values, isOwn = values['gradientUnits'] == 'userSpaceOnUse';
+    _step(fade.stops.length ~/ 10);
     if (!isOwn && bounds.isEmpty) return null;
     final whole = isOwn ? _view : const Size(1, 1);
     double x(String name, String other) => lengthOf(values[name] ?? other, whole: whole.width) ?? 0;
     double y(String name, String other) => lengthOf(values[name] ?? other, whole: whole.height) ?? 0;
-    var turn = Turn.read(values['gradientTransform']);
+    var turn = _turnIn(values['gradientTransform']);
     if (!isOwn) turn = Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).after(turn);
     if (turn.isFlat) return null;
     final tile = switch (values['spreadMethod']) { 'reflect' => TileMode.mirror, 'repeat' => TileMode.repeated, _ => TileMode.clamp };
@@ -807,7 +932,7 @@ class _Reader {
     double x(String name) => (lengthOf(values[name], whole: whole.width) ?? 0) * (isOwn ? 1 : bounds.width);
     double y(String name) => (lengthOf(values[name], whole: whole.height) ?? 0) * (isOwn ? 1 : bounds.height);
     final width = x('width'), height = y('height'), left = x('x') + (isOwn ? 0 : bounds.left), top = y('y') + (isOwn ? 0 : bounds.top);
-    final turn = Turn.read(values['patternTransform']);
+    final turn = _turnIn(values['patternTransform']);
     if (width > 0 && height > 0 && !turn.isFlat) {
       // Which tiles are needed: where the corners of the shape are in the pattern.
       final back = turn.back;
@@ -823,10 +948,13 @@ class _Reader {
         _missing.add('a very fine pattern');
       } else {
         _tiles += count;
-        final before = _view, box = _boxOf(holder), alphaNow = _alpha, placeNow = _place, coveredNow = _covered;
+        final before = _view, box = _boxOf(holder), alphaNow = _alpha, placeNow = _place, pointNow = _point;
+        final coveredNow = _covered, seenNow = _seen, inkedNow = _inked, workNow = _work;
+        final size = _sizeOf(_canvas) * turn.size;
         final wear = _lookOf(holder, Wearing()).wear;
         final behind = box == null && values['patternContentUnits'] != 'objectBoundingBox' ? _behind(holder, wear, Size(width, height)) : null;
         _place = Size(width, height);
+        _point /= max(1e-6, size);
         final tile = _record(() {
           // An edge that is not smooth, because the next one would show through between two of them.
           _canvas.clipRect(Offset.zero & Size(width, height), doAntiAlias: false);
@@ -842,13 +970,19 @@ class _Reader {
         _view = before;
         _alpha = alphaNow;
         _place = placeNow;
-        final size = _sizeOf(_canvas) * turn.size;
-        _covered = coveredNow + (_covered - coveredNow) * count * size * size;
-        _cover(bounds, 0.25);
+        _point = pointNow;
+        // Each tile paints all that is in it.
+        _step((_work - workNow) * count ~/ 8);
+        final all = (_covered - coveredNow) * count * size * size;
+        _covered = coveredNow;
+        _seen = seenNow;
+        _spend(all);
+        _inked = inkedNow;
+        _cover(bounds, 0.25, path: shape);
+        _ink(bounds);
         _pieces.add(tile);
-        _canvas
-          ..save()
-          ..clipPath(shape);
+        _canvas.save();
+        _clip(shape);
         if (alpha < 1) _canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
         if (behind != null) _canvas.drawColor(behind, BlendMode.srcOver);
         _canvas.transform(turn.matrix);
@@ -885,18 +1019,36 @@ class _Reader {
 
   // ---- Clips.
 
-  /// `null` when there is none with this name. Nothing shows in an empty one.
-  Path? _clipOf(String id, Rect Function()? boundsOf) {
+  /// So many corners can two shapes have that are put together. More of them can take minutes when they cross each other often.
+  static const _mostJoined = 100;
+  final _joining = Stopwatch();
+
+  /// `null` when that would take too long.
+  Path? _join(PathOperation how, Path one, Path other) {
+    final corners = _cornersOf(one) + _cornersOf(other);
+    if (corners > _mostJoined || _joining.elapsedMilliseconds > 300) return null;
+    _step(10);
+    _joining.start();
+    try {
+      return _count(Path.combine(how, one, other), corners);
+    } finally {
+      _joining.stop();
+    }
+  }
+
+  /// All of these are clips on each other. `null` when there is none with this name. Nothing shows in an empty one.
+  List<Path>? _clipOf(String id, Rect Function()? boundsOf) {
     final part = _ids[id];
     if (part == null || part.name != 'clipPath') return null;
-    if (_clips[id] case final known?) {
+    if (_clips.containsKey(id)) {
       _step(_lettersOf[id]! ~/ 20);
-      return known;
+      return _clips[id];
     }
     if (!_open.add(part)) throw _inItself;
     final look = _lookOf(part, Wearing()), isBySize = part.values['clipPathUnits'] == 'objectBoundingBox';
     final lettersNow = _letters;
-    var whole = Path(), isFirst = true;
+    // `isRound` when it goes around once, in the direction of the clock.
+    final shapes = <({Path path, List<Path> inner, bool isRound})>[];
     void add(Part one, Wearing around, Turn turn) {
       _step();
       final Part shape;
@@ -904,7 +1056,7 @@ class _Reader {
         final shown = _shownBy(one);
         if (shown == null) return;
         final (:wear, :own) = _lookOf(one, around);
-        turn = turn.after(Turn.read(own['transform'])).after(Turn.move(_across(one, 'x', wear) ?? 0, _down(one, 'y', wear) ?? 0));
+        turn = turn.after(_turnIn(own['transform'])).after(Turn.move(_across(one, 'x', wear) ?? 0, _down(one, 'y', wear) ?? 0));
         (shape, around) = (shown, wear);
       } else {
         shape = one;
@@ -914,20 +1066,18 @@ class _Reader {
         return;
       }
       final (:wear, :own) = _lookOf(shape, around);
-      if (own['display'] == 'none' || !wear.isVisible) return;
-      final path = _pathOf(shape, wear), ownTurn = turn.after(Turn.read(own['transform']));
+      // A line has no inside.
+      if (own['display'] == 'none' || !wear.isVisible || shape.name == 'line') return;
+      final path = _pathOf(shape, wear), ownTurn = turn.after(_turnIn(own['transform']));
       if (path == null || ownTurn.isFlat) return;
-      path.fillType = wear.isClipEvenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
-      var placed = identical(ownTurn, Turn.none) ? path : path.transform(ownTurn.matrix);
-      if (idIn(own['clip-path']) case final inner?) {
-        if (_clipOf(inner, path.getBounds) case final clip?) placed = Path.combine(PathOperation.intersect, placed, clip.transform(ownTurn.matrix));
-      }
-      whole = isFirst ? placed : Path.combine(PathOperation.union, whole, placed);
-      isFirst = false;
-      _step(10);
+      Path into(Path path) => _count(path.transform(ownTurn.matrix), _cornersOf(path));
+      final isRound = const {'rect', 'circle', 'ellipse'}.contains(shape.name) && ownTurn.a * ownTurn.d > ownTurn.b * ownTurn.c;
+      final placed = into(path)..fillType = wear.isClipEvenOdd && !isRound ? PathFillType.evenOdd : PathFillType.nonZero;
+      final inner = switch (idIn(own['clip-path'])) { null => null, final inner => _clipOf(inner, path.getBounds) };
+      shapes.add((path: placed, inner: [...?inner?.map(into)], isRound: isRound));
     }
 
-    var turn = Turn.read(look.own['transform']);
+    var turn = _turnIn(look.own['transform']);
     if (isBySize) {
       final bounds = boundsOf?.call();
       if (bounds == null) {
@@ -940,15 +1090,46 @@ class _Reader {
     for (final one in part.parts) {
       add(one, look.wear, turn);
     }
-    if (idIn(look.own['clip-path']) case final outer?) {
-      if (_clipOf(outer, boundsOf) case final clip?) whole = Path.combine(PathOperation.intersect, whole, clip);
-    }
+    final whole = switch (shapes) { [] => [Path()], [(:final path, :final inner, isRound: _)] => [path, ...inner], _ => _together(shapes) };
+    final outer = switch (idIn(look.own['clip-path'])) { null => null, final outer => _clipOf(outer, boundsOf) };
+    final clips = whole == null && outer == null ? null : [...?whole, ...?outer];
+    if (whole == null) _missing.add('a clip of many corners');
+    // Each can be in the next, and then grows with it.
+    _step((clips?.length ?? 0) ~/ 2);
     _open.remove(part);
     if (!isBySize) {
-      _clips[id] = whole;
-      _lettersOf[id] = _letters - lettersNow;
+      _clips[id] = clips;
+      _lettersOf[id] = _letters - lettersNow + 10 * (clips?.length ?? 0);
     }
-    return whole;
+    return clips;
+  }
+
+  /// Several shapes as one. `null` when that would take too long.
+  List<Path>? _together(List<({Path path, List<Path> inner, bool isRound})> shapes) {
+    final whole = Path(), places = <Rect>[];
+    var corners = 0, areRound = true;
+    Path? joined;
+    for (final (:path, :inner, :isRound) in shapes) {
+      Path? own = path;
+      for (final one in inner) {
+        own = own == null ? null : _join(PathOperation.intersect, own, one);
+      }
+      if (own == null) return null;
+      _step(places.length ~/ 20);
+      final bounds = own.getBounds(), isOnRound = areRound && isRound && inner.isEmpty;
+      // Those that go around in the same direction can lie on each other, and any others beside each other.
+      if (joined == null && (isOnRound || places.isEmpty || own.fillType == whole.fillType && !places.any(bounds.overlaps))) {
+        if (places.isEmpty) whole.fillType = own.fillType;
+        whole.addPath(own, Offset.zero);
+        corners += _cornersOf(own);
+        areRound = isOnRound;
+      } else {
+        joined = _join(PathOperation.union, joined ?? _count(whole, corners), own);
+        if (joined == null) return null;
+      }
+      places.add(bounds);
+    }
+    return [joined ?? _count(whole, corners)];
   }
 
   // ---- Masks.
@@ -970,18 +1151,19 @@ class _Reader {
   static const _bright = ColorFilter.matrix([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0, 0]);
 
   /// Takes away from the layer that is painted now what a mask does not show.
-  void _hide(Part mask, Rect? bounds) {
+  void _hide(Part mask, Rect? bounds, Rect? size) {
     if (!_open.add(mask)) throw _inItself;
     final isAlpha = _lookOf(mask, Wearing()).own['mask-type'] == 'alpha', region = _regionOf(mask, 'maskUnits', bounds);
     final paint = Paint()..blendMode = BlendMode.dstIn;
     if (!isAlpha) paint.colorFilter = _bright;
-    _cover(Offset.zero & const Size(1e9, 1e9), 0.25);
+    _cover(size ?? _all, 4, isLayer: true);
+    _deepest = max(_deepest, ++_nested);
     _canvas
       ..saveLayer(null, paint)
       ..save();
     // What lets through is as bright as on black.
     if (!isAlpha) _canvas.drawColor(const Color(0xff000000), BlendMode.src);
-    if (region != null) _canvas.clipRect(region);
+    if (region != null) _clipTo(region);
     final isBySize = mask.values['maskContentUnits'] == 'objectBoundingBox';
     if (isBySize && bounds != null) _canvas.transform(Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).matrix);
     if (isBySize && bounds == null) _missing.add('a mask by the size of a group');
@@ -993,34 +1175,54 @@ class _Reader {
     _canvas
       ..restore()
       ..restore();
+    _nested--;
     _open.remove(mask);
   }
 
   // ---- Filters.
 
-  /// Keeps what is painted from now on, until the function that it gives is called.
-  void Function(Canvas canvas) Function() _keep() {
-    final outer = _canvas, turn = _turnOf(outer), recorder = ui.PictureRecorder(), work = _work, covered = _covered;
+  /// Keeps what is painted from now on, until the function that it gives is called. `inked` is where something is.
+  ({Made made, Rect? inked}) Function() _keep() {
+    final outer = _canvas, turn = _turnOf(outer), recorder = ui.PictureRecorder();
+    final work = _work, covered = _covered, nested = _nested, deepest = _deepest, outerInk = _inked;
     // As large as it will be, for all that depends on its size.
     _canvas = Canvas(recorder)..transform(turn.matrix);
+    _deepest = nested;
+    _inked = null;
     return () {
+      final inked = _inked;
+      _inked = outerInk;
       _canvas = outer;
-      final picture = recorder.endRecording(), workOfIt = _work - work, coveredByIt = _covered - covered;
+      final picture = recorder.endRecording(), workOfIt = _work - work, coveredByIt = _covered - covered, deep = _deepest - nested;
       _pieces.add(picture);
+      _deepest = max(deepest, _deepest);
       // It was counted once, and can be painted more often or never.
       _covered = covered;
-      return (canvas) {
-        _step(1 + workOfIt);
-        if ((_covered += coveredByIt) > _allowed) throw _tooMuch;
+      final Made made = (cost: 1, deep: deep, paint: (canvas, _) {
+        // To paint it again is much less than to read it.
+        _step(1 + workOfIt ~/ 8);
+        _spend(coveredByIt);
         if (turn.isFlat) return;
         canvas
           ..save()
           ..transform(turn.back.matrix)
           ..drawPicture(picture)
           ..restore();
-      };
+      });
+      return (made: made, inked: inked);
     };
   }
+
+  /// The steps of each filter, and how much work it is to read them once more.
+  final _steps = <Part, ({List<Part> steps, int work, Around? reach})>{};
+  ({List<Part> steps, int work, Around? reach}) _stepsOf(Part filter) => _steps[filter] ??= () {
+    final all = _joined(filter, (one) => one.parts.any((step) => step.name.startsWith('fe'))).$2.parts;
+    final steps = all.where((one) => one.name.startsWith('fe')).take(mostSteps + 1).toList();
+    int long(Part one) => one.values.entries.fold(0, (sum, value) => value.key == 'style' ? sum : sum + value.value.length);
+    // Such a one is not painted.
+    if (steps.length > mostSteps) return (steps: steps, reach: null, work: 1);
+    return (steps: steps, reach: reachOf(steps), work: steps.fold(0, (sum, one) => sum + 1 + one.parts.length ~/ 5 + long(one) ~/ 50));
+  }();
 
   /// Everything painted until the function that it gives is called goes through a filter.
   void Function() _filter(Part part, Rect Function()? boundsOf) {
@@ -1028,23 +1230,46 @@ class _Reader {
     _open.remove(part);
     final done = _keep();
     return () {
-      final source = done(), region = _regionOf(part, 'filterUnits', boundsOf?.call());
+      final (made: source, :inked) = done();
+      final region = _regionOf(part, 'filterUnits', boundsOf?.call());
+      final (:steps, :work, :reach) = _stepsOf(part);
+      _step(work);
       if (!_open.add(part)) throw _inItself;
+      final place = reach == null || !_isUpright ? region : _within(region, inked, reach);
+      if (place != null && place.isEmpty) {
+        _open.remove(part);
+        return;
+      }
       final made = filtered(
-        _joined(part, (one) => one.parts.any((step) => step.name.startsWith('fe'))).$2.parts.toList(), part,
-        source: source, pictureOf: _shownIn, region: region, onLayer: (weight) => _cover(region ?? Offset.zero & const Size(1e9, 1e9), weight),
+        steps, part, widest: 500 * _point / max(1e-6, _sizeOf(_canvas)), source: source, pictureOf: _shownIn, region: region, said: (one) => _saidOf(one).own, onStep: _step,
+        // What is slanted is painted upright first, on a larger place.
+        onLayer: (weight, beyond) => _cover(place ?? _all, _isUpright ? weight : 3 * weight, beyond: beyond, isLayer: true),
       );
       _open.remove(part);
-      if (region == null) _layers += max(0, (made?.cost ?? 0) - 1);
-      if (made == null || _layers > _mostLayers) {
+      final layers = made?.cost ?? 0;
+      place == null ? _layers += max(0, layers - 1) : _smallLayers += layers;
+      if (made == null || _layers > _mostLayers || _smallLayers > _mostSmallLayers || _nested + made.deep > _mostNested) {
         _missing.add('filters');
-        return source(_canvas);
+        if (inked != null) _inked = _inked?.expandToInclude(inked) ?? inked;
+        return source.paint(_canvas, (across: 0, down: 0));
       }
+      _deepest = max(_deepest, _nested + made.deep);
       _canvas.save();
-      if (region != null) _canvas.clipRect(region);
-      made.paint(_canvas);
+      if (place != null) _clipTo(place);
+      _ink(place ?? _all);
+      made.paint(_canvas, (across: 0, down: 0));
       _canvas.restore();
     };
+  }
+
+  /// The part of `region` in which something can be, `reach` around what is on the screen in `inked`. A layer that is
+  /// as large as what is in it is as much less work.
+  Rect? _within(Rect? region, Rect? inked, Around reach) {
+    if (inked == null) return Rect.zero;
+    final turn = _turnOf(_canvas);
+    if (!inked.isFinite || turn.isFlat) return region;
+    final own = turn.back.around(inked.inflate(2)), place = Rect.fromLTRB(own.left - reach.across, own.top - reach.down, own.right + reach.across, own.bottom + reach.down);
+    return !place.isFinite ? region : region == null ? place : place.intersect(region);
   }
 
   /// A part of the file as one step of a filter. Cairo puts whole plots together like this.
@@ -1053,10 +1278,10 @@ class _Reader {
     if (shown == null) return null;
     final place = Offset(_across(image, 'x', wear) ?? 0, _down(image, 'y', wear) ?? 0), done = _keep();
     final width = _across(image, 'width', wear), height = _down(image, 'height', wear);
-    if (width != null && height != null) _canvas.clipRect(place & Size(max(0, width), max(0, height)));
+    if (width != null && height != null) _clipTo(place & Size(max(0, width), max(0, height)));
     _canvas.translate(place.dx, place.dy);
     _draw(shown, wear);
-    return (paint: done(), cost: 1);
+    return done().made;
   }
 
   // ---- Pictures.
@@ -1070,15 +1295,19 @@ class _Reader {
     if (place.isEmpty) return;
     final (turn, isSlice) = _into(Offset.zero & own, place.size, part.values['preserveAspectRatio']);
     final size = _sizeOf(_canvas) * turn.size;
-    _cover(place, 1);
+    final quality = wear.isSharp ? FilterQuality.none : size < 0.7 ? FilterQuality.medium : FilterQuality.low;
+    _cover(place, (_isUpright ? 1 : 2) * switch (quality) { FilterQuality.none => 2.5, FilterQuality.low => 5.0, _ => 10.0 });
+    // Smaller ones of a large one are made each time.
+    if (quality == FilterQuality.medium && image.width * image.height > 1000000) _spend((image.width * image.height > 8000000 ? image.width * image.height / 4 : 40000) * _point * _point);
+    _ink(place);
     _canvas.save();
-    if (isSlice) _canvas.clipRect(place);
+    if (isSlice) _clipTo(place);
     _canvas
       ..translate(place.left, place.top)
       ..transform(turn.matrix)
       ..drawImage(image, Offset.zero, Paint()
         ..color = Color.fromRGBO(0, 0, 0, _alpha)
-        ..filterQuality = wear.isSharp ? FilterQuality.none : size < 0.7 ? FilterQuality.medium : FilterQuality.low)
+        ..filterQuality = quality)
       ..restore();
     _painted++;
   });
@@ -1129,17 +1358,38 @@ class _Reader {
       if (_patternOf(ink) != null) _missing.add('patterns on words');
       final paint = isLine ? _strokeOf(wear, alpha, bounds) : _paintOf(ink, alpha, bounds);
       if (paint == null) continue;
+      // Around letters, one that is much thicker than they are takes seconds.
+      if (isLine && paint.strokeWidth > 10 * wear.letter) {
+        _missing.add('a line that is far too large');
+        continue;
+      }
       _painted++;
-      _cover(Offset.zero & Size(wear.letter * 0.6, wear.letter), _weightOf(paint) * words.run.text.length, line: isLine ? paint.strokeWidth : null);
+      _cover(Offset.zero & Size(wear.letter * 0.6, wear.letter), _weightOf(paint, ink) * words.run.text.length, line: isLine ? paint.strokeWidth : null);
+      // A letter can reach out of its place.
+      _ink(bounds, 2 * wear.letter + (isLine ? paint.strokeWidth * max(1, paint.strokeMiterLimit) : 0));
       words.paint(_canvas, at, paint);
     }
   }
 
-  static final _spaces = RegExp(r'[ \t\r\n]+');
+  static final _spaces = RegExp(r'[ \t\r\n]+'), _between = RegExp(r'[\s,]+');
+
+  static const _longestRun = 5000;
+
+  /// So many letters of a text can have places of their own.
+  static const _mostPlaces = 2000;
+
+  /// The places that a text says for its letters.
+  List<String> _placesOf(Part part, String name) {
+    final text = part.values[name];
+    if (text == null) return const [];
+    final places = text.substring(0, min(text.length, _mostPlaces * 20)).split(_between).take(_mostPlaces).toList();
+    _step(text.length < 100 ? 0 : 1 + places.length ~/ 10);
+    return places;
+  }
 
   void _collect(Part part, Wearing wear, List<_Run> runs, _Pen pen) {
     List<double> places(String name, double whole) => [
-      for (final one in (part.values[name] ?? '').split(RegExp(r'[\s,]+')).take(2000)) ?lengthOf(one, whole: whole, letter: wear.letter),
+      for (final one in _placesOf(part, name)) ?lengthOf(one, whole: whole, letter: wear.letter),
     ];
     final x = places('x', _view.width), y = places('y', _view.height), dx = places('dx', _view.width), dy = places('dy', _view.height);
     if (part.values['rotate'] != null) _missing.add('letters that are turned one by one');
@@ -1151,7 +1401,12 @@ class _Reader {
     var place = 0;
     void add(String text) {
       if (text.isEmpty) return;
-      _step(20 + text.length ~/ 4);
+      if (text.length > _longestRun) {
+        _missing.add('some of its many words');
+        text = text.substring(0, _longestRun);
+      }
+      // Letters that go to the right and to the left, and marks on each other, take longer the more there are.
+      _step(20 + text.length ~/ 4 + text.length * text.length ~/ 5000);
       runs.add(_Run(text, wear, pen.x, pen.y, pen.dx, pen.dy));
       pen
         ..x = null
@@ -1163,6 +1418,7 @@ class _Reader {
     for (final one in part.inside) {
       switch (one) {
         case String():
+          _step(one.length ~/ 100);
           var text = one.replaceAll(wear.keepsSpaces ? RegExp(r'[\t\r\n]') : _spaces, ' ');
           if (!wear.keepsSpaces && pen.isAfterSpace) text = text.trimLeft();
           if (text.isEmpty) continue;
