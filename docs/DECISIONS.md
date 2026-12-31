@@ -1204,3 +1204,13 @@ Asked for by the owner and agreed to from a drawing. Only for the app.
 - **Who never moved an area gets these places. Who did keeps their own,** and "Put everything back" gives the new ones.
 - **A card can be left again** with a click beside the cards, or with Escape. The step stays on the right, because an empty area would help nobody.
 - **Known limit:** the web page does not know folded areas. It shows them open, and forgets that they were folded when somebody moves one there.
+
+### D68. The window has our own top row, and results can be copied and saved (31 December 2026)
+Asked for by the owner and agreed to after trying it on Windows. Only for the app.
+
+- **The grey bar of the system is gone.** The tabs of the projects are in the top row, with the logo at the left and minimize, maximize and close at the right. On a Mac, the three round buttons of the system stay.
+- **The system still moves and sizes the window,** so edges, double clicks and the window menu work as everywhere.
+- **Two signs copy and save what shows:** a picture as a picture, a table as rows that a spreadsheet takes, or as a CSV file. They stand above the result and on the cards of a view.
+- **The core makes the rows, not the app,** so any launcher can offer the same (`docs/DOOR.md`).
+- **Searching in text and a menu for the right mouse button come later.**
+- **Known limits:** folders, tries of the scratchpad, pictures in a story and small charts on the canvas have no such signs yet. A cell that begins with `=` is written as it is, and a spreadsheet can take it for a formula. The Mac was never tried.
