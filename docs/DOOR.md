@@ -107,6 +107,8 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 |---|---|
 | `GET /steps/{step}/rows` | `?result=&from=&most=&past=`: some rows of a table. |
 | `POST /steps/{step}/rows` | `Sifting`: the same, sorted or only some of them. If that means reading a lot, it says so first and wants `knows: true`. |
+| `POST /steps/{step}/copy` | `{ result?, past?, sift, knows? }`: the start of a table as text with tabs, to paste it elsewhere: `{ text, rows, has_more }`. At most 100,000 rows and 8 MB, and always whole rows. Reading a lot asks first, except for the start of the table as it is. |
+| `POST /steps/{step}/csv` | The same question. All rows as a CSV file, in the order and with the filters of `sift`, and each value as it is. As with `rows`, a lot to read is `{ asks }` first, and wants `knows: true`. The file comes in pieces. If it breaks off, the answer ends without its end, and nobody may take that for the whole table. |
 | `POST /steps/{step}/values` | `Column`: which values a column has. |
 | `GET /steps/{step}/drawn` | `Layer`: one layer of a chart from a table. |
 | `GET /steps/{step}/text` | `?result=&past=`. A text. |
