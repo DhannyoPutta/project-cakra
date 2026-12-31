@@ -9,12 +9,16 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'above.dart';
+import 'button.dart' show Shape;
 import 'pick.dart';
 import 'press.dart';
 
 class Act {
-  const Act(this.words, {required this.onPick, this.isOff = false, this.isApart = false});
+  const Act(this.words, {required this.onPick, this.sign, this.isOff = false, this.isApart = false});
   final String words;
+
+  /// One of `Signs`, where a button beside has the same.
+  final String? sign;
   final VoidCallback onPick;
 
   /// It stays in reach of the keyboard and does nothing.
@@ -235,10 +239,10 @@ class PopupRule extends StatelessWidget {
 
 /// How a line looks. `Item` can be pressed.
 class ItemFace extends StatelessWidget {
-  const ItemFace(this.words, {super.key, this.isOff = false, this.isAt = false, this.isCode = false, this.more, this.below});
+  const ItemFace(this.words, {super.key, this.sign, this.isOff = false, this.isAt = false, this.isCode = false, this.more, this.below});
   final String words;
   final bool isOff, isAt, isCode;
-  final String? more, below;
+  final String? sign, more, below;
 
   @override
   Widget build(BuildContext context) {
@@ -247,9 +251,10 @@ class ItemFace extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: Heights.item), padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
       decoration: BoxDecoration(color: isAt && !isOff ? colours.picked : null, borderRadius: BorderRadius.circular(Shapes.roundItem)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-        Row(spacing: Gaps.l, children: [
+        Row(children: [
+          if (sign case final sign?) Padding(padding: const EdgeInsets.only(right: Gaps.s), child: Shape(sign, colour: soft)),
           Expanded(child: Text(words, style: look.words(size: Fonts.calm, line: Fonts.line, colour: isOff ? colours.onOff : null, isCode: isCode))),
-          if (more case final more?) Text(more, style: look.words(size: Fonts.small, line: Fonts.line, colour: soft)),
+          if (more case final more?) Padding(padding: const EdgeInsets.only(left: Gaps.l), child: Text(more, style: look.words(size: Fonts.small, line: Fonts.line, colour: soft))),
         ]),
         if (below case final below?) Text(below, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: soft, isCode: true)),
       ]),

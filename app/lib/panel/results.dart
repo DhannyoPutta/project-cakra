@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import '../core/door.dart';
 import '../core/here.dart';
 import '../giving/give_buttons.dart';
+import '../giving/give_menu.dart';
 import '../giving/giving.dart';
 import '../giving/of_step.dart';
 import '../history/history.dart';
@@ -153,8 +154,8 @@ class _Shown extends StatelessWidget {
       what: _what, load: (server, signal) => server.read(step.name, 'text', about: {'result': result.name}, signal: signal),
       builder: (context, value, problem) => problem != null ? Results._box(Note(sentence(problem))) : value == null ? _nothing : _textOf(context, value),
     ),
-    'picture' when result.type == 'svg' => _with(_head(context), _page()),
-    'picture' => _with(_head(context), _picture()),
+    'picture' when result.type == 'svg' => _with(_head(context), _page(give: giveOf(Here.of(context), step, result))),
+    'picture' => _with(_head(context), _picture(giveOf(Here.of(context), step, result))),
     'page' => _with(_head(context), _page()),
     'file' => _only(context, 'A file that the board cannot show (${result.type}).'),
     _ => _only(context, 'A folder. The board cannot show it yet.'),
@@ -176,20 +177,21 @@ class _Shown extends StatelessWidget {
     ]);
   }
 
-  Widget _picture() => Load<Uint8List>(
+  Widget _picture(Give? give) => Load<Uint8List>(
     what: _what, load: (server, signal) => server.fetchFile(step.name, result.name, signal: signal),
     builder: (context, bytes, problem) {
       if (problem != null) return Results._box(Note(sentence(problem)));
       if (bytes == null) return _nothing;
       return _asHigh((high) => Align(alignment: Alignment.centerLeft, child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: high),
-        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(bytes, words: '${result.name} of ${step.name}')),
+        child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: GiveMenu(give: give, child: Photo(bytes, words: '${result.name} of ${step.name}'))),
       )));
     },
   );
 
-  Widget _page() => _asHigh((high) => ClipRRect(
+  /// The viewer of a page has a menu of its own.
+  Widget _page({Give? give}) => _asHigh((high) => ClipRRect(
     borderRadius: BorderRadius.circular(Shapes.roundWell),
-    child: SizedBox(height: high, child: Semantics(container: true, label: '${result.name} of ${step.name}', child: page(step, result))),
+    child: SizedBox(height: high, child: Semantics(container: true, label: '${result.name} of ${step.name}', child: give == null ? page(step, result) : GiveMenu(give: give, child: page(step, result)))),
   ));
 }

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart' as widgets show Column;
 
 import '../core/here.dart';
 import '../equations/equation.dart';
+import '../giving/give_menu.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
@@ -187,7 +188,9 @@ class _Picture extends StatelessWidget {
       what: 'picture $name', load: (server, signal) => server.fetchPicture(name, signal: signal),
       builder: (context, bytes, problem) {
         if (problem != null) return _Chip([namedSpan(sentence(problem))], colour: look.colours.extreme);
-        return bytes == null ? const SizedBox.shrink() : OwnPicture(bytes, words: words);
+        if (bytes == null) return const SizedBox.shrink();
+        final title = name.replaceFirst(RegExp(r'\.[^.]*$'), '');
+        return OwnPicture(bytes, words: words, give: givePicture(bytes, what: ('picture', name), name: title, about: words.isEmpty ? title : words));
       },
     );
   }

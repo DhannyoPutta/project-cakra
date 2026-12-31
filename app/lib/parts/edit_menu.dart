@@ -108,7 +108,7 @@ class EditMenuState extends State<EditMenu> {
       cursor: act.isOff ? SystemMouseCursors.basic : SystemMouseCursors.click, onHover: (_) => i == _at ? null : setState(() => _at = i),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: () => _pick(act),
-        child: ExcludeSemantics(child: ItemFace(act.words, isOff: act.isOff, isAt: i == _at)),
+        child: ExcludeSemantics(child: ItemFace(act.words, sign: act.sign, isOff: act.isOff, isAt: i == _at)),
       ),
     ),
   );

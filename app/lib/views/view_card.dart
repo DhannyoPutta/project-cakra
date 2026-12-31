@@ -10,6 +10,9 @@ import 'package:flutter/widgets.dart';
 import '../canvas/cards.dart' show hasMistake;
 import '../core/door.dart';
 import '../core/here.dart';
+import '../giving/give_buttons.dart' show Give;
+import '../giving/give_menu.dart';
+import '../giving/of_step.dart' show fileOf;
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
@@ -561,8 +564,9 @@ class _Picture extends StatelessWidget {
       builder: (context, bytes, problem) {
         if (problem != null) return SoftWords(sentence(problem));
         if (bytes == null) return const SizedBox();
-        if (own.type == 'svg') return parts.page(context, (step: step.name, result: name, type: own.type, bytes: bytes));
-        return OwnPicture(bytes, words: '$name of ${step.name}');
+        final about = '$name of ${step.name}', give = givePicture(bytes, what: (step.name, name, 'on a card'), name: fileOf(step, name, ''), about: about);
+        if (own.type == 'svg') return GiveMenu(give: give, child: parts.page(context, (step: step.name, result: name, type: own.type, bytes: bytes)));
+        return OwnPicture(bytes, words: about, give: give);
       },
     );
   }
@@ -570,14 +574,17 @@ class _Picture extends StatelessWidget {
 
 /// A picture in its own size, as long as there is room.
 class OwnPicture extends StatelessWidget {
-  const OwnPicture(this.bytes, {super.key, required this.words});
+  const OwnPicture(this.bytes, {super.key, required this.words, this.give});
   final Uint8List bytes;
   final String words;
+
+  /// How it is copied and saved, behind the right button.
+  final Give? give;
 
   @override
   Widget build(BuildContext context) => Align(alignment: Alignment.topLeft, widthFactor: 1, heightFactor: 1, child: ConstrainedBox(
     constraints: const BoxConstraints(maxHeight: 420),
-    child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(bytes, words: words)),
+    child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: GiveMenu(give: give, child: Photo(bytes, words: words))),
   ));
 }
 

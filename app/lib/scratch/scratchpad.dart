@@ -11,6 +11,7 @@ import '../canvas/new_card.dart' show NameField;
 import '../core/door.dart';
 import '../core/here.dart';
 import '../editor/editor.dart';
+import '../giving/give_menu.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
@@ -399,7 +400,8 @@ class _Shot extends StatelessWidget {
     builder: (_, bytes, problem) {
       if (problem != null) return Note(sentence(problem));
       if (bytes == null) return const SizedBox.shrink();
-      return ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: Photo(bytes, words: 'Picture $number of try $id'));
+      final give = givePicture(bytes, what: ('try', id, ran.id, number), name: 'try-$id-$number', about: 'picture $number of try $id');
+      return ConstrainedBox(constraints: const BoxConstraints(maxHeight: 420), child: GiveMenu(give: give, child: Photo(bytes, words: 'Picture $number of try $id')));
     },
   );
 }

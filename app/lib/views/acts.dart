@@ -4,6 +4,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../giving/give_buttons.dart';
+import '../giving/give_menu.dart';
 import '../giving/of_card.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
@@ -74,7 +75,7 @@ class _ActsState extends State<Acts> {
     final Acts(:name, :about, :onChange, :onDelete, :saves, :what, :isSending) = widget;
     final open = _asked?.about == about ? _asked : null, isMenu = open?.is_ == 'menu', look = Look.of(context);
     _card.paper = look.colours.card;
-    final give = what == null || saves == null ? null : giveCard(_card, what: what, title: saves, about: name);
+    final give = saves == null ? null : giveCard(_card, what: what ?? (name, about), title: saves, about: name), hasSigns = give != null && what != null;
     final dots = onDelete == null ? null : Menu(
       words: 'More about $name', opener: _dots, isOpen: isMenu, onClose: () => _ask(null),
       items: [
@@ -84,8 +85,8 @@ class _ActsState extends State<Acts> {
       ],
       child: SignButton(words: 'More about $name', sign: Signs.more, isLow: true, isOpen: isMenu, focus: _dots, onPress: () => _ask(isMenu ? null : 'menu')),
     );
-    final more = give == null && dots == null ? null : Passing(
-      child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [if (give != null) GiveButtons(give), ?dots]),
+    final more = !hasSigns && dots == null ? null : Passing(
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [if (hasSigns) GiveButtons(give), ?dots]),
     );
     final below = switch (open?.is_) {
       'problem' => Semantics(liveRegion: true, child: Text(open!.why!, style: look.words(size: Fonts.calm, line: Fonts.line, colour: look.colours.note))),
@@ -99,6 +100,6 @@ class _ActsState extends State<Acts> {
       ]),
       _ => null,
     };
-    return Taking(isTaken: _card.isTaken, child: Builder(builder: (context) => widget.builder(context, _card, more, below)));
+    return Taking(isTaken: _card.isTaken, child: GiveMenu(give: give, child: Builder(builder: (context) => widget.builder(context, _card, more, below))));
   }
 }

@@ -49,7 +49,7 @@ Give? giveOf(Server server, Step step, Result result) {
   return Give(
     what: (server.past, step.name, name), kind: kind, about: '$name of ${step.name}',
     onCopy: switch (shows) {
-      'picture' => (giving) => giving.copy(() async => _copyPicture(await server.fetchFile(step.name, name))),
+      'picture' => (giving) => giving.copy(() async => copyPicture(await server.fetchFile(step.name, name))),
       'text' => (giving) => giving.copy(() => _copyText(server, step.name, name, isValue: isValue)),
       _ => null,
     },
@@ -59,7 +59,7 @@ Give? giveOf(Server server, Step step, Result result) {
   );
 }
 
-Future<Outcome> _copyPicture(Uint8List bytes) async {
+Future<Outcome> copyPicture(Uint8List bytes) async {
   if (isSvg(bytes)) {
     final (:drawing, :wrong) = await readSvg(bytes);
     if (drawing == null) throw Refusal('no_picture', 'This drawing cannot be copied: ${wrong ?? 'nobody knows why'}');

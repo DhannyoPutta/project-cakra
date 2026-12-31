@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'clean.dart';
 import 'core/door.dart' show wordsOf;
 import 'core/here.dart';
+import 'giving/give_menu.dart';
 import 'look/theme.dart';
 import 'panel/seen.dart' show Seen;
 import 'panel/sift.dart' show Rows;
@@ -86,7 +87,8 @@ Widget pictureOf(BuildContext context, ({String step, String? result, String wha
   builder: (context, bytes, problem) {
     if (problem != null) return Note(sentence(problem));
     if (bytes == null) return const SizedBox();
-    return isSvg(bytes) ? Drawn(bytes, words: picture.about) : OwnPicture(bytes, words: picture.about);
+    final give = givePicture(bytes, what: ('picture', picture.what), name: [picture.step, ?picture.result].join('-'), about: picture.about);
+    return isSvg(bytes) ? GiveMenu(give: give, child: Drawn(bytes, words: picture.about)) : OwnPicture(bytes, words: picture.about, give: give);
   },
 );
 
