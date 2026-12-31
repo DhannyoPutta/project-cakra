@@ -24,6 +24,12 @@ class Arranging extends Teller {
   String? get last => _last;
   String? _last;
 
+  /// All of them where they were at first, and open.
+  void putBack() {
+    _last = null;
+    _change(Arrangement.of(usual(), isHidden: false));
+  }
+
   /// All of them are folded for now, and come back as they were.
   bool get isHidden => _now.isHidden;
   Part get areas => _now.areas;

@@ -197,7 +197,7 @@ class ProjectsState extends State<Projects> {
   void _answer({required bool isLeft}) => _leaving?.isCompleted ?? true ? null : _leaving!.complete(isLeft);
 
   Future<bool> _leaveRuns() async {
-    final busy = await _busyNow();
+    final busy = await busyNow();
     if (!mounted || _running.isEmpty && busy.isEmpty) return true;
     _busy = busy;
     final leaving = Completer<bool>();
@@ -208,8 +208,8 @@ class ProjectsState extends State<Projects> {
     return isLeft;
   }
 
-  /// Only the core knows it, and it does not tell when that changes. One that does not answer keeps nobody here.
-  Future<List<String>> _busyNow() async {
+  /// The projects in whose terminal a program runs. Only the core knows it, and it does not tell when that changes. One that does not answer keeps nobody here.
+  Future<List<String>> busyNow() async {
     if (_following.lost != null || !(_following.row?.hasTerminal ?? false)) return const [];
     try {
       final said = await _following.door.get('/api/terminals').timeout(const Duration(seconds: 2));

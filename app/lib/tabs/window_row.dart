@@ -18,20 +18,21 @@ bool get _isMac => defaultTargetPlatform == TargetPlatform.macOS;
 
 /// In the corner at the top right, where every program has them: how the app looks, and what happens to the window.
 class WindowButtons extends StatelessWidget {
-  const WindowButtons({super.key, this.look});
+  const WindowButtons({super.key, this.settings, this.look});
 
-  /// The button for how the app looks, once somebody can choose that.
-  final Widget? look;
+  /// The buttons for the settings and for how the app looks, once somebody can choose that.
+  final Widget? settings, look;
 
   static const _gap = Gaps.s;
 
   /// How much of the row under them stays empty, up to the right edge of what is in the window.
-  static double get room => WindowButton.width + (_isMac ? 0 : _gap + 3 * WindowButton.width) - Gaps.l;
+  static double get room => 2 * WindowButton.width + (_isMac ? 0 : _gap + 3 * WindowButton.width) - Gaps.l;
 
   @override
   Widget build(BuildContext context) => Semantics(
     container: true, explicitChildNodes: true, label: 'Window',
     child: Row(mainAxisSize: MainAxisSize.min, children: [
+      ?settings,
       ?look,
       if (!_isMac) ...[
         const Grip(child: SizedBox(width: _gap, height: WindowButton.height)),

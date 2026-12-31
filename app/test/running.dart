@@ -19,6 +19,21 @@ class MadeCore implements Core {
   @override
   final Whole door = Whole();
   final _end = Completer<int>();
+
+  /// What the core has in its file, and what was changed. `wrong` is what it says instead.
+  final kept = <String, dynamic>{
+    'ask_from': 'extreme', 'time': null, 'memory': null, 'disk': null, 'terminal': false, 'file': '/home/you/.local/share/cakrawala/settings.toml', 'version': '0.1.0',
+  };
+  final changes = <Json>[];
+  Object? wrong;
+
+  @override
+  Future<Json> settings(Json changed) async {
+    if (wrong case final wrong?) throw wrong;
+    if (changed.isNotEmpty) changes.add(changed);
+    return {...kept..addAll(changed)};
+  }
+
   Object? wrongAtEnd;
 
   /// What was sent before it was stopped.

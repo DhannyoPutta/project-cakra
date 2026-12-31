@@ -76,9 +76,12 @@ Future<void> end(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('it is off until the user starts the board with it', (tester) async {
-    await show(tester, Terminal(shell: null, onLeave: () {}), size: const Size(760, 340));
-    expect(find.textContaining('close the app and start it with cakrawala-app --terminal', findRichText: true), findsOneWidget);
+  testWidgets('it is off until the user switches it on in the settings', (tester) async {
+    var count = 0;
+    await show(tester, Terminal(shell: null, onLeave: () {}, onSettings: () => count++), size: const Size(760, 340));
+    expect(find.textContaining('You can switch it on in the settings.', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('Open the settings'));
+    expect(count, 1);
     await see(tester, 'terminal_off');
   });
 

@@ -14,7 +14,7 @@ import 'package:flutter/widgets.dart';
 
 const steps = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
 
-/// The one of the window. It is 1 again the next time, because the core has no place to keep it.
+/// The one of the window. The core keeps it with the look (`main.dart`).
 final larger = Larger();
 
 class Larger extends ValueNotifier<double> {
@@ -27,8 +27,8 @@ class Larger extends ValueNotifier<double> {
     if (event is KeyUpEvent || !hasOwn || keys.isAltPressed) return KeyEventResult.ignored;
     switch (event.logicalKey) {
       // Plus has its own key in some countries, and needs Shift in others.
-      case LogicalKeyboardKey.equal || LogicalKeyboardKey.add || LogicalKeyboardKey.numpadAdd: _step(1);
-      case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract: _step(-1);
+      case LogicalKeyboardKey.equal || LogicalKeyboardKey.add || LogicalKeyboardKey.numpadAdd: go(1);
+      case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract: go(-1);
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0: value = 1;
       // In France, this key gives a zero only with Shift.
       case _ when event.physicalKey == PhysicalKeyboardKey.digit0: value = 1;
@@ -37,7 +37,13 @@ class Larger extends ValueNotifier<double> {
     return KeyEventResult.handled;
   }
 
-  void _step(int by) => value = steps[(steps.indexOf(value) + by).clamp(0, steps.length - 1)];
+  /// To the next step in this direction.
+  void go(int by) => value = steps[(steps.indexOf(value) + by).clamp(0, steps.length - 1)];
+
+  int get percent => (100 * value).round();
+
+  /// To the step that is closest to it.
+  set percent(int next) => value = steps.reduce((one, other) => (100 * other - next).abs() < (100 * one - next).abs() ? other : one);
 }
 
 /// What the app runs on.

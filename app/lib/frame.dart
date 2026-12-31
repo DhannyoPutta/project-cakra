@@ -9,12 +9,13 @@ import 'system/own_frame.dart';
 import 'tabs/window_row.dart';
 
 class App extends StatelessWidget {
-  const App({super.key, this.looks, this.child}) : isWindow = false, menu = null;
+  const App({super.key, this.looks, this.child}) : isWindow = false, menu = null, settings = null, above = null;
 
-  /// With what belongs to the window itself, in the row at the top (`WindowRow`). `menu` is the button for how it looks.
-  const App.window({super.key, this.looks, this.menu, this.child}) : isWindow = true;
+  /// With what belongs to the window itself, in the row at the top (`WindowRow`). `settings` and `menu` are the buttons for what one can choose,
+  /// and `above` lies over all but these.
+  const App.window({super.key, this.looks, this.settings, this.menu, this.above, this.child}) : isWindow = true;
   final Looks? looks;
-  final Widget? menu, child;
+  final Widget? settings, menu, above, child;
   final bool isWindow;
 
   @override
@@ -28,7 +29,8 @@ class App extends StatelessWidget {
         // The edge above the tabs, up to the buttons.
         if (isWindow) ...[
           Positioned(left: 0, right: WindowButtons.room + Gaps.l, top: 0, height: Gaps.s, child: const Grip()),
-          Positioned(right: 0, top: 0, child: WindowButtons(look: menu)),
+          if (above case final above?) Positioned.fill(child: above),
+          Positioned(right: 0, top: 0, child: WindowButtons(settings: settings, look: menu)),
         ],
       ]))),
     )));

@@ -12,7 +12,7 @@ import '../parts/swatches.dart';
 import 'row.dart';
 import 'window_row.dart';
 
-const _themes = [('dark', 'Dark'), ('light', 'Light'), ('computer', 'Same as this computer')];
+const themeWords = [('dark', 'Dark'), ('light', 'Light'), ('computer', 'Same as this computer')];
 
 class LookMenu extends StatefulWidget {
   const LookMenu(this.wearing, {super.key});
@@ -39,7 +39,7 @@ class _LookMenuState extends State<LookMenu> {
     return Popup(
       title: 'Theme', opener: _opener, isOpen: _isOpen, onClose: () => setState(() => _isOpen = false),
       children: [
-        Lines(words: 'Theme', all: _themes, value: looks.theme, onPick: (theme) => wearing.looks = wearing.looks.copy(theme: theme)),
+        Lines(words: 'Theme', all: themeWords, value: looks.theme, onPick: (theme) => wearing.looks = wearing.looks.copy(theme: theme)),
         const PopupRule(),
         const PopupTitle('Background of the canvas'),
         Swatches(

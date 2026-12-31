@@ -28,13 +28,57 @@ class Elsewhere implements Exception {
 }
 
 class Core {
-  Core._(this._process, this.door);
+  Core._(this._process, this.door, Stream<String> lines) {
+    lines.listen(_hear, onDone: _onEnd);
+    // One that has ended does not listen any more. `end` says so.
+    unawaited(_process.stdin.done.then((_) {}, onError: (_) {}));
+  }
 
   final Process _process;
   final Door door;
 
   /// When it ends, for whatever reason.
   late final Future<int> end = _process.exitCode;
+
+  final _asked = <int, Completer<Json>>{};
+  int _count = 0;
+
+  /// Changes these settings of the user, and gives all of them. Only we can do that, because it does not go through
+  /// the door (`docs/DOOR.md`).
+  Future<Json> settings(Json changed) async {
+    if (_isOver) throw _gone;
+    final id = ++_count, answer = _asked[id] = Completer<Json>();
+    _process.stdin.writeln(jsonEncode({'id': id, 'settings': changed}));
+    // Programs in a terminal that is switched off get a moment to end.
+    try {
+      return await answer.future.timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw _gone;
+    } finally {
+      _asked.remove(id);
+    }
+  }
+
+  static const _gone = Refusal('trouble', 'Cakrawala does not answer. It may have ended; then start it again');
+
+  void _hear(String line) {
+    try {
+      final said = jsonDecode(line) as Json, asked = _asked.remove(said['id']);
+      if (said case {'settings': final Json settings}) asked?.complete(settings);
+      if (said case {'problem': final String words}) asked?.completeError(Refusal('trouble', words));
+    } on Object {
+      // It says nothing else that we know.
+    }
+  }
+
+  bool _isOver = false;
+
+  void _onEnd() {
+    _isOver = true;
+    for (final asked in [..._asked.values]) {
+      if (!asked.isCompleted) asked.completeError(_gone);
+    }
+  }
 
   /// Without a folder, no project is open yet. A second start brings its folder to the core that is
   /// there. Throws `Elsewhere` then, or a `Refusal` if it does not start.
@@ -49,14 +93,14 @@ class Core {
     unawaited(process.stderr.drain<void>());
     final lines = process.stdout.transform(utf8.decoder).transform(const LineSplitter()).asBroadcastStream();
     final line = await lines.firstWhere((_) => true, orElse: () => '');
-    lines.listen((_) {});
     Json said = const {};
     try {
       said = jsonDecode(line) as Json;
     } on Object {
       // An older one does not know how to start for a launcher.
     }
-    if (said case {'door': _known, 'address': final String address, 'key': final String key}) return Core._(process, Door('$address/#key=$key'));
+    if (said case {'door': _known, 'address': final String address, 'key': final String key}) return Core._(process, Door('$address/#key=$key'), lines);
+    lines.listen((_) {});
     if (said case {'opened': final String words}) throw Elsewhere(words);
     if (said case {'problem': final String words}) throw Refusal('no_start', words);
     process.kill();

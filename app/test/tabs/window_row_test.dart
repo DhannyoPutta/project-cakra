@@ -148,8 +148,9 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final app = Running(tester);
     await app.open();
-    expect(find.byType(WindowButton), findsOne);
-    expect(tester.getRect(find.byType(WindowButton)).right, 1440);
+    // For the settings and the look.
+    expect(find.byType(WindowButton), findsNWidgets(2));
+    expect(tester.getRect(find.byType(WindowButton).last).right, 1440);
     double left() => tester.getRect(find.byType(Dial)).left;
     expect(left(), 78);
     // They do not grow with the rest.

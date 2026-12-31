@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'board.dart';
@@ -14,6 +16,8 @@ import 'panel/arranging.dart';
 import 'parts/button.dart';
 import 'parts/message.dart';
 import 'projects.dart';
+import 'settings/settings.dart';
+import 'settings/settings_window.dart';
 import 'story/on_board.dart';
 import 'system/aloud.dart';
 import 'system/larger.dart';
@@ -21,7 +25,7 @@ import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/look_menu.dart' show LookMenu;
 import 'tabs/row.dart' show Wearing;
-import 'tabs/window_row.dart' show WindowRow;
+import 'tabs/window_row.dart' show WindowButton, WindowRow;
 import 'terminal/ears.dart';
 import 'viewer/viewer.dart';
 
@@ -54,6 +58,10 @@ class _MainState extends State<Main> {
   Wearing? _wearing;
   Ears? _ears;
   Arranging? _arranging;
+  Choosing? _choosing;
+
+  /// The page of the settings that shows, or nothing.
+  String? _settings;
   Object? _problem;
   bool _isOver = false, _isLeaving = false;
 
@@ -62,7 +70,10 @@ class _MainState extends State<Main> {
     super.initState();
     _closing;
     _aloud.begin();
-    FocusManager.instance.addLateKeyEventHandler(larger.onKey);
+    FocusManager.instance
+      ..addLateKeyEventHandler(larger.onKey)
+      ..addLateKeyEventHandler(_onKey);
+    larger.addListener(_onLarger);
     unawaited(_start());
   }
 
@@ -75,6 +86,8 @@ class _MainState extends State<Main> {
       // The window closed in the meantime.
       if (!mounted || _isOver) return await _stop(core);
       _core = core;
+      larger.percent = looks.size;
+      _choosing = Choosing(core.settings);
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
@@ -97,6 +110,21 @@ class _MainState extends State<Main> {
   }
 
   void _again() => mounted ? setState(() {}) : null;
+
+  void _onLarger() {
+    if (_wearing case final wearing? when wearing.looks.size != larger.percent) wearing.looks = wearing.looks.copy(size: larger.percent);
+  }
+
+  /// Ctrl and a comma, as in many programs.
+  KeyEventResult _onKey(KeyEvent event) {
+    final keys = HardwareKeyboard.instance, isMac = defaultTargetPlatform == TargetPlatform.macOS;
+    final hasOwn = isMac ? keys.isMetaPressed && !keys.isControlPressed : keys.isControlPressed && !keys.isMetaPressed;
+    if (event is! KeyDownEvent || !hasOwn || keys.isAltPressed || event.logicalKey != LogicalKeyboardKey.comma || _wearing == null) return KeyEventResult.ignored;
+    _open(_settings == null ? 'Look' : null);
+    return KeyEventResult.handled;
+  }
+
+  void _open(String? page) => setState(() => _settings = page);
 
   /// What the window is called: as the project that shows.
   void _name() {
@@ -146,12 +174,16 @@ class _MainState extends State<Main> {
 
   @override
   void dispose() {
-    FocusManager.instance.removeLateKeyEventHandler(larger.onKey);
+    FocusManager.instance
+      ..removeLateKeyEventHandler(larger.onKey)
+      ..removeLateKeyEventHandler(_onKey);
+    larger.removeListener(_onLarger);
     _aloud.end();
     _closing.dispose();
     _following?.dispose();
     _wearing?.dispose();
     _arranging?.dispose();
+    _choosing?.dispose();
     _isTelling.dispose();
     super.dispose();
   }
@@ -159,7 +191,16 @@ class _MainState extends State<Main> {
   @override
   Widget build(BuildContext context) {
     final following = _following, wearing = _wearing, problem = _problem;
-    return App.window(looks: wearing?.looks, menu: wearing == null ? null : LookMenu(wearing), child: problem != null
+    final settings = _settings;
+    return App.window(looks: wearing?.looks, menu: wearing == null ? null : LookMenu(wearing),
+      settings: wearing == null ? null : WindowButton(
+        words: 'Settings', sign: Signs.settings, isOpen: settings != null, onPress: () => _open(settings == null ? 'Look' : null),
+      ),
+      above: settings == null || wearing == null ? null : SettingsWindow(
+        choosing: _choosing!, wearing: wearing, page: settings, onClose: () => _open(null), onPutBack: () => _arranging?.putBack(),
+        onTerminal: () => _arranging?.show('Terminal'), busy: () async => await _projects.currentState?.busyNow() ?? const [],
+      ),
+      child: problem != null
         ? _Alone(child: _Problem(problem, onAgain: _start))
         : following == null || wearing == null
         ? _Alone(child: Builder(builder: (context) => Text('Starting…', style: Look.of(context).words(colour: Look.of(context).colours.soft))))
@@ -167,7 +208,7 @@ class _MainState extends State<Main> {
             key: _projects, following: following, wearing: wearing, leaving: _leaving, chooseFolder: _chooseFolder,
             build: (at, state, {required isUnderTab, required isShown}) => Board(
               at: at, state: state, server: _serverOf(at), arranging: _arranging!, hasTerminal: following.row!.hasTerminal, isTelling: _isTelling, leaving: _leaving,
-              isUnderTab: isUnderTab,
+              isUnderTab: isUnderTab, onSettings: () => _open('Terminal'),
             ),
           ));
   }

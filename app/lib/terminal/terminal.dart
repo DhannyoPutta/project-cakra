@@ -8,7 +8,6 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
-import '../named.dart';
 import '../parts/above.dart';
 import '../parts/button.dart';
 import '../parts/marking.dart';
@@ -19,13 +18,16 @@ import 'shell.dart';
 import 'shell_screen.dart';
 
 class Terminal extends StatelessWidget {
-  const Terminal({super.key, required this.shell, required this.onLeave});
+  const Terminal({super.key, required this.shell, required this.onLeave, this.onSettings});
 
   /// Nothing if the terminal is switched off.
   final ShellScreen? shell;
 
   /// The keyboard goes back to the tab.
   final VoidCallback onLeave;
+
+  /// Opens the settings, where it can be switched on.
+  final VoidCallback? onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -34,9 +36,12 @@ class Terminal extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.xs, Gaps.xs),
       child: shell != null ? _Seen(key: ObjectKey(shell), shell: shell, onLeave: onLeave) : Align(alignment: Alignment.topLeft, child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 432),
-        child: DefaultTextStyle(style: look.words(colour: look.colours.soft), child: const Marking(child: Named(
-          'The terminal is switched off, because it can do anything on this computer that you can. To have it here, close the app and start it with `cakrawala-app --terminal`.',
-        ))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
+          DefaultTextStyle(style: look.words(colour: look.colours.soft), child: const Marking(child: Text(
+            'The terminal is switched off, because it can do anything on this computer that you can. You can switch it on in the settings.',
+          ))),
+          if (onSettings case final open?) Button('Open the settings', onPress: open),
+        ]),
       )),
     );
   }

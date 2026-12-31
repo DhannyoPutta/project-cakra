@@ -136,6 +136,8 @@ abstract final class Signs {
   static const closeWindow = 'm4 4l8 8m0-8l-8 8';
   /// Light and dark, for how the board looks.
   static const looks = 'm2 8a6 6 0 1 0 12 0a6 6 0 1 0-12 0zm6-6v12m2-11.6v11.2m2-9.7v8.2';
+  /// A gear.
+  static const settings = 'M3.3 8a4.7 4.7 0 1 0 9.4 0a4.7 4.7 0 1 0-9.4 0zM6.2 8a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0zM12.70 8.00L14.40 8.00M11.32 11.32L12.53 12.53M8.00 12.70L8.00 14.40M4.68 11.32L3.47 12.53M3.30 8.00L1.60 8.00M4.68 4.68L3.47 3.47M8.00 3.30L8.00 1.60M11.32 4.68L12.53 3.47';
   /// For what is kept for good.
   static const star = 'm8 1.8l1.9 3.9l4.3 .6l-3.1 3l.7 4.3l-3.8 -2l-3.8 2l.7 -4.3l-3.1 -3l4.3 -.6z';
   /// To fold an area, or to open it: where it stands in the window.
