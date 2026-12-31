@@ -66,7 +66,6 @@ class LinesLens extends Lens {
   /// What shows, in bytes. The view says it, and the strip below can ask for another place.
   final Span span;
   final _newest = Newest(), _signal = Signal();
-  bool _isGone = false;
 
   /// Those around what shows, one after the other in the file, and from which byte to which.
   List<Line> rows = [];
@@ -119,7 +118,7 @@ class LinesLens extends Lens {
   Future<void> _count() async {
     try {
       final got = await _ask({'is': 'sum'}, signal: _signal);
-      if (_isGone) return;
+      if (isGone) return;
       if (got != null) {
         sum = Sum(got);
         places = sum!.places;
@@ -131,10 +130,10 @@ class LinesLens extends Lens {
         if (line?.number == null) line = rows.where((one) => one.at == line?.at).firstOrNull ?? line;
       }
     } on Object catch (error) {
-      if (_isGone) return;
+      if (isGone) return;
       trouble = wordsOf(error);
     }
-    if (!_isGone) tell();
+    if (!isGone) tell();
   }
 
   /// Somebody knows how much there is to read, and wants it.
@@ -163,7 +162,7 @@ class LinesLens extends Lens {
       if (isPicked) line = rows.where((one) => one.at == at).firstOrNull;
       trouble = null;
     } on Object catch (error) {
-      if (_isGone || signal.isOver) return;
+      if (isGone || signal.isOver) return;
       trouble = wordsOf(error);
     }
     tell();
@@ -200,7 +199,7 @@ class LinesLens extends Lens {
         }
       }
     } on Object catch (error) {
-      if (_isGone || signal.isOver) return;
+      if (isGone || signal.isOver) return;
       trouble = wordsOf(error);
     }
     tell();
@@ -269,11 +268,11 @@ class LinesLens extends Lens {
         said = 'No ${find.isEmpty ? 'error' : 'line with this'} ${by > 0 ? 'below' : 'above'}.';
       }
     } on Object catch (error) {
-      if (_isGone) return;
+      if (isGone) return;
       trouble = wordsOf(error);
     }
     isLooking = false;
-    if (!_isGone) tell();
+    if (!isGone) tell();
   }
 
   @override
@@ -322,7 +321,6 @@ class LinesLens extends Lens {
 
   @override
   void dispose() {
-    _isGone = true;
     _signal.abort();
     _newest.dispose();
     span.dispose();

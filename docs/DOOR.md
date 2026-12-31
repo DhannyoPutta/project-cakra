@@ -159,6 +159,7 @@ Each format is one file in `crates/engine/src/looking/`, which says every field.
 | Kind | `ask` |
 |---|---|
 | `lines` | `{is: "from", from, most, only?}` the lines from the one with this byte on, `{is: "before", before, most, only?}` those that end before it: `{lines: [{at, text, is_cut, level, kind, number}], from, to, all}`. `only` is `{level?, kind?, words?}`. `{is: "find", words?, from, back?, only?}`: `{at}`. `{is: "sum"}` counts all of it: `{lines, levels, places, kinds, has_more_kinds}`, and from then on lines have their `number`. |
+| `tree` | `{is: "sum"}`: `{is_lines, count, fields, has_more_fields, broken, broken_lines, first_broken}`, where each field has its `way` (`null` for what stands in a list). `{is: "children", at?, from?, most}` what is in the branch at this byte, or without `at` the file itself: `{children: [{number, key, at, end, kind, words, is_cut, count}], broken}`. `{is: "value", at}`: `{text, is_cut}`. `{is: "find", words?, field?, kind?, is_missing?, from?, back?}`: `{at, way}`, with the number of each branch on the way. The first question reads all of it. |
 | `bytes` | `{from, most?}`: `{from, base64}`. |
 | `picture` | None. `/image` gives it. |
 

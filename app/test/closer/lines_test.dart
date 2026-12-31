@@ -170,15 +170,15 @@ void main() {
 
   testWidgets('a full screen of lines is drawn within a frame', (tester) async {
     final (board, lens) = await _open(tester, _Core());
-    final watch = Stopwatch();
+    final all = <int>[];
     for (var i = 0; i < 60; i++) {
       lens.scrollBy(33);
-      watch.start();
+      final watch = Stopwatch()..start();
       await tester.pump();
-      watch.stop();
+      all.add(watch.elapsedMicroseconds);
     }
-    final each = watch.elapsedMicroseconds / 60 / 1000;
-    printOnFailure('$each ms');
+    // The one in the middle, because other programs can hold up some of them.
+    final each = (all..sort())[30] / 1000;
     // ignore: avoid_print
     print('a screen of lines: ${each.toStringAsFixed(2)} ms');
     expect(each, lessThan(16));
