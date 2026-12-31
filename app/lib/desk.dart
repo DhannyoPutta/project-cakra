@@ -276,7 +276,11 @@ class Desk extends Teller {
   String? get chosen => chart != null ? _wanted : step?.name;
 
   /// The step that the panel is about.
-  Step? get step => cards.byName[_fed] ?? cards.byName[firstOf(shown)] ?? cards.byName[firstOf(then ?? shown)];
+  Step? get step => cards.byName[_fed] ?? cards.byName[_firstOf(shown)] ?? cards.byName[_firstOf(then ?? shown)];
+
+  /// Many parts of the board ask for the step in one frame, and a project never changes. So it is looked for once for each.
+  static final _firsts = Expando<({String? name})>();
+  static String? _firstOf(Project state) => (_firsts[state.json] ??= (name: firstOf(state))).name;
 
   void _settle() {
     final wanted = _wanted, chart = this.chart, own = cards.byName.containsKey(wanted) ? wanted : null;

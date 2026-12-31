@@ -50,7 +50,8 @@ const proposed = {
 /// Counts how often somebody asks for its steps, and how often somebody writes all of it as text.
 class _Counted extends UnmodifiableMapView<String, dynamic> {
   _Counted(super.map);
-  int asked = 0, written = 0;
+  final asked = <Object?>[];
+  int written = 0;
 
   @override
   void forEach(void Function(String key, dynamic value) action) {
@@ -60,7 +61,7 @@ class _Counted extends UnmodifiableMapView<String, dynamic> {
 
   @override
   dynamic operator [](Object? key) {
-    if (key == 'steps') asked++;
+    asked.add(key);
     return super[key];
   }
 }
@@ -523,11 +524,11 @@ void main() {
     final board = OneBoard(tester), said = _Counted(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}));
     await board.open(said);
     final scene = bed.Board(tester).scene;
-    said.asked = 0;
+    said.asked.clear();
     scene.look(view.moved(scene.view, const Offset(10, 0)));
     await tester.pump(const Duration(milliseconds: 160));
     await tester.pump();
-    expect(said.asked, 0);
+    expect(said.asked.where((name) => name == 'steps'), isEmpty);
     await board.close();
   });
 
@@ -548,6 +549,19 @@ void main() {
     expect((counted.length > 5, identical(tester.widget(find.byType(ChartFace)), face)), (true, true));
     // The panel is about `chart`, and takes a copy of that one step.
     expect([for (final one in counted) if (one.written > 0 && one['name'] != 'chart') one['name']], isEmpty);
+    await board.close();
+  });
+
+  testWidgets('which step is open is looked for once, and not by each part of the board', (tester) async {
+    final board = OneBoard(tester), all = cafeWith(), steps = all['steps'] as List, last = _Counted(steps.last as Json);
+    await board.open({...all, 'steps': [...steps.take(steps.length - 1), last]});
+    last.asked.clear();
+    final hand = await bed.Board(tester).grab(bed.Board(tester).gripOf('daily'));
+    await hand.moveBy(const Offset(0, 90));
+    await hand.up();
+    await tester.pump();
+    // Once for its card, and once for the panel.
+    expect(last.asked.where((name) => name == 'standing').length, lessThan(3));
     await board.close();
   });
 
