@@ -46,7 +46,7 @@ class SideTitle extends StatelessWidget {
 
 /// One group in the side on the left. A click on it shows only that, or goes there.
 class SideRow extends StatelessWidget {
-  const SideRow(this.words, {super.key, required this.many, required this.onPress, this.share, this.wrong, this.said, this.isOn = false, this.isCode = false, this.colour});
+  const SideRow(this.words, {super.key, required this.many, required this.onPress, this.share, this.wrong, this.said, this.below, this.isOn = false, this.isCode = false, this.colour});
 
   /// What it is called, and how much of it there is.
   final String words, many;
@@ -55,6 +55,9 @@ class SideRow extends StatelessWidget {
   /// is orange. Both are true to scale, so a small part looks small, and `said` has it in words.
   final double? share, wrong;
   final String? said;
+
+  /// A small drawing of it.
+  final Widget? below;
   final bool isOn, isCode;
 
   /// In front of the words, for what has a colour on the stage.
@@ -83,6 +86,7 @@ class SideRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 3),
             child: CustomPaint(size: const Size(double.infinity, 4), painter: _SharePainter(share, wrong ?? 0, back: colours.track, main: colours.seriesBlue, wrongIn: colours.seriesOrange)),
           ),
+          ?below,
           if (said case final said?) Text(said, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: colours.soft)),
         ]),
       ),

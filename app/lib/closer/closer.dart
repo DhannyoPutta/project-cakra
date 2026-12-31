@@ -66,7 +66,7 @@ class Closer extends Teller {
     _of = (step: step, result: it);
     _version = _versionOf(step, it);
     if (it.shows == 'rows') {
-      _lens = TableLens(step.name, it.name);
+      _lens = TableLens(_server(), step.name, it.name);
       return tell();
     }
     tell();

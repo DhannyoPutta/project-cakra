@@ -78,4 +78,8 @@ extension Looking on Server {
     _of(step, 'told'),
     {'result': ?result, 'past': ?past, 'from': {'step': from.step, 'result': ?from.result}, 'file': from.file, 'columns': columns, 'knows': knows}, signal: signal,
   );
+
+  /// What all columns of a table are like, or `{asks}`.
+  Future<Json> spreadOf(String step, String result, {bool knows = false, Signal? signal}) async =>
+      await post(_of(step, 'spread'), {'result': result, 'past': ?past, 'knows': knows}, signal: signal);
 }

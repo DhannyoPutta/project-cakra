@@ -73,7 +73,7 @@ class _StageState extends State<Stage> {
       return Button(name, isLow: true, kind: 'text', isOff: !can, hint: can ? 'Look at $name' : 'There is nothing to look at', onPress: () => widget.onStep(name));
     }
 
-    Widget some(List<String> names) => Row(mainAxisSize: MainAxisSize.min, children: [
+    Widget some(List<String> names) => Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
       for (final name in names.take(_most)) chip(name), if (names.length > _most) Hint(words: names.skip(_most).join(', '), child: Text('+${names.length - _most}', style: look.words(size: Fonts.small, colour: look.colours.soft))),
     ]);
     final thing = closer.thing;
@@ -99,7 +99,8 @@ class _StageState extends State<Stage> {
         if (closer.trouble case final trouble?) Padding(padding: const EdgeInsets.all(Gaps.l), child: Note(sentence(large(trouble))))
         else if (lens == null) const Padding(padding: EdgeInsets.all(Gaps.l), child: _Soon())
         else ...[
-          ListenableBuilder(listenable: lens, builder: (context, _) => Padding(
+          // A table has a line of its own that says all of this.
+          if (thing != null || lens.words.isNotEmpty) ListenableBuilder(listenable: lens, builder: (context, _) => Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.xs),
             child: Wrap(spacing: Gaps.m, runSpacing: Gaps.xs, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
               Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
