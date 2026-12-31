@@ -239,8 +239,9 @@ class Seen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final kept = Near(child: child), look = Look.of(context);
+    final kept = Near(child: child);
     if (child is! WrongWords) return kept;
+    final look = Look.of(context);
     return Stack(clipBehavior: Clip.none, children: [
       kept,
       if (Far.of(context)) Positioned(top: 12, left: 0, child: Text(hasMistake, style: look.words(size: simple.word, line: 1.2 * simple.word, colour: look.colours.wrong))),

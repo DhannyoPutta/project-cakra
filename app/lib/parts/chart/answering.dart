@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -324,6 +325,17 @@ class _OverPainter extends CustomPainter {
   bool shouldRepaint(_OverPainter old) => !identical(old.plot, plot) || !identical(old.paper, paper);
 }
 
+class _PlotPainter extends Pieced {
+  _PlotPainter(this.near, this.far, this.isFar) : super(repaint: isFar);
+  final List<Piece> near, far;
+  final ValueListenable<bool> isFar;
+
+  @override
+  List<Piece> get pieces => isFar.value ? far : near;
+  @override
+  bool shouldRepaint(_PlotPainter old) => !identical(old.near, near) || old.isFar != isFar;
+}
+
 /// All that does not move. It is a layer of its own, and a cloud of points is one image in it.
 class PlotPicture extends StatefulWidget {
   const PlotPicture({super.key, required this.plot, required this.paper});
@@ -375,6 +387,6 @@ class _PlotPictureState extends State<PlotPicture> {
   @override
   Widget build(BuildContext context) {
     final (:near, :far) = _pieces ??= _piecesNow();
-    return RepaintBoundary(child: CustomPaint(size: Size(widget.plot.width, widget.plot.height), painter: PiecesPainter(Far.of(context) ? far : near)));
+    return RepaintBoundary(child: CustomPaint(size: Size(widget.plot.width, widget.plot.height), painter: _PlotPainter(near, far, Far.heardIn(context))));
   }
 }

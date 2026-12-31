@@ -2,10 +2,12 @@
 // tests of the page.
 
 import 'dart:async';
+import 'dart:collection' show UnmodifiableMapView;
 
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
 import 'package:cakrawala_app/canvas/chart_card.dart' show ChartCard;
+import 'package:cakrawala_app/canvas/view.dart' as view show moved;
 import 'package:cakrawala_app/canvas/view.dart' show zoomed;
 import 'package:cakrawala_app/charts/chart_face.dart' show ChartFace;
 import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
@@ -17,7 +19,7 @@ import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
 import 'package:cakrawala_app/parts/chart/answering.dart' show PlotPicture;
 import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
-import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, PiecesPainter;
+import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, Pieced;
 import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -43,6 +45,18 @@ String? get focused => FocusManager.instance.primaryFocus?.debugLabel;
 const proposed = {
   'proposals': {'all': [{'at': 1798659262, 'id': 'a1', 'is_damaged': false, 'name': 'louder', 'steps': ['daily']}], 'halves': <Object>[], 'trouble': null},
 };
+
+/// A project that counts how often somebody asks for its steps.
+class _Counted extends UnmodifiableMapView<String, dynamic> {
+  _Counted(super.map);
+  int asked = 0;
+
+  @override
+  dynamic operator [](Object? key) {
+    if (key == 'steps') asked++;
+    return super[key];
+  }
+}
 
 void main() {
   for (final theme in ['dark', 'light']) {
@@ -471,7 +485,7 @@ void main() {
     final scene = bed.Board(tester).scene, middle = scene.size.center(Offset.zero);
     List<PathPiece> outlines() => [
       for (final one in tester.widgetList<CustomPaint>(find.descendant(of: find.byType(PlotPicture), matching: find.byType(CustomPaint))))
-        if (one.painter case final PiecesPainter painter) ...painter.pieces.whereType<PathPiece>(),
+        if (one.painter case final Pieced painter) ...painter.pieces.whereType<PathPiece>(),
     ];
     Future<Set<String>> builtAt(double zoom) async {
       final built = <String>{};
@@ -489,11 +503,24 @@ void main() {
       final built = await builtAt(zoom);
       expect(scene.isFar, isFar);
       expect(built.intersection({'ChartFace', 'ChartCard', 'Acts', 'ViewCard', 'FigureView', '_ChartView', 'Answering'}), isEmpty);
-      expect(built, contains('PlotPicture'));
+      // These only paint again. If they were built, all of the chart would be laid out too.
+      expect(built.intersection({'PlotPicture', 'Near', 'SoftLine', 'TitleLine'}), isEmpty);
       // From far away, some of the lines are not there. The others are the same.
       expect(outlines().every((one) => near.any((other) => identical(one, other))), isTrue);
       expect(outlines(), hasLength(isFar ? lessThan(near.length) : near.length));
     }
+    await board.close();
+  });
+
+  testWidgets('the project is not read again for each chart when only the canvas is built', (tester) async {
+    final board = OneBoard(tester), said = _Counted(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}));
+    await board.open(said);
+    final scene = bed.Board(tester).scene;
+    said.asked = 0;
+    scene.look(view.moved(scene.view, const Offset(10, 0)));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pump();
+    expect(said.asked, 0);
     await board.close();
   });
 
