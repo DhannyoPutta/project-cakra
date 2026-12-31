@@ -193,6 +193,8 @@ void main() {
     expect(tester.bed.chosen, name);
     await tester.key(LogicalKeyboardKey.escape);
     expect((tester.bed.chosen, tester.focused), (null, name), reason: 'the keyboard goes on from there');
+    final painter = tester.widgetList<CustomPaint>(find.byType(CustomPaint)).map((one) => one.painter).whereType<WorldPainter>().first;
+    expect(painter.world.focused, null, reason: 'with a ring, it would look chosen');
   });
 
   testWidgets('with Space, a drag moves the board from a card, and Space alone chooses it', (tester) async {

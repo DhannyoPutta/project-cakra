@@ -553,7 +553,8 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     final key = event.logicalKey, isStep = name != null && scene.byName[name]!.chart == null;
     if (key == LogicalKeyboardKey.space && (name != null || _board.hasPrimaryFocus)) return _onSpace(event, isStep ? name : null);
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    if (_usesPointer) setState(() => _usesPointer = false);
+    // Escape after a click only leaves something. With a ring, the card would look chosen again.
+    if (_usesPointer && key != LogicalKeyboardKey.escape) setState(() => _usesPointer = false);
     final keys = HardwareKeyboard.instance;
     // Others have a meaning for the whole app.
     if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
