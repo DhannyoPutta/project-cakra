@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:cakrawala_app/system/system.dart';
 import 'package:cakrawala_app/xterm/core/buffer/buffer.dart';
 import 'package:cakrawala_app/xterm/core/buffer/line.dart';
 import 'package:cakrawala_app/xterm/core/buffer/range_line.dart';
@@ -57,6 +58,16 @@ class TerminalController extends ChangeNotifier {
 
   Future<void> paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (text != null && text.isNotEmpty) give(text);
+  }
+
+  /// So that the middle button can paste it, here or in another program. That stays so when the mark goes away.
+  void keep() {
+    if (selection case final range?) system.keepMarked(terminal.buffer.getText(range));
+  }
+
+  Future<void> pasteMarked() async {
+    final text = await system.marked();
     if (text != null && text.isNotEmpty) give(text);
   }
 

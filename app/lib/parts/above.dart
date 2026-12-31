@@ -162,7 +162,7 @@ class _AboveState extends State<Above> with WidgetsBindingObserver {
         // What opened it can come in the same frame, or move in it.
         if (mounted && _hears && Above.rectOf(widget.opener) != _around) setState(() {});
       });
-      return CustomSingleChildLayout(delegate: widget.place(_around), child: KeyedSubtree(key: _place, child: Over(child: Builder(builder: widget.above))));
+      return CustomSingleChildLayout(delegate: widget.place(_around), child: KeyedSubtree(key: _place, child: Over(child: SelectionContainer.disabled(child: Builder(builder: widget.above)))));
     },
   );
 }

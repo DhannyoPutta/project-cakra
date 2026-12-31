@@ -12,6 +12,7 @@ import 'above.dart';
 import 'button.dart';
 import 'frame.dart';
 import 'list.dart';
+import 'marking.dart';
 import 'pick.dart';
 import 'typing.dart';
 
@@ -458,10 +459,10 @@ class _AroundState extends State<Around> {
       ]),
     );
     // Beside the letters one is in the field too.
-    final box = isOff ? frame : MouseRegion(
+    final box = isOff ? frame : OwnHands(child: MouseRegion(
       cursor: SystemMouseCursors.text,
       child: TextFieldTapRegion(child: GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: focus.requestFocus, child: frame)),
-    );
+    ));
     if (!isNamed && wrong == null) return SizedBox(width: widget.width, child: box);
     return SizedBox(width: widget.width, child: Column(
       crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.xs,

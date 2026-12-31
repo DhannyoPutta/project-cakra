@@ -19,6 +19,7 @@ import '../parts/field.dart';
 import '../parts/fit_grid.dart';
 import '../parts/list.dart' show PickList;
 import '../parts/list.dart' as list show Choice;
+import '../parts/marking.dart';
 import '../parts/message.dart';
 import '../parts/press.dart';
 import '../parts/question.dart';
@@ -594,7 +595,7 @@ class _CommandState extends State<_Command> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s),
       decoration: BoxDecoration(color: colours.well, borderRadius: BorderRadius.circular(Shapes.roundWell)),
-      child: DefaultSelectionStyle(
+      child: OwnHands(child: DefaultSelectionStyle(
         selectionColor: colours.target, mouseCursor: SystemMouseCursors.text,
         child: SelectableRegion(
           key: _region, focusNode: _focus, selectionControls: emptyTextSelectionControls,
@@ -603,7 +604,7 @@ class _CommandState extends State<_Command> {
             child: Text(widget.words, style: look.words(size: Fonts.point, line: 1.55 * Fonts.point, isCode: true)),
           ),
         ),
-      ),
+      )),
     );
   }
 }

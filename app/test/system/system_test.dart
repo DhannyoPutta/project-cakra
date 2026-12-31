@@ -6,6 +6,7 @@ import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/system/address.dart';
 import 'package:cakrawala_app/system/larger.dart';
 import 'package:cakrawala_app/system/system.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -96,6 +97,21 @@ void main() {
   test('a picture comes as it is', () async {
     answer((_) => Uint8List.fromList([1, 2]));
     expect(await native.copiedPicture(), [1, 2]);
+  });
+
+  test('linux keeps the words that were marked last, and no other system is asked', () async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final asked = answer((call) => call.method == 'marked' ? 'one two' : null);
+    for (final other in [TargetPlatform.windows, TargetPlatform.macOS]) {
+      debugDefaultTargetPlatformOverride = other;
+      native.keepMarked('one');
+      expect(await native.marked(), isNull);
+    }
+    expect(asked, isEmpty);
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    native.keepMarked('one');
+    expect(await native.marked(), 'one two');
+    expect(asked, [isMethodCall('mark', arguments: ['one']), isMethodCall('marked', arguments: [])]);
   });
 
   test('several pictures are chosen at once, and only pictures', () async {

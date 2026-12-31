@@ -82,13 +82,14 @@ class Button extends StatelessWidget {
             children: [
               if (isWorking) Working(colour: colour) else if (sign case final sign?) Shape(sign, colour: colour, isSolid: isSolid),
               Flexible(
-                child: Text.rich(
+                // What a button says is not copied with the words around it.
+                child: SelectionContainer.disabled(child: Text.rich(
                   isNamed ? namedSpan(words) : TextSpan(text: words), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis,
                   style: look.words(
                     size: isLow ? Fonts.small : Fonts.calm, line: Fonts.line, colour: colour, weight: isMain && !isStill ? Fonts.strong : Fonts.plain,
                     decoration: isText && now.isOver ? TextDecoration.underline : null,
                   ).merge(style),
-                ),
+                )),
               ),
             ],
           ),

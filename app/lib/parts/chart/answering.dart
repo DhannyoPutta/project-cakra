@@ -15,6 +15,7 @@ import '../../hold.dart';
 import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../far.dart';
+import '../marking.dart';
 import '../press.dart' show RingPainter;
 import '../saving/passing.dart';
 import 'closer.dart' show Part;
@@ -291,13 +292,13 @@ class _AnsweringState extends State<Answering> {
         },
         child: MouseRegion(
           opaque: false, onExit: (_) => _sleep(),
-          child: Listener(
+          child: OwnHands(isDragged: true, child: Listener(
             behavior: HitTestBehavior.opaque, onPointerDown: _press, onPointerHover: (event) => _lookAt(event.localPosition),
             child: CustomPaint(
               foregroundPainter: _hasRing ? RingPainter(Look.of(context).colours.main, round: Shapes.roundWell, away: Gaps.xs) : null,
               child: Telling(now: _telt, child: SizedBox.fromSize(size: size, child: picture)),
             ),
-          ),
+          )),
         ),
       ),
     );

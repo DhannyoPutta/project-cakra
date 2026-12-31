@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../see.dart';
+import '../system/fake.dart';
 
 const _size = Size(516, 308);
 
@@ -240,6 +241,45 @@ void main() {
     expect(find.byType(ItemFace), findsNothing, reason: 'the right button is for the program');
     expect(said.toString(), endsWith('\x1b[<2;3;2M\x1b[<2;3;2m'));
     expect(said.toString(), startsWith('\x1b[<65;4;4M\x1b[<0;3;2M\x1b[<32;5;2M\x1b[<0;5;2m'));
+  });
+
+  testWidgets('the middle button pastes what was marked last, and a program that wants the mouse gets it first', (tester) async {
+    final fake = useFakeSystem(), typed = StringBuffer();
+    final terminal = Terminal(onOutput: typed.write);
+    await show(tester, TerminalView(terminal), size: _size);
+    await tester.pump(const Duration(seconds: 1));
+    terminal.write('cakrawala run chart\r\n');
+    await tester.pump();
+    Future<void> press(Offset at) async {
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await tester.pump();
+    }
+
+    await press(at(3, 5));
+    expect(typed.toString(), '', reason: 'nothing was marked yet');
+    await drag(tester, at(0, 0), at(9, 0));
+    expect(fake.isMarked, 'cakrawala');
+    // Copying or another click takes the mark away here, and it is still what was marked last.
+    await tester.tapAt(at(3, 4), kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(seconds: 1));
+    expect(fake.isMarked, 'cakrawala');
+    await press(at(3, 5));
+    expect(typed.toString(), 'cakrawala');
+    fake.isMarked = 'from elsewhere';
+    await press(at(3, 5));
+    expect(typed.toString(), 'cakrawalafrom elsewhere');
+
+    typed.clear();
+    terminal.write('\x1b[?1000h\x1b[?1006h');
+    await press(at(3, 5));
+    expect(typed.toString(), '\x1b[<1;4;6M\x1b[<1;4;6m');
+    typed.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await press(at(3, 5));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(typed.toString(), 'from elsewhere');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('a screen reader knows what it is', (tester) async {

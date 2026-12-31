@@ -8,6 +8,7 @@ import '../look/colours.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'button.dart';
+import 'marking.dart';
 import 'press.dart';
 
 /// One of several that show at once. The arrow keys choose the next one, and round. Tab comes to
@@ -83,7 +84,7 @@ class _OneByState extends State<OneBy> {
     container: true, inMutuallyExclusiveGroup: true, checked: i == widget.at, label: widget.names[i], onTap: () => _press(i),
     child: MouseRegion(
       cursor: SystemMouseCursors.click, onEnter: (_) => _hover(i, true), onExit: (_) => _hover(i, false),
-      child: GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTap: () => _press(i),
+      child: Tapped(onTap: () => _press(i),
         child: ExcludeSemantics(child: face(_over == i))),
     ),
   );

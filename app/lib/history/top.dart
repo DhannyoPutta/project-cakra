@@ -7,6 +7,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
 import '../parts/button.dart';
+import '../parts/marking.dart';
 import '../parts/panel.dart';
 import '../parts/question.dart';
 import 'history.dart';
@@ -30,7 +31,7 @@ class PastLine extends StatelessWidget {
     final past = then.past, calm = look.words(size: Fonts.calm);
     return Semantics(
       container: true, explicitChildNodes: true, label: 'An earlier run',
-      child: Panel(child: SizedBox(width: double.infinity, child: Wrap(
+      child: Panel(child: Marking(child: SizedBox(width: double.infinity, child: Wrap(
         spacing: Gaps.l, runSpacing: Gaps.s, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Semantics(liveRegion: true, child: Text.rich(TextSpan(style: calm, children: [
@@ -49,7 +50,7 @@ class PastLine extends StatelessWidget {
             }),
           ])),
         ],
-      ))),
+      )))),
     );
   });
 }

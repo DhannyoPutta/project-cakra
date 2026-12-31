@@ -246,6 +246,7 @@ class _TerminalViewState extends State<TerminalView> {
       }
     }
     if (event.buttons == kSecondaryButton) return _menu.currentState!.open(event.position);
+    if (event.buttons == kMiddleMouseButton) return unawaited(_controller.pasteMarked());
     if (event.kind == PointerDeviceKind.touch || event.buttons != kPrimaryButton) return;
     final isAgain = _clicking?.isActive == true && (event.position - _lastPlace).distance < kDoubleTapSlop / 10;
     _clicks = isAgain ? _clicks % 3 + 1 : 1;
@@ -289,6 +290,7 @@ class _TerminalViewState extends State<TerminalView> {
   void _onUp(PointerEvent event) {
     if (_held != TerminalMouseButton.none) _tell(event, _held, TerminalMouseAction.up);
     _held = TerminalMouseButton.none;
+    if (_base != null) _controller.keep();
     _base = null;
     _dragging?.cancel();
     _dragging = null;

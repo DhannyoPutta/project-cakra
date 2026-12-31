@@ -20,6 +20,7 @@ import '../parts/choice.dart';
 import '../parts/field.dart';
 import '../parts/hint.dart';
 import '../parts/list.dart';
+import '../parts/marking.dart';
 import '../parts/message.dart';
 import '../parts/scrolled.dart';
 import '../parts/section.dart';
@@ -313,15 +314,15 @@ class _Lines extends StatelessWidget {
   Widget build(BuildContext context) => Load<Json>(
     what: (step.name, step.timesOfCode), load: (server, signal) => server.read(step.name, 'section', signal: signal),
     builder: (context, value, problem) {
-      if (problem != null) return Note(sentence(problem));
+      if (problem != null) return Marking(child: Note(sentence(problem)));
       if (value == null) return const SizedBox.shrink();
       final look = Look.of(context), colours = look.colours;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s),
         decoration: BoxDecoration(color: colours.well, borderRadius: BorderRadius.circular(Shapes.roundWell)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.xs, children: [
+        child: Marking(child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.xs, children: [
           Text('${value['file']}:${value['line']}', style: look.words(size: Fonts.point, colour: colours.soft, isCode: true)), Printed(value['text']),
-        ]),
+        ])),
       );
     },
   );
