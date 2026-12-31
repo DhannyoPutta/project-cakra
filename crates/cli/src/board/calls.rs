@@ -32,6 +32,7 @@ use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::areas::Arrangement;
+use super::closer;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
 use super::look::{Choice, Look};
 use super::parts;
@@ -188,6 +189,9 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/style", get(style))
         .route("/steps/{step}/file", get(file))
         .route("/steps/{step}/image", get(image))
+        .route("/steps/{step}/things", get(things))
+        .route("/steps/{step}/thing", get(thing).post(part_of_thing))
+        .route("/steps/{step}/told", get(tables_about).post(told))
         .route(
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
@@ -1327,6 +1331,82 @@ async fn image(
         })
     };
     send(here.read(find).await?).await
+}
+
+/// All files of a result.
+async fn things(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { result, past } = query(given)?;
+    let list = move |session: &Session| {
+        past::scene(session, past, |scene| {
+            closer::things(scene, &step, result.as_deref())
+        })
+    };
+    here.read(list).await.map(Json)
+}
+
+/// What one of them is.
+async fn thing(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<closer::Which>, QueryRejection>,
+) -> Answer {
+    let which = query(given)?;
+    let look = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, which.past, |scene| {
+            closer::about(scene, &step, &which, stop)
+        })
+    };
+    here.read_or_stop(look).await.map(Json)
+}
+
+async fn part_of_thing(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<closer::Asking>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.which.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            closer::part(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
+}
+
+/// Which tables say something about the files of a result.
+async fn tables_about(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { result, past } = query(given)?;
+    let look = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            closer::tables_about(scene, &step, result.as_deref(), stop)
+        })
+    };
+    here.read_or_stop(look).await.map(Json)
+}
+
+/// What one of these tables says about each file.
+async fn told(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<closer::Telling>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            closer::told(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
 }
 
 #[derive(Deserialize)]

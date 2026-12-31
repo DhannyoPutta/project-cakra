@@ -8,6 +8,7 @@ use super::reading::{Reading, counted};
 use super::{Group, Part, Setting, Takes};
 use crate::approval::visible;
 use crate::run::Failure;
+use crate::things::ways;
 
 pub(super) const PART: Part = Part {
     name: "image_grid",
@@ -153,13 +154,8 @@ fn of_table(
 /// The name of the image that a table means. It can also have the way to the folder in front.
 pub(super) fn in_folder(known: &HashSet<&str>, file: &str) -> Option<String> {
     let file = file.replace('\\', "/");
-    let mut rest = &file[..];
-    loop {
-        if known.contains(rest) {
-            return Some(rest.to_owned());
-        }
-        rest = rest.split_once('/')?.1;
-    }
+    let found = ways(&file).find(|way| known.contains(way));
+    found.map(str::to_owned)
 }
 
 /// The file without its folders.

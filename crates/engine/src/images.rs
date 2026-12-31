@@ -5,30 +5,17 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::approval::visible;
 use crate::command::Type;
-use crate::files::{inside, named};
-use crate::store::refuse_link;
+use crate::files::inside;
+pub use crate::things::Place;
+use crate::things::{self, walk};
 
 /// The largest one, in bytes.
 pub const LARGEST: usize = 20 * 1024 * 1024;
 
 /// The endings of those that browsers show and that hold no program, as SVG can.
 const ENDINGS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
-
-/// Nobody waits for a list of more files than this.
-const MOST_FILES: usize = 500_000;
-
-/// Where the images of a result are.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Place {
-    Folder(PathBuf),
-    /// The result is an image itself.
-    Alone(PathBuf),
-}
 
 /// Whether a result of this kind can have images.
 pub fn fits(kind: &Type) -> bool {
@@ -43,31 +30,10 @@ pub fn fits(kind: &Type) -> bool {
 /// is hidden or a link is not in it.
 pub fn list(folder: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
-    let mut waiting = vec![(String::new(), folder.to_owned())];
-    let mut seen = 0;
-    while let Some((before, folder)) = waiting.pop() {
-        for entry in fs::read_dir(&folder).map_err(|error| named(&folder, error))? {
-            let entry = entry?;
-            seen += 1;
-            if seen > MOST_FILES {
-                return Err(io::Error::other(format!(
-                    "the folder has more than {MOST_FILES} files"
-                )));
-            }
-            let name = entry.file_name();
-            let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
-                continue;
-            };
-            // Of the entry itself, and not of what is behind a link.
-            let kind = entry.file_type()?;
-            let name = format!("{before}{name}");
-            if kind.is_dir() {
-                waiting.push((format!("{name}/"), entry.path()));
-            } else if kind.is_file() && has_ending(&name) && inside(&name).is_ok() {
-                names.push(name);
-            }
-        }
-    }
+    walk(folder, &mut |name, _| {
+        names.extend(name.filter(|name| has_ending(name) && inside(name).is_ok()));
+        Ok(())
+    })?;
     names.sort_unstable();
     Ok(names)
 }
@@ -80,15 +46,7 @@ fn has_ending(name: &str) -> bool {
 /// Where the image with this name from [`list`] is, and what it is by what is in it.
 pub fn find(folder: &Path, name: &str) -> Result<(PathBuf, &'static str), String> {
     let gone = || format!("There is no image `{}`", visible(name));
-    let parts = inside(name).map_err(|_| gone())?;
-    if parts.iter().any(|part| part.starts_with('.')) {
-        return Err(gone());
-    }
-    let mut path = folder.to_owned();
-    for part in parts {
-        path.push(part);
-        refuse_link(&path).map_err(|_| gone())?;
-    }
+    let path = things::find(folder, name).ok_or_else(gone)?;
     look(&path, name).ok_or_else(gone)?
 }
 
@@ -146,18 +104,9 @@ pub(crate) fn kind_of(bytes: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::things::tests::folder;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmore";
-
-    fn folder(files: &[(&str, &[u8])]) -> tempfile::TempDir {
-        let folder = tempfile::tempdir().expect("a folder");
-        for (name, content) in files {
-            let path = folder.path().join(name);
-            fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-            fs::write(path, content).expect("a file");
-        }
-        folder
-    }
 
     #[test]
     fn only_images_are_listed() {

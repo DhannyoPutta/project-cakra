@@ -6,6 +6,7 @@ mod areas;
 mod browser;
 mod calls;
 pub mod cards;
+mod closer;
 mod compared;
 mod door;
 mod follow;

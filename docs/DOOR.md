@@ -133,6 +133,11 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `GET /steps/{step}/drawn` | `Layer`: one layer of a chart from a table. |
 | `GET /steps/{step}/text` | `?result=&past=`. A text. |
 | `GET /steps/{step}/image` | `?result=&name=&past=`. The bytes of a picture. |
+| `GET /steps/{step}/things` | `?result=&past=`. All files of a result: `{names, bytes, left_out, is_alone}`. `left_out` counts the hidden ones and links, which nobody can ask for. A result that is one file has `is_alone`, and its file has no name in the calls below. |
+| `GET /steps/{step}/thing` | `?result=&name=&read_as=&past=`. What a file is: `{kind, words, shape, why, bytes, can, about}`. `shape` says how one moves through it, and `can` as what else it can be read, with the `kind` for `read_as`. |
+| `POST /steps/{step}/thing` | `{result?, name?, read_as?, past?, knows?, ask}`: a part of it. What `ask` can be depends on its kind (below). As with `rows`, a lot to read is `{asks}` first, and wants `knows: true`. |
+| `GET /steps/{step}/told` | `?result=&past=`. The tables near a step with a column that names its files, such as their labels: `[{step, result, file, columns: [{name, type, is_number}]}]`. |
+| `POST /steps/{step}/told` | `{result?, past?, from: {step, result?}, file, columns, knows?}`: what such a table says. `{things, columns, rows, lost, again, has_more}`: `things` are places in the list of files, and each column has `numbers`, or `words` and which of them each file has in `at`. `lost` rows name no file, and `again` ones name a file for the second time. |
 | `GET /steps/{step}/file` | `?result=&past=`. A result as a file. |
 | `GET /steps/{step}/style` | How a chart looks, if a step says it. |
 | `GET /steps/{step}/section` | What the project file says about it: `file`, `line`, `text`. Also while it has mistakes. |
@@ -146,6 +151,16 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `POST /stories/card` | `{text, shows}`: the text of a card that shows something else. |
 | `POST /figure` | `{show, past?}`: what a ready-made part shows, counted by the core. |
 | `POST /figure/row` | `{show, at: [x, y], past?}`: the whole row behind one point. |
+
+**What `ask` can be**
+
+Each format is one file in `crates/engine/src/looking/`, which says every field.
+
+| Kind | `ask` |
+|---|---|
+| `lines` | `{is: "from", from, most}` the lines from the one with this byte on, `{is: "before", before, most}` those that end before it: `{lines: [{at, text, is_cut}], from, to, all}`. `{is: "find", words, from, back?}`: `{at}`. `{is: "sum"}` counts all of it: `{lines, levels, places, kinds, has_more_kinds}`. |
+| `bytes` | `{from, most?}`: `{from, base64}`. |
+| `picture` | None. `/image` gives it. |
 
 **Earlier runs**
 

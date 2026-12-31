@@ -128,7 +128,7 @@ pub fn no_result(message: impl Into<String>) -> No {
     No(StatusCode::NOT_FOUND, "no_result", message.into())
 }
 
-fn trouble(message: impl Into<String>) -> No {
+pub(super) fn trouble(message: impl Into<String>) -> No {
     conflict("trouble", plain(&message.into()))
 }
 
@@ -136,7 +136,7 @@ fn trouble(message: impl Into<String>) -> No {
 pub const NO_ENGINE: &str = "no_engine";
 
 /// Why the engine gave no answer.
-fn failed(failure: Failure) -> No {
+pub(super) fn failed(failure: Failure) -> No {
     let word = match failure.why {
         Why::Engine => NO_ENGINE,
         _ => "trouble",
@@ -413,7 +413,7 @@ fn taken(
 }
 
 /// How heavy it is to read all of a table and sort it, unless that is light.
-fn asks_before(engine: &Duck, table: &Source, stop: &AtomicBool) -> Option<Value> {
+pub(super) fn asks_before(engine: &Duck, table: &Source, stop: &AtomicBool) -> Option<Value> {
     let input = JobInput {
         name: "t".to_owned(),
         source: table.clone(),
@@ -442,12 +442,12 @@ pub fn table_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Sour
 }
 
 fn images_of(scene: Scene<'_>, step: &str, name: Option<&str>) -> Result<Place, No> {
-    let (at, inside) = (shown::images_at, shown::images_in);
+    let (at, inside) = (shown::files_at, shown::images_in);
     place_of(scene, step, name, images::fits, at, inside)
 }
 
 /// Finds data with `at`, if one may look at it, and what a step gave with `inside`.
-fn place_of<T>(
+pub(super) fn place_of<T>(
     scene: Scene<'_>,
     step: &str,
     name: Option<&str>,

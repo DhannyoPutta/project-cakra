@@ -82,8 +82,17 @@ pub fn images_in(result: &SavedResult) -> Result<Place, String> {
     }
 }
 
-/// Where the images of the data at this place are, if they are on this computer.
-pub fn images_at(project: &Project, location: &str) -> Result<Place, String> {
+/// Where the files of a saved result are, if it is some.
+pub fn files_in(result: &SavedResult) -> Result<Place, String> {
+    match &result.kind {
+        Type::Folder => Ok(Place::Folder(result.path.clone())),
+        Type::File(_) => Ok(Place::Alone(result.path.clone())),
+        kind => Err(format!("this result is {}", kind.describe())),
+    }
+}
+
+/// Where the files of the data at this place are, if they are on this computer.
+pub fn files_at(project: &Project, location: &str) -> Result<Place, String> {
     if is_remote(location) {
         return Err("this data is on the web, so only a run reads it".to_owned());
     }
