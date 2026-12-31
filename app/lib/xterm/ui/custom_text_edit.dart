@@ -25,6 +25,9 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   String _known = '';
   Timer? _rest;
 
+  /// The system was told to clear its field, and did not say yet that it has heard it.
+  bool _isClearing = false;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +59,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     } else if (_connection?.attached != true) {
       _value = TextEditingValue.empty;
       _known = '';
+      _isClearing = false;
       _connection = TextInput.attach(this, TextInputConfiguration(viewId: View.of(context).viewId, inputAction: TextInputAction.newline, autocorrect: false, enableSuggestions: false, enableIMEPersonalizedLearning: false))
         ..show()
         ..setEditingState(_value);
@@ -90,22 +94,31 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void updateEditingValue(TextEditingValue value) {
     _value = value;
+    _rest?.cancel();
     if (!value.composing.isCollapsed) return widget.onComposing(value.composing.textInside(value.text));
     widget.onComposing(null);
 
-    // The system is told late, so the next letter can still come behind this one. Only what is new counts.
-    final text = value.text, known = text.startsWith(_known) ? _known : '';
+    // The next letter can still come behind the ones before it. Only what is new counts.
+    final text = value.text, isBehind = text.startsWith(_known) && !(_isClearing && text == _known), known = isBehind ? _known : '';
     if (text.length > known.length) widget.onInsert(text.substring(known.length));
     _known = text;
+    if (!isBehind) _isClearing = false;
 
     // Once nobody types.
-    _rest?.cancel();
-    _rest = Timer(const Duration(milliseconds: 500), () {
-      if (_connection?.attached != true || _known.isEmpty) return;
-      _known = '';
-      _value = TextEditingValue.empty;
-      _connection!.setEditingState(_value);
-    });
+    _rest = Timer(const Duration(milliseconds: 500), _clear);
+  }
+
+  /// A letter can be on its way before the system hears of this. It still has all others before it, so they stay known until the answer.
+  Future<void> _clear() async {
+    final connection = _connection;
+    if (connection?.attached != true || _known.isEmpty) return;
+    _isClearing = true;
+    _value = TextEditingValue.empty;
+    // As `setEditingState` of the connection, which does not give the answer.
+    await SystemChannels.textInput.invokeMethod<void>('TextInput.setEditingState', _value.toJSON());
+    if (!_isClearing || connection != _connection) return;
+    _isClearing = false;
+    _known = '';
   }
 
   @override
