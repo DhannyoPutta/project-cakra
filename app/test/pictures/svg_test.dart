@@ -314,7 +314,10 @@ void main() {
       await ends('large words', svg('<text font-size="100" fill-opacity=".5" letter-spacing="-60">${'x' * 100000}</text>'), over);
       await ends('wild lines', svg('<path id="a" fill="none" stroke="red" stroke-width=".3" d="${wild.substring(0, 800)}"/>${'<use href="#a"/>' * 9000}'), over);
       await ends('long line again', svg('<path id="a" d="$wild"/>${'<use href="#a"/>' * 5000}'), over);
-      await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), many);
+      await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), over);
+      // Curves that cross each other many thousand times.
+      String curves(int turn) => 'M0 0${[for (var i = 0; i < 400; i++) 'C${i * turn % 100} ${i * 31 % 100} ${i * 17 % 100} 0 ${i * 13 % 100} 99'].join()}z';
+      await ends('crossed clips', svg('<clipPath id="a"><path d="${curves(37)}"/><path d="${curves(53)}"/><path d="${curves(71)}"/></clipPath><rect clip-path="url(#a)" $full/>'), null);
       await ends('large dashes', svg('<path d="${'M0 0L100 100L100 0L0 100' * 200}" stroke="red" fill="none" stroke-width="50" stroke-dasharray=".5"/>' * 5), null);
       await ends('long line', svg('<path d="$wild" fill="none" stroke="red"/>'), null);
       await ends('large masks', svg('<mask id="m"><rect $full fill="white"/></mask>${'<rect $full mask="url(#m)"/>' * 5000}'), over);

@@ -154,7 +154,7 @@ class _Reader {
   final Map<String, ui.Image> images;
   int _many = 0;
   final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
-  final _open = <Part>{}, _clips = <String, Path>{}, _fades = <String, _Fade?>{};
+  final _open = <Part>{}, _clips = <String, List<Path>?>{}, _fades = <String, _Fade?>{};
   final _pieces = <ui.Picture>[];
   late Canvas _canvas;
   bool _isDrawing = false;
@@ -473,8 +473,10 @@ class _Reader {
     if (needsSave) _canvas.save();
     if (turn != null) _canvas.transform(turn.matrix);
     if (clip != null && clip != 'none') {
-      final id = idIn(clip), path = id == null ? null : _clipOf(id, boundsOf == null ? null : () => boundsOf(look));
-      if (path != null) _canvas.clipPath(path);
+      final id = idIn(clip), paths = id == null ? null : _clipOf(id, boundsOf == null ? null : () => boundsOf(look));
+      for (final path in paths ?? const <Path>[]) {
+        _clip(path);
+      }
       if (id == null) _missing.add('a clip of a kind that is not known');
     }
     final isLayer = wantsLayer && _layers < _mostLayers && _smallLayers < _mostSmallLayers && _nested < _mostNested;
@@ -1011,18 +1013,36 @@ class _Reader {
 
   // ---- Clips.
 
-  /// `null` when there is none with this name. Nothing shows in an empty one.
-  Path? _clipOf(String id, Rect Function()? boundsOf) {
+  /// So many corners can two shapes have that are put together. More of them can take minutes when they cross each other often.
+  static const _mostJoined = 100;
+  final _joining = Stopwatch();
+
+  /// `null` when that would take too long.
+  Path? _join(PathOperation how, Path one, Path other) {
+    final corners = _cornersOf(one) + _cornersOf(other);
+    if (corners > _mostJoined || _joining.elapsedMilliseconds > 300) return null;
+    _step(10);
+    _joining.start();
+    try {
+      return _count(Path.combine(how, one, other), corners);
+    } finally {
+      _joining.stop();
+    }
+  }
+
+  /// All of these are clips on each other. `null` when there is none with this name. Nothing shows in an empty one.
+  List<Path>? _clipOf(String id, Rect Function()? boundsOf) {
     final part = _ids[id];
     if (part == null || part.name != 'clipPath') return null;
-    if (_clips[id] case final known?) {
+    if (_clips.containsKey(id)) {
       _step(_lettersOf[id]! ~/ 20);
-      return known;
+      return _clips[id];
     }
     if (!_open.add(part)) throw _inItself;
     final look = _lookOf(part, Wearing()), isBySize = part.values['clipPathUnits'] == 'objectBoundingBox';
     final lettersNow = _letters;
-    var whole = Path(), isFirst = true;
+    // `isRound` when it goes around once, in the direction of the clock.
+    final shapes = <({Path path, List<Path> inner, bool isRound})>[];
     void add(Part one, Wearing around, Turn turn) {
       _step();
       final Part shape;
@@ -1040,17 +1060,15 @@ class _Reader {
         return;
       }
       final (:wear, :own) = _lookOf(shape, around);
-      if (own['display'] == 'none' || !wear.isVisible) return;
-      final path = _pathOf(shape, wear), ownTurn = turn.after(Turn.read(own['transform']));
+      // A line has no inside.
+      if (own['display'] == 'none' || !wear.isVisible || shape.name == 'line') return;
+      final path = _pathOf(shape, wear), ownTurn = turn.after(_turnIn(own['transform']));
       if (path == null || ownTurn.isFlat) return;
-      path.fillType = wear.isClipEvenOdd ? PathFillType.evenOdd : PathFillType.nonZero;
-      var placed = identical(ownTurn, Turn.none) ? path : path.transform(ownTurn.matrix);
-      if (idIn(own['clip-path']) case final inner?) {
-        if (_clipOf(inner, path.getBounds) case final clip?) placed = Path.combine(PathOperation.intersect, placed, clip.transform(ownTurn.matrix));
-      }
-      whole = isFirst ? placed : Path.combine(PathOperation.union, whole, placed);
-      isFirst = false;
-      _step(10);
+      Path into(Path path) => _count(path.transform(ownTurn.matrix), _cornersOf(path));
+      final isRound = const {'rect', 'circle', 'ellipse'}.contains(shape.name) && ownTurn.a * ownTurn.d > ownTurn.b * ownTurn.c;
+      final placed = into(path)..fillType = wear.isClipEvenOdd && !isRound ? PathFillType.evenOdd : PathFillType.nonZero;
+      final inner = switch (idIn(own['clip-path'])) { null => null, final inner => _clipOf(inner, path.getBounds) };
+      shapes.add((path: placed, inner: [...?inner?.map(into)], isRound: isRound));
     }
 
     var turn = _turnIn(look.own['transform']);
@@ -1066,15 +1084,46 @@ class _Reader {
     for (final one in part.parts) {
       add(one, look.wear, turn);
     }
-    if (idIn(look.own['clip-path']) case final outer?) {
-      if (_clipOf(outer, boundsOf) case final clip?) whole = Path.combine(PathOperation.intersect, whole, clip);
-    }
+    final whole = switch (shapes) { [] => [Path()], [(:final path, :final inner, isRound: _)] => [path, ...inner], _ => _together(shapes) };
+    final outer = switch (idIn(look.own['clip-path'])) { null => null, final outer => _clipOf(outer, boundsOf) };
+    final clips = whole == null && outer == null ? null : [...?whole, ...?outer];
+    if (whole == null) _missing.add('a clip of many corners');
+    // Each can be in the next, and then grows with it.
+    _step((clips?.length ?? 0) ~/ 2);
     _open.remove(part);
     if (!isBySize) {
-      _clips[id] = whole;
-      _lettersOf[id] = _letters - lettersNow;
+      _clips[id] = clips;
+      _lettersOf[id] = _letters - lettersNow + 10 * (clips?.length ?? 0);
     }
-    return whole;
+    return clips;
+  }
+
+  /// Several shapes as one. `null` when that would take too long.
+  List<Path>? _together(List<({Path path, List<Path> inner, bool isRound})> shapes) {
+    final whole = Path(), places = <Rect>[];
+    var corners = 0, areRound = true;
+    Path? joined;
+    for (final (:path, :inner, :isRound) in shapes) {
+      Path? own = path;
+      for (final one in inner) {
+        own = own == null ? null : _join(PathOperation.intersect, own, one);
+      }
+      if (own == null) return null;
+      _step(places.length ~/ 20);
+      final bounds = own.getBounds(), isOnRound = areRound && isRound && inner.isEmpty;
+      // Those that go around in the same direction can lie on each other, and any others beside each other.
+      if (joined == null && (isOnRound || places.isEmpty || own.fillType == whole.fillType && !places.any(bounds.overlaps))) {
+        if (places.isEmpty) whole.fillType = own.fillType;
+        whole.addPath(own, Offset.zero);
+        corners += _cornersOf(own);
+        areRound = isOnRound;
+      } else {
+        joined = _join(PathOperation.union, joined ?? _count(whole, corners), own);
+        if (joined == null) return null;
+      }
+      places.add(bounds);
+    }
+    return [joined ?? _count(whole, corners)];
   }
 
   // ---- Masks.
