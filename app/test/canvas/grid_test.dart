@@ -1,3 +1,4 @@
+import 'dart:collection' show ListBase;
 import 'dart:ui';
 
 import 'package:cakrawala_app/canvas/grid.dart';
@@ -14,6 +15,25 @@ List<Rect> _randomBoard(int Function(int below) random, int cards) {
     placed.add(freePlace(at & size, placed) & size);
   }
   return placed;
+}
+
+/// Counts how often somebody looks at a card.
+class _Looked extends ListBase<Rect> {
+  _Looked(this.all);
+  final List<Rect> all;
+  int times = 0;
+
+  @override
+  int get length => all.length;
+  @override
+  set length(int _) => throw UnsupportedError('nobody changes it');
+  @override
+  Rect operator [](int i) {
+    times++;
+    return all[i];
+  }
+  @override
+  void operator []=(int i, Rect _) => throw UnsupportedError('nobody changes it');
 }
 
 void main() {
@@ -44,6 +64,19 @@ void main() {
         }
       }
     }
+  });
+
+  test('among many cards, only few are looked at again for each place', () {
+    // Five columns of 60 cards, with no room between two of them.
+    final others = _Looked([for (var x = 0; x < 5; x++) for (var y = 0; y < 60; y++) Rect.fromLTWH(200.0 * x, 100.0 * y, 160, 80)]);
+    var most = 0;
+    for (var i = 0; i < 20; i++) {
+      others.times = 0;
+      freePlace(Rect.fromLTWH(37.0 * i, 2900 + 11.0 * i, 160, 80), others);
+      most = others.times > most ? others.times : most;
+    }
+    // A drag asks this in every frame. Once it was 276 times all of them.
+    expect(most / others.length, lessThan(20));
   });
 
   test('a step goes past a card that is in the way', () {

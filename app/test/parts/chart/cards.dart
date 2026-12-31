@@ -12,6 +12,7 @@ import 'package:cakrawala_app/parts/chart/figure_view.dart';
 import 'package:cakrawala_app/parts/chart/look.dart';
 import 'package:cakrawala_app/parts/chart/marked_view.dart';
 import 'package:cakrawala_app/parts/chart/plot.dart' show AskRow;
+import 'package:cakrawala_app/parts/far.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -60,10 +61,10 @@ class PartCard extends StatelessWidget {
       width: 370,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(color: look.colours.card, borderRadius: BorderRadius.circular(8)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      child: Far(isFar: isFar, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Text(example.title, style: look.words(size: 15, line: 20, weight: Fonts.strong)),
-        FigureView(figure: example.figure, title: example.title, look: example.look, askImage: images, ask: ask, isSmall: isSmall, isFar: isFar, above: 8),
-      ]),
+        FigureView(figure: example.figure, title: example.title, look: example.look, askImage: images, ask: ask, isSmall: isSmall, above: 8),
+      ])),
     );
   }
 }

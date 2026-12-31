@@ -19,8 +19,7 @@ typedef AskImage = ({String what, Future<Uint8List> Function(String of, String? 
 /// A chart with all that it is drawn with. It is the same one as long as nothing about it changed.
 class Charted {
   const Charted({
-    required this.figure, required this.title, required this.hasNote, required this.look, required this.isShared, required this.isSmall, this.isFar = false, this.ask,
-    this.askImage,
+    required this.figure, required this.title, required this.hasNote, required this.look, required this.isShared, required this.isSmall, this.ask, this.askImage,
   });
 
   /// As the core gives it (`parts/chart/figure.dart`).
@@ -37,8 +36,7 @@ class Charted {
   final bool isShared;
 
   /// On the canvas: lower, without the line of values below, and a drag is not for the chart.
-  /// `isFar` is with the canvas far away. Then nobody can read its small words, so they do not show.
-  final bool isSmall, isFar;
+  final bool isSmall;
   final AskRow? ask;
   final AskImage? askImage;
 

@@ -1,11 +1,11 @@
 // What a card and a wire are, how large a card is and where its connection points lie.
 // Knows nothing of widgets.
 
-import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
 
 import '../knobs/knobs.dart';
+import '../same.dart';
 import '../state.dart' show Knob;
 import 'grid.dart';
 
@@ -82,15 +82,15 @@ class Card {
   late final Size size = chart ?? _sizeOf(this);
 
   /// All that it says. Two cards that say the same are the same, so that only what changed is drawn again.
-  late final String _all = jsonEncode([
-    name, kind, grade?.word, grade?.tone, growth, work?.text, work?.isGuess, for (final port in [...inputs, null, ...results]) [port?.name, port?.shape], knobs, isOpen,
+  late final List<Object?> _all = [
+    name, kind, grade?.word, grade?.tone, growth, work?.text, work?.isGuess, for (final port in [...inputs, null, ...results]) ...[port?.name, port?.shape], knobs, isOpen,
     look?.value, look?.picture, look?.isOld, foot.mark, foot.tone, foot.text, foot.seconds, mark, isWrong, isData, chart?.width, chart?.height,
-  ]);
+  ];
 
   @override
-  bool operator ==(Object other) => identical(this, other) || (other is Card && other._all == _all);
+  bool operator ==(Object other) => identical(this, other) || (other is Card && sayTheSame(other._all, _all));
   @override
-  int get hashCode => _all.hashCode;
+  late final int hashCode = Object.hash(name, kind, foot.text);
 
   Card copy({List<Knob>? knobs, bool? isOpen, String? mark, bool hasGrade = true}) => Card(
     name: name, kind: kind, foot: foot, grade: hasGrade ? grade : null, growth: growth, work: work, inputs: inputs, results: results,

@@ -2,10 +2,14 @@
 // tests of the page.
 
 import 'dart:async';
+import 'dart:collection' show UnmodifiableMapView;
+import 'dart:convert';
 
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
 import 'package:cakrawala_app/canvas/chart_card.dart' show ChartCard;
+import 'package:cakrawala_app/canvas/view.dart' as view show moved;
+import 'package:cakrawala_app/canvas/view.dart' show zoomed;
 import 'package:cakrawala_app/charts/chart_face.dart' show ChartFace;
 import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
 import 'package:cakrawala_app/core/door.dart';
@@ -14,7 +18,9 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
+import 'package:cakrawala_app/parts/chart/answering.dart' show PlotPicture;
 import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
+import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, Pieced;
 import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -40,6 +46,25 @@ String? get focused => FocusManager.instance.primaryFocus?.debugLabel;
 const proposed = {
   'proposals': {'all': [{'at': 1798659262, 'id': 'a1', 'is_damaged': false, 'name': 'louder', 'steps': ['daily']}], 'halves': <Object>[], 'trouble': null},
 };
+
+/// Counts how often somebody asks for its steps, and how often somebody writes all of it as text.
+class _Counted extends UnmodifiableMapView<String, dynamic> {
+  _Counted(super.map);
+  final asked = <Object?>[];
+  int written = 0;
+
+  @override
+  void forEach(void Function(String key, dynamic value) action) {
+    written++;
+    super.forEach(action);
+  }
+
+  @override
+  dynamic operator [](Object? key) {
+    asked.add(key);
+    return super[key];
+  }
+}
 
 void main() {
   for (final theme in ['dark', 'light']) {
@@ -459,6 +484,106 @@ void main() {
     final json = withChart('Cups in a day'), daily = (json['steps'] as List).cast<Json>().firstWhere((step) => step['name'] == 'daily');
     await board.say({...json, 'steps': [for (final step in json['steps'] as List) identical(step, daily) ? {...daily, 'old': 'yes'} : step]});
     expect((identical(face(), same), allWords(tester).contains('Out of date')), (false, true));
+    await board.close();
+  });
+
+  testWidgets('when a zoom ends, a chart is not built again but only what looks different from there', (tester) async {
+    final board = OneBoard(tester);
+    await board.open(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}));
+    final scene = bed.Board(tester).scene, middle = scene.size.center(Offset.zero);
+    List<PathPiece> outlines() => [
+      for (final one in tester.widgetList<CustomPaint>(find.descendant(of: find.byType(PlotPicture), matching: find.byType(CustomPaint))))
+        if (one.painter case final Pieced painter) ...painter.pieces.whereType<PathPiece>(),
+    ];
+    Future<Set<String>> builtAt(double zoom) async {
+      final built = <String>{};
+      debugOnRebuildDirtyWidget = (one, _) => built.add('${one.widget.runtimeType}');
+      scene.look(zoomed(scene.view, zoom / scene.view.zoom, middle));
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pump();
+      debugOnRebuildDirtyWidget = null;
+      return built;
+    }
+
+    await builtAt(1);
+    final near = outlines();
+    for (final (zoom, isFar) in [(0.3, true), (1.0, false)]) {
+      final built = await builtAt(zoom);
+      expect(scene.isFar, isFar);
+      expect(built.intersection({'ChartFace', 'ChartCard', 'Acts', 'ViewCard', 'FigureView', '_ChartView', 'Answering'}), isEmpty);
+      // These only paint again. If they were built, all of the chart would be laid out too.
+      expect(built.intersection({'PlotPicture', 'Near', 'SoftLine', 'TitleLine'}), isEmpty);
+      // From far away, some of the lines are not there. The others are the same.
+      expect(outlines().every((one) => near.any((other) => identical(one, other))), isTrue);
+      expect(outlines(), hasLength(isFar ? lessThan(near.length) : near.length));
+    }
+    await board.close();
+  });
+
+  testWidgets('the project is not read again for each chart when only the canvas is built', (tester) async {
+    final board = OneBoard(tester), said = _Counted(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}));
+    await board.open(said);
+    final scene = bed.Board(tester).scene;
+    said.asked.clear();
+    scene.look(view.moved(scene.view, const Offset(10, 0)));
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pump();
+    expect(said.asked.where((name) => name == 'steps'), isEmpty);
+    await board.close();
+  });
+
+  testWidgets('when the core says the same again, nothing is written as text to compare it', (tester) async {
+    final board = OneBoard(tester), counted = <_Counted>[];
+    // The core sends everything again, so no two of them are the same object.
+    _Counted count(Object? json) => (counted..add(_Counted((json as Map).cast()))).last;
+    Json said() {
+      final all = jsonDecode(jsonEncode(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}))) as Json;
+      return {...all, 'steps': [for (final step in all['steps'] as List) count({...step as Json, 'setup': {...step['setup'] as Json, 'knobs': [for (final knob in step['setup']['knobs'] as List) count(knob)]}})],
+        'charts': [for (final chart in all['charts'] as List) count(chart)]};
+    }
+
+    await board.open(said());
+    final face = tester.widget(find.byType(ChartFace));
+    counted.clear();
+    await board.say(said());
+    expect((counted.length > 5, identical(tester.widget(find.byType(ChartFace)), face)), (true, true));
+    // The panel is about `chart`, and takes a copy of that one step.
+    expect([for (final one in counted) if (one.written > 0 && one['name'] != 'chart') one['name']], isEmpty);
+    await board.close();
+  });
+
+  testWidgets('which step is open is looked for once, and not by each part of the board', (tester) async {
+    final board = OneBoard(tester), all = cafeWith(), steps = all['steps'] as List, last = _Counted(steps.last as Json);
+    await board.open({...all, 'steps': [...steps.take(steps.length - 1), last]});
+    last.asked.clear();
+    final hand = await bed.Board(tester).grab(bed.Board(tester).gripOf('daily'));
+    await hand.moveBy(const Offset(0, 90));
+    await hand.up();
+    await tester.pump();
+    // Once for its card, and once for the panel.
+    expect(last.asked.where((name) => name == 'standing').length, lessThan(3));
+    await board.close();
+  });
+
+  testWidgets('when the core says the same again, no card is made anew', (tester) async {
+    final board = OneBoard(tester);
+    _Counted? first;
+    Json said() {
+      final all = jsonDecode(jsonEncode(cafeWith())) as Json, steps = all['steps'] as List;
+      first = _Counted(steps.first as Json);
+      return {...all, 'steps': [first, ...steps.skip(1)]};
+    }
+
+    await board.open(said());
+    final before = deskOf(tester).cards.cards;
+    await board.say(said());
+    // `growth` is only on a card.
+    expect(first!.asked.where((name) => name == 'growth'), isEmpty);
+    expect(deskOf(tester).cards.cards, same(before));
+
+    // A card with something new is made again.
+    await board.say({...said(), 'steps': [{...first!, 'mistake': {'short': 'no such file', 'message': 'no such file'}}, ...(said()['steps'] as List).skip(1)]});
+    expect(deskOf(tester).cards.cards.first.isWrong, isTrue);
     await board.close();
   });
 

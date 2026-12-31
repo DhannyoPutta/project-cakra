@@ -22,7 +22,7 @@ class Bed extends StatefulWidget {
   final Editing? editing;
   final Turning? turning;
   final ValueChanged<String>? onFold;
-  final Widget Function(BuildContext context, Card card, {required bool isFar})? face;
+  final Widget Function(BuildContext context, Card card)? face;
   final Map<String, ui.Image> pictures;
   final String? chosen;
 

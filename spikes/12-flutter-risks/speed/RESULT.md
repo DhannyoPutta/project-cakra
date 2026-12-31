@@ -28,6 +28,8 @@ An overlay of the owner was running, and the graphics card was busy, also while 
 | Our own work, 10,000 lines | **Fails** by a little: one frame of up to 9.5 ms |
 | Moving the board beside an empty window | **Not known.** No try was quiet, in none of the three runs. To be measured again on a free computer |
 
+These numbers are from before the repairs of the long frames (see "What made single frames long"). After them, Windows was not measured again.
+
 ## The runs
 
 | Run | Ended | Rounds | |
@@ -94,6 +96,32 @@ Milliseconds in Dart, A / B / C. 300 cards are the café fifty times, with a cha
 - **A card is let go:** one frame, nearly always the second one, takes about 10 ms.
 - **10,000 lines** were in the terminal 66 to 79 ms after the first piece was sent. The core that is made up sends them as fast as it can. That takes only 5 to 7 frames, so "95 of 100" is the worst one there.
 
+## What made single frames long
+
+Afterwards, on the same day and on Linux only, the cause of each long frame was looked for with a profiler. Then most of them were repaired (88a8a73b to f53498a4). All pictures stayed the same: 256 files, with 300 cards at 16 moments, all kinds of charts from near and from far, the terminal, dark and light, and the words for screen readers. They are the same byte for byte before and after.
+
+| | Why it took long | What is different now | What its test counts |
+| --- | --- | --- | --- |
+| A zoom ends | All 50 charts were built and laid out again, only to leave out their small words from far away | The small words are only not painted | Nothing of a chart is built when a zoom ends |
+| A card is dragged | To find a free place for it, all cards were looked at 276 times | Only the cards that stand near | All cards are looked at 12 times |
+| A card is dragged or let go | The way of every wire was looked for again | Only that of the wires near the card | 9 of 100 wires in the middle, 20 at most, instead of all |
+| The core answers after a card is let go | It says the whole project again. All cards were made anew, and cards and charts were compared by writing them as text | Things are compared as they are, and cards that say the same stay | Nothing is written as text, and no card is made anew |
+| 10,000 lines | Each frame shows lines that are all new, and each new piece of text has to be laid out once | **Nothing.** See below | |
+
+The same program on Linux, before (8cf22809) and after (f53498a4). The longest frame of our own work, in milliseconds, 3 rounds:
+
+| 300 cards | Before, a usual try | After, a usual try | Before, worst of all | After, worst of all |
+| --- | --- | --- | --- | --- |
+| A zoom ends | 51.1 | 4.3 | 68.4 | 10.6 |
+| Drag a card | 29.0 | 8.8 | 32.0 | 11.0 |
+| Let it go | 21.0 | 12.6 | 50.2 | 21.2 |
+
+**These are not the numbers of mark "our own work".** The container on Linux has no graphics card and takes two to three times as long as Windows, and other work ran on the computer. Only before and after can be compared. By that measure all three could be below 7 ms on Windows in a usual try, but letting go of a card is the closest to it, and its worst frame may still be above. That is a guess until `windows.sh 8` runs again.
+
+**10,000 lines stay as they are.** Two other ways to lay out text were tried, with the real fonts. In the last two rounds one line cost 34 to 36 microseconds as it is now, 35 to 38 word by word, and 59 to 68 as one piece with all its colours. So nothing that looks the same is faster. What would help can be seen: the terminal could show the newest lines a frame or two later while a program writes very fast. That is for the owner to decide. It is one frame of up to 9.5 ms on Windows, while nobody can read the lines anyway.
+
+**What is left when a card is let go** is spread over the whole board, which is built again as a whole after each change. No single part of it is large any more. To build only the parts that changed would be a larger change of `lib/board.dart`.
+
 ## What does not count
 
 The time between two frames, in milliseconds. Even the empty window was late: the screen shows a new picture each 5.6 ms, and in the empty window 95 of 100 came within 29.8 ms in a usual try. So these numbers cannot tell the app from the rest of the computer.
@@ -116,6 +144,7 @@ The drawing on the graphics card has the same trouble. In the middle it takes 0.
 
 ## Not known
 
+- How long the frames take on Windows after the repairs.
 - Everything under "What does not count", on a free computer.
 - The way of a letter before Flutter hears of it, and from the end of the drawing to the screen. From 14 ms up to the 33 ms of mark 4 there are 19 ms left for that.
 - A window that stands on the screen and has the keyboard.

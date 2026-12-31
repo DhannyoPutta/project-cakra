@@ -22,6 +22,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/above.dart' show Over;
 import '../parts/button.dart';
+import '../parts/far.dart';
 import '../parts/press.dart' show isToldLess;
 import 'cards.dart';
 import 'chart_card.dart';
@@ -119,9 +120,9 @@ class Canvas extends StatefulWidget {
   /// Opens the settings of a card, or folds them.
   final ValueChanged<String>? onFold;
 
-  /// What is on the card of a chart. It gets the room of the card. Far away, the card shows its title
-  /// by itself, and only what one can see from there should be on it.
-  final Widget Function(BuildContext context, Card card, {required bool isFar})? face;
+  /// What is on the card of a chart. It gets the room of the card. Far away (`Far`), the card shows its
+  /// title by itself, and only what one can see from there should be on it.
+  final Widget Function(BuildContext context, Card card)? face;
 
   /// The pictures of the results, by what the cards call them (`CardLook.picture`). They belong to the giver.
   final Map<String, ui.Image> pictures;
@@ -609,7 +610,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   }
 
   ChartCard _makeChart(Card card) => ChartCard(
-    key: ValueKey(card.name), card: card, shape: scene.shapes[card.name], isChosen: card.name == widget.chosen, isFar: scene.isFar,
+    key: ValueKey(card.name), card: card, shape: scene.shapes[card.name], isChosen: card.name == widget.chosen,
     hasRing: !_usesPointer && _nodes[card.name]!.hasPrimaryFocus, focus: _nodes[card.name]!,
     onPress: () {
       widget.editing?.onCloseMenu();
@@ -625,7 +626,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     onMove: (at) => _press?.pointer == null ? _moveTo(_inFrame(at)) : null,
     onDrop: () => _press != null && _press!.pointer == null ? _drop(_press!.before) : null,
     onLose: () => _press != null && _press!.pointer == null ? _end() : null,
-    child: widget.face?.call(context, card, isFar: scene.isFar) ?? const SizedBox(),
+    child: widget.face?.call(context, card) ?? const SizedBox(),
   );
 
   /// Whether this card has real fields now. What is held moves away from under them.
@@ -700,7 +701,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                   child: Stack(fit: StackFit.expand, children: [
                     cards,
                     IgnorePointer(child: said),
-                    Flow(
+                    Far(isFar: scene.isFar, child: Flow(
                       delegate: _OnWorld(scene, [
                         for (final card in charts) (name: card.name, size: card.size, down: 0.0),
                         for (final card in fields) (name: card.name, size: sizeOnTop(card), down: topOfKnobs(card)),
@@ -713,7 +714,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
                             onTyping: (isTyping) => _onTyping(card.name, isTyping),
                           ),
                       ],
-                    ),
+                    )),
                     IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: WorldPainter(world, isHeld: true)))),
                   ]),
                 ),

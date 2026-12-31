@@ -32,8 +32,8 @@ typedef Drag = ({Rect box, Rect landing, List<Rect> others});
 /// Where a pulled wire ends now. Some cards are closed to it.
 typedef Aim = ({String? card, bool isClosed, Offset at});
 
-/// How a wire goes, ready to be painted.
-typedef Way = ({List<Stop> points, Path path, Rect box});
+/// How a wire goes, ready to be painted. `looked` is where a card could be in its way.
+typedef Way = ({List<Stop> points, Path path, Rect box, Rect? looked});
 
 /// How high the strip with the buttons is.
 const buttonsHeight = 36.0;
@@ -67,6 +67,11 @@ class Scene extends ChangeNotifier {
   Map<String, String> shapes = const {};
   Map<Wire, Way> ways = const {};
   Map<Wire, Lane> _lanes = const {};
+  ({List<Card> cards, List<Wire> wires}) _lanesFor = (cards: const [], wires: const []);
+
+  /// For how many wires a way was looked for, when something was somewhere else the last time.
+  @visibleForTesting
+  int searched = 0;
   String? chosen;
   bool isSnapping = true;
 
@@ -130,7 +135,7 @@ class Scene extends ChangeNotifier {
     final isMoved = !mapEquals(boxes, oldBoxes), isRewired = !listEquals(wires, this.wires);
     this.wires = wires;
     // Another list of points on a card moves its wires too, but then the card has another size.
-    if (isMoved || isRewired) _findWays();
+    if (isMoved || isRewired) _findWays(oldBoxes);
     _drag = null;
     if (_pulled case final pulled?) closed = closedTo(pulled.from.step, cards, wires);
     if ((isMoved || !mapEquals(notes, oldNotes)) && showsAll && _place != null) _look(showingAll(_all, sizeAbove));
@@ -143,33 +148,51 @@ class Scene extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _findWays() {
-    _lanes = lanesOf(wires, byName);
-    shapes = {
-      for (final wire in wires)
-        if (byName[wire.to]?.chart != null) wire.to: ?byName[wire.from]?.results.where((port) => port.name == wire.result).firstOrNull?.shape,
-    };
+  /// Most often only one card is somewhere else, and nothing else is different.
+  void _findWays(Map<String, Rect> before) {
+    final oldLanes = _lanes, isSame = identical(cards, _lanesFor.cards) && identical(wires, _lanesFor.wires);
+    if (!isSame) {
+      _lanesFor = (cards: cards, wires: wires);
+      _lanes = lanesOf(wires, byName);
+      shapes = {
+        for (final wire in wires)
+          if (byName[wire.to]?.chart != null) wire.to: ?byName[wire.from]?.results.where((port) => port.name == wire.result).firstOrNull?.shape,
+      };
+    }
     final old = ways, all = [...boxes.entries];
+    final names = {for (final name in before.keys.followedBy(boxes.keys)) if (before[name] != boxes[name]) name};
+    // Where they were, and where they are now.
+    final changed = [for (final name in names) ...[?before[name], ?boxes[name]]];
+    bool isFree(Way old) => old.looked == null || !changed.any(old.looked!.overlaps);
+    bool isLike(Way old, Wire wire, Offset from, Offset to) => old.points.first.at == from && old.points.last.at == to && oldLanes[wire] == _lanes[wire] && isFree(old);
+    searched = 0;
     ways = {
       for (final wire in wires)
-        if (endsOf(wire, byName, (name) => boxes[name]!.topLeft) case (final from, final to)) wire: _wayAround(wire, from, to, all, old[wire]),
+        if (old[wire] case final way? when isSame && !names.contains(wire.from) && !names.contains(wire.to) && isFree(way))
+          wire: way
+        else if (endsOf(wire, byName, (name) => boxes[name]!.topLeft) case (final from, final to))
+          wire: switch (old[wire]) { final way? when isLike(way, wire, from, to) => way, final way => _wayAround(wire, from, to, all, way) },
     };
   }
 
   /// `old` stays if the wire still goes the same way.
   Way _wayAround(Wire wire, Offset from, Offset to, List<MapEntry<String, Rect>> all, Way? old) {
     final lane = _lanes[wire];
+    searched++;
     final others = [
       for (final MapEntry(:key, :value) in all)
         if (value.left < to.dx && value.right > from.dx && key != wire.from && key != wire.to) value,
     ];
-    final points = pointsOf(from, to, detourOf(from, to, others, lane), lane);
-    return old != null && listEquals(points, old.points) ? old : _wayOf(points);
+    final (:way, :looked) = lookAround(from, to, others, lane);
+    final points = pointsOf(from, to, way, lane);
+    // The path stays the same one, and where it looked can be somewhere else.
+    if (old != null && listEquals(points, old.points)) return old.looked == looked ? old : (points: old.points, path: old.path, box: old.box, looked: looked);
+    return _wayOf(points, looked);
   }
 
-  Way _wayOf(List<Stop> points) {
+  Way _wayOf(List<Stop> points, [Rect? looked]) {
     final path = wayOf(points, arrow);
-    return (points: points, path: path, box: path.getBounds().inflate(_besideWay));
+    return (points: points, path: path, box: path.getBounds().inflate(_besideWay), looked: looked);
   }
 
   /// Cards make room for a new one, and close up when one goes. The board moves along, so that

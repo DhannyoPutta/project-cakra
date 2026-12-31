@@ -27,15 +27,24 @@ List<Piece> linesOf(Plot plot, Paper paper) => [
   for (final y in plot.lines) PathPiece('M0,${y}H${plot.right}', stroke: paper.colours.gridStrong, thick: Shapes.line),
 ];
 
-/// All that does not move, without the lines across and a cloud. From far away nobody can read the words.
-List<Piece> marksOf(Plot plot, Paper paper, {bool hasWords = true}) {
+/// All that does not move, without the lines across and a cloud.
+List<Piece> marksOf(Plot plot, Paper paper) {
   final marks = [
     for (final shape in plot.shapes)
-      if (_piecesOf(shape, paper, plot.opacity, hasWords) case final own when own.isNotEmpty)
+      if (_piecesOf(shape, paper, plot.opacity) case final own when own.isNotEmpty)
         ...shape is Drawn && shape.window != null ? [GroupPiece(own, window: shape.window)] : own,
   ];
-  return [if (plot.window case final window?) GroupPiece(marks, window: window) else ...marks, if (hasWords) ...labelsOf(plot.labels, paper)];
+  return [if (plot.window case final window?) GroupPiece(marks, window: window) else ...marks, ...labelsOf(plot.labels, paper)];
 }
+
+/// The same pieces for far away, where nobody can read the words.
+List<Piece> withoutWords(List<Piece> pieces) => [
+  for (final one in pieces)
+    if (one case GroupPiece(:final pieces, :final at, :final scale, :final opacity, :final window, :final round))
+      GroupPiece(withoutWords(pieces), at: at, scale: scale, opacity: opacity, window: window, round: round)
+    else if (one is! WordsPiece)
+      one,
+];
 
 List<Piece> labelsOf(List<Label> labels, Paper paper) => [
   for (final Label(:x, :y, :words, :anchor, :isClear, :isOver, :ink, :isCalm) in labels)
@@ -45,19 +54,18 @@ List<Piece> labelsOf(List<Label> labels, Paper paper) => [
     ),
 ];
 
-List<Piece> _piecesOf(Shape shape, Paper paper, double? opacity, bool hasWords) {
+List<Piece> _piecesOf(Shape shape, Paper paper, double? opacity) {
   switch (shape) {
     case Cloud() || FieldShape():
       return const [];
     case CellShape(:final box, :final paint, :final words):
       return [
         BoxPiece(box, round: Shapes.roundWell, fill: paper.show(paint.fill)),
-        if (hasWords)
-          for (final (i, one) in words.indexed)
-            WordsPiece(
-              box.x + box.wide / 2, box.y + box.high / 2 + 4.5 + (i - (words.length - 1) / 2) * 15, one,
-              lettersIn(paper.show(paint.ink), isStrong: i == 0 && words.length > 1), anchor: 'middle',
-            ),
+        for (final (i, one) in words.indexed)
+          WordsPiece(
+            box.x + box.wide / 2, box.y + box.high / 2 + 4.5 + (i - (words.length - 1) / 2) * 15, one,
+            lettersIn(paper.show(paint.ink), isStrong: i == 0 && words.length > 1), anchor: 'middle',
+          ),
       ];
     case Drawn(:final kind, :final path, :final thick):
       final colours = paper.colours, own = shape.colour == '' ? null : paper.show(shape.colour);
@@ -110,7 +118,7 @@ List<Piece> chosenOf(Hit hit, Plot plot, Paper paper) {
     ChosenPath(:final path) => [PathPiece(path, stroke: colours.frame, thick: Shapes.lineSeries)],
     ChosenLit(:final shapes, :final labels) => [
       BoxPiece((x: 0, y: 0, wide: plot.width, high: plot.height), fill: colours.card.withValues(alpha: _dark)),
-      for (final shape in shapes) ..._piecesOf(shape, paper, null, true),
+      for (final shape in shapes) ..._piecesOf(shape, paper, null),
       ...labelsOf(labels, paper),
     ],
     ChosenDot(:final colour) => [dot(at.x, at.y, 5, colour)],

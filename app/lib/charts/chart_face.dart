@@ -16,7 +16,7 @@ import 'charts.dart';
 typedef ChartActs = ({ValueChanged<View> onChange, ValueChanged<View> onDelete, bool isSending});
 
 class ChartFace extends StatelessWidget {
-  const ChartFace({super.key, required this.chart, required this.title, required this.state, required this.parts, required this.onHeight, this.acts, this.isFar = false});
+  const ChartFace({super.key, required this.chart, required this.title, required this.state, required this.parts, required this.onHeight, this.acts});
   final View chart;
   final String title;
   final Project state;
@@ -28,9 +28,6 @@ class ChartFace extends StatelessWidget {
 
   /// Without these, one can only look at it, such as in an earlier run.
   final ChartActs? acts;
-
-  /// The canvas is so far away that nobody can read it.
-  final bool isFar;
 
   @override
   Widget build(BuildContext context) {
@@ -48,9 +45,9 @@ class ChartFace extends StatelessWidget {
           child: RepaintBoundary(key: now.around, child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
             child: wrong == null
-                ? ViewCard(shows: shows!, state: state, parts: parts, card: now, more: acts == null ? null : more, isSmall: true, isFar: isFar)
+                ? ViewCard(shows: shows!, state: state, parts: parts, card: now, more: acts == null ? null : more, isSmall: true)
                 : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: 6, children: [
-                    Seen(isFar: isFar, child: TitleLine(title, more: acts == null ? null : more, isSmall: true)), Seen(isFar: isFar, child: WrongWords.of(wrong)),
+                    Seen(child: TitleLine(title, more: acts == null ? null : more, isSmall: true)), Seen(child: WrongWords.of(wrong)),
                   ]),
           )),
         ))),
