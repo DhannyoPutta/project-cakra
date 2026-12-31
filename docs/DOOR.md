@@ -158,7 +158,7 @@ Each format is one file in `crates/engine/src/looking/`, which says every field.
 
 | Kind | `ask` |
 |---|---|
-| `lines` | `{is: "from", from, most}` the lines from the one with this byte on, `{is: "before", before, most}` those that end before it: `{lines: [{at, text, is_cut}], from, to, all}`. `{is: "find", words, from, back?}`: `{at}`. `{is: "sum"}` counts all of it: `{lines, levels, places, kinds, has_more_kinds}`. |
+| `lines` | `{is: "from", from, most, only?}` the lines from the one with this byte on, `{is: "before", before, most, only?}` those that end before it: `{lines: [{at, text, is_cut, level, kind, number}], from, to, all}`. `only` is `{level?, kind?, words?}`. `{is: "find", words?, from, back?, only?}`: `{at}`. `{is: "sum"}` counts all of it: `{lines, levels, places, kinds, has_more_kinds}`, and from then on lines have their `number`. |
 | `bytes` | `{from, most?}`: `{from, base64}`. |
 | `picture` | None. `/image` gives it. |
 

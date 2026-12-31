@@ -9,7 +9,7 @@ use std::any::Any;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use serde::Serialize;
@@ -157,21 +157,27 @@ impl Look<'_> {
         bytes: fn(&T) -> usize,
         make: impl FnOnce() -> Result<T, No>,
     ) -> Result<Arc<T>, No> {
-        let of = Of {
+        let of = self.of(what);
+        if let Some(known) = self.known(what) {
+            return Ok(known);
+        }
+        let made = Arc::new(make()?);
+        kept_now().add(of, bytes(&made), made.clone());
+        Ok(made)
+    }
+
+    /// The same, if somebody asked for it before.
+    pub fn known<T: Any + Send + Sync>(&self, what: &'static str) -> Option<Arc<T>> {
+        kept_now().take(&self.of(what))?.downcast::<T>().ok()
+    }
+
+    fn of(&self, what: &'static str) -> Of {
+        Of {
             path: self.thing.path.clone(),
             changed: self.thing.changed,
             bytes: self.thing.bytes,
             what,
-        };
-        let lock = || KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = lock().take(&of);
-        let known = known.and_then(|known| known.downcast::<T>().ok());
-        if let Some(known) = known {
-            return Ok(known);
         }
-        let made = Arc::new(make()?);
-        lock().add(of, bytes(&made), made.clone());
-        Ok(made)
     }
 }
 
@@ -196,6 +202,10 @@ struct Kept(Vec<One>);
 const MOST_KEPT: usize = 256 * 1024 * 1024;
 
 static KEPT: Mutex<Kept> = Mutex::new(Kept(Vec::new()));
+
+fn kept_now() -> MutexGuard<'static, Kept> {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Kept {
     fn take(&mut self, of: &Of) -> Option<Arc<dyn Any + Send + Sync>> {

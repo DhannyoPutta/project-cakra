@@ -34,19 +34,73 @@ const LONGEST: usize = 2000;
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
 enum Ask {
     /// The lines from the one in which this byte is.
-    From { from: u64, most: usize },
+    From {
+        from: u64,
+        most: usize,
+        #[serde(default)]
+        only: Only,
+    },
     /// Those that end before this byte.
-    Before { before: u64, most: usize },
+    Before {
+        before: u64,
+        most: usize,
+        #[serde(default)]
+        only: Only,
+    },
     /// The first line with these words that begins at this byte or later, or the last one that ends
     /// before it. Large and small letters are the same.
     Find {
+        #[serde(default)]
         words: String,
         from: u64,
         #[serde(default)]
         back: bool,
+        #[serde(default)]
+        only: Only,
     },
     /// About all of it.
     Sum,
+}
+
+/// Which lines somebody wants to see. All of them if it says nothing.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Only {
+    level: Option<Level>,
+    /// The text of one of the kinds that repeat.
+    kind: Option<String>,
+    words: String,
+}
+
+impl Only {
+    fn is_all(&self) -> bool {
+        self.level.is_none() && self.kind.is_none() && self.words.is_empty()
+    }
+
+    fn has(&self, line: &[u8]) -> bool {
+        if self.is_all() {
+            return true;
+        }
+        let line = cut(line);
+        self.level.is_none_or(|level| level_of(line) == Some(level))
+            && has_words(line, &self.words)
+            && self.kind.as_ref().is_none_or(|kind| kind_of(line) == *kind)
+    }
+}
+
+/// Large and small letters are the same.
+fn has_words(line: &[u8], words: &str) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    match words.is_ascii() {
+        true => line
+            .windows(words.len())
+            .any(|part| part.eq_ignore_ascii_case(words.as_bytes())),
+        false => String::from_utf8_lossy(line)
+            .to_lowercase()
+            .contains(&words.to_lowercase()),
+    }
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -55,29 +109,79 @@ struct Line {
     at: u64,
     text: String,
     is_cut: bool,
+    level: Option<Level>,
+    /// What it is without its numbers, to find the others like it.
+    kind: String,
+    /// Which one it is, from 1 on. Only known once all lines are counted.
+    number: Option<u64>,
 }
 
 fn read(look: &Look<'_>) -> Result<Value, No> {
+    let all = look.thing.bytes;
     match look.asked()? {
-        Ask::From { from, most } => {
-            let from = start_of(look, from.min(look.thing.bytes))?;
-            let (lines, to) = lines_from(look, from, most.min(MOST_LINES))?;
-            Ok(json!({ "lines": lines, "from": from, "to": to, "all": look.thing.bytes }))
+        Ask::From { from, most, only } => {
+            let from = start_of(look, from.min(all))?;
+            if !only.is_all() {
+                look.may_read(all - from)?;
+            }
+            let mut found = lines_from(look, from, most.min(MOST_LINES), &|line| only.has(line))?;
+            if let Some(first) = number_of(look, from)? {
+                for (line, past) in found.lines.iter_mut().zip(&found.past) {
+                    line.number = Some(first + past);
+                }
+            }
+            Ok(json!({ "lines": found.lines, "from": from, "to": found.end, "all": all }))
         }
-        Ask::Before { before, most } => {
-            let before = before.min(look.thing.bytes);
-            let (lines, from) = lines_before(look, before, most.min(MOST_LINES))?;
-            Ok(json!({ "lines": lines, "from": from, "to": before, "all": look.thing.bytes }))
+        Ask::Before { before, most, only } => {
+            let before = before.min(all);
+            if !only.is_all() {
+                look.may_read(before)?;
+            }
+            let mut found =
+                lines_before(look, before, most.min(MOST_LINES), &|line| only.has(line))?;
+            if let Some(next) = number_of(look, before)? {
+                for (line, past) in found.lines.iter_mut().zip(&found.past) {
+                    line.number = next.checked_sub(*past + 1);
+                }
+            }
+            Ok(json!({ "lines": found.lines, "from": found.end, "to": before, "all": all }))
         }
-        Ask::Find { words, from, back } => find(look, &words.to_lowercase(), from, back),
+        Ask::Find {
+            words,
+            from,
+            back,
+            only,
+        } => find(look, words, from, back, only),
         Ask::Sum => {
             let sum = look.kept("lines", Sum::size, || {
-                look.may_read(look.thing.bytes)?;
+                look.may_read(all)?;
                 Sum::of(look)
             })?;
             Ok(json!(*sum))
         }
     }
+}
+
+/// The number of the line that begins there, if all of them were counted before.
+fn number_of(look: &Look<'_>, at: u64) -> Result<Option<u64>, No> {
+    let Some(sum) = look.known::<Sum>("lines") else {
+        return Ok(None);
+    };
+    let mark = sum.marks.partition_point(|mark| mark.at <= at);
+    let Some(mark) = mark.checked_sub(1).map(|mark| sum.marks[mark]) else {
+        return Ok(None);
+    };
+    let mut number = mark.lines + 1;
+    let mut left = at - mark.at;
+    look.each(mark.at, &mut |piece| {
+        let here = left.min(piece.len() as u64) as usize;
+        number += piece[..here].iter().filter(|byte| **byte == b'\n').count() as u64;
+        left -= here as u64;
+        Ok(left > 0)
+    })?;
+    // At the very end there is no line, but the one before it ended there.
+    let is_open = at == look.thing.bytes && at > 0 && look.thing.part(at - 1, 1)? != b"\n";
+    Ok(Some(number + u64::from(is_open)))
 }
 
 /// Where the line with this byte begins. In a very long one, the byte itself.
@@ -92,11 +196,23 @@ fn start_of(look: &Look<'_>, at: u64) -> Result<u64, No> {
     })
 }
 
-/// The lines from there on, and where the next one begins.
-fn lines_from(look: &Look<'_>, from: u64, most: usize) -> Result<(Vec<Line>, u64), No> {
-    let mut lines = Vec::new();
+/// Whether a line is one of those that somebody wants.
+type Has<'a> = &'a dyn Fn(&[u8]) -> bool;
+
+/// Some lines, and where the search for them ended.
+struct Found {
+    lines: Vec<Line>,
+    /// How many lines were passed before each of them.
+    past: Vec<u64>,
+    end: u64,
+}
+
+/// The lines from there on. It ends where the next one begins.
+fn lines_from(look: &Look<'_>, from: u64, most: usize, has: Has<'_>) -> Result<Found, No> {
+    let (mut lines, mut past, mut passed) = (Vec::new(), Vec::new(), 0);
     let mut at = from;
     while lines.len() < most && at < look.thing.bytes {
+        look.go_on()?;
         let part = look.thing.part(at, WINDOW)?;
         if part.is_empty() {
             break;
@@ -111,7 +227,11 @@ fn lines_from(look: &Look<'_>, from: u64, most: usize) -> Result<(Vec<Line>, u64
                 // The rest of it comes with the next part.
                 None => break,
             };
-            lines.push(line(at + start as u64, &part[start..end]));
+            if has(&part[start..end]) {
+                lines.push(line(at + start as u64, &part[start..end]));
+                past.push(passed);
+            }
+            passed += 1;
             start = end + 1;
         }
         let next = at + (start.min(part.len())) as u64;
@@ -121,7 +241,11 @@ fn lines_from(look: &Look<'_>, from: u64, most: usize) -> Result<(Vec<Line>, u64
             false => next,
         };
     }
-    Ok((lines, at))
+    Ok(Found {
+        lines,
+        past,
+        end: at,
+    })
 }
 
 /// Where the line after the one with this byte begins.
@@ -135,11 +259,12 @@ fn end_of_line(look: &Look<'_>, from: u64) -> Result<u64, No> {
     Ok(at)
 }
 
-/// The lines that end there, and where the first of them begins.
-fn lines_before(look: &Look<'_>, before: u64, most: usize) -> Result<(Vec<Line>, u64), No> {
-    let mut lines: Vec<Line> = Vec::new();
+/// The lines that end there. It ends where the first of them begins.
+fn lines_before(look: &Look<'_>, before: u64, most: usize, has: Has<'_>) -> Result<Found, No> {
+    let (mut lines, mut past, mut passed) = (Vec::new(), Vec::new(), 0);
     let mut to = before;
     while lines.len() < most && to > 0 {
+        look.go_on()?;
         let from = to.saturating_sub(WINDOW);
         let part = look.thing.part(from, to - from)?;
         let mut end = part.len();
@@ -152,62 +277,75 @@ fn lines_before(look: &Look<'_>, before: u64, most: usize) -> Result<(Vec<Line>,
                 None if from == 0 || end == part.len() => 0,
                 None => break,
             };
-            lines.push(line(from + start as u64, &part[start..stop]));
+            if has(&part[start..stop]) {
+                lines.push(line(from + start as u64, &part[start..stop]));
+                past.push(passed);
+            }
+            passed += 1;
             end = start;
         }
         to = from + end as u64;
     }
     lines.reverse();
-    Ok((lines, to))
+    past.reverse();
+    Ok(Found {
+        lines,
+        past,
+        end: to,
+    })
+}
+
+/// So much of a line counts for what it is, and is sent.
+fn cut(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    &line[..line.len().min(LONGEST)]
 }
 
 fn line(at: u64, bytes: &[u8]) -> Line {
-    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
-    let is_cut = bytes.len() > LONGEST;
-    let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(LONGEST)]).into_owned();
+    let whole = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    let bytes = cut(bytes);
+    let is_cut = bytes.len() < whole.len();
+    let mut text = String::from_utf8_lossy(bytes).into_owned();
     if is_cut && text.ends_with('\u{fffd}') {
         text.pop();
     }
-    Line { at, text, is_cut }
+    Line {
+        at,
+        text,
+        is_cut,
+        level: level_of(bytes),
+        kind: kind_of(bytes),
+        number: None,
+    }
 }
 
 /// The line, or nothing if there is none. It goes through as much as it needs to.
-fn find(look: &Look<'_>, words: &str, from: u64, back: bool) -> Result<Value, No> {
-    if words.is_empty() {
-        return Ok(json!({ "at": null }));
-    }
+fn find(look: &Look<'_>, words: String, from: u64, back: bool, only: Only) -> Result<Value, No> {
     let all = look.thing.bytes;
     let from = from.min(all);
-    look.may_read(if back { from } else { all - from })?;
-    let is_inside = !back && from > 0 && look.thing.part(from - 1, 1)? != b"\n";
-    let from = match is_inside {
-        true => end_of_line(look, from)?,
-        false => from,
-    };
-    let mut found = None;
-    // Up to so many lines are looked at together.
-    let mut at = from;
-    while found.is_none() {
-        look.go_on()?;
-        let (lines, next) = match back {
-            true => lines_before(look, at, MOST_LINES)?,
-            false => lines_from(look, at, MOST_LINES)?,
-        };
-        let has = |line: &&Line| line.text.to_lowercase().contains(words);
-        found = match back {
-            true => lines.iter().rfind(has).map(|line| line.at),
-            false => lines.iter().find(has).map(|line| line.at),
-        };
-        if next == at || lines.is_empty() {
-            break;
-        }
-        at = next;
+    if words.is_empty() && only.is_all() {
+        return Ok(json!({ "at": null }));
     }
-    Ok(json!({ "at": found }))
+    look.may_read(if back { from } else { all - from })?;
+    // What shows has to have its words, and what somebody looks for too.
+    let both = |line: &[u8]| only.has(line) && has_words(cut(line), &words);
+    let found = match back {
+        true => lines_before(look, from, 1, &both)?,
+        false => {
+            let is_inside = from > 0 && look.thing.part(from - 1, 1)? != b"\n";
+            let from = match is_inside {
+                true => end_of_line(look, from)?,
+                false => from,
+            };
+            lines_from(look, from, 1, &both)?
+        }
+    };
+    Ok(json!({ "at": found.lines.first().map(|line| line.at) }))
 }
 
 /// How bad a line of a log is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Level {
     Error,
     Warning,
@@ -272,7 +410,20 @@ struct Sum {
     kinds: Vec<Repeated>,
     /// Whether there are more kinds than were counted.
     has_more_kinds: bool,
+    /// To find the number of any line without counting from the start.
+    #[serde(skip)]
+    marks: Vec<Mark>,
 }
+
+/// So many lines are before the one that begins there.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    at: u64,
+    lines: u64,
+}
+
+/// There is a mark after each of these many bytes.
+const MARK: u64 = 256 * 1024;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 struct Levels {
@@ -308,6 +459,7 @@ impl Sum {
     fn size(&self) -> usize {
         size_of::<Self>()
             + self.places.len() * size_of::<Levels>()
+            + self.marks.len() * size_of::<Mark>()
             + self
                 .kinds
                 .iter()
@@ -363,14 +515,20 @@ struct Counting {
     places: Vec<Levels>,
     kinds: HashMap<Vec<u8>, (u64, u64)>,
     has_more_kinds: bool,
+    marks: Vec<Mark>,
     /// The last line without its numbers, to need no new memory for each.
     kind: Vec<u8>,
 }
 
 impl Counting {
     fn add(&mut self, at: u64, line: &[u8]) {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let line = &line[..line.len().min(LONGEST)];
+        let line = cut(line);
+        if self.marks.last().is_none_or(|last| at - last.at >= MARK) {
+            self.marks.push(Mark {
+                at,
+                lines: self.lines,
+            });
+        }
         self.lines += 1;
         let level = level_of(line);
         self.levels.add(level);
@@ -393,7 +551,7 @@ impl Counting {
         let kinds = self.kinds.into_iter().filter(|(_, (count, _))| *count > 1);
         let mut kinds: Vec<Repeated> = kinds
             .map(|(text, (count, first))| Repeated {
-                text: String::from_utf8_lossy(&text).trim().to_owned(),
+                text: kind_words(&text),
                 count,
                 first,
             })
@@ -406,8 +564,19 @@ impl Counting {
             places: self.places,
             kinds,
             has_more_kinds: self.has_more_kinds,
+            marks: self.marks,
         }
     }
+}
+
+fn kind_of(line: &[u8]) -> String {
+    let mut kind = Vec::new();
+    without_numbers(line, &mut kind);
+    kind_words(&kind)
+}
+
+fn kind_words(kind: &[u8]) -> String {
+    String::from_utf8_lossy(kind).trim().to_owned()
 }
 
 /// `#` for each number, also one with letters in it such as `a3f9`.
@@ -518,6 +687,63 @@ mod tests {
         assert_eq!(sum["places"].as_array().expect("places").len(), PLACES);
         let kinds = json!([{ "text": "#:#:# WARN slow # ms", "count": 2, "first": 20 }]);
         assert_eq!(sum["kinds"], kinds);
+    }
+
+    #[test]
+    fn only_some_lines_show_if_somebody_wants_that() {
+        let only = |only: Value| {
+            let got = json!({ "is": "from", "from": 0, "most": 9, "only": only });
+            let on = ask("a", LOG, got).expect("lines");
+            let got = json!({ "is": "before", "before": LOG.len(), "most": 9, "only": only });
+            let back = ask("a", LOG, got).expect("lines");
+            assert_eq!(texts(&on), texts(&back));
+            assert_eq!((&on["to"], &back["from"]), (&json!(LOG.len()), &json!(0)));
+            texts(&on)
+                .iter()
+                .map(|line| line[6..8].to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(only(json!({ "level": "warning" })), ["02", "09"]);
+        assert_eq!(
+            only(json!({ "kind": "#:#:# WARN slow # ms" })),
+            ["02", "09"]
+        );
+        assert_eq!(only(json!({ "level": "warning", "words": "340" })), ["09"]);
+        assert_eq!(only(json!({ "words": "START" })), ["01"]);
+        let find = json!({ "is": "find", "from": 21, "only": { "level": "warning" } });
+        let at = ask("a", LOG, find).expect("a place")["at"]
+            .as_u64()
+            .expect("one");
+        assert!(LOG[at as usize..].starts_with(b"04:22:09"));
+    }
+
+    #[test]
+    fn once_all_is_counted_each_line_has_its_number() {
+        let folder = crate::things::tests::folder(&[("a", b"")]);
+        let text: String = (1..=90_000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(folder.path().join("a"), &text).expect("write");
+        let place = crate::things::Place::Folder(folder.path().to_owned());
+        let thing = crate::things::Thing::open(&place, Some("a"), "all").expect("a file");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let ask = |ask| super::super::read(&thing, None, ask, false, &stop).expect("lines");
+        let middle = text.find("line 70000\n").expect("it");
+        let from = json!({ "is": "from", "from": middle, "most": 3 });
+        assert_eq!(ask(from.clone())["lines"][0]["number"], Value::Null);
+        ask(json!({ "is": "sum" }));
+        for wanted in [
+            from,
+            json!({ "is": "from", "from": middle, "most": 2, "only": { "words": "500" } }),
+            json!({ "is": "before", "before": middle, "most": 2 }),
+            json!({ "is": "before", "before": text.len(), "most": 2 }),
+            json!({ "is": "before", "before": text.len(), "most": 2, "only": { "words": "123" } }),
+        ] {
+            let got = ask(wanted);
+            let lines = got["lines"].as_array().expect("lines");
+            assert!(lines.len() >= 2);
+            for line in lines {
+                assert_eq!(line["text"], format!("line {}", line["number"]), "{line}");
+            }
+        }
     }
 
     #[test]
