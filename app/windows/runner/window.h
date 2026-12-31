@@ -7,6 +7,7 @@
 
 #include <memory>
 
+#include "frame.h"
 #include "system.h"
 
 // The window of the app. When it closes, the app ends.
@@ -21,6 +22,7 @@ class Window {
   HWND window_ = nullptr;
   bool is_away_ = false;
   bool is_full_ = false;
+  Frame frame_;
   std::unique_ptr<flutter::FlutterViewController> view_;
   std::unique_ptr<System> system_;
 };

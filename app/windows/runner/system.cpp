@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "text.h"
@@ -24,6 +25,15 @@ namespace {
 std::optional<std::wstring> Words(const EncodableList& with, size_t at) {
   const auto* text = std::get_if<std::string>(&with.at(at));
   return text == nullptr ? std::nullopt : std::make_optional(Wide(*text));
+}
+
+// Each four numbers are one of them.
+std::vector<Frame::Area> Areas(const EncodableValue& said) {
+  std::vector<Frame::Area> all;
+  const auto* numbers = std::get_if<EncodableList>(&said);
+  const auto at = [numbers](size_t one) { return std::get<double>(numbers->at(one)); };
+  for (size_t i = 0; numbers != nullptr && i + 3 < numbers->size(); i += 4) all.push_back({at(i), at(i + 1), at(i + 2), at(i + 3)});
+  return all;
 }
 
 enum class What { kFolder, kFile, kPictures };
@@ -139,8 +149,8 @@ std::vector<uint8_t> Picture(HWND window) {
 
 }  // namespace
 
-System::System(HWND window, flutter::BinaryMessenger* messenger)
-    : window_(window), channel_(messenger, "cakrawala/system", &flutter::StandardMethodCodec::GetInstance()) {
+System::System(HWND window, Frame* frame, flutter::BinaryMessenger* messenger)
+    : window_(window), frame_(frame), channel_(messenger, "cakrawala/system", &flutter::StandardMethodCodec::GetInstance()) {
   channel_.SetMethodCallHandler([this](const flutter::MethodCall<EncodableValue>& call, std::unique_ptr<Result> result) {
     Answer(call.method_name(), std::get<EncodableList>(*call.arguments()), *result);
   });
@@ -162,6 +172,11 @@ void System::Drop(HDROP files) {
   channel_.InvokeMethod("dropped", std::make_unique<EncodableValue>(EncodableList{at.x / scale, at.y / scale, paths}));
 }
 
+void System::TellFull(bool is_full) {
+  if (is_full == std::exchange(is_full_, is_full)) return;
+  channel_.InvokeMethod("full", std::make_unique<EncodableValue>(EncodableList{is_full}));
+}
+
 void System::Paint(HDC on) const {
   RECT all;
   GetClientRect(window_, &all);
@@ -179,6 +194,16 @@ void System::Answer(const std::string& name, const EncodableList& with, Result& 
     page_ = RGB((page >> 16) & 255, (page >> 8) & 255, page & 255);
     // The number of `DWMWA_USE_IMMERSIVE_DARK_MODE`, which older tools do not know.
     DwmSetWindowAttribute(window_, 20, &is_dark, sizeof(is_dark));
+    result.Success();
+  } else if (name == "frame") {
+    const std::vector<Frame::Area> full = Areas(with.at(1));
+    frame_->Set(Areas(with.at(0)), full.empty() ? std::nullopt : std::make_optional(full.front()));
+    result.Success();
+  } else if (name == "toggle" || name == "minimize") {
+    PostMessageW(window_, WM_SYSCOMMAND, name == "minimize" ? SC_MINIMIZE : IsZoomed(window_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    result.Success();
+  } else if (name == "close") {
+    PostMessageW(window_, WM_CLOSE, 0, 0);
     result.Success();
   } else if (name == "folder" || name == "file" || name == "pictures") {
     const What what = name == "folder" ? What::kFolder : name == "file" ? What::kFile : What::kPictures;

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <string>
 
+#include "frame.h"
 #include "text.h"
 
 namespace {
@@ -27,9 +28,8 @@ Place FirstPlace(DWORD style) {
   GetMonitorInfoW(monitor, &screen);
   const RECT& free = screen.rcWork;
   const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  RECT size = {0, 0, MulDiv(1440, dpi, 96), MulDiv(900, dpi, 96)};
-  AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi);
-  const LONG width = std::min(size.right - size.left, free.right - free.left), height = std::min(size.bottom - size.top, free.bottom - free.top);
+  const SIZE size = Frame::Around(MulDiv(1440, dpi, 96), MulDiv(900, dpi, 96), style, dpi);
+  const LONG width = std::min(size.cx, free.right - free.left), height = std::min(size.cy, free.bottom - free.top);
   const LONG left = free.left + (free.right - free.left - width) / 2, top = free.top + (free.bottom - free.top - height) / 2;
   return {{left, top, left + width, top + height}, false};
 }
