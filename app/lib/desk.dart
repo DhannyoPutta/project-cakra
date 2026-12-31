@@ -31,6 +31,7 @@ import 'places.dart';
 import 'proposals/proposals.dart';
 import 'proposals/proposing.dart';
 import 'runs.dart';
+import 'same.dart';
 import 'scratch/tries.dart';
 import 'scratch/trying.dart';
 import 'state.dart';
@@ -228,17 +229,23 @@ class Desk extends Teller {
     _isPutting = false;
   }
 
+  /// The cards of the steps, and all that they were made from. When the core says the same again, they stay.
+  final _made = <CardPictures, ({List<Step> steps, String? heaviest, Map<String, ui.Image> images, List<Card> cards})>{};
+
   Cards _cardsOf(Project state, List<View> charts, CardPictures pictures, Cards before, {bool isThen = false, Map<String, String> marks = const {}}) {
     final steps = state.steps ?? const <Step>[], byName = {for (final step in steps) step.name: step}, heaviest = state.overall?.heaviest?.step;
-    Card card(Step step) {
-      final drawn = cardOf(step, byName, heaviest, pictures.nameOf), card = opened.names.contains(step.name) && drawn.knobs.isNotEmpty ? drawn.copy(isOpen: true) : drawn;
+    final last = _made[pictures], isSame = last != null && last.heaviest == heaviest && identical(last.images, pictures.images) && sayTheSame(steps, last.steps);
+    final made = isSame ? last.cards : [for (final step in steps) cardOf(step, byName, heaviest, pictures.nameOf)];
+    _made[pictures] = (steps: steps, heaviest: heaviest, images: pictures.images, cards: made);
+    Card card(Card drawn) {
+      final name = drawn.name, card = opened.names.contains(name) && drawn.knobs.isNotEmpty ? drawn.copy(isOpen: true) : drawn;
       // Nobody weighs what does not run any more.
-      return isThen ? card.copy(hasGrade: false) : card.copy(mark: marks[step.name]);
+      return isThen ? card.copy(hasGrade: false) : marks[name] == null ? card : card.copy(mark: marks[name]);
     }
 
     return (
       steps: steps, byName: byName,
-      cards: _sameOf(before.cards, [for (final step in steps) card(step), ...cardsOfCharts(charts, charting.parts, _heights)]),
+      cards: _sameOf(before.cards, [for (final one in made) card(one), ...cardsOfCharts(charts, charting.parts, _heights)]),
       wires: _sameOf(before.wires, [...wiresOf(state), ...wiresOfCharts(charts, steps)]),
     );
   }

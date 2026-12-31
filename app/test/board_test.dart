@@ -565,6 +565,28 @@ void main() {
     await board.close();
   });
 
+  testWidgets('when the core says the same again, no card is made anew', (tester) async {
+    final board = OneBoard(tester);
+    _Counted? first;
+    Json said() {
+      final all = jsonDecode(jsonEncode(cafeWith())) as Json, steps = all['steps'] as List;
+      first = _Counted(steps.first as Json);
+      return {...all, 'steps': [first, ...steps.skip(1)]};
+    }
+
+    await board.open(said());
+    final before = deskOf(tester).cards.cards;
+    await board.say(said());
+    // `growth` is only on a card.
+    expect(first!.asked.where((name) => name == 'growth'), isEmpty);
+    expect(deskOf(tester).cards.cards, same(before));
+
+    // A card with something new is made again.
+    await board.say({...said(), 'steps': [{...first!, 'mistake': {'short': 'no such file', 'message': 'no such file'}}, ...(said()['steps'] as List).skip(1)]});
+    expect(deskOf(tester).cards.cards.first.isWrong, isTrue);
+    await board.close();
+  });
+
   testWidgets('a low window scrolls, and each part keeps its room', (tester) async {
     final board = OneBoard(tester);
     await board.open(null, const Size(900, 420));
