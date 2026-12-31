@@ -21,6 +21,8 @@ rsync -rc --delete --exclude /build --exclude .dart_tool --exclude ephemeral --e
 cp "$app/test/cafe.json" "$place/out/"
 rm -f "$place/out/speed.json" "$place/out/speed.part"
 cd "$place"
+# These few are compiled each time, as in `just app-windows`: the tools of Windows overlook a changed header here.
+rm -rf app/build/windows/x64/runner/cakrawala-app.dir app/build/windows/x64/viewer/viewer.dir
 powershell.exe -NoProfile -Command '
     [Diagnostics.Process]::GetCurrentProcess().PriorityClass = "BelowNormal"
     $place = "$env:LOCALAPPDATA\cakra-win"
