@@ -87,6 +87,42 @@ void main() {
     await end(tester);
   });
 
+  testWidgets('the pointer on a sign for what nobody would see tells its name', (tester) async {
+    final code = await open(tester, "select 'a\u200bb\u00a0c\u115f d'\nfrom t");
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 200));
+    Future<void> rest(Offset place) async {
+      await mouse.moveTo(place);
+      for (int i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    final told = find.textContaining('Hidden character');
+    for (final (letter, words) in [(9.5, 'Hidden character: zero width space (U+200B)'), (11.5, 'Hidden character: no-break space (U+00A0)'), (13.5, 'Hidden character: U+115F')]) {
+      await rest(at(0, letter));
+      expect(find.text(words), findsOneWidget);
+    }
+    await see(tester, 'editor_hidden');
+    for (final place in [at(0, 8.5), at(0, 12.5), at(1, 9.5), const Offset(30, 20)]) {
+      await rest(place);
+      expect(told, findsNothing, reason: '$place');
+    }
+    await rest(at(0, 9.5));
+    code.insert('x');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(told, findsNothing, reason: 'the text below the pointer is another');
+    // It stands above the text and takes nothing from it.
+    await rest(at(0, 11.5));
+    await mouse.down(at(0, 11.4));
+    await mouse.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect('${code.selection}', '0:11-0:11');
+    await mouse.removePointer();
+    await end(tester);
+  });
+
   testWidgets('the mouse chooses letters, words and lines', (tester) async {
     final code = await open(tester, _sql, isFocused: false);
     final mouse = await tester.startGesture(at(1, 7), kind: PointerDeviceKind.mouse);

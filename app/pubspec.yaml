@@ -35,6 +35,9 @@ flutter:
     - family: KaTeX_Caligraphic-Regular
       fonts:
         - asset: fonts/KaTeX_Caligraphic-Regular.ttf
+    - family: KaTeX_Fraktur-Regular
+      fonts:
+        - asset: fonts/KaTeX_Fraktur-Regular.ttf
     - family: KaTeX_Main-Bold
       fonts:
         - asset: fonts/KaTeX_Main-Bold.ttf

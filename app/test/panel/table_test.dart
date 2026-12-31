@@ -200,6 +200,39 @@ void main() {
     expect(tester.takeException(), null);
   });
 
+  testWidgets('the exact type of a column is under the pointer', (tester) async {
+    // As the core sends it: the type of a structure can be very long.
+    final long = 'STRUCT(${[for (var i = 0; i < 400; i++) 'field_$i DECIMAL(18,4)'].join(', ')})';
+    final own = [('price', 'DECIMAL(10,2)'), ('all', long)];
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    Future<List<String>> hintsAt(Finder over) async {
+      await mouse.moveTo(tester.getCenter(over));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+      final words = [for (final one in find.descendant(of: find.byType(Overlay), matching: find.byType(Text)).evaluate()) (one.widget as Text).data ?? ''];
+      await mouse.moveTo(Offset.zero);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      return words;
+    }
+
+    await showScreen(tester, Screen(answer: (asked) => sifted(asked, columns: own, rows: [['1.50', '{}'], ['2.00', '{}']])));
+    expect(find.textContaining('DECIMAL(10,2)'), findsNothing);
+    expect(await hintsAt(press('Sort by price')), contains('Sort by price\nDECIMAL(10,2)'));
+    expect(await hintsAt(find.text('number').first), contains('DECIMAL(10,2)'));
+    final cut = (await hintsAt(press('Sort by all'))).singleWhere((one) => one.contains('STRUCT'));
+    expect(cut, endsWith('…'));
+    expect(cut.length, lessThan(400));
+
+    // Nobody sorts one row, but its columns have types too.
+    await tester.pumpWidget(const SizedBox());
+    await showScreen(tester, Screen(answer: (asked) => sifted(asked, columns: own, rows: [['1.50', '{}']])));
+    expect(await hintsAt(find.text('price').first), contains('DECIMAL(10,2)'));
+    expect(tester.takeException(), null);
+  });
+
   group('a large table', () {
     const own = [('a', 'BIGINT'), ('b', 'VARCHAR')];
     const asks = {'asks': {'words': 'medium', 'grade': 'medium', 'work': '1.2 GB'}};

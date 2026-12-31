@@ -23,13 +23,15 @@ class Scripts extends Node {
   final Node? base, above, below;
 }
 
-/// Also `\binom`, without a line and with brackets. `level` is the style it asks for, see `Styled`.
+/// Also `\binom`, without a line and with brackets. `level` is the style it asks for, see `Styled`, and
+/// `line` how thick its line is, if not as usual.
 class Fraction extends Node {
-  const Fraction(this.above, this.below, {this.hasLine = true, this.left = '', this.right = '', this.level, this.isContinued = false});
+  const Fraction(this.above, this.below, {this.hasLine = true, this.left = '', this.right = '', this.level, this.line, this.isContinued = false});
   final Node above, below;
   final bool hasLine, isContinued;
   final String left, right;
   final int? level;
+  final Space? line;
 }
 
 class Root extends Node {
@@ -112,6 +114,13 @@ class Styled extends Node {
   final List<Node> parts;
 }
 
+/// The rest of a group in other letters: `size` from 1 for `\tiny` to 11 for `\Huge`, 6 is the usual one.
+class Sized extends Node {
+  const Sized(this.size, this.parts);
+  final int size;
+  final List<Node> parts;
+}
+
 /// One of four, by the style around it.
 class Choice extends Node {
   const Choice(this.ways);
@@ -168,14 +177,44 @@ class Lap extends Node {
   final Node body;
 }
 
+/// With a frame, a colour behind it, or both. A colour is `null` when nobody knows its name, or for that of the letters.
 class Boxed extends Node {
-  const Boxed(this.body);
+  const Boxed(this.body, {this.isFramed = true, this.isFilled = false, this.frame, this.fill});
   final Node body;
+  final bool isFramed, isFilled;
+  final int? frame, fill;
+}
+
+/// With a line through it: `mark` is `/`, `\`, `x` for both of them or `-`.
+class Struck extends Node {
+  const Struck(this.mark, this.body);
+  final String mark;
+  final Node body;
+}
+
+/// A black rectangle, `shift` above the line.
+class Bar extends Node {
+  const Bar(this.across, this.up, this.shift);
+  final Space across, up;
+  final Space? shift;
+}
+
+/// Shows, and for what is around it is not high, not deep, or both.
+class Smashed extends Node {
+  const Smashed(this.body, {required this.hasHeight, required this.hasDepth});
+  final Node body;
+  final bool hasHeight, hasDepth;
 }
 
 /// A new line of the whole equation.
 class Break extends Node {
   const Break();
+}
+
+/// `\tag{1}`: some words at the right end of the whole equation. It comes last.
+class Tag extends Node {
+  const Tag(this.words);
+  final Words words;
 }
 
 /// How a column stands: `l`, `c` or `r`, with the space before and after it in em. `null` is the usual one.
@@ -185,17 +224,20 @@ typedef Column = ({String side, double? before, double? after});
 class Grid extends Node {
   const Grid({
     required this.rows, required this.columns, required this.gaps, required this.level, this.lines = const [], this.bars = const {},
-    this.stretch = 1, this.isSmall = false, this.isLoose = false, this.hasSides = false,
+    this.tags = const [], this.stretch = 1, this.isSmall = false, this.isLoose = false, this.hasSides = false,
   });
   final List<List<List<Node>>> rows;
   final List<Column> columns;
 
-  /// What is added below each row, and how many lines are before each row and after the last.
+  /// What is added below each row, and the lines before each row and after the last. `true` is a dashed one.
   final List<Space?> gaps;
-  final List<int> lines;
+  final List<List<bool>> lines;
 
-  /// How many lines stand before a column, and after the last.
-  final Map<int, int> bars;
+  /// The lines that stand before a column, and after the last.
+  final Map<int, List<bool>> bars;
+
+  /// The words at the right end of each row, `null` for one without them.
+  final List<Words?> tags;
   final int level;
   final double stretch;
 

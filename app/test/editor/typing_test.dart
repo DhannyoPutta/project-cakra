@@ -34,6 +34,19 @@ void main() {
     expect(seen('a.sql', "select 'two\nlines' as x"), "word:select text:'two | text:lines' word:as");
     expect(seen('a.sql', 'select count(*), SUM (a), sum, mine(b)'), 'word:select word:count word:SUM', reason: 'a column can have the name of a function');
   });
+  test('sql has all words of duckdb that no column can be called', () {
+    // Those of `duckdb_keywords()` in DuckDB 2.0.1 that are only `reserved` or `type_function`, without true, false and null.
+    const kept = 'all analyse analyze and anti any array as asc asof asymmetric at authorization binary both by case cast check collate collation column concurrently constraint create '
+        'cross default deferrable desc describe distinct do else end except fetch for foreign freeze from full glob group having ilike in initially inner intersect into is '
+        'isnull join lambda lateral leading left like limit natural not notnull offset on only or order outer overlaps pivot pivot_longer pivot_wider placing positional '
+        'primary qualify references returning right select semi show similar some summarize symmetric table tablesample then to trailing union unique unpack unpivot using '
+        'variadic verbose when where window with';
+    expect([for (final word in kept.split(' ')) if (seen('a.sql', word) != 'word:$word') word], isEmpty);
+    expect(seen('a.sql', 'begin; merge into t; copy t to; attach; rollup; current_date; escape'),
+        'word:begin word:merge word:into word:copy word:to word:attach word:rollup word:current_date word:escape');
+    expect(seen('a.sql', 'day, name, type, value, year, status, corr, position'), '', reason: 'these are columns more often');
+    expect(seen('a.sql', 'corr(a, b), stddev_samp(a), percent_rank()'), 'word:corr word:stddev_samp word:percent_rank');
+  });
   test('python', () {
     expect(seen('a.py', 'def f(x):  # why\n    return f"a \\" # b" + \'c\' * 0x1F'), "word:def comment:# why | word:return text:f\"a \\\" # b\" text:'c' number:0x1F");
     expect(seen('a.py', '"""one\ntwo""" if None\n""" x """ + y1'), 'text:"""one | text:two""" word:if number:None | text:""" x """');

@@ -4,7 +4,8 @@
 // fonts/KaTeX-LICENSE.txt).
 
 /// A sign and what it is: `letter`, `ord`, `bin`, `rel`, `open`, `close`, `punct` or `inner`. A letter
-/// leans, all others stand. `isAms` when it is in the font of the AMS.
+/// leans, all others stand. `isAms` when it is in the font of the AMS. The signs of `\imath` and `\jmath`
+/// show as boxes here: they are at U+E131 and U+E237, places of KaTeX's own fonts.
 typedef Known = ({String text, String kind, bool isAms});
 
 const Map<String, String> _named = {
@@ -55,7 +56,7 @@ const Map<String, String> _named = {
       r'\blacktriangledown ▼ \blacksquare ■ \blacklozenge ⧫ \bigstar ★ \sphericalangle ∢ \complement ∁ \eth ð \diagup ╱ \diagdown ╲ \square □ \Box □ '
       r'\Diamond ◊ \yen ¥ \checkmark ✓ \beth ℶ \daleth ℸ \gimel ℷ \digamma ϝ \varkappa ϰ \varnothing ∅ \maltese ✠',
   'letter':
-      r'\alpha α \beta β \gamma γ \delta δ \epsilon ϵ \zeta ζ \eta η \theta θ \iota ι \kappa κ \lambda λ \mu μ \nu ν \xi ξ \omicron ο \pi π \rho ρ \sigma σ '
+      r'\imath  \jmath  \alpha α \beta β \gamma γ \delta δ \epsilon ϵ \zeta ζ \eta η \theta θ \iota ι \kappa κ \lambda λ \mu μ \nu ν \xi ξ \omicron ο \pi π \rho ρ \sigma σ '
       r'\tau τ \upsilon υ \phi ϕ \chi χ \psi ψ \omega ω \varepsilon ε \vartheta ϑ \varpi ϖ \varrho ϱ \varsigma ς \varphi φ',
   'inner':
       r'\mathellipsis … \ldots … \ddots ⋱',
@@ -104,6 +105,7 @@ const Map<String, String> shorts = {
   'ℝ': r'\mathbb{R}', 'ℕ': r'\mathbb{N}', 'ℤ': r'\mathbb{Z}', 'ℂ': r'\mathbb{C}', 'ℚ': r'\mathbb{Q}', 'ℙ': r'\mathbb{P}', 'ℍ': r'\mathbb{H}',
   '𝔼': r'\mathbb{E}', '𝕍': r'\mathbb{V}',
   'ℎ': 'h', '≠': r'\neq', '∉': r'\notin', '⋮': r'\vdots', '≔': r'\coloneqq', '≕': r'\eqqcolon', '√': r'\surd', '′': "'", '″': "''", '⟂': r'\perp',
+  r'\mathstrut': r'\vphantom{(}',
   r'\iff': r'\;\Longleftrightarrow\;', r'\implies': r'\;\Longrightarrow\;', r'\impliedby': r'\;\Longleftarrow\;',
   r'\neq': r'\mathrel{\not=}', r'\ne': r'\mathrel{\not=}', r'\notin': r'\mathrel{{\in}\mathllap{/\mskip1mu}}', r'\notni': r'\mathrel{\not\ni}',
   r'\coloneqq': r'\mathrel{\vcentcolon\mskip-1.2mu=}', r'\colonequals': r'\mathrel{\vcentcolon\mskip-1.2mu=}',
@@ -168,10 +170,10 @@ const longArrows = {r'\xrightarrow', r'\xleftarrow', r'\xleftrightarrow', r'\xRi
 const Map<String, String> signFonts = {
   r'\mathbf': 'Main-Bold', r'\bold': 'Main-Bold', r'\mathrm': 'Main-Regular', r'\mathup': 'Main-Regular', r'\mathit': 'Main-Italic',
   r'\mathnormal': 'Math-Italic', r'\mathbb': 'AMS-Regular', r'\Bbb': 'AMS-Regular',
-  r'\mathcal': 'Caligraphic-Regular', r'\mathscr': 'Script-Regular', r'\mathsf': 'SansSerif-Regular', r'\mathtt': 'Typewriter-Regular', r'\boldsymbol': 'bold',
+  r'\mathcal': 'Caligraphic-Regular', r'\mathscr': 'Script-Regular', r'\mathfrak': 'Fraktur-Regular', r'\frak': 'Fraktur-Regular', r'\mathsf': 'SansSerif-Regular', r'\mathtt': 'Typewriter-Regular', r'\boldsymbol': 'bold',
   r'\bm': 'bold', r'\pmb': 'bold',
 };
-  const Map<String, String> switches = {r'\bf': 'Main-Bold', r'\rm': 'Main-Regular', r'\it': 'Main-Italic', r'\sf': 'SansSerif-Regular',
+const Map<String, String> switches = {r'\bf': 'Main-Bold', r'\rm': 'Main-Regular', r'\it': 'Main-Italic', r'\sf': 'SansSerif-Regular',
   r'\tt': 'Typewriter-Regular', r'\cal': 'Caligraphic-Regular'};
 const wordFonts = {r'\text', r'\textrm', r'\textnormal', r'\textbf', r'\textmd', r'\textit', r'\textup', r'\emph', r'\textsf', r'\texttt', r'\mbox', r'\hbox'};
 

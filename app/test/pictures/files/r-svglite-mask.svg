@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8' ?>
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='720.00pt' height='576.00pt' viewBox='0 0 720.00 576.00'>
+<g class='svglite'>
+<defs>
+  <style type='text/css'><![CDATA[
+    .svglite line, .svglite polyline, .svglite polygon, .svglite path, .svglite rect, .svglite circle {
+      fill: none;
+      stroke: #000000;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-miterlimit: 10.00;
+    }
+    .svglite text {
+      white-space: pre;
+    }
+    .svglite g.glyphgroup path {
+      fill: inherit;
+      stroke: none;
+    }
+  ]]></style>
+</defs>
+<rect width='100%' height='100%' style='stroke: none; fill: #FFFFFF;'/>
+<defs>
+  <clipPath id='cpMC4wMHw3MjAuMDB8MC4wMHw1NzYuMDA='>
+    <rect x='0.00' y='0.00' width='720.00' height='576.00' />
+  </clipPath>
+</defs>
+<g clip-path='url(#cpMC4wMHw3MjAuMDB8MC4wMHw1NzYuMDA=)'>
+</g>
+<defs>
+<linearGradient id='pat-0' gradientUnits='userSpaceOnUse' spreadMethod='pad' x1='0.00' y1='576.00' x2='720.00' y2='0.00'>
+  <stop offset='0.00' stop-color='#FF0000' stop-opacity='1.00'/>
+  <stop offset='1.00' stop-color='#0000FF' stop-opacity='1.00'/>
+</linearGradient>
+</defs>
+<g clip-path='url(#cpMC4wMHw3MjAuMDB8MC4wMHw1NzYuMDA=)'>
+<rect x='0.00' y='0.00' width='720.00' height='576.00' style='stroke-width: 0.75; fill: url(#pat-0);' />
+</g>
+<defs>
+<pattern id='pat-1' patternUnits='userSpaceOnUse'  width='34.56' height='34.56' x='342.72' y='305.28'>
+<g transform='translate(-342.72,-270.72)'>
+<rect x='273.60' y='201.60' width='172.80' height='172.80' style='stroke-width: 0.75; fill: #00FF00;' />
+</g>
+</pattern>
+</defs>
+<g clip-path='url(#cpMC4wMHw3MjAuMDB8MC4wMHw1NzYuMDA=)'>
+<circle cx='360.00' cy='288.00' r='172.80' style='stroke-width: 0.75; fill: url(#pat-1);' />
+</g>
+<defs>
+  <mask id='mask-0' style='mask-type:alpha'>
+<circle cx='360.00' cy='288.00' r='172.80' style='stroke-width: 0.75; fill: #000000;' />
+  </mask>
+</defs>
+<g clip-path='url(#cpMC4wMHw3MjAuMDB8MC4wMHw1NzYuMDA=)'>
+<rect x='252.00' y='0.00' width='216.00' height='576.00' mask='url(#mask-0)' style='stroke-width: 0.75; fill: #FFA500;' />
+</g>
+</g>
+</svg>
