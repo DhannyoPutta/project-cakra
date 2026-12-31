@@ -71,7 +71,8 @@ class OnCanvas {
     : soft = _seenOn(canvas.back, colours.soft, _word),
       text = _seenOn(canvas.back, colours.text, _word),
       main = _seenOn(canvas.back, colours.main, _line),
-      note = _seenOn(canvas.back, colours.note, _word);
+      note = _seenOn(canvas.back, colours.note, _word),
+      wires = {for (final MapEntry(:key, :value) in colours.wires.entries) key: _seenOn(canvas.back, value, _line)};
 
   factory OnCanvas.of(String side, String name) {
     final Theme(:canvases, :colours) = themes[side]!;
@@ -80,6 +81,9 @@ class OnCanvas {
 
   final Ground canvas;
   final Color soft, text, main, note;
+
+  /// What somebody can give a wire, by its name.
+  final Map<String, Color> wires;
   Color get back => canvas.back;
   Color get gridFine => canvas.gridFine;
   Color get gridStrong => canvas.gridStrong;
