@@ -107,6 +107,12 @@ class Wearing extends Teller {
   /// Behind the cards in the theme that shows.
   void canvas(String side, String canvas) => looks = _now.copy(canvas: {side: canvas});
 
+  /// Does not wait for the pause, because the app closes.
+  void keepNow() {
+    _timer?.cancel();
+    _keep();
+  }
+
   void _keep() {
     final changed = _now.since(_kept);
     _kept = _now;
@@ -116,9 +122,7 @@ class Wearing extends Teller {
 
   @override
   void dispose() {
-    // The app can close before the pause is over.
-    _timer?.cancel();
-    _keep();
+    keepNow();
     super.dispose();
   }
 }

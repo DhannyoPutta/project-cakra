@@ -10,13 +10,13 @@ import 'core/server.dart';
 import 'frame.dart';
 import 'look/theme.dart';
 import 'look/wear.dart';
-import 'panel/areas.dart' show Arrangement;
 import 'panel/arranging.dart';
 import 'parts/button.dart';
 import 'parts/message.dart';
 import 'projects.dart';
 import 'story/on_board.dart';
 import 'system/aloud.dart';
+import 'system/larger.dart';
 import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/row.dart' show Wearing;
@@ -25,7 +25,7 @@ import 'viewer/viewer.dart';
 
 /// `cakrawala-app [--terminal] [FOLDER]`
 void main(List<String> words) {
-  WidgetsFlutterBinding.ensureInitialized();
+  AppBinding();
   addLicences();
   // A part that breaks says so in its place, and the rest goes on.
   ErrorWidget.builder = (_) => const _Broken();
@@ -53,13 +53,14 @@ class _MainState extends State<Main> {
   Ears? _ears;
   Arranging? _arranging;
   Object? _problem;
-  bool _isOver = false, _isLeaving = false, _isArranged = false;
+  bool _isOver = false, _isLeaving = false;
 
   @override
   void initState() {
     super.initState();
     _closing;
     _aloud.begin();
+    FocusManager.instance.addLateKeyEventHandler(larger.onKey);
     unawaited(_start());
   }
 
@@ -98,7 +99,7 @@ class _MainState extends State<Main> {
   /// What the window is called: as the project that shows.
   void _name() {
     final following = _following!, row = following.row, sides = following.sides;
-    if (row != null) _arranging ??= Arranging(following.door, row.arrangement)..addListener(() => _isArranged = true);
+    if (row != null) _arranging ??= Arranging(following.door, row.arrangement);
     final at = sides.all.isEmpty ? null : sides.all[sides.active].on, tab = row?.tabs.where((tab) => tab.at == at).firstOrNull;
     system.setTitle(tab == null ? 'Cakrawala' : '${tab.title} · Cakrawala');
   }
@@ -116,19 +117,20 @@ class _MainState extends State<Main> {
     _isOver = true;
     _aloud.end();
     if (_core case final core?) {
-      if (_isArranged) await _keepAreas(core.door);
+      await _arrive(core.door);
       await _stop(core);
     }
     return AppExitResponse.exit;
   }
 
-  /// What was moved last has to arrive before the core ends. Nobody waits long for that.
-  Future<void> _keepAreas(Door door) async {
-    final Arranging(:areas, :isHidden) = _arranging!;
+  /// What somebody did last has to arrive before the core ends. Nobody waits long for that.
+  Future<void> _arrive(Door door) async {
+    _arranging?.keepNow();
+    _wearing?.keepNow();
     try {
-      await keepArrangement(door, Arrangement.of(areas, isHidden: isHidden).json).timeout(const Duration(seconds: 1));
-    } on Object {
-      // Then they are somewhere else the next time.
+      await door.arrived().timeout(const Duration(seconds: 1));
+    } on TimeoutException {
+      // Then it is as before the next time.
     }
   }
 
@@ -142,6 +144,7 @@ class _MainState extends State<Main> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(larger.onKey);
     _aloud.end();
     _closing.dispose();
     _following?.dispose();

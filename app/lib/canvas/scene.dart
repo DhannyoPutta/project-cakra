@@ -228,16 +228,31 @@ class Scene extends ChangeNotifier {
   Size get size => _place?.size ?? Size.zero;
 
   /// Without the strip at the bottom where the buttons are.
-  Size get sizeAbove => Size(size.width, max(size.height - buttonsHeight, size.height / 2));
+  static Size sizeAboveOf(Size size) => Size(size.width, max(size.height - buttonsHeight, size.height / 2));
+  Size get sizeAbove => sizeAboveOf(size);
+
+  /// How large everything in the window was then (`system/larger.dart`).
+  double _size = 1;
   Iterable<Rect> get _all => [...boxes.values, ...notes.values];
 
   /// The canvas has another place in the window. This comes just before it is painted, so nobody has
   /// to be told, and no frame shows the cards where they were.
-  void settle(Rect place) {
+  void settle(Rect place, {double size = 1}) {
     final old = _place;
     // Nothing fits into a board that is not shown, and it gets its size again later.
     if (place.isEmpty || place == old) return;
+    final isOtherSize = size != _size;
     _place = place;
+    _size = size;
+    if (isOtherSize && old != null) {
+      // Someone wants to have the cards larger or smaller too, and not only to have less room for them.
+      showsAll = false;
+      Offset middle(Size one) => sizeAboveOf(one).center(Offset.zero);
+      view = moved(view, middle(place.size) - middle(old.size));
+      _drag = null;
+      scheduleMicrotask(() => _isOver ? null : seldom.ring());
+      return;
+    }
     final by = old == null ? 0.0 : old.top - place.top;
     // A warning above came or went. No card moves away from under the pointer for that.
     final same = moved(view, Offset(0, by));

@@ -76,7 +76,7 @@ Future<void> end(WidgetTester tester) async {
 void main() {
   testWidgets('it is off until the user starts the board with it', (tester) async {
     await show(tester, Terminal(shell: null, onLeave: () {}), size: const Size(760, 340));
-    expect(find.textContaining('cakrawala board --terminal', findRichText: true), findsOneWidget);
+    expect(find.textContaining('close the app and start it with cakrawala-app --terminal', findRichText: true), findsOneWidget);
     await see(tester, 'terminal_off');
   });
 
