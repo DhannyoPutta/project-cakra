@@ -35,10 +35,17 @@ class Language {
     RegExp("(?<comment>--.*)|(?<open>/\\*|\\\$\\\$)|(?<text>'(?:[^']|'')*')|(?<begun>')|(?<quoted>\"[^\"]*\")|$_number|$_name", unicode: true),
     'select from where group by order having limit offset as on using join inner left right full outer cross semi anti asof lateral natural union all except intersect distinct with recursive '
     'case when then else end and or not in is between like ilike similar exists any some cast try_cast over partition rows range groups unbounded preceding following current row '
-    'filter within qualify window values insert into update set delete create table view temp temporary replace if drop alter asc desc nulls first last interval pivot unpivot sample exclude columns describe explain',
+    'filter within qualify window values insert into update set delete create table view temp temporary replace if drop alter asc desc nulls first last interval pivot unpivot sample exclude columns describe explain '
+    'analyse analyze array asymmetric at authorization binary both check collate collation column concurrently constraint default deferrable do fetch for foreign freeze '
+    'glob initially isnull lambda leading notnull only overlaps pivot_longer pivot_wider placing positional primary references returning show summarize symmetric '
+    'tablesample to trailing unique unpack variadic verbose current_date current_time current_timestamp localtime localtimestamp begin commit rollback transaction attach '
+    'detach use install load copy export import pragma call prepare execute deallocate truncate merge matched conflict nothing returns macro schema sequence materialized '
+    'cube rollup grouping sets ties others respect ignore escape',
     ends: {'/*': (RegExp(r'\*/'), 'comment'), r'$$': (RegExp(r'\$\$'), 'text'), "'": (RegExp("'"), 'text')}, comment: '--', numbers: 'true false null', ignoresCase: true,
     calls: 'abs avg ceil coalesce concat count date_trunc dense_rank exp extract first_value floor greatest lag last_value lead least length ln lower max median min mod ntile nullif '
-        'power quantile range rank replace round row_number sqrt stddev strftime strptime substring sum trim unnest upper variance',
+        'power quantile range rank replace round row_number sqrt stddev strftime strptime substring sum trim unnest upper variance '
+        'array_agg bit_length ceiling char_length character_length corr covar_pop covar_samp cume_dist nth_value octet_length overlay percent_rank position '
+        'regr_avgx regr_avgy regr_count regr_intercept regr_r2 regr_slope regr_sxx regr_sxy regr_syy stddev_pop stddev_samp translate var_pop var_samp',
   );
 
   static final python = Language._(
