@@ -39,17 +39,17 @@ List<String> hearClipboard() {
   return copied;
 }
 
-/// Presses it.
-Future<void> use(WidgetTester tester, String about) async {
+/// Presses it, and waits until it is like that, if something is wanted.
+Future<void> use(WidgetTester tester, String about, {bool Function()? until}) async {
   await tester.tap(press(about));
-  await letGo(tester);
+  await letGo(tester, until: until);
 }
 
-/// Lets pictures be made, and streams end, which takes real time.
-Future<void> letGo(WidgetTester tester) async {
-  for (var i = 0; i < 6; i++) {
+/// Lets pictures be made, and streams end, which takes real time, and more of it on a busy computer.
+Future<void> letGo(WidgetTester tester, {bool Function()? until}) async {
+  for (var i = 0; i < 6 || i < 300 && until?.call() == false; i++) {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
   }
 }
 
@@ -67,7 +67,7 @@ void main() {
   testWidgets('a picture is copied as one that others can paste, and saved as it is', (tester) async {
     final system = useFakeSystem(choice: '/home/me/mine.png'), screen = Screen(step: 'chart', answer: (asked) => answer(asked, file: png));
     await showScreen(tester, screen);
-    await use(tester, 'Copy the picture, picture of chart');
+    await use(tester, 'Copy the picture, picture of chart', until: () => system.copied != null);
     expect(await seen(tester, system.copied!.png), await seen(tester, png));
     expect(system.copied!.drawing, isNull);
     expect(screen.toasts.said, 'Copied the picture.');
@@ -80,7 +80,7 @@ void main() {
   testWidgets('a drawing is copied twice as large, and also as what it is', (tester) async {
     final system = useFakeSystem(choice: '/a.svg'), bytes = utf8.encode(svg);
     await showScreen(tester, Screen(state: having('chart', {'results': [result('picture', 'svg', name: 'plan')]}), step: 'chart', answer: (asked) => answer(asked, file: bytes)));
-    await use(tester, 'Copy the picture, plan of chart');
+    await use(tester, 'Copy the picture, plan of chart', until: () => system.copied != null);
     expect(await seen(tester, system.copied!.png), '60 x 40 [255, 0, 0, 255]');
     expect(system.copied!.drawing, bytes);
     await use(tester, 'Download the picture, plan of chart');
@@ -91,7 +91,7 @@ void main() {
   testWidgets('what is no picture is not copied, and a sentence says why', (tester) async {
     final system = useFakeSystem(), screen = Screen(step: 'chart', answer: (asked) => answer(asked, file: Uint8List.fromList([1, 2, 3])));
     await showScreen(tester, screen);
-    await use(tester, 'Copy the picture, picture of chart');
+    await use(tester, 'Copy the picture, picture of chart', until: () => screen.toasts.said.isNotEmpty);
     expect(system.copied, isNull);
     expect(screen.toasts.said, 'This picture is broken.');
   });
@@ -100,7 +100,7 @@ void main() {
     useFakeSystem();
     final screen = Screen(step: 'chart', answer: (asked) => asked.path.contains('/file') ? throw const Refusal('gone', 'the file is gone') : usualAnswer(asked));
     await showScreen(tester, screen);
-    await use(tester, 'Copy the picture, picture of chart');
+    await use(tester, 'Copy the picture, picture of chart', until: () => screen.toasts.said.isNotEmpty);
     expect(screen.toasts.said, 'The file is gone.');
   });
 
