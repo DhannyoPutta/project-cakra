@@ -64,7 +64,7 @@ Future<Outcome> _copyPicture(Uint8List bytes) async {
     final (:drawing, :wrong) = await readSvg(bytes);
     if (drawing == null) throw Refusal('no_picture', 'This drawing cannot be copied: ${wrong ?? 'nobody knows why'}');
     try {
-      await system.copyPicture(await _pngOfDrawing(drawing), drawing: bytes);
+      await system.copyPicture(await _pngOfDrawing(drawing));
     } finally {
       drawing.dispose();
     }
@@ -142,7 +142,7 @@ Give giveTable(Server server, Step step, String result, Sifter sifter) {
       sifter.askFirst(HeavyRead(asks), (words: 'Copying', column: null, button: 'Copy'), () => giving.copy(() => copy(giving, knows: true)));
       return null;
     }
-    await Clipboard.setData(ClipboardData(text: said['text'] as String));
+    await Clipboard.setData(ClipboardData(text: (said['text'] as String).replaceAll(_unseen, '')));
     return [plain(copiedWords(said['rows'] as int, hasMore: said['has_more'] as bool, of: _manyIn(sifter)))];
   }
 

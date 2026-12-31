@@ -98,7 +98,7 @@ class _BoardState extends State<Board> {
   @override
   void initState() {
     super.initState();
-    widget.leaving[widget.at] = desk.leave;
+    widget.leaving[widget.at] = (show) async => await desk.leave(show) && await _giving.leave(show);
   }
 
   @override

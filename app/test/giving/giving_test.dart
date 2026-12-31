@@ -68,8 +68,7 @@ void main() {
     final system = useFakeSystem(choice: '/home/me/mine.png'), screen = Screen(step: 'chart', answer: (asked) => answer(asked, file: png));
     await showScreen(tester, screen);
     await use(tester, 'Copy the picture, picture of chart', until: () => system.copied != null);
-    expect(await seen(tester, system.copied!.png), await seen(tester, png));
-    expect(system.copied!.drawing, isNull);
+    expect(await seen(tester, system.copied!), await seen(tester, png));
     expect(screen.toasts.said, 'Copied the picture.');
     await use(tester, 'Download the picture, picture of chart');
     expect(system.asked.last, 'file chart-picture.png');
@@ -77,12 +76,11 @@ void main() {
     expect(screen.toasts.said, 'Saved as mine.png.');
   });
 
-  testWidgets('a drawing is copied twice as large, and also as what it is', (tester) async {
+  testWidgets('a drawing is copied twice as large and only as a picture, because its file can have more in it than shows', (tester) async {
     final system = useFakeSystem(choice: '/a.svg'), bytes = utf8.encode(svg);
     await showScreen(tester, Screen(state: having('chart', {'results': [result('picture', 'svg', name: 'plan')]}), step: 'chart', answer: (asked) => answer(asked, file: bytes)));
     await use(tester, 'Copy the picture, plan of chart', until: () => system.copied != null);
-    expect(await seen(tester, system.copied!.png), '60 x 40 [255, 0, 0, 255]');
-    expect(system.copied!.drawing, bytes);
+    expect(await seen(tester, system.copied!), '60 x 40 [255, 0, 0, 255]');
     await use(tester, 'Download the picture, plan of chart');
     expect(system.asked.last, 'file chart-plan.svg');
     expect(system.saved['/a.svg'], bytes);
@@ -175,6 +173,13 @@ void main() {
     expect(system.saved['/home/me/daily.csv'], [0xef, 0xbb, 0xbf, ...utf8.encode('day,cups\n=1,2\n')]);
   });
 
+  testWidgets('a table is copied without what only a terminal obeys', (tester) async {
+    final copied = hearClipboard();
+    await showScreen(tester, Screen(answer: (asked) => answer(asked, copy: {'text': 'day\tcups\n\x1b[201~a\u0000\tb\r\n', 'rows': 1, 'has_more': false})));
+    await use(tester, 'Copy the table, daily');
+    expect(copied, ['day\tcups\na\tb\r\n']);
+  });
+
   test('how many rows were copied is said as it is', () {
     expect(copiedWords(1, hasMore: false), 'Copied 1 row.');
     expect(copiedWords(12500, hasMore: false, of: 12500), 'Copied 12,500 rows.');
@@ -259,6 +264,30 @@ void main() {
     file.addError(const HttpException('closed'));
     await letGo(tester);
     expect(toasts.isEmpty, isTrue);
+  });
+
+  testWidgets('who closes a tab where something is saved hears it first, and the second time it stops', (tester) async {
+    useFakeSystem(choice: '/home/me/a.csv');
+    final toasts = Toasts(), giving = Giving(toasts), file = StreamController<List<int>>();
+    addTearDown(toasts.dispose);
+    addTearDown(giving.dispose);
+    var shows = 0;
+    Future<bool> leave() => giving.leave(() => shows++);
+    expect(await leave(), isTrue);
+    Signal? heard;
+    unawaited(giving.save('x', 'a.csv', (signal, _) async => (heard = signal, file.stream).$2));
+    await letGo(tester);
+    expect(await leave(), isFalse);
+    expect([shows, heard!.isOver], [1, false]);
+    expect(toasts.said, 'a.csv is still being saved. To close the tab and stop that, click × again.');
+    // It waits until the file that was begun is gone.
+    bool? isLeft;
+    unawaited(leave().then((left) => isLeft = left));
+    await tester.pump();
+    expect([heard!.isOver, isLeft], [true, null]);
+    file.addError(const HttpException('closed'));
+    await letGo(tester);
+    expect(isLeft, isTrue);
   });
 
   testWidgets('who does not choose a place saves nothing, and nothing is said', (tester) async {
