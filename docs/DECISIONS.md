@@ -1214,3 +1214,14 @@ Asked for by the owner and agreed to after trying it on Windows. Only for the ap
 - **The core makes the rows, not the app,** so any launcher can offer the same (`docs/DOOR.md`).
 - **Searching in text and a menu for the right mouse button come later.**
 - **Known limits:** folders, tries of the scratchpad, pictures in a story and small charts on the canvas have no such signs yet. A cell that begins with `=` is written as it is, and a spreadsheet can take it for a formula. The Mac was never tried.
+
+### D69. Settings in the app, and each one counts at once (31 December 2026)
+Asked for by the owner, so that most things need no restart and no flag, and agreed to from a drawing.
+
+- **A gear in the top row opens them,** or Ctrl and a comma. There is no button to save.
+- **What is in them:** the theme, the background of the canvas, how large everything is, a way back for moved areas, from which weight on a run asks, the most time, memory and disk for a step, the terminal, and the version with all licences.
+- **They stay in `settings.toml`** in the user's own folder, as before. The app changes only what somebody chose there, so notes and everything else in the file stay. A file with a mistake is never touched, and the app says what is wrong in it. How things look stays in `look.json`.
+- **The terminal can be switched on without `--terminal`.** The app asks once before, and it starts at once. Switching it off ends what runs in it, and the app asks before if something does. A board in a browser does not look at this setting, only at `--terminal`, as in D38.
+- **They do not go through the door** (`docs/DOOR.md`), but through the input of the core, where only the program that started it can write. So whoever gets hold of the address and the key still cannot switch the terminal on or take a limit away.
+- **Not in there on purpose:** passwords of databases, and what an agent may spend. Both still need a yes in a terminal.
+- **Known limit:** a run that goes on keeps the limits that it began with.
