@@ -134,7 +134,30 @@ class Door {
   /// wait. If it breaks off, the stream ends with a mistake.
   Future<Coming> fetch(String path, {Object? body, Signal? signal}) async {
     final answer = await _ask(path, body: body, signal: signal);
-    return (isJson: answer.headers.contentType?.subType == 'json', bytes: answer);
+    return (isJson: answer.headers.contentType?.subType == 'json', bytes: signal == null ? answer : _until(signal, answer));
+  }
+
+  /// A request can only be given up before its answer begins. From then on, whoever listens has to stop, and
+  /// that closes the line, so that the core stops too.
+  static Stream<List<int>> _until(Signal signal, Stream<List<int>> bytes) {
+    late final StreamSubscription<List<int>> heard;
+    final given = StreamController<List<int>>(sync: true);
+    void end() {
+      heard.cancel().ignore();
+      given.close().ignore();
+    }
+    heard = bytes.listen(given.add, onError: given.addError, onDone: given.close)..pause();
+    given
+      ..onListen = heard.resume
+      ..onPause = heard.pause
+      ..onResume = heard.resume
+      ..onCancel = heard.cancel;
+    signal.over.then((_) {
+      if (given.isClosed) return;
+      given.addError(const Aborted());
+      end();
+    }).ignore();
+    return given.stream;
   }
 
   /// Messages until the stream ends or nobody listens any more.
