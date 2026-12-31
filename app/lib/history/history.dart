@@ -201,7 +201,7 @@ List<String> backWords(Back back) {
       ...one(back.changed, 'gets its old text.', 'get their old texts.'),
       ...one(back.added, 'is not there now and comes back.', 'are not there now and come back.'),
       if (back.cards > 0) 'The cards go back to where they were.',
-      if (back.wires > 0) 'The wires get the colours that they had.',
+      if (back.wires > 0) 'Wires that had a colour then get it back.',
       if (back.fits?.isNotEmpty ?? false) '${back.fits}.',
     ].join(' '),
     ...one(back.stays, 'is newer than this run and stays.', 'are newer than this run and stay.'),

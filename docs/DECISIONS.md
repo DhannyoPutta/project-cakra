@@ -1233,4 +1233,5 @@ Asked for by the owner, as a choice and never forced, and agreed to from a drawi
 - **Blue, teal, purple, pink and orange.** No green, yellow or red, because they mean something on the board. A launcher decides how each looks, and the app has its own shades for the light and the dark theme.
 - **A coloured wire keeps its colour** when its card is chosen. It then only gets thicker, and the others get calmer, as before.
 - **Each has a small file in `layout/`,** beside the places of the cards, so the colours come along with Git and with the project. They follow a new name of a step, a result or an input, go with the wire, and come back with undo or an earlier run. They never decide whether a step runs.
+- **Known limits:** a wire is chosen with the mouse only, and then the keyboard works for its colours. A colour that is newer than an earlier run stays when that run comes back, as the place of a card does.
 - **The board in a browser does not show them.** Only the app does, and any launcher can (`docs/DOOR.md`).

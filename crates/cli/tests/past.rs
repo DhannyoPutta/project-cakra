@@ -826,7 +826,7 @@ fn a_run_comes_back_after_a_yes() {
     let (code, screen) = back("n\n");
     assert_eq!(code, Some(0), "{screen}");
     assert_eq!(read(&demo, "nodes/x.sql"), "SELECT a * 10 AS a FROM start");
-    let colours = "Colours on the board as they were then: 1 wire";
+    let colours = "1 wire on the board gets back the colour that it had";
     assert!(screen.contains(colours), "{screen}");
     assert!(!screen.contains("1 card"), "{screen}");
     let (code, screen) = back("y\n");

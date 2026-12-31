@@ -670,8 +670,12 @@ fn around(back: &Back) -> String {
     }
     if !wires.is_empty() {
         text += &format!(
-            "Colours on the board as they were then: {}\n",
-            count(wires.len(), "wire")
+            "{} on the board {}\n",
+            count(wires.len(), "wire"),
+            match wires.len() {
+                1 => "gets back the colour that it had",
+                _ => "get back the colours that they had",
+            }
         );
     }
     if !back.missing.is_empty() {
