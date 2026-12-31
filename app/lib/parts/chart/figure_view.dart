@@ -7,6 +7,7 @@ import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../../named.dart';
 import '../button.dart';
+import '../far.dart';
 import '../saving/passing.dart';
 import 'answering.dart';
 import 'closer.dart';
@@ -30,8 +31,8 @@ const _usual = 162.0, _low = 134.0;
 
 class FigureView extends StatefulWidget {
   const FigureView({
-    super.key, required this.figure, required this.title, this.hasNote = false, this.look, this.isShared = false, this.ask, this.askImage, this.isSmall = false,
-    this.isFar = false, this.above = 0, this.onShown,
+    super.key, required this.figure, required this.title, this.hasNote = false, this.look, this.isShared = false, this.ask, this.askImage, this.isSmall = false, this.above = 0,
+    this.onShown,
   });
 
   final Figure figure;
@@ -53,9 +54,6 @@ class FigureView extends StatefulWidget {
   /// For a quick look on the canvas: lower, without the line of values below, and a drag is not for the
   /// chart.
   final bool isSmall;
-
-  /// The canvas is so far away that only the picture shows, without what one cannot read there.
-  final bool isFar;
 
   /// The room between the title and this. What it is about stands closer, as a second line of it.
   final double above;
@@ -85,21 +83,21 @@ class _FigureViewState extends State<FigureView> {
 
   @override
   Widget build(BuildContext context) {
-    final FigureView(:title, :hasNote, :ask, :askImage, :isSmall, :isFar, :above) = widget;
+    final FigureView(:title, :hasNote, :ask, :askImage, :isSmall, :above) = widget;
     final figure = _dressed ??= _dress(), kind = figure.is_, now = figure.now;
     // A large number says itself what it is.
     final about = [if (!hasNote && kind != 'number') figure.about, ...figure.leftOut].where((words) => words != '').join(', ');
     final paper = paperOf(Look.of(context).colours);
-    if (kind == 'chart') return _ChartView(chart: Chart(figure.json), now: now, about: about, title: title, ask: ask, isSmall: isSmall, isFar: isFar, above: above, paper: paper);
-    return _Stacked(above: above, about: about, isFar: isFar, parts: [
-      if (kind == 'nothing') SoftLine(figure.why, isFar: isFar),
-      if (kind == 'number') LargeView(large: Large(figure.json), about: hasNote ? '' : figure.about, now: now, title: title, isFar: isFar),
+    if (kind == 'chart') return _ChartView(chart: Chart(figure.json), now: now, about: about, title: title, ask: ask, isSmall: isSmall, above: above, paper: paper);
+    return _Stacked(above: above, about: about, parts: [
+      if (kind == 'nothing') SoftLine(figure.why),
+      if (kind == 'number') LargeView(large: Large(figure.json), about: hasNote ? '' : figure.about, now: now, title: title),
       if (kind == 'table') SheetView(sheet: Sheet(figure.json), title: title),
       if (kind == 'text') TextView(text: MarkedText(figure.json), title: title),
       if (kind == 'images' && askImage != null) ImagesView(images: Photos(figure.json), title: title, ask: askImage),
     ], below: isSmall || now.isEmpty ? null : switch (kind) {
-      'table' => _NowLine(now, sheetWritten(Sheet(figure.json)), isFar: isFar),
-      'images' => _NowLine(now, (value) => lengthWords(Photos(figure.json), value), isFar: isFar),
+      'table' => _NowLine(now, sheetWritten(Sheet(figure.json))),
+      'images' => _NowLine(now, (value) => lengthWords(Photos(figure.json), value)),
       _ => null,
     });
   }
@@ -107,24 +105,19 @@ class _FigureViewState extends State<FigureView> {
 
 /// Soft words on a line of their own, which can have names in them.
 class SoftLine extends StatelessWidget {
-  const SoftLine(this.words, {super.key, this.isFar = false});
+  const SoftLine(this.words, {super.key});
   final String words;
-  final bool isFar;
 
   @override
-  Widget build(BuildContext context) => _near(isFar, Named(words, style: wordsIn(context, colour: Look.of(context).colours.soft)));
+  Widget build(BuildContext context) => Near(child: Named(words, style: wordsIn(context, colour: Look.of(context).colours.soft)));
 }
-
-/// It keeps its room, so that nothing moves when the canvas comes closer.
-Widget _near(bool isFar, Widget child) => Visibility(visible: !isFar, maintainSize: true, maintainState: true, maintainAnimation: true, child: child);
 
 /// All of a figure. `below` stands at the end of the card, on one line with those of the cards beside it.
 class _Stacked extends StatelessWidget {
-  const _Stacked({required this.above, required this.about, required this.isFar, required this.parts, this.says, this.below});
+  const _Stacked({required this.above, required this.about, required this.parts, this.says, this.below});
   final double above;
   final String about;
   final String? says;
-  final bool isFar;
   final List<Widget> parts;
   final Widget? below;
 
@@ -135,7 +128,7 @@ class _Stacked extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
       children: [
         if (lines.isEmpty) SizedBox(height: above),
-        for (final one in lines) SoftLine(one, isFar: isFar),
+        for (final one in lines) SoftLine(one),
         for (final (i, part) in parts.indexed) Padding(padding: EdgeInsets.only(top: i > 0 || lines.isNotEmpty ? Gaps.s : 0), child: part),
       ],
     );
@@ -150,18 +143,17 @@ class _Stacked extends StatelessWidget {
 
 /// The values that matter most.
 class _NowLine extends StatelessWidget {
-  const _NowLine(this.said, this.written, {this.onAll, required this.isFar});
+  const _NowLine(this.said, this.written, {this.onAll});
   final List<Said> said;
   final Written written;
 
   /// Shows all of a chart again.
   final VoidCallback? onAll;
-  final bool isFar;
 
   @override
   Widget build(BuildContext context) {
     final colours = Look.of(context).colours, clear = TextStyle(color: colours.text), soft = wordsIn(context, colour: colours.soft, isNumber: true);
-    return _near(isFar, ConstrainedBox(
+    return Near(child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Fonts.line),
       child: Wrap(spacing: Gaps.m, crossAxisAlignment: WrapCrossAlignment.center, children: [
         for (final one in said)
@@ -177,14 +169,13 @@ class _NowLine extends StatelessWidget {
 
 class _ChartView extends StatefulWidget {
   const _ChartView({
-    required this.chart, required this.now, required this.about, required this.title, required this.ask, required this.isSmall, required this.isFar, required this.above,
-    required this.paper,
+    required this.chart, required this.now, required this.about, required this.title, required this.ask, required this.isSmall, required this.above, required this.paper,
   });
   final Chart chart;
   final List<Said> now;
   final String about, title;
   final AskRow? ask;
-  final bool isSmall, isFar;
+  final bool isSmall;
   final double above;
   final Paper paper;
 
@@ -235,16 +226,16 @@ class _ChartViewState extends State<_ChartView> {
 
   Widget _answering(Drawing? drawing) => switch (drawing) {
     null => const SizedBox(),
-    Empty(:final why) => SoftLine(why, isFar: widget.isFar),
+    Empty(:final why) => SoftLine(why),
     final Plot plot => Align(
       alignment: Alignment.topLeft, heightFactor: 1,
-      child: Answering(plot: plot, title: widget.title, ask: widget.ask, isCloser: _part != null, onCloser: widget.isSmall ? null : _show, isFar: widget.isFar),
+      child: Answering(plot: plot, title: widget.title, ask: widget.ask, isCloser: _part != null, onCloser: widget.isSmall ? null : _show),
     ),
   };
 
   @override
   Widget build(BuildContext context) {
-    final _ChartView(:chart, :paper, :now, :isSmall, :isFar) = widget;
+    final _ChartView(:chart, :paper, :now, :isSmall) = widget;
     final finish = chart.finish, legend = finish.legend, format = finish.format, written = format == null ? numberWords : numberFormat(format), marks = chart.marks;
     return LayoutBuilder(builder: (context, room) {
       final isRight = legend == 'right';
@@ -262,10 +253,10 @@ class _ChartViewState extends State<_ChartView> {
       ];
       final newest = (now.isNotEmpty && _part == null) || shown == null ? now : shown.newest();
       return _Stacked(
-        above: widget.above, about: widget.about, says: shown?.says, isFar: isFar,
+        above: widget.above, about: widget.about, says: shown?.says,
         parts: [
           WithLegend(
-            legend: legend, beside: [for (final one in beside) _near(isFar, one)],
+            legend: legend, beside: [for (final one in beside) Near(child: one)],
             // Beside its legend, only the layout knows how much room a chart has. What it says goes into the next frame.
             child: !isRight ? _answering(plot) : LayoutBuilder(builder: (context, room) {
               plot = _drawn(room.maxWidth);
@@ -274,7 +265,7 @@ class _ChartViewState extends State<_ChartView> {
             }),
           ),
         ],
-        below: isSmall || plot is Empty ? null : _NowLine(newest, written, isFar: isFar, onAll: _part == null ? null : () => _show(null)),
+        below: isSmall || plot is Empty ? null : _NowLine(newest, written, onAll: _part == null ? null : () => _show(null)),
       );
     });
   }

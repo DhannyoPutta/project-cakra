@@ -6,13 +6,14 @@ import 'package:flutter/widgets.dart' hide Canvas;
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../parts/far.dart';
 import 'cards.dart';
 import 'face.dart';
 import 'world.dart' show paintRing;
 
 class ChartCard extends StatelessWidget {
   const ChartCard({
-    super.key, required this.card, required this.shape, required this.isChosen, required this.isFar, required this.hasRing, required this.focus,
+    super.key, required this.card, required this.shape, required this.isChosen, required this.hasRing, required this.focus,
     required this.onPress, required this.onTake, required this.onMove, required this.onDrop, required this.onLose, required this.child,
   });
 
@@ -20,7 +21,7 @@ class ChartCard extends StatelessWidget {
 
   /// What the wire to it carries.
   final String? shape;
-  final bool isChosen, isFar;
+  final bool isChosen;
 
   /// Somebody uses the keyboard, and it is here.
   final bool hasRing;
@@ -34,7 +35,7 @@ class ChartCard extends StatelessWidget {
 
   /// What somebody does with it means the same as long as it is the same card.
   bool isLike(ChartCard other) =>
-      card == other.card && shape == other.shape && isChosen == other.isChosen && isFar == other.isFar && hasRing == other.hasRing && focus == other.focus && child == other.child;
+      card == other.card && shape == other.shape && isChosen == other.isChosen && hasRing == other.hasRing && focus == other.focus && child == other.child;
 
   @override
   Widget build(BuildContext context) {
@@ -64,18 +65,21 @@ class ChartCard extends StatelessWidget {
           },
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
-            child: CustomPaint(
-              painter: _FramePainter(look, isChosen: isChosen), foregroundPainter: _PointPainter(look, shape: isFar ? null : shape, hasRing: hasRing),
-              child: DefaultTextStyle(
-                style: look.words(size: Fonts.point),
-                child: Stack(fit: StackFit.expand, children: [
-                  // What is on it can be pressed or has the keyboard only while one sees it.
-                  ExcludeFocus(excluding: isFar, child: IgnorePointer(ignoring: isFar, child: child)),
-                  if (isFar) title,
-                  if (isFar && card.isWrong) wrong,
-                ]),
-              ),
-            ),
+            child: Builder(builder: (context) {
+              final isFar = Far.of(context);
+              return CustomPaint(
+                painter: _FramePainter(look, isChosen: isChosen), foregroundPainter: _PointPainter(look, shape: isFar ? null : shape, hasRing: hasRing),
+                child: DefaultTextStyle(
+                  style: look.words(size: Fonts.point),
+                  child: Stack(fit: StackFit.expand, children: [
+                    // What is on it can be pressed or has the keyboard only while one sees it.
+                    ExcludeFocus(excluding: isFar, child: IgnorePointer(ignoring: isFar, child: child)),
+                    if (isFar) title,
+                    if (isFar && card.isWrong) wrong,
+                  ]),
+                ),
+              );
+            }),
           ),
         ),
       ),

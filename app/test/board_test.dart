@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:cakrawala_app/board.dart';
 import 'package:cakrawala_app/canvas/canvas.dart';
 import 'package:cakrawala_app/canvas/chart_card.dart' show ChartCard;
+import 'package:cakrawala_app/canvas/view.dart' show zoomed;
 import 'package:cakrawala_app/charts/chart_face.dart' show ChartFace;
 import 'package:cakrawala_app/code/edits.dart' show CodeRead, Edit;
 import 'package:cakrawala_app/core/door.dart';
@@ -14,7 +15,9 @@ import 'package:cakrawala_app/history/history.dart' show whenOf;
 import 'package:cakrawala_app/panel/areas.dart' show Part, moved, usual;
 import 'package:cakrawala_app/panel/room.dart' show Areas;
 import 'package:cakrawala_app/panel/step_panel.dart' show StepPanel;
+import 'package:cakrawala_app/parts/chart/answering.dart' show PlotPicture;
 import 'package:cakrawala_app/parts/chart/figure_view.dart' show FigureView;
+import 'package:cakrawala_app/parts/chart/pieces.dart' show PathPiece, PiecesPainter;
 import 'package:cakrawala_app/parts/scrolled.dart' show Barred, Scrolled;
 import 'package:cakrawala_app/views/choosing.dart' show Tile;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -459,6 +462,38 @@ void main() {
     final json = withChart('Cups in a day'), daily = (json['steps'] as List).cast<Json>().firstWhere((step) => step['name'] == 'daily');
     await board.say({...json, 'steps': [for (final step in json['steps'] as List) identical(step, daily) ? {...daily, 'old': 'yes'} : step]});
     expect((identical(face(), same), allWords(tester).contains('Out of date')), (false, true));
+    await board.close();
+  });
+
+  testWidgets('when a zoom ends, a chart is not built again but only what looks different from there', (tester) async {
+    final board = OneBoard(tester);
+    await board.open(cafeWith(changed: {'charts': [chart('cups', show('bars', {'from': 'daily', 'of': 'cups'})).json]}));
+    final scene = bed.Board(tester).scene, middle = scene.size.center(Offset.zero);
+    List<PathPiece> outlines() => [
+      for (final one in tester.widgetList<CustomPaint>(find.descendant(of: find.byType(PlotPicture), matching: find.byType(CustomPaint))))
+        if (one.painter case final PiecesPainter painter) ...painter.pieces.whereType<PathPiece>(),
+    ];
+    Future<Set<String>> builtAt(double zoom) async {
+      final built = <String>{};
+      debugOnRebuildDirtyWidget = (one, _) => built.add('${one.widget.runtimeType}');
+      scene.look(zoomed(scene.view, zoom / scene.view.zoom, middle));
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pump();
+      debugOnRebuildDirtyWidget = null;
+      return built;
+    }
+
+    await builtAt(1);
+    final near = outlines();
+    for (final (zoom, isFar) in [(0.3, true), (1.0, false)]) {
+      final built = await builtAt(zoom);
+      expect(scene.isFar, isFar);
+      expect(built.intersection({'ChartFace', 'ChartCard', 'Acts', 'ViewCard', 'FigureView', '_ChartView', 'Answering'}), isEmpty);
+      expect(built, contains('PlotPicture'));
+      // From far away, some of the lines are not there. The others are the same.
+      expect(outlines().every((one) => near.any((other) => identical(one, other))), isTrue);
+      expect(outlines(), hasLength(isFar ? lessThan(near.length) : near.length));
+    }
     await board.close();
   });
 

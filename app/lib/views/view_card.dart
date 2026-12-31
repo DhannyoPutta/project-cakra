@@ -13,6 +13,7 @@ import '../core/here.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
+import '../parts/far.dart';
 import '../parts/hint.dart';
 import '../parts/photo.dart';
 import '../state.dart';
@@ -158,7 +159,7 @@ String _soonWords(String name, [String? why]) => why == null
 
 class ViewCard extends StatelessWidget {
   const ViewCard({
-    super.key, required this.shows, required this.state, required this.parts, this.card, this.more, this.coming = const {}, this.isSmall = false, this.isFar = false,
+    super.key, required this.shows, required this.state, required this.parts, this.card, this.more, this.coming = const {}, this.isSmall = false,
   });
 
   final Shows shows;
@@ -174,8 +175,8 @@ class ViewCard extends StatelessWidget {
   /// The steps that a proposal changes. What is not there or wrong now can be there after it.
   final Set<String> coming;
 
-  /// On the canvas, and with the canvas far away. Then its title is on the card of the canvas.
-  final bool isSmall, isFar;
+  /// On the canvas. While that is far away (`Far`), its title is on the card of the canvas.
+  final bool isSmall;
 
   @override
   Widget build(BuildContext context) {
@@ -185,10 +186,10 @@ class ViewCard extends StatelessWidget {
     final about = _About(
       title: title ?? 'without a title',
       // With a large value, the note says what that is.
-      hasNote: note != null && value == null, isShared: style is String, isSmall: isSmall, isFar: isFar, gap: gap, state: state, coming: coming, parts: parts, card: card,
+      hasNote: note != null && value == null, isShared: style is String, isSmall: isSmall, gap: gap, state: state, coming: coming, parts: parts, card: card,
     );
     Widget below(Widget child) => Below(gap, child: child);
-    Widget words(Widget child) => Seen(isFar: isFar, child: child);
+    Widget words(Widget child) => Seen(child: child);
     Widget from(String name, Widget Function(Source source) builder) {
       final source = sourceOf(name, steps);
       if (source == null) return words(coming.contains(stepIn(name)) ? SoftWords(_soonWords(name)) : WrongWords('there is no step `$name`'));
@@ -201,7 +202,7 @@ class ViewCard extends StatelessWidget {
       style: look.words(size: Fonts.calm, line: Fonts.line),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         words(TitleLine(title, age: _ageOf(context, steps), more: more, isSmall: isSmall)),
-        if (value != null) below(from(value, (source) => _Large(source: source, name: value, note: note, coming: coming, isFar: isFar)))
+        if (value != null) below(from(value, (source) => _Large(source: source, name: value, note: note, coming: coming)))
         // As close to the title as a second line of it.
         else if (note != null && note.isNotEmpty) Below(gap - Gaps.s, child: words(Text(note, style: TextStyle(color: look.colours.soft)))),
         _Style(style: style, state: state, coming: coming, gap: gap, builder: (own, isSoon) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
@@ -211,8 +212,8 @@ class ViewCard extends StatelessWidget {
             if (show != null) _Part(show: show, look: own, about: about),
           ],
         ])),
-        if (picture != null) below(from(picture, (source) => _Moved(isFar: isFar, child: _Picture(source: source, state: state, parts: parts)))),
-        if (table != null) below(from(table, (source) => _Moved(isFar: isFar, child: _Few(source: source, most: rows ?? rowsOfCard, state: state, parts: parts)))),
+        if (picture != null) below(from(picture, (source) => _Moved(child: _Picture(source: source, state: state, parts: parts)))),
+        if (table != null) below(from(table, (source) => _Moved(child: _Few(source: source, most: rows ?? rowsOfCard, state: state, parts: parts)))),
         if (text != null && text.isNotEmpty) below(words(Text(text, style: TextStyle(color: look.colours.soft)))),
       ]),
     );
@@ -233,29 +234,27 @@ class ViewCard extends StatelessWidget {
 /// What nobody can read from far away keeps its room and does not show. Of a mistake, a few large
 /// words say that there is one.
 class Seen extends StatelessWidget {
-  const Seen({super.key, required this.isFar, required this.child});
-  final bool isFar;
+  const Seen({super.key, required this.child});
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final kept = Visibility(visible: !isFar, maintainState: true, maintainAnimation: true, maintainSize: true, child: child), look = Look.of(context);
+    final kept = Near(child: child), look = Look.of(context);
     if (child is! WrongWords) return kept;
     return Stack(clipBehavior: Clip.none, children: [
       kept,
-      if (isFar) Positioned(top: 12, left: 0, child: Text(hasMistake, style: look.words(size: simple.word, line: 1.2 * simple.word, colour: look.colours.wrong))),
+      if (Far.of(context)) Positioned(top: 12, left: 0, child: Text(hasMistake, style: look.words(size: simple.word, line: 1.2 * simple.word, colour: look.colours.wrong))),
     ]);
   }
 }
 
 /// Far away, the title is larger, and there is no line between it and this.
 class _Moved extends StatelessWidget {
-  const _Moved({required this.isFar, required this.child});
-  final bool isFar;
+  const _Moved({required this.child});
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Transform.translate(offset: Offset(0, isFar ? 12 : 0), child: child);
+  Widget build(BuildContext context) => Transform.translate(offset: Offset(0, Far.of(context) ? 12 : 0), child: child);
 }
 
 /// So that nothing moves when the chart comes.
@@ -288,12 +287,11 @@ class _None extends StatelessWidget {
 }
 
 class _Large extends StatelessWidget {
-  const _Large({required this.source, required this.name, required this.note, required this.coming, required this.isFar});
+  const _Large({required this.source, required this.name, required this.note, required this.coming});
   final Source source;
   final String name;
   final String? note;
   final Set<String> coming;
-  final bool isFar;
 
   @override
   Widget build(BuildContext context) {
@@ -301,16 +299,16 @@ class _Large extends StatelessWidget {
     if (found.is_ == 'soon') return const SizedBox();
     if (found.is_ == 'wrong') {
       final why = '`$name` ${found.words}';
-      return Seen(isFar: isFar, child: coming.contains(stepIn(name)) ? SoftWords(_soonWords(name, why)) : WrongWords(why));
+      return Seen(child: coming.contains(stepIn(name)) ? SoftWords(_soonWords(name, why)) : WrongWords(why));
     }
     final look = Look.of(context), value = found.words ?? 'empty', style = look.words(size: Fonts.look, line: Fonts.line, weight: Fonts.strong);
     final all = Text.rich(TextSpan(style: TextStyle(color: look.colours.soft), children: [
       TextSpan(text: value, style: style),
       if (note case final note?) ...[const WidgetSpan(child: SizedBox(width: Gaps.xs)), TextSpan(text: ' $note')],
     ]));
-    if (!isFar) return all;
+    if (!Far.of(context)) return all;
     return Stack(children: [
-      Seen(isFar: true, child: all),
+      Seen(child: all),
       Transform(transform: Matrix4.translationValues(0, 24, 0)..scaleByDouble(1.75, 1.75, 1, 1), child: Text(value, maxLines: 1, style: style)),
     ]);
   }
@@ -359,11 +357,11 @@ class _StyleState extends State<_Style> {
 /// What all charts of a card have in common.
 class _About {
   const _About({
-    required this.title, required this.hasNote, required this.isShared, required this.isSmall, required this.isFar, required this.gap, required this.state, required this.coming,
+    required this.title, required this.hasNote, required this.isShared, required this.isSmall, required this.gap, required this.state, required this.coming,
     required this.parts, required this.card,
   });
   final String title;
-  final bool hasNote, isShared, isSmall, isFar;
+  final bool hasNote, isShared, isSmall;
   final double gap;
   final Project state;
   final Set<String> coming;
@@ -373,7 +371,7 @@ class _About {
   /// Something instead of the chart.
   Widget words(Widget child) {
     card?.charted = null;
-    return Below(gap, child: Seen(isFar: isFar, child: child));
+    return Below(gap, child: Seen(child: child));
   }
 }
 
@@ -412,11 +410,11 @@ class _DrawnState extends State<_Drawn> {
   @override
   Widget build(BuildContext context) {
     final _Drawn(:figure, :look, :about, :ask, :askImage) = widget;
-    final _About(:title, :hasNote, :isShared, :isSmall, :isFar) = about;
+    final _About(:title, :hasNote, :isShared, :isSmall) = about;
     // The project can say something new in each moment, and most of it is not about this chart.
-    final (charted, drawn) = _once.of((_Same(figure), _Same(look), _Same(ask), title, hasNote, isShared, isSmall, isFar), () {
+    final (charted, drawn) = _once.of((_Same(figure), _Same(look), _Same(ask), title, hasNote, isShared, isSmall), () {
       final charted = Charted(
-        figure: figure, title: title, hasNote: hasNote, look: look, isShared: isShared, isSmall: isSmall, isFar: isFar, ask: ask, askImage: askImage,
+        figure: figure, title: title, hasNote: hasNote, look: look, isShared: isShared, isSmall: isSmall, ask: ask, askImage: askImage,
       );
       return (charted, Builder(builder: (context) => about.parts.figure(context, charted)));
     });

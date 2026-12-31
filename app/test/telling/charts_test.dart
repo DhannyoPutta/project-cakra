@@ -38,8 +38,8 @@ class _BedState extends State<_Bed> {
     return Canvas(
       cards: cards, wires: const <Wire>[], places: {for (final (i, one) in cards.indexed) one.name: Offset(20.0 + 340 * (i % 3), 20)}, chosen: chosen,
       onChoose: (name) => setState(() => chosen = name), isSnapping: true, onSnap: (_) {}, tidyWords: 'Tidy up', onTidy: () {},
-      face: (context, card, {required isFar}) => ChartFace(
-        chart: all.firstWhere((one) => idOf(one.name) == card.name), title: card.kind, state: widget.state, parts: parts, isFar: isFar, acts: widget.acts,
+      face: (context, card) => ChartFace(
+        chart: all.firstWhere((one) => idOf(one.name) == card.name), title: card.kind, state: widget.state, parts: parts, acts: widget.acts,
         onHeight: (id, pixels) => setState(() => heights[id] = heightFor(pixels)),
       ),
     );

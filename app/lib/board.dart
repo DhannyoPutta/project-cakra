@@ -231,16 +231,16 @@ class _BoardState extends State<Board> {
   /// What is on each chart, and all that it was made of. While that is the same, it is not built again.
   final _faces = <String, (Record, Widget)>{};
 
-  Widget _face(BuildContext context, Card card, {required bool isFar}) {
+  Widget _face(BuildContext context, Card card) {
     final Desk(:charting, :then) = desk;
     final chart = desk.chartNamed(card.name);
     if (chart == null) return const SizedBox();
     final title = titleOfChart(chart, charting.parts), state = then ?? desk.shown, shows = chart.cards.firstOrNull;
     // The core says all of the project again after each change, and most of it is not about this chart.
-    final madeOf = (title, jsonEncode(chart.json), shows == null ? '' : saidFor(shows, state), then?.past.id, charting.isSending, isFar);
+    final madeOf = (title, jsonEncode(chart.json), shows == null ? '' : saidFor(shows, state), then?.past.id, charting.isSending);
     if (_faces[card.name] case (final old, final face) when old == madeOf) return face;
     final face = ChartFace(
-      chart: chart, title: title, state: state, parts: cardParts, onHeight: desk.setHeight, isFar: isFar,
+      chart: chart, title: title, state: state, parts: cardParts, onHeight: desk.setHeight,
       acts: then != null ? null : (onChange: desk.changeChart, onDelete: (chart) => unawaited(charting.delete(chart)), isSending: charting.isSending),
     );
     final all = then == null ? face : Here(server: desk.history.server, child: face);

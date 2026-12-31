@@ -6,6 +6,7 @@ import 'package:cakrawala_app/canvas/room.dart';
 import 'package:cakrawala_app/canvas/tidy.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/button.dart';
+import 'package:cakrawala_app/parts/far.dart';
 import 'package:cakrawala_app/parts/press.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas, Flow, View;
@@ -48,7 +49,7 @@ void main() {
       Bed bed({Menu? menu}) => Bed(
         flow: flow, chosen: 'forecast', telling: (stories: stories, isOn: true, onTurn: (_) {}, onOpen: (_) {}), onFold: (_) {},
         editing: heard.editing(buttons: [Button('New step', isLow: true, onPress: () {})], menu: menu),
-        face: (context, card, {required isFar}) => Center(child: Text(isFar ? '' : 'the chart of ${card.kind}', style: Look.of(context).words())),
+        face: (_, card) => Builder(builder: (context) => Center(child: Text(Far.of(context) ? '' : 'the chart of ${card.kind}', style: Look.of(context).words()))),
       );
       await tester.open(bed(), theme: theme);
       await tester.pump(const Duration(seconds: 1));
@@ -206,7 +207,7 @@ void main() {
 
   testWidgets('a chart is dragged and chosen, and what is on it hears a press first', (tester) async {
     var pressed = 0;
-    Widget face(BuildContext context, Card card, {required bool isFar}) => Align(alignment: Alignment.topRight, child: SignButton(words: 'Dots', sign: 'm3 3h3', onPress: () => pressed += 1));
+    Widget face(BuildContext context, Card card) => Align(alignment: Alignment.topRight, child: SignButton(words: 'Dots', sign: 'm3 3h3', onPress: () => pressed += 1));
     await tester.open(Bed(flow: cafeFlow(hasChart: true), face: face));
     final home = tester.placeOf('cups'), middle = tester.boxOf('cups').center;
     await tester.click(tester.getCenter(find.byType(SignButton).first));
@@ -233,7 +234,7 @@ void main() {
   });
 
   testWidgets('the wheel over a list on a chart is for the list until its end', (tester) async {
-    Widget face(BuildContext context, Card card, {required bool isFar}) => SingleChildScrollView(child: SizedBox(height: 260, child: Text(card.kind)));
+    Widget face(BuildContext context, Card card) => SingleChildScrollView(child: SizedBox(height: 260, child: Text(card.kind)));
     await tester.open(Bed(flow: cafeFlow(hasChart: true), face: face));
     final before = tester.seen, at = tester.boxOf('cups').center;
     await tester.wheel(at, const Offset(0, 100));

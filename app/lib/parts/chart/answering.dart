@@ -13,6 +13,7 @@ import '../../core/door.dart' show Signal;
 import '../../hold.dart';
 import '../../look/theme.dart';
 import '../../look/wear.dart';
+import '../far.dart';
 import '../press.dart' show RingPainter;
 import '../saving/passing.dart';
 import 'closer.dart' show Part;
@@ -27,7 +28,7 @@ import 'tip.dart';
 import 'words.dart' show Told, rowsOf;
 
 class Answering extends StatefulWidget {
-  const Answering({super.key, required this.plot, required this.title, this.ask, this.isCloser = false, this.onCloser, this.isFar = false});
+  const Answering({super.key, required this.plot, required this.title, this.ask, this.isCloser = false, this.onCloser});
 
   final Plot plot;
   final String title;
@@ -40,9 +41,6 @@ class Answering extends StatefulWidget {
 
   /// Shows only a part of it, or all of it again. Without it, a drag is not for the chart.
   final void Function(Part? part)? onCloser;
-
-  /// So far away that nobody can read its words.
-  final bool isFar;
 
   @override
   State<Answering> createState() => _AnsweringState();
@@ -265,11 +263,11 @@ class _AnsweringState extends State<Answering> {
 
   @override
   Widget build(BuildContext context) {
-    final Answering(:plot, :title, :isFar) = widget;
+    final Answering(:plot, :title) = widget;
     final paper = paperOf(Look.of(context).colours);
     final size = Size(plot.width, plot.height);
     final picture = Stack(children: [
-      PlotPicture(plot: plot, paper: paper, isFar: isFar),
+      PlotPicture(plot: plot, paper: paper),
       Positioned.fill(child: Passing(child: IgnorePointer(child: RepaintBoundary(child: CustomPaint(painter: _OverPainter(_now, () => _hit, plot, paper)))))),
     ]);
     return ListenableBuilder(
@@ -328,10 +326,9 @@ class _OverPainter extends CustomPainter {
 
 /// All that does not move. It is a layer of its own, and a cloud of points is one image in it.
 class PlotPicture extends StatefulWidget {
-  const PlotPicture({super.key, required this.plot, required this.paper, this.isFar = false});
+  const PlotPicture({super.key, required this.plot, required this.paper});
   final Plot plot;
   final Paper paper;
-  final bool isFar;
 
   @override
   State<PlotPicture> createState() => _PlotPictureState();
@@ -340,19 +337,18 @@ class PlotPicture extends StatefulWidget {
 class _PlotPictureState extends State<PlotPicture> {
   double _sharp = 0;
   ui.Image? _cloud;
-  List<Piece>? _pieces;
 
-  List<Piece> _piecesNow() {
-    final PlotPicture(:plot, :paper, :isFar) = widget;
+  /// From far away, only some of the same pieces show. Their lines are read only once.
+  ({List<Piece> near, List<Piece> far})? _pieces;
+
+  ({List<Piece> near, List<Piece> far}) _piecesNow() {
+    final PlotPicture(:plot, :paper) = widget;
     _cloud?.dispose();
     final cloud = _cloud = hasCloud(plot) ? cloudOf(plot, paper, _sharp) : null;
-    final all = [
-      if (!isFar) ...linesOf(plot, paper),
-      if (cloud != null) ImagePiece((x: 0, y: 0, wide: cloud.width / _sharp, high: cloud.height / _sharp), cloud),
-      ...marksOf(plot, paper, hasWords: !isFar),
-    ];
-    GroupPiece(all).prepare();
-    return all;
+    final points = [if (cloud != null) ImagePiece((x: 0, y: 0, wide: cloud.width / _sharp, high: cloud.height / _sharp), cloud)], marks = marksOf(plot, paper);
+    final near = [...linesOf(plot, paper), ...points, ...marks];
+    GroupPiece(near).prepare();
+    return (near: near, far: [...points, ...withoutWords(marks)]);
   }
 
   @override
@@ -367,7 +363,7 @@ class _PlotPictureState extends State<PlotPicture> {
   @override
   void didUpdateWidget(PlotPicture old) {
     super.didUpdateWidget(old);
-    if (!identical(old.plot, widget.plot) || !identical(old.paper, widget.paper) || old.isFar != widget.isFar) _pieces = null;
+    if (!identical(old.plot, widget.plot) || !identical(old.paper, widget.paper)) _pieces = null;
   }
 
   @override
@@ -377,6 +373,8 @@ class _PlotPictureState extends State<PlotPicture> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      RepaintBoundary(child: CustomPaint(size: Size(widget.plot.width, widget.plot.height), painter: PiecesPainter(_pieces ??= _piecesNow())));
+  Widget build(BuildContext context) {
+    final (:near, :far) = _pieces ??= _piecesNow();
+    return RepaintBoundary(child: CustomPaint(size: Size(widget.plot.width, widget.plot.height), painter: PiecesPainter(Far.of(context) ? far : near)));
+  }
 }

@@ -19,7 +19,7 @@ Widget figure(BuildContext context, Charted charted) {
   return FigureView(
     figure: Figure(charted.figure), title: charted.title, hasNote: charted.hasNote, look: _lookOf(charted), isShared: charted.isShared,
     ask: ask == null ? null : (row, signal) async => [for (final one in await ask([row.$1, row.$2], signal)) Said(one)],
-    askImage: askImage == null ? null : (what: askImage.what, load: askImage.load), isSmall: charted.isSmall, isFar: charted.isFar,
+    askImage: askImage == null ? null : (what: askImage.what, load: askImage.load), isSmall: charted.isSmall,
   );
 }
 
