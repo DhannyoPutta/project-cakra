@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'button.dart';
+import 'marking.dart';
 
 class Message extends StatelessWidget {
   const Message({super.key, required this.kind, required this.child, this.isSaid = false, this.about, this.acts = const []});
@@ -42,7 +43,7 @@ class Message extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(Gaps.m + Shapes.lineMessage, Gaps.xs + Shapes.line, Gaps.m + Shapes.line, Gaps.xs + Shapes.line),
           child: Align(heightFactor: 1, alignment: Alignment.centerLeft, child: DefaultTextStyle(
             style: look.words(size: Fonts.calm, line: Fonts.line),
-            child: _WithActs(children: [Semantics(liveRegion: isSaid ? true : null, child: child), if (acts.isNotEmpty) Buttons(children: acts)]),
+            child: _WithActs(children: [Marking(child: Semantics(liveRegion: isSaid ? true : null, child: child)), if (acts.isNotEmpty) Buttons(children: acts)]),
           )),
         ),
       ),

@@ -10,6 +10,7 @@ import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../above.dart' show Over, shadowOf;
 import '../button.dart';
+import '../marking.dart';
 import 'letters.dart';
 import 'paper.dart';
 import 'plot.dart' show Spot;
@@ -96,15 +97,7 @@ class Tip extends StatefulWidget {
 }
 
 class _TipState extends State<Tip> {
-  FocusNode? _focus;
-
   static const _least = 130.0, _most = 270.0, _mark = 9.0;
-
-  @override
-  void dispose() {
-    _focus?.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -168,7 +161,7 @@ class _TipState extends State<Tip> {
     if (onClose == null) return box;
     // One that stays can be read slowly, and its words can be taken along.
     return Stack(children: [
-      SelectableRegion(focusNode: _focus ??= FocusNode(skipTraversal: true), selectionControls: emptyTextSelectionControls, child: box),
+      OwnHands(child: Marking(child: box)),
       Positioned(top: Gaps.xs, right: Gaps.xs, child: SignButton(words: 'Close', sign: Signs.close, isLow: true, onPress: onClose)),
     ]);
   }

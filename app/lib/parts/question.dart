@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'button.dart';
+import 'marking.dart';
 import 'press.dart';
 
 class Question extends StatefulWidget {
@@ -59,6 +60,8 @@ class _QuestionState extends State<Question> {
   @override
   void initState() {
     super.initState();
+    // Not around words that somebody marks in it.
+    _asked.addListener(() => _isRinged == _asked.hasPrimaryFocus ? null : setState(() => _isRinged = _asked.hasPrimaryFocus));
     _before = _isOnNothing() ? null : FocusManager.instance.primaryFocus;
     _focus.requestFocus();
   }
@@ -124,14 +127,14 @@ class _QuestionState extends State<Question> {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), title = widget.titled ?? (widget.title == null ? null : Text(widget.title!));
-    final asked = SingleChildScrollView(controller: _scroll, primary: false, child: Column(
+    final asked = Marking(child: SingleChildScrollView(controller: _scroll, primary: false, child: InLines(child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.xs,
       children: [
         if (title != null)
           Semantics(header: true, child: DefaultTextStyle(style: look.words(size: Fonts.title, line: Fonts.line, weight: Fonts.strong), child: title)),
         ...widget.children,
       ],
-    ));
+    ))));
     // The name is on what has the keyboard, so it is said when the question opens.
     return Semantics(container: true, explicitChildNodes: true, label: widget.about, focusable: true, focused: _hasFocus, child: Focus(
       focusNode: _focus, onKeyEvent: _onKey, includeSemantics: false, onFocusChange: (_) => setState(() => _hasFocus = _focus.hasPrimaryFocus),
@@ -143,7 +146,7 @@ class _QuestionState extends State<Question> {
           children: [
             // It takes the room that is there, so that the buttons stay in sight.
             Flexible(fit: widget.isLong && room.hasTightHeight ? FlexFit.tight : FlexFit.loose, child: !widget.isLong ? asked : Focus(
-              focusNode: _asked, onKeyEvent: _onScrollKey, onFocusChange: (hasFocus) => setState(() => _isRinged = hasFocus),
+              focusNode: _asked, onKeyEvent: _onScrollKey,
               child: CustomPaint(foregroundPainter: _isRinged ? RingPainter(look.colours.main, round: 0, away: -Shapes.focus) : null,
                 child: _isMore(look, asked)),
             )),

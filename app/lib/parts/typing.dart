@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'edit_menu.dart';
+import 'marking.dart';
 import 'menu.dart';
 
 class Typing extends StatefulWidget {
@@ -183,7 +184,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
       // Enter does not take the keyboard away.
       onEditingComplete: () {},
     );
-    return EditMenu(
+    return OwnHands(child: EditMenu(
       key: _menu, opener: _focus, acts: () => _acts,
       child: Focus(
         canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey,
@@ -199,7 +200,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
           ))),
         )),
       ),
-    );
+    ));
   }
 }
 

@@ -9,6 +9,7 @@ import '../hold.dart';
 import '../look/colours.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
+import 'marking.dart';
 import 'press.dart';
 
 /// How a value is written beside it, such as with `%`.
@@ -195,7 +196,7 @@ class _WayState extends State<_Way> {
   Widget build(BuildContext context) {
     final _Way(:names, :values, :from, :to, :step, :say, :isOff, :width) = widget;
     final colours = Look.of(context).colours;
-    return MouseRegion(cursor: isOff ? SystemMouseCursors.basic : SystemMouseCursors.click, child: Listener(
+    return MouseRegion(cursor: isOff ? SystemMouseCursors.basic : SystemMouseCursors.click, child: OwnHands(isDragged: true, child: Listener(
       behavior: HitTestBehavior.opaque, onPointerDown: _press,
       child: SizedBox(width: width, height: Heights.low, child: CustomPaint(
         painter: _WayPainter(colours, start: names.length == 1 ? 0 : _share(0), end: _share(names.length - 1), isOff: isOff),
@@ -217,7 +218,7 @@ class _WayState extends State<_Way> {
             )),
         ]),
       )),
-    ));
+    )));
   }
 }
 
