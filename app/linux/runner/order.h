@@ -7,7 +7,7 @@
 // What is typed arrives in the order in which it was typed.
 void KeepOrder(GtkWindow* window, FlView* view);
 
-// Belongs to it, but has to come before GTK begins.
+// Belongs to it, but has to come before the first view.
 void WaitForInputPrograms();
 
 #endif  // RUNNER_ORDER_H_
