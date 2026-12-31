@@ -136,6 +136,20 @@ void main() {
     });
   });
 
+  testWidgets('a pattern starts at its own place and has no seams', (tester) async {
+    await tester.runAsync(() async {
+      String pattern(String inside, {String more = 'x="10" width="40"'}) =>
+          '<pattern id="p" patternUnits="userSpaceOnUse" $more height="99.7">$inside</pattern><rect width="100" height="100" fill="blue"/><rect width="100" height="100" fill="url(#p)"/>';
+      final one = pattern('<rect width="5" height="100" fill="red"/>');
+      expect([await at(one, 12, 50), await at(one, 2, 50), await at(one, 20, 50), await at(one, 52, 50)], [red, blue, blue, red]);
+      // Where one tile ends and the next starts, in the middle of a point.
+      final full = pattern('<rect width="100" height="100" fill="red"/>', more: 'width="7.13"');
+      for (var i = 0; i < 40; i++) {
+        expect(await at(full, 40 + i / 2, 50), red);
+      }
+    });
+  });
+
   testWidgets('its size and proportions', (tester) async {
     await tester.runAsync(() async {
       Future<Size> size(String start) async {

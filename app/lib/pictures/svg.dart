@@ -735,19 +735,18 @@ class _Reader {
       } else {
         _tiles += count;
         final before = _view, box = _boxOf(holder), alphaNow = _alpha, placeNow = _place, coveredNow = _covered;
+        final wear = _lookOf(holder, Wearing()).wear;
+        final behind = box == null && values['patternContentUnits'] != 'objectBoundingBox' ? _behind(holder, wear, Size(width, height)) : null;
         _place = Size(width, height);
         final tile = _record(() {
-          _canvas.clipRect(Offset.zero & Size(width, height));
+          // An edge that is not smooth, because the next one would show through between two of them.
+          _canvas.clipRect(Offset.zero & Size(width, height), doAntiAlias: false);
           if (box != null) {
             _canvas.transform(_into(box, Size(width, height), values['preserveAspectRatio']).$1.matrix);
           } else if (values['patternContentUnits'] == 'objectBoundingBox') {
             _canvas.scale(bounds.width, bounds.height);
-          } else {
-            // What is in it counts from where everything counts from.
-            _canvas.translate(-left, -top);
           }
-          final wear = _lookOf(holder, Wearing()).wear;
-          for (final one in holder.parts) {
+          for (final one in holder.parts.skip(behind == null ? 0 : 1)) {
             _draw(one, wear);
           }
         });
@@ -762,6 +761,7 @@ class _Reader {
           ..save()
           ..clipPath(shape);
         if (alpha < 1) _canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+        if (behind != null) _canvas.drawColor(behind, BlendMode.srcOver);
         _canvas.transform(turn.matrix);
         for (var row = fromY; row <= toY; row++) {
           for (var column = fromX; column <= toX; column++) {
@@ -778,6 +778,20 @@ class _Reader {
       }
     }
     _open.remove(part);
+  }
+
+  /// The colour that a pattern has everywhere, if it starts with a rectangle of its size, as those of
+  /// Matplotlib do. Tile by tile, the edges of two of them would show.
+  Color? _behind(Part pattern, Wearing around, Size tile) {
+    final part = pattern.parts.firstOrNull;
+    if (part == null || part.name != 'rect') return null;
+    final (:wear, :own) = _lookOf(part, around);
+    if (own.isNotEmpty || _isInk(wear.stroke, wear.strokeAlpha) || !wear.isVisible || wear.fill.id != null || !_isInk(wear.fill, wear.fillAlpha)) return null;
+    final bounds = _pathOf(part, wear)?.getBounds();
+    final isWhole = bounds != null && part.values['rx'] == null && part.values['ry'] == null &&
+        bounds.left <= 0 && bounds.top <= 0 && bounds.right >= tile.width && bounds.bottom >= tile.height;
+    final colour = wear.fill.colour!;
+    return isWhole ? colour.withValues(alpha: colour.a * wear.fillAlpha) : null;
   }
 
   // ---- Clips.
