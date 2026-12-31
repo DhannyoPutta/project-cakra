@@ -111,7 +111,11 @@ class _StepPanelState extends State<StepPanel> {
       child: Panel(padding: EdgeInsets.zero, child: ClipRRect(
         borderRadius: BorderRadius.circular(Shapes.roundPanel),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          LayoutBuilder(builder: (context, room) => _row(room.maxWidth, there, tabs, tab, isFirst: isFirst, onPick: isFolded ? open : (tab) => pick(tab, bar.tabs))),
+          LayoutBuilder(builder: (context, room) {
+            final wide = room.maxWidth, row = _row(wide, there, tabs, tab, isFirst: isFirst, onPick: isFolded ? open : (tab) => pick(tab, bar.tabs));
+            final more = wide >= _roomy || isFolded || isApart || step == null || there.isEmpty || then != null ? null : _more(tab, step);
+            return more == null ? row : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [row, more]);
+          }),
           if (!isFolded)
             Expanded(child: KeyedSubtree(key: ValueKey(isApart ? tab : '$tab of ${step?.name} ${then?.past.id}'), child: Builder(builder: (_) => body()))),
         ]),
@@ -119,15 +123,32 @@ class _StepPanelState extends State<StepPanel> {
     );
   }
 
+  /// Whether what somebody changes in this tab is kept.
+  Widget? _kept(String tab, Seen step) => switch (tab) {
+    'Code' => _Kept(edit: widget.edits.of(step.name)),
+    'Story' => _Kept(edit: widget.telling.of(step.name)),
+    'Setup' => ListenableBuilder(listenable: widget.changes, builder: (_, _) => _Standing(widget.changes.standing)),
+    _ => null,
+  };
+
+  /// What has no room in the row, in a line of its own. It is the same in all tabs, so that nothing jumps.
+  Widget? _more(String tab, Seen step) {
+    final kept = _kept(tab, step);
+    if (weightWords(step) == null && kept == null) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.l, 0),
+      child: Row(spacing: Gaps.m, children: [Expanded(child: _About(step, isTight: true)), ?kept]),
+    );
+  }
+
   Widget _row(double wide, List<String> there, List<String> tabs, String tab, {required bool isFirst, required ValueChanged<String> onPick}) {
-    final StepPanel(:step, :state, :bar, :changes, :edits, :telling) = widget;
+    final StepPanel(:step, :state, :bar) = widget;
     final isThen = thenOf(state) != null, isRoomy = wide >= _roomy, isOpen = bar.fold == null, isRight = bar.side == 'right', firstApart = tabs.where(isOfProject).firstOrNull;
     final standing = [
       if (isRoomy && step != null && !isThen) ...[
         if (isFirst || bar.tabs.contains('Result')) _About(step),
-        if (isOpen && there.isNotEmpty && (tab == 'Code' || tab == 'Story')) _Kept(edit: (tab == 'Code' ? edits : telling).of(step.name)),
+        if (isOpen && there.isNotEmpty) ?_kept(tab, step),
       ],
-      if (isRoomy && isOpen && !isThen && tab == 'Setup') ListenableBuilder(listenable: changes, builder: (_, _) => _Standing(changes.standing)),
       if (!isFirst && !isOfProject(tab) && step != null && wide >= _tight) Name(step.name, isQuiet: true),
     ];
     return Bar(
@@ -206,19 +227,26 @@ class _Nothing extends StatelessWidget {
 
 /// How heavy the step is.
 class _About extends StatelessWidget {
-  const _About(this.step);
+  const _About(this.step, {this.isTight = false});
   final Step step;
+
+  /// The words end early where they have no room.
+  final bool isTight;
 
   @override
   Widget build(BuildContext context) {
     final words = weightWords(step), growth = step.growth, look = Look.of(context), note = TextStyle(color: look.colours.note);
     if (words == null) return const SizedBox.shrink();
     final (:work, :by, :isGuess) = words;
+    Widget cut(String words, [TextStyle? style]) {
+      final text = Text(words, style: style, overflow: TextOverflow.ellipsis);
+      return isTight ? Flexible(child: text) : text;
+    }
+
     return DefaultTextStyle(
       style: look.words(size: Fonts.point, colour: look.colours.soft), maxLines: 1, softWrap: false,
       child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
-        work == null ? Text('weight unknown', style: note) : Text(work), if (growth != null) Tag(growth),
-        if (by != null) Text(by, style: isGuess ? note : null),
+        work == null ? cut('weight unknown', note) : cut(work), if (growth != null) Tag(growth), if (by != null) cut(by, isGuess ? note : null),
       ]),
     );
   }

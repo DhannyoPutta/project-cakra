@@ -178,11 +178,20 @@ void main() {
     expect(find.text('The views.'), findsOne);
   });
 
-  testWidgets('the row says less where there is little room', (tester) async {
+  testWidgets('where the row has little room, a line below it says the rest', (tester) async {
+    double below(String words) => tester.getRect(find.text(words)).top - tester.getRect(find.byType(Bar)).bottom;
     await showScreen(tester, Screen());
-    expect(find.text('58 MB of work'), findsOne);
+    expect(below('58 MB of work'), lessThan(0));
     await showScreen(tester, Screen(), size: const Size(500, 900));
-    expect(find.text('58 MB of work'), findsNothing);
+    expect(below('58 MB of work'), greaterThan(0));
+    expect(find.text('Saved'), findsNothing);
+    await tap(tester, tabOf('Setup'));
+    expect(below('58 MB of work'), greaterThan(0));
+    expect(below('Saved'), greaterThan(0));
+    // In very little room, the words end early.
+    await showScreen(tester, Screen(), size: const Size(230, 900));
+    expect(tester.takeException(), null);
+    await showScreen(tester, Screen(), size: const Size(500, 900));
     // What stands at the end is at the right also below.
     final row = tester.getRect(find.byType(Bar)), last = tester.getRect(press('Fold the bottom (P)'));
     expect(row.right - last.right, 8);
