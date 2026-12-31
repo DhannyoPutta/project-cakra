@@ -73,6 +73,9 @@ const List<Sized> blocks = [
   (r'''\sqrt{\mathstrut a} + \sqrt{\mathstrut y} + \underbar{X y} \underbar{ab}''', 8.0836, 0.9839, 0.3944),
   (r'''\smash[b]{\frac{a}{b}} + \cancel{\smash{\frac{a}{b}}}''', 2.7604, 1.1076, 0.0833),
   (r'''\large \cancel{ab} \sout{x} \colorbox{red}{b} \rule{1em}{1ex}''', 4.423, 1.1933, 0.36),
+  (r'''\bra{\phi} \ket{\psi} \braket{\phi | \psi} x \bra{a}^2''', 7.7905, 0.954, 0.25),
+  (r'''\Bra{\frac{a}{b}} \Ket{\frac{a}{b}} \Braket{ \phi | \frac{\partial^2}{\partial t^2} | \psi }''', 9.4626, 1.4911, 0.95),
+  (r'''\set{x | x<5} \Set{ x \in \mathbb{R} | \frac{x|y}{2} < 5 } \Set{x \| y} \Braket{a || b}''', 20.3889, 1.45, 0.95),
 ];
 
 const List<Sized> inLines = [

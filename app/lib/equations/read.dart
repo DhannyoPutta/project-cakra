@@ -114,7 +114,9 @@ class _Reader {
   // ---- Lists of parts.
 
   /// Until something that ends a group, which stays.
-  List<Node> _list({bool isCell = false, bool isOption = false}) {
+  /// `onBar` is what stands for a `|` or `\|` in it: how many of them there were, and whether it is the double one.
+  List<Node> _list({bool isCell = false, bool isOption = false, List<Node>? Function(int count, bool isDouble)? onBar}) {
+    var bars = 0;
     if (++depth > _deepest) throw const Mistake('it is too deep');
     final parts = <Node>[];
     while (true) {
@@ -122,6 +124,15 @@ class _Reader {
       if (next == null || next == '}' || next == r'\right' || next == r'\end' || next == r'$' || isOption && next == ']') break;
       if (isCell && (next == '&' || next == r'\\' || next == r'\cr')) break;
       if (next == '&') throw const Mistake('& cannot stand there');
+      if (onBar != null && (next == '|' || next == r'\|')) {
+        if (onBar(bars, next == r'\|' || _pieceAt(_afterSpaces(at) + 1) == '|') case final instead?) {
+          _take();
+          if (next == '|') _skip('|');
+          parts.addAll(instead);
+          bars++;
+          continue;
+        }
+      }
       if (next == r'\\' || next == r'\newline') {
         _take();
         _size();
@@ -339,6 +350,23 @@ class _Reader {
     return _other(next);
   }
 
+  /// `\set{x | y}`: the bar in it gets spaces, and is as high as the brackets if these grow.
+  List<Node> _barred(String command) {
+    final isIn = _skip('{'), parts = !isIn ? [_argument()] : _list(onBar: (count, isDouble) => switch (command) {
+      r'\Braket' => const [Space(3, 'mu'), Middle('∣'), Space(3, 'mu')],
+      _ when count > 0 => null,
+      r'\Set' => [const Space(5, 'mu'), Middle(isDouble ? '∥' : '∣'), const Space(5, 'mu')],
+      _ => isDouble ? null : const [Sign('∣', 'rel')],
+    });
+    if (isIn && !_skip('}')) throw _peek() == null ? _notDone : Mistake('${_peek()} cannot stand there');
+    const near = Space(3, 'mu'), far = Space(4, 'mu');
+    return switch (command) {
+      r'\Braket' => [Fenced('⟨', parts, '⟩')],
+      r'\Set' => [Fenced('{', [far, ...parts, far], '}')],
+      _ => [const Sign('{', 'open'), near, ...parts, near, const Sign('}', 'close')],
+    };
+  }
+
   static List<Node> _letters(String name) => [for (final letter in name.split('')) Sign(letter, 'ord')];
 
   List<Node> _other(String command) {
@@ -356,6 +384,15 @@ class _Reader {
           _argument(), _argument(), left: left, right: right, line: line, hasLine: line == null || line.size > 0,
           level: const {'0': 0, '1': 1, '2': 2, '3': 3}[level],
         )];
+      case r'\bra' || r'\ket' || r'\braket':
+        final inside = Group(_partsOf(_argument()));
+        return [Group(kind: 'inner', [
+          command == r'\ket' ? const Sign('∣', 'ord') : const Sign('⟨', 'open'), inside, command == r'\bra' ? const Sign('∣', 'ord') : const Sign('⟩', 'close'),
+        ])];
+      case r'\Bra' || r'\Ket':
+        return [Fenced(command == r'\Bra' ? '⟨' : '∣', _partsOf(_argument()), command == r'\Bra' ? '∣' : '⟩')];
+      case r'\Braket' || r'\Set' || r'\set':
+        return _barred(command);
       case r'\sqrt':
         final index = _option();
         return [Root(_argument(), index)];

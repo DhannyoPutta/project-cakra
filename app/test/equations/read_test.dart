@@ -67,6 +67,13 @@ void main() {
     expect(read(r'\operatorname*{ab}_c'), '(op(name(a b)) _c)');
   });
 
+  test('a bar in a set or a braket', () {
+    expect(read(r'\set{x | y | z}'), '{ 3.0mu x ∣ y | z 3.0mu }');
+    expect(read(r'\Set{x || y | z}'), '<{ 4.0mu x 5.0mu Middle 5.0mu y | z 4.0mu }>');
+    expect(read(r'\Braket{a|{b|c}|d}'), '<⟨ a 3.0mu Middle 3.0mu {b | c} 3.0mu Middle 3.0mu d ⟩>');
+    expect(wrong(r'\Braket'), 'something is missing at its end, such as a }');
+  });
+
   test('what it does not know or allow is said', () {
     expect(wrong(r'\nonsense x'), r'\nonsense is not known');
     expect(wrong(r'\href{https://a.b}{x}'), r'\href is not known');
@@ -112,7 +119,7 @@ void main() {
 
   test('many things in each other take no longer for each more', () {
     final watch = Stopwatch()..start();
-    for (final one in [r'\hat', r'\widehat', r'\underbrace', r'\sqrt', r'\overset{a}', r'\frac{a}', r'\mathop', r'\boxed', r'\mathbf', r'\cfrac a', r'\cancel', r'\xcancel', r'\smash', r'\sout']) {
+    for (final one in [r'\hat', r'\widehat', r'\underbrace', r'\sqrt', r'\overset{a}', r'\frac{a}', r'\mathop', r'\boxed', r'\mathbf', r'\cfrac a', r'\cancel', r'\bra', r'\Braket', r'\Set', r'\xcancel', r'\smash', r'\sout']) {
       expect(wrong('${'$one{' * 90}x${'}^2_3' * 90}'), null, reason: one);
       expect(wrong(one * 150 + ' x'), null, reason: one);
     }
@@ -128,7 +135,7 @@ void main() {
       r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
       r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\cancel', r'\sout', r'\colorbox{red}', r'\fcolorbox', r'\rule{1em}', r'\rule[-9em]', '{2pt}', r'\smash', '[t]', r'\mathstrut',
-      r'\underbar', r'\vdots', r'\bmod', r'\iff', '~',
+      r'\underbar', r'\bra', r'\Ket', r'\Braket', r'\Set', r'\set', '|', r'\|', r'\vdots', r'\bmod', r'\iff', '~',
     ];
     for (var i = 0; i < 20000; i++) {
       final text = [for (var n = random.nextInt(14); n >= 0; n--) pieces[random.nextInt(pieces.length)]].join(random.nextBool() ? ' ' : '');
