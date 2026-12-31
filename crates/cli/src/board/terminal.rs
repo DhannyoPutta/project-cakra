@@ -210,9 +210,11 @@ impl Terminal {
         let shell = {
             let mut now = lock(&self.now);
             now.is_on = is_on;
-            now.shell.clone()
+            // It can need a moment to end, and must not be there any more if somebody switches
+            // the terminal on again meanwhile.
+            now.shell.take_if(|_| !is_on)
         };
-        if !is_on && let Some(shell) = shell {
+        if let Some(shell) = shell {
             shell.screen.end();
         }
     }
