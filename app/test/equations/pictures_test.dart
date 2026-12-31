@@ -11,10 +11,11 @@ import 'sizes_test.dart' show blocks, inLines;
 void main() {
   for (final theme in ['dark', 'light']) {
     testWidgets('all equations are drawn, $theme', (tester) async {
-      await show(tester, size: const Size(760, 4100), theme: theme, Builder(builder: (context) {
+      await show(tester, size: const Size(760, 6400), theme: theme, Builder(builder: (context) {
         final look = Look.of(context);
         return ColoredBox(color: look.colours.card, child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 12, children: [
           for (final (text, _, _, _) in blocks) Row(children: [Flexible(child: Equation(text, size: 20))]),
+          for (final text in [r'E = mc^2 \tag{1}', r'\begin{align} a &= b + \frac{c}{d} \tag{2} \\ e &= f \\ g &= h \tag*{end} \end{align}']) Equation(text, size: 20),
           for (final (text, _, _, _) in inLines) Text.rich(TextSpan(children: equationSpans(text, look, size: 20))),
         ]));
       }));

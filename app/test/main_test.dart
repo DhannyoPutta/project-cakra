@@ -36,6 +36,18 @@ Future<void> cornersOf(List<Finder> all, WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a part that breaks says that it is our bug, what is safe and what to do', (tester) async {
+    for (final place in [
+      const SizedBox(width: 300, child: Broken()),
+      // It can be anywhere, also where nothing says how wide it may be, or where there is hardly any place.
+      const Row(textDirection: TextDirection.ltr, children: [Broken()]), const SizedBox(width: 20, height: 10, child: Broken()),
+    ]) {
+      await tester.pumpWidget(Center(child: place));
+      expect(find.text('This part cannot be shown. This is a bug on our side. Your files are as they were. Open another tab, or start the app again.'), findsOne);
+      expect(tester.takeException(), null);
+    }
+  });
+
   testWidgets('it says that it starts, and then shows the project', (tester) async {
     final app = Running(tester), waiting = Completer<Core>();
     app.starts.add(() => waiting.future);

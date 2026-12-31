@@ -40,6 +40,22 @@ void main() {
     expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.maxScrollExtent, greaterThan(100));
   });
 
+  testWidgets('a tag is at the right end, and the equation stays in the middle', (tester) async {
+    final drawn = find.byWidgetPredicate((widget) => widget is LeafRenderObjectWidget && widget.runtimeType.toString() == '_Drawn');
+    await show(tester, const Center(child: SizedBox(width: 600, child: Equation(r'a = b \tag{1}'))));
+    expect(tester.getCenter(drawn.first).dx, closeTo(720, 1));
+    expect(tester.getRect(drawn.last).right, closeTo(1020, 1));
+    expect(tester.getRect(drawn.first).top, tester.getRect(drawn.last).top);
+    // In a narrow place, it is next to the equation, and both can be moved.
+    await show(tester, const Center(child: SizedBox(width: 100, child: Equation(r'a + b + c + d = e \tag{a long one}'))));
+    expect(tester.takeException(), isNull);
+    expect(tester.state<ScrollableState>(find.byType(Scrollable)).position.maxScrollExtent, greaterThan(100));
+    await show(tester, Row(mainAxisSize: MainAxisSize.min, children: const [Equation(r'a \tag{1}')]));
+    expect(tester.takeException(), isNull);
+    await show(tester, between(r'a \tag{1}'));
+    expect(find.textContaining(r'\tag only works in an equation on its own line', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('one with a mistake shows its text and why', (tester) async {
     await show(tester, const Equation(r'\nonsense x'));
     expect(find.textContaining(r'\nonsense x It cannot be drawn: \nonsense is not known.', findRichText: true), findsOneWidget);

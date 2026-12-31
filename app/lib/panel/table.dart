@@ -11,6 +11,7 @@ import '../hold.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/button.dart';
+import '../parts/hint.dart';
 import '../parts/press.dart';
 import '../parts/scrolled.dart';
 import '../state.dart';
@@ -95,7 +96,7 @@ class _ResultTableState extends State<ResultTable> {
         table, isBand: true, bar: SiftBar(title: title, canSift: canSift, sifter: sifter, table: table), below: said,
         after: table.rows.isEmpty ? (sift.isPart ? 'No row fits.' : 'No rows.') : null, onEnd: table.hasMore && problem == null ? sifter.more : null,
         head: !canSift ? null : (column) => _Head(
-          column: column.name, sort: sift.sort, isFiltered: sift.filters.any((one) => one.column == column.name), isOpen: _open == column.name,
+          column: column.name, type: _typeOf(column), sort: sift.sort, isFiltered: sift.filters.any((one) => one.column == column.name), isOpen: _open == column.name,
           sign: _signs[column.name] ??= FocusNode(), onSort: () => sifter.change(sift.sortedBy(nextSort(sift.sort, column.name))),
           onFilter: () => _openFilter(_open == column.name ? null : column.name),
         ),
@@ -223,7 +224,10 @@ class _Alone extends GestureArenaMember {
   void rejectGesture(int pointer) {}
 }
 
-/// The name of a column, and in plain words what its values are.
+/// The type of a column as the engine writes it, such as `DECIMAL(10,2)`. That of a structure can be as long as a page.
+String _typeOf(TableColumn column) => column.type.length > 300 ? '${column.type.characters.take(299)}…' : column.type;
+
+/// The name of a column, and in plain words what its values are. The exact type is under the pointer.
 class _HeadOf extends StatelessWidget {
   const _HeadOf({required this.column, required this.kind, required this.shape, required this.child});
   final TableColumn column;
@@ -238,8 +242,8 @@ class _HeadOf extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(shape.left, shape.isBand ? Gaps.xs + Shapes.line : 0, beside, 0),
       child: Column(crossAxisAlignment: side, mainAxisSize: MainAxisSize.min, children: [
-        child ?? Text(column.name, maxLines: 1, softWrap: false, style: shape.name(look)),
-        Padding(padding: EdgeInsets.only(right: below), child: Text(kind.word, maxLines: 1, softWrap: false, style: shape.kind(look))),
+        child ?? Hint(words: _typeOf(column), child: Text(column.name, maxLines: 1, softWrap: false, style: shape.name(look))),
+        Padding(padding: EdgeInsets.only(right: below), child: Hint(words: _typeOf(column), child: Text(kind.word, maxLines: 1, softWrap: false, style: shape.kind(look)))),
       ]),
     );
   }
@@ -248,9 +252,9 @@ class _HeadOf extends StatelessWidget {
 /// The name sorts, and the sign beside it filters.
 class _Head extends StatelessWidget {
   const _Head({
-    required this.column, required this.sort, required this.isFiltered, required this.isOpen, required this.sign, required this.onSort, required this.onFilter,
+    required this.column, required this.type, required this.sort, required this.isFiltered, required this.isOpen, required this.sign, required this.onSort, required this.onFilter,
   });
-  final String column;
+  final String column, type;
   final Sort? sort;
   final bool isFiltered, isOpen;
   final FocusNode sign;
@@ -261,7 +265,7 @@ class _Head extends StatelessWidget {
     final look = Look.of(context), isSorted = sort?.column == column, isDown = sort?.isDown ?? false;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Press(
-        about: 'Sort by $column', hint: 'Sort by $column', value: isSorted ? (isDown ? 'largest first' : 'smallest first') : null, round: Shapes.roundWell,
+        about: 'Sort by $column', hint: 'Sort by $column\n$type', value: isSorted ? (isDown ? 'largest first' : 'smallest first') : null, round: Shapes.roundWell,
         onPress: onSort,
         builder: (context, now) => Container(
           height: Heights.low, decoration: BoxDecoration(color: now.isOver ? look.colours.hover : null, borderRadius: BorderRadius.circular(Shapes.roundWell)),

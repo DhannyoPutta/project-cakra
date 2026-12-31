@@ -49,12 +49,13 @@ class Empty extends Box {
 
 /// A straight line, or a frame with a line of this thickness.
 class Rule extends Box {
-  Rule(this.colour, double width, double height, {double depth = 0, this.frame, this.isJoined = false}) : super(width, height, depth);
+  Rule(this.colour, double width, double height, {double depth = 0, this.frame, this.isJoined = false, this.isDashed = false}) : super(width, height, depth);
   final int? colour;
   final double? frame;
 
   /// It goes on from a sign, so that it has to stay where it is.
   final bool isJoined;
+  final bool isDashed;
 }
 
 /// A drawing from `shapes.dart`: `path` with its first point at the top left, `across` and `down` for
@@ -71,8 +72,11 @@ class Shape extends Box {
 /// How wide, high and deep some letter is that the fonts of KaTeX do not have.
 typedef Measure = (double, double, double) Function(String text, double scale);
 
-/// Lines of an equation. A line has pieces, between which it can be broken.
-List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? measure}) {
+/// A tag, so far below the baseline of its line.
+typedef Tagged = ({int line, double down, Box box});
+
+/// Lines of an equation. A line has pieces, between which it can be broken. Its tags come into `tags`.
+List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? measure, List<Tagged>? tags}) {
   final setter = _Setter(measure ?? (text, scale) => (0.6 * scale, 0.7 * scale, 0.2 * scale));
   final way = _Way(level: isBlock ? 0 : 1);
   final lines = <List<Box>>[];
@@ -93,33 +97,52 @@ List<List<Box>> setEquation(List<Node> parts, {required bool isBlock, Measure? m
       piece = [];
     }
     if (piece.isNotEmpty) pieces.add(_row(piece));
+    for (final part in line) {
+      if (part is! Grid) continue;
+      for (final (i, words) in part.tags.indexed) {
+        if (words != null) tags?.add((line: lines.length, down: setter._places[part]![i], box: setter._box(words, way)));
+      }
+    }
     lines.add(pieces);
     line = [];
   }
 
   for (final part in parts) {
-    part is Break ? end() : line.add(part);
+    if (part is Break) end();
+    if (part is! Break && part is! Tag) line.add(part);
   }
   if (line.isNotEmpty || lines.isEmpty) end();
+  if (parts.lastOrNull case Tag(:final words)) tags?.add((line: lines.length - 1, down: 0, box: setter._box(words, way)));
   return lines;
 }
 
-/// The style around a part. `level` is as in `Styled`.
+/// How large the letters of each size are, and which size a script has in each, and a script in it.
+const _large = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.44, 1.728, 2.074, 2.488];
+const _inScript = [(1, 1), (1, 1), (1, 1), (2, 1), (2, 1), (3, 1), (4, 2), (6, 3), (7, 6), (8, 7), (10, 9)];
+
+/// The style around a part. `level` is as in `Styled`, and `size` as in `Sized`.
 class _Way {
-  const _Way({required this.level, this.isCramped = false, this.font, this.isBold = false, this.isItalic = false, this.wordFont = 'Main', this.colour});
-  final int level;
+  const _Way({required this.level, this.size = 6, this.isCramped = false, this.font, this.isBold = false, this.isItalic = false, this.wordFont = 'Main', this.colour});
+  final int level, size;
   final bool isCramped, isBold, isItalic;
   final String? font;
   final String wordFont;
   final int? colour;
 
-  double get scale => const [1.0, 1.0, 0.7, 0.5][level];
+  int get _own => switch (level) { 2 => _inScript[size - 1].$1, 3 => _inScript[size - 1].$2, _ => size };
+  double get scale => _large[_own - 1];
+
+  /// Of the letters that are in no script. What is as long as some of them does not get shorter in one.
+  _Way get outside => isTight ? to(level: 1) : this;
+
+  /// How much larger than usual the letters are.
+  double get times => scale / const [1.0, 1.0, 0.7, 0.5][level];
   bool get isBlock => level == 0;
   bool get isTight => level >= 2;
-  _Sizes get _in => _sizes[max(0, level - 1)];
+  _Sizes get _in => _sizes[_own >= 5 ? 0 : _own >= 3 ? 1 : 2];
 
-  _Way to({int? level, bool? isCramped, String? font, bool? isBold, bool? isItalic, String? wordFont, int? colour}) => _Way(
-    level: level ?? this.level, isCramped: isCramped ?? this.isCramped, font: font ?? this.font, isBold: isBold ?? this.isBold,
+  _Way to({int? level, int? size, bool? isCramped, String? font, bool? isBold, bool? isItalic, String? wordFont, int? colour}) => _Way(
+    level: level ?? this.level, size: size ?? this.size, isCramped: isCramped ?? this.isCramped, font: font ?? this.font, isBold: isBold ?? this.isBold,
         isItalic: isItalic ?? this.isItalic,
     wordFont: wordFont ?? this.wordFont, colour: colour ?? this.colour,
   );
@@ -156,6 +179,9 @@ const _sizes = [
   ),
 ];
 const _xHeight = 0.431, _axis = 0.25, _op1 = 0.111, _op2 = 0.166, _op3 = 0.2, _pointsInOne = 10.0, _script = 0.05, _noBracket = 0.12;
+
+/// A line of a fraction is no thicker, because the space around it grows with it.
+const _thickest = 3.0;
 
 typedef _Metrics = ({double depth, double height, double italic, double skew, double width});
 
@@ -219,6 +245,9 @@ class _Setter {
   _Setter(this.measure);
   final Measure measure;
 
+  /// How far below the baseline each row is, of what has tags.
+  final _places = <Grid, List<double>>{};
+
   // ---- Rows.
 
   /// Every part of a list, with the spaces that TeX puts between their kinds. What is around the list
@@ -238,15 +267,15 @@ class _Setter {
     }
     if (last?.kind == 'bin') last!.kind = 'ord';
 
-    // The spaces are as large as the style around them, or that of the only part.
-    final outside = nodes.length == 1 && nodes.single is Styled ? way.to(level: (nodes.single as Styled).level) : way;
+    // The spaces are those of the style around them, or of the only part, as in KaTeX.
+    final quad = switch (nodes) { [Styled(:final level)] => way.to(level: level), [Sized(:final size)] => _sized(way, size), _ => way }._in.quad;
     final spaced = <Box>[];
     before = isFenced ? 'open' : 'start';
     var afterLast = 0;
     for (final box in boxes) {
       if (box.kind != 'space') {
         final space = _between(before, box.kind, box.isTight);
-        if (space > 0) spaced.insert(afterLast, _space(space, 'mu', outside));
+        if (space > 0) spaced.insert(afterLast, Empty(space * quad / 18 * way.scale)..kind = 'space');
         before = box.kind;
       }
       spaced.add(box);
@@ -261,7 +290,7 @@ class _Setter {
   Box _box(Node? node, _Way way) {
     if (node == null) return Empty();
     if (node is Group) return _finish(_rowOf(node.parts, way), node.kind, way);
-    if (node is Styled || node is Coloured || node is Choice) {
+    if (node is Styled || node is Sized || node is Coloured || node is Choice) {
       final row = _rowOf([node], way);
       return _finish(row, row.parts.lastOrNull?.box.kind ?? 'ord', way);
     }
@@ -277,9 +306,9 @@ class _Setter {
   Box _space(double size, String unit, _Way way, {bool canBreak = false}) {
     final width = switch (unit) {
       'mu' => size * way._in.quad / 18 * way.scale,
-      'ex' => size * _xHeight,
+      'ex' => size * _xHeight * way.outside.scale,
       'pt' => size / _pointsInOne,
-      _ => size,
+      _ => size * way.outside._in.quad * way.outside.scale,
     };
     return Empty(width)
       ..kind = 'space'
@@ -347,11 +376,16 @@ class _Setter {
 
   // ---- What each part of the tree becomes.
 
+  /// It is as large in a script as anywhere else.
+  static _Way _sized(_Way way, int size) => way.outside.to(size: size);
+
   /// More than one, when its parts belong to the row around it.
   List<Box> _parts(Node node, _Way way) {
     switch (node) {
       case Styled(:final level, :final parts):
         return [for (final part in parts) ..._parts(part, way.to(level: level))];
+      case Sized(:final size, :final parts):
+        return [for (final part in parts) ..._parts(part, _sized(way, size))];
       case Coloured(:final colour, :final parts):
         return [for (final part in parts) ..._parts(part, way.to(colour: colour))];
       case Phantom(:final parts, hasWidth: true, hasHeight: true):
@@ -361,8 +395,8 @@ class _Setter {
       case Space(:final size, :final unit, :final canBreak):
         return [_space(size, unit, way, canBreak: canBreak)];
       case Strut(:final height):
-        return [Empty(0, height)..kind = 'space'];
-      case Break():
+        return [Empty(0, height * way.outside.scale)..kind = 'space'];
+      case Break() || Tag():
         return const [];
       default:
         return [_one(node, way)];
@@ -389,9 +423,12 @@ class _Setter {
     Words(:final font, :final parts) => _finish(_rowOf(parts, _wordsWay(font, way)), 'ord', way),
     Phantom(:final parts, :final hasWidth) => _finish(_smashed(_rowOf(parts, way), hasWidth), 'ord', way),
     Lap(:final side, :final body) => _finish(_lap(side, _box(body, way)), 'ord', way),
-    Boxed(:final body) => _finish(_boxed(body, way), 'ord', way),
+    final Boxed boxed => _finish(_boxed(boxed, way), 'ord', way),
+    final Struck struck => _finish(_struck(struck, way), 'ord', way),
+    final Bar bar => _finish(_bar(bar, way), 'ord', way),
+    Smashed(:final body, :final hasHeight, :final hasDepth) => _finish(_smash(_box(body, way), hasHeight, hasDepth), 'ord', way),
     final Grid grid => _finish(_grid(grid, way), 'ord', way),
-    Styled() || Coloured() || Choice() || Space() || Strut() || Break() => _finish(_row(_parts(node, way)), 'ord', way),
+    Styled() || Sized() || Coloured() || Choice() || Space() || Strut() || Break() || Tag() => _finish(_row(_parts(node, way)), 'ord', way),
   };
 
   static _Way _wordsWay(String font, _Way way) => switch (font) {
@@ -527,7 +564,7 @@ class _Setter {
         ..height = max(above.height, 0.85 * scale)
         ..depth = max(above.depth, 0.35 * scale);
     }
-    final rule = sizes.rule * scale, axis = _axis * scale;
+    final rule = switch (fraction.line) { Space(:final size, :final unit) when hasLine => min(_space(size, unit, way).width, _thickest), _ => sizes.rule * scale }, axis = _axis * scale;
     var up = (way.isBlock ? sizes.num1 : hasLine ? sizes.num2 : sizes.num3) * scale, down = (way.isBlock ? sizes.denom1 : sizes.denom2) * scale;
     final clear = rule * (hasLine ? (way.isBlock ? 3 : 1) : (way.isBlock ? 7 : 3));
     if (hasLine) {
@@ -542,7 +579,7 @@ class _Setter {
     }
     final width = max(above.width, below.width);
     final body = _stack([(down: down, box: below), if (hasLine) (down: rule / 2 - axis, box: Rule(way.colour, width, rule)), (down: -up, box: above)]);
-    final size = way.isBlock ? sizes.delim1 : _sizes[way.level == 3 ? 1 : max(0, way.level - 1)].delim2;
+    final size = way.isBlock ? sizes.delim1 : (way.level == 3 ? way.to(level: 2)._in : sizes).delim2;
     return _row([
       left.isEmpty ? Empty(_noBracket) : _bracket(left, size, way),
       body,
@@ -555,22 +592,23 @@ class _Setter {
     if (body.height == 0) body.height = _xHeight * scale;
     final thin = sizes.rule * scale, rule = 0.04 * scale;
     var clear = thin + (way.isBlock ? _xHeight * scale : thin) / 4;
-    final least = body.height + body.depth + clear + thin;
+    // Its signs are chosen as for usual letters, and then as large as these are.
+    final times = way.times, least = (body.height + body.depth + clear + thin) / times;
     // How high the sign is, how far it goes to the right, and what draws it.
     final double high, wide;
     final Box Function(double width) sign;
     Letter drawn(String font, double size) => _letter('√', font, way, scale: size)!;
     if (least < 1) {
-      final size = least / scale < 1 ? scale : least / scale < 1.4 ? scale / 0.7 : 1.0;
+      final size = least / (scale / times) < 1 ? scale : least / (scale / times) < 1.4 ? scale / 0.7 : times;
       (high, wide) = (size, 0.833 * size);
       sign = (width) => _rootOf(drawn('Main-Regular', size), wide, width, rule, way);
     } else {
       final large = [1.2, 1.8, 2.4, 3.0].indexWhere((size) => size > least) + 1;
       if (large > 0) {
-        (high, wide) = ([1.2, 1.8, 2.4, 3.0][large - 1], 1.0);
-        sign = (width) => _rootOf(drawn('Size$large-Regular', 1), wide, width, rule, way);
+        (high, wide) = ([1.2, 1.8, 2.4, 3.0][large - 1] * times, times);
+        sign = (width) => _rootOf(drawn('Size$large-Regular', times), wide, width, rule, way);
       } else {
-        (high, wide) = (least, 1.056 * scale);
+        (high, wide) = (least * times, 1.056 * scale);
         sign = (width) {
           final path = tallRoot(high / scale * 1000, (wide + width) / scale * 1000);
           return Shape(path, way.colour, wide + width, high, across: scale / 1000, down: scale / 1000);
@@ -764,23 +802,66 @@ class _Setter {
     ]);
   }
 
-  Box _boxed(Node inner, _Way way) {
-    final body = _box(inner, way), scale = way.scale, rule = 0.04 * scale, room = 0.3 * scale, more = room + rule;
+  Box _boxed(Boxed boxed, _Way way) {
+    final Boxed(:isFramed, :isFilled, :frame, :fill) = boxed;
+    final body = _box(boxed.body, way), scale = way.scale, rule = 0.04 * scale, room = 0.3 * scale, more = room + (isFramed ? rule : 0);
     final width = body.width + 2 * room, height = body.height + more, depth = body.depth + more;
-    return Pile([(x: room, y: 0, box: body), (x: 0, y: 0, box: Rule(way.colour, width, height, depth: depth, frame: rule))], width, height, depth);
+    return Pile([
+      if (isFilled) (x: 0, y: 0, box: Rule(fill, width, height, depth: depth, isJoined: true)),
+      (x: room, y: 0, box: body),
+      if (isFramed) (x: 0, y: 0, box: Rule(frame ?? way.colour, width, height, depth: depth, frame: rule)),
+    ], width, height, depth);
   }
+
+  Box _struck(Struck struck, _Way way) {
+    final Struck(:mark, body: inner) = struck;
+    final body = _box(inner, way), scale = way.scale;
+    if (mark == '-') {
+      const thick = 0.08;
+      final line = (x: 0.0, y: (thick / 2 - 0.5 * _xHeight) * scale, box: Rule(way.colour, body.width, thick * scale));
+      return Pile([(x: 0, y: 0, box: body), line], body.width, max(body.height, (0.5 * _xHeight + 0.04) * scale), body.depth);
+    }
+    // The line goes over the edges: of one sign above and below, and of a longer one at its sides.
+    final isOne = _isOneSign(inner), up = isOne ? 0.2 * scale : 0.0, side = isOne ? 0.0 : 0.2 * scale;
+    final width = body.width + 2 * side, height = body.height + body.depth + 2 * up, long = sqrt(width * width + height * height);
+    if (long <= 0) return body;
+    final x = 0.023 * scale * height / long, y = 0.023 * scale * width / long;
+    Box line(bool isUp) {
+      final start = isUp ? height : 0.0, end = isUp ? 0.0 : height, turn = isUp ? 1.0 : -1.0;
+      final corners = [(x, start + turn * y), (width + x, end + turn * y), (width - x, end - turn * y), (-x, start - turn * y)];
+      final path = 'M${[for (final (across, down) in corners) '${(across * 1000).toStringAsFixed(2)} ${(down * 1000).toStringAsFixed(2)}'].join('L')}z';
+      return Shape(path, way.colour, width, height);
+    }
+
+    return Pile([
+      (x: 0, y: 0, box: body),
+      if (mark != r'\') (x: -side, y: body.depth + up, box: line(true)),
+      if (mark != '/') (x: -side, y: body.depth + up, box: line(false)),
+    ], body.width, body.height, body.depth);
+  }
+
+  Box _bar(Bar bar, _Way way) {
+    double size(Space space) => _space(space.size, space.unit, way).width;
+    final width = max(0.0, size(bar.across)), height = size(bar.up), shift = bar.shift == null ? 0.0 : size(bar.shift!);
+    // One without a width is only there to make a line higher.
+    if (width == 0 || height <= 0) return Empty(width, height + shift, -shift);
+    return Pile([(x: 0, y: -shift, box: Rule(way.colour, width, height))], width, height + shift, -shift);
+  }
+
+  static Box _smash(Box box, bool hasHeight, bool hasDepth) =>
+      Pile([(x: 0, y: 0, box: box)], box.width, hasHeight ? box.height : 0, hasDepth ? box.depth : 0);
 
   // ---- Rows and columns.
 
   Box _grid(Grid grid, _Way way) {
     final scale = way.scale, rule = 0.04 * scale, apart = grid.isSmall ? 0.2778 * 0.7 : 0.5 * scale;
     final skip = grid.stretch * 1.2 * scale, inner = way.to(level: grid.level);
-    final rows = <({double y, List<Box> cells})>[], lines = <double>[];
+    final rows = <({double y, List<Box> cells})>[], lines = <({double y, bool isDashed})>[];
     var total = 0.0;
     void linesBefore(int row) {
-      for (var i = 0; i < (grid.lines.elementAtOrNull(row) ?? 0); i++) {
+      for (final (i, isDashed) in (grid.lines.elementAtOrNull(row) ?? const <bool>[]).indexed) {
         if (i > 0) total += 0.25 * scale;
-        lines.add(total);
+        lines.add((y: total, isDashed: isDashed));
       }
     }
 
@@ -807,12 +888,13 @@ class _Setter {
     }
 
     final middle = total / 2 + _axis * scale;
+    if (grid.tags.isNotEmpty) _places[grid] = [for (final row in rows) row.y - middle];
     final parts = <({double x, double y, Box box})>[];
     var x = 0.0;
     void bars(int column) {
-      for (var i = 0; i < (grid.bars[column] ?? 0); i++) {
+      for (final (i, isDashed) in (grid.bars[column] ?? const <bool>[]).indexed) {
         if (i > 0) x += 0.2 * scale;
-        parts.add((x: x - rule / 2, y: total - middle, box: Rule(way.colour, rule, total)));
+        parts.add((x: x - rule / 2, y: total - middle, box: Rule(way.colour, rule, total, isDashed: isDashed)));
       }
     }
 
@@ -833,7 +915,7 @@ class _Setter {
     for (var column = count; column <= grid.columns.length; column++) {
       bars(column);
     }
-    parts.addAll([for (final line in lines) (x: 0, y: line - middle, box: Rule(way.colour, x, rule))]);
-    return Pile(parts, x, max(0, middle + (lines.firstOrNull == 0 ? rule : 0)), max(0, total - middle));
+    parts.addAll([for (final line in lines) (x: 0, y: line.y - middle, box: Rule(way.colour, x, rule, isDashed: line.isDashed))]);
+    return Pile(parts, x, max(0, middle + (lines.firstOrNull?.y == 0 ? rule : 0)), max(0, total - middle));
   }
 }

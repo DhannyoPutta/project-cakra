@@ -14,6 +14,7 @@ import 'package:flutter/painting.dart';
 import '../look/path.dart';
 import '../look/theme.dart';
 import '../parts/photo.dart' show mostPoints;
+import 'filters.dart';
 import 'style.dart';
 import 'xml.dart';
 
@@ -108,7 +109,8 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
   return (Turn(scale, 0, 0, scale, x - box.left * scale, y - box.top * scale), isSlice);
 }
 
-const _inItself = Unreadable('a part of it is in itself');
+const _inItself = Unreadable('a part of it is in itself'), _tooMuch = Unreadable('too much of it lies on each other');
+
 /// How often the whole view may be covered by what lets others through.
 const _mostCover = 300;
 const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 20000, _mostImages = 200;
@@ -116,7 +118,7 @@ const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 2
 /// What a part has that does not go on to the parts in it.
 const _own = {
   'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode',
+  'mix-blend-mode', 'mask-type',
 };
 
 /// These are for other parts, or for nobody who looks.
@@ -163,10 +165,12 @@ class _Reader {
   Size _place = Size.zero;
   double _covered = 0, _allowed = 0;
 
-  static double _sizeOf(Canvas canvas) {
+  static Turn _turnOf(Canvas canvas) {
     final now = canvas.getTransform();
-    return Turn(now[0], now[1], now[4], now[5], 0, 0).size;
+    return Turn(now[0], now[1], now[4], now[5], now[12], now[13]);
   }
+
+  static double _sizeOf(Canvas canvas) => _turnOf(canvas).size;
 
   /// Counts what is painted, because a small file can cover the view many thousand times.
   /// `line` is the thickness of a line along `path`, which covers less than its bounds.
@@ -180,7 +184,7 @@ class _Reader {
       // A line that goes up and down takes a few times longer than an area of that size.
       if (long.isFinite) area = min(area, long * 4);
     }
-    if ((_covered += area * weight) > _allowed) throw const Unreadable('too much of it lies on each other');
+    if ((_covered += area * weight) > _allowed) throw _tooMuch;
   }
 
   static double _weightOf(Paint paint) => paint.shader != null ? 2 : paint.color.a < 1 ? 1 : 0.1;
@@ -336,10 +340,10 @@ class _Reader {
   // ---- How a part looks.
 
   _Look _lookOf(Part part, Wearing around) {
-    final Part(:name, :values) = part;
+    final values = part.values;
     final all = <String, String>{
       for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
-      for (final (key, value) in _rules.about(name, values['id'], values['class'], _step)) key: value,
+      for (final (key, value) in _rules.about(part, _step)) key: value,
       if (values['style'] case final style?) for (final (key, value) in Rules.valuesIn(style)) key: value,
     };
     final space = values['space'];
@@ -374,11 +378,12 @@ class _Reader {
     if (turn != null && turn.isFlat) return null;
     final clip = own['clip-path'];
     bool has(String name) => own[name] != null && own[name] != 'none';
-    if (has('mask')) _missing.add('masks');
-    if (has('filter')) _missing.add('filters');
-    if (has('marker') || has('marker-start') || has('marker-mid') || has('marker-end')) _missing.add('signs at the ends of lines');
+    final maskId = has('mask') ? idIn(own['mask']) : null, maskPart = _ids[maskId], mask = maskPart?.name == 'mask' ? maskPart : null;
+    if (has('mask') && maskId == null) _missing.add('masks of another kind');
+    final filterId = has('filter') ? idIn(own['filter']) : null, filterPart = _ids[filterId], filter = filterPart?.name == 'filter' ? filterPart : null;
+    if (has('filter') && filterId == null) _missing.add('filters');
     if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
-    final needsSave = turn != null || clip != null, needsLayer = alpha < 1 && !(isOne?.call(look) ?? false);
+    final needsSave = turn != null || clip != null, needsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
     if (needsSave) _canvas.save();
     if (turn != null) _canvas.transform(turn.matrix);
     if (clip != null && clip != 'none') {
@@ -387,15 +392,19 @@ class _Reader {
       if (id == null) _missing.add('a clip of a kind that is not known');
     }
     final isLayer = needsLayer && _layers < _mostLayers;
-    if (needsLayer && !isLayer) _missing.add('some parts that let others through');
+    if (needsLayer && !isLayer) _missing.add(mask == null ? 'some parts that let others through' : 'some of its many masks');
     if (isLayer) {
-      final size = boundsOf == null ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
-      if (size == null) _layers++;
+      final size = boundsOf == null || _hasMarks(look.wear) ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
+      // A mask is painted everywhere, also where there is nothing.
+      if (size == null) _layers += mask == null ? 1 : 4;
       _cover(size ?? Offset.zero & const Size(1e9, 1e9), 0.25);
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
     _alpha = needsLayer ? 1 : alpha;
+    final after = filter == null ? null : _filter(filter, boundsOf == null ? null : () => boundsOf(look));
     return (look: look, leave: () {
+      after?.call();
+      if (isLayer && mask != null) _hide(mask, boundsOf?.call(look));
       if (isLayer) _canvas.restore();
       if (needsSave) _canvas.restore();
     });
@@ -553,7 +562,7 @@ class _Reader {
     Path pathOf(_Look look) => path ??= _pathOf(part, look.wear) ?? Path();
     _around(
       part, around, boundsOf: (look) => pathOf(look).getBounds(),
-      isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)),
+      isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)) && !_hasMarks(look.wear),
       (look) {
         final wear = look.wear;
         if (!wear.isVisible) return;
@@ -561,6 +570,7 @@ class _Reader {
         if (!bounds.isFinite) return;
         _fill(shape, bounds, wear);
         _stroke(shape, bounds, wear, isEven: look.own['vector-effect'] == 'non-scaling-stroke');
+        if (_hasMarks(wear)) _drawMarks(part, wear);
       },
     );
   }
@@ -574,7 +584,7 @@ class _Reader {
     if (paint == null) return;
     _painted++;
     _cover(bounds, _weightOf(paint));
-    _canvas.drawPath(shape, paint);
+    _canvas.drawPath(shape, paint..isAntiAlias = wear.isSmooth);
   }
 
   void _stroke(Path shape, Rect bounds, Wearing wear, {bool isEven = false}) {
@@ -588,7 +598,7 @@ class _Reader {
     }
     _painted++;
     _cover(bounds, max(1, _weightOf(paint)), line: paint.strokeWidth, path: shape);
-    _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint);
+    _canvas.drawPath(_dashedLike(shape, wear, paint.strokeWidth), paint..isAntiAlias = wear.isSmooth);
   }
 
   double _thicknessOf(Wearing wear) => lengthOf(wear.width, whole: _slope, letter: wear.letter) ?? 1;
@@ -619,6 +629,86 @@ class _Reader {
     }
     _dashes += count.ceil();
     return dashed(shape, sides.length.isOdd ? [...sides, ...sides] : sides, start: lengthOf(wear.dashStart, whole: _slope, letter: wear.letter) ?? 0);
+  }
+
+  // ---- Signs at the ends and corners of lines, such as arrows.
+
+  /// A sign has no signs of its own.
+  bool _isMark = false;
+
+  Part? _markOf(String? id) {
+    final part = _ids[id];
+    return part?.name == 'marker' ? part : null;
+  }
+
+  bool _hasMarks(Wearing wear) => !_isMark && (_markOf(wear.markStart) ?? _markOf(wear.markMiddle) ?? _markOf(wear.markEnd)) != null;
+
+  void _drawMarks(Part part, Wearing wear) {
+    final corners = <Corner>[];
+    switch (part.name) {
+      case 'path':
+        final drawing = part.values['d'] ?? '';
+        _stepAlong(part, drawing);
+        readPath(drawing, onCorner: corners.add);
+      case 'line' || 'polyline' || 'polygon':
+        double at(String name, double whole) => lengthOf(part.values[name], whole: whole, letter: wear.letter) ?? 0;
+        final isLine = part.name == 'line';
+        final numbers = isLine ? [at('x1', _view.width), at('y1', _view.height), at('x2', _view.width), at('y2', _view.height)] : numbersIn(part.values['points'] ?? '');
+        if (numbers.length < 4) return;
+        // The same as a path.
+        final points = [for (var i = 0; i + 1 < numbers.length; i += 2) '${numbers[i]} ${numbers[i + 1]}'].join('L');
+        readPath('M$points${part.name == 'polygon' ? 'z' : ''}', onCorner: corners.add);
+    }
+    if (corners.isEmpty) return;
+    for (final (i, corner) in corners.indexed) {
+      // The only one of a path is its start and its end.
+      if (i == 0) _drawMark(_markOf(wear.markStart), corner, wear, isStart: true);
+      if (i > 0 && i < corners.length - 1) _drawMark(_markOf(wear.markMiddle), corner, wear);
+      if (i == corners.length - 1) _drawMark(_markOf(wear.markEnd), corner, wear);
+    }
+  }
+
+  void _drawMark(Part? mark, Corner corner, Wearing by, {bool isStart = false}) {
+    if (mark == null) return;
+    _step(5);
+    final look = _lookOf(mark, Wearing()..contextFill = by.fill..contextStroke = by.stroke), values = mark.values, box = _boxOf(mark);
+    double side(String name) => max(0, lengthOf(values[name], letter: by.letter) ?? 3);
+    final width = side('markerWidth'), height = side('markerHeight'), scale = values['markerUnits'] == 'userSpaceOnUse' ? 1.0 : _thicknessOf(by);
+    if (width == 0 || height == 0 || scale <= 0 || look.own['display'] == 'none') return;
+    final turn = box == null ? Turn.none : _into(box, Size(width, height), values['preserveAspectRatio']).$1;
+    double at(String name, double start, double whole) => switch (values[name]) {
+      'left' || 'top' => start, 'center' => start + whole / 2, 'right' || 'bottom' => start + whole, final text => lengthOf(text, whole: whole) ?? 0,
+    };
+    final x = at('refX', box?.left ?? 0, box?.width ?? width), y = at('refY', box?.top ?? 0, box?.height ?? height), orient = values['orient'] ?? '0';
+    final radians = !orient.startsWith('auto') ? (numbersIn(orient).firstOrNull ?? 0) * pi / 180
+        : _wayAt(corner) + (isStart && orient == 'auto-start-reverse' ? pi : 0);
+    final before = _view, alphaNow = _alpha;
+    _isMark = true;
+    _canvas
+      ..save()
+      ..translate(corner.at.dx, corner.at.dy)
+      ..rotate(radians)
+      ..scale(scale)
+      ..translate(-(turn.a * x + turn.e), -(turn.d * y + turn.f));
+    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _canvas.clipRect(Offset.zero & Size(width, height));
+    _canvas.transform(turn.matrix);
+    _view = box?.size ?? Size(width, height);
+    for (final one in mark.parts) {
+      _draw(one, look.wear);
+    }
+    _canvas.restore();
+    _view = before;
+    _alpha = alphaNow;
+    _isMark = false;
+  }
+
+  /// In the middle between where a line comes from and where it goes to, in radians.
+  static double _wayAt(Corner corner) {
+    final one = corner.before ?? corner.after, other = corner.after ?? corner.before;
+    if (one == null || other == null) return 0;
+    final sum = one / one.distance + other / other.distance;
+    // It goes back the way it came.
+    return sum.distance < 1e-6 ? one.direction + pi / 2 : sum.direction;
   }
 
   // ---- What it is painted with.
@@ -720,8 +810,7 @@ class _Reader {
     final turn = Turn.read(values['patternTransform']);
     if (width > 0 && height > 0 && !turn.isFlat) {
       // Which tiles are needed: where the corners of the shape are in the pattern.
-      final size = turn.a * turn.d - turn.b * turn.c;
-      final back = Turn(turn.d / size, -turn.b / size, -turn.c / size, turn.a / size, 0, 0).after(Turn.move(-turn.e, -turn.f));
+      final back = turn.back;
       final corners = [
         for (final one in [bounds.topLeft, bounds.topRight, bounds.bottomLeft, bounds.bottomRight])
           Offset(back.a * one.dx + back.c * one.dy + back.e, back.b * one.dx + back.d * one.dy + back.f),
@@ -735,19 +824,18 @@ class _Reader {
       } else {
         _tiles += count;
         final before = _view, box = _boxOf(holder), alphaNow = _alpha, placeNow = _place, coveredNow = _covered;
+        final wear = _lookOf(holder, Wearing()).wear;
+        final behind = box == null && values['patternContentUnits'] != 'objectBoundingBox' ? _behind(holder, wear, Size(width, height)) : null;
         _place = Size(width, height);
         final tile = _record(() {
-          _canvas.clipRect(Offset.zero & Size(width, height));
+          // An edge that is not smooth, because the next one would show through between two of them.
+          _canvas.clipRect(Offset.zero & Size(width, height), doAntiAlias: false);
           if (box != null) {
             _canvas.transform(_into(box, Size(width, height), values['preserveAspectRatio']).$1.matrix);
           } else if (values['patternContentUnits'] == 'objectBoundingBox') {
             _canvas.scale(bounds.width, bounds.height);
-          } else {
-            // What is in it counts from where everything counts from.
-            _canvas.translate(-left, -top);
           }
-          final wear = _lookOf(holder, Wearing()).wear;
-          for (final one in holder.parts) {
+          for (final one in holder.parts.skip(behind == null ? 0 : 1)) {
             _draw(one, wear);
           }
         });
@@ -762,6 +850,7 @@ class _Reader {
           ..save()
           ..clipPath(shape);
         if (alpha < 1) _canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
+        if (behind != null) _canvas.drawColor(behind, BlendMode.srcOver);
         _canvas.transform(turn.matrix);
         for (var row = fromY; row <= toY; row++) {
           for (var column = fromX; column <= toX; column++) {
@@ -778,6 +867,20 @@ class _Reader {
       }
     }
     _open.remove(part);
+  }
+
+  /// The colour that a pattern has everywhere, if it starts with a rectangle of its size, as those of
+  /// Matplotlib do. Tile by tile, the edges of two of them would show.
+  Color? _behind(Part pattern, Wearing around, Size tile) {
+    final part = pattern.parts.firstOrNull;
+    if (part == null || part.name != 'rect') return null;
+    final (:wear, :own) = _lookOf(part, around);
+    if (own.isNotEmpty || _isInk(wear.stroke, wear.strokeAlpha) || !wear.isVisible || wear.fill.id != null || !_isInk(wear.fill, wear.fillAlpha)) return null;
+    final bounds = _pathOf(part, wear)?.getBounds();
+    final isWhole = bounds != null && part.values['rx'] == null && part.values['ry'] == null &&
+        bounds.left <= 0 && bounds.top <= 0 && bounds.right >= tile.width && bounds.bottom >= tile.height;
+    final colour = wear.fill.colour!;
+    return isWhole ? colour.withValues(alpha: colour.a * wear.fillAlpha) : null;
   }
 
   // ---- Clips.
@@ -846,6 +949,114 @@ class _Reader {
       _lettersOf[id] = _letters - lettersNow;
     }
     return whole;
+  }
+
+  // ---- Masks.
+
+  /// The part of a layer that a mask or a filter is for. `null` when that needs the size of a group, which nobody knows.
+  Rect? _regionOf(Part part, String units, Rect? bounds) {
+    final isOwn = part.values[units] == 'userSpaceOnUse';
+    if (!isOwn && bounds == null) return null;
+    final whole = isOwn ? _view : const Size(1, 1);
+    double at(String name, String other, double whole) => lengthOf(part.values[name] ?? other, whole: whole) ?? 0;
+    final region = Rect.fromLTWH(
+      at('x', '-10%', whole.width), at('y', '-10%', whole.height), max(0, at('width', '120%', whole.width)), max(0, at('height', '120%', whole.height)),
+    );
+    if (isOwn) return region;
+    return Rect.fromLTWH(bounds!.left + region.left * bounds.width, bounds.top + region.top * bounds.height, region.width * bounds.width, region.height * bounds.height);
+  }
+
+  /// How bright a colour is, as how much shows.
+  static const _bright = ColorFilter.matrix([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0, 0]);
+
+  /// Takes away from the layer that is painted now what a mask does not show.
+  void _hide(Part mask, Rect? bounds) {
+    if (!_open.add(mask)) throw _inItself;
+    final isAlpha = _lookOf(mask, Wearing()).own['mask-type'] == 'alpha', region = _regionOf(mask, 'maskUnits', bounds);
+    final paint = Paint()..blendMode = BlendMode.dstIn;
+    if (!isAlpha) paint.colorFilter = _bright;
+    _cover(Offset.zero & const Size(1e9, 1e9), 0.25);
+    _canvas
+      ..saveLayer(null, paint)
+      ..save();
+    // What lets through is as bright as on black.
+    if (!isAlpha) _canvas.drawColor(const Color(0xff000000), BlendMode.src);
+    if (region != null) _canvas.clipRect(region);
+    final isBySize = mask.values['maskContentUnits'] == 'objectBoundingBox';
+    if (isBySize && bounds != null) _canvas.transform(Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).matrix);
+    if (isBySize && bounds == null) _missing.add('a mask by the size of a group');
+    _around(mask, Wearing(), (look) {
+      for (final one in mask.parts) {
+        _draw(one, look.wear);
+      }
+    });
+    _canvas
+      ..restore()
+      ..restore();
+    _open.remove(mask);
+  }
+
+  // ---- Filters.
+
+  /// Keeps what is painted from now on, until the function that it gives is called.
+  void Function(Canvas canvas) Function() _keep() {
+    final outer = _canvas, turn = _turnOf(outer), recorder = ui.PictureRecorder(), work = _work, covered = _covered;
+    // As large as it will be, for all that depends on its size.
+    _canvas = Canvas(recorder)..transform(turn.matrix);
+    return () {
+      _canvas = outer;
+      final picture = recorder.endRecording(), workOfIt = _work - work, coveredByIt = _covered - covered;
+      _pieces.add(picture);
+      // It was counted once, and can be painted more often or never.
+      _covered = covered;
+      return (canvas) {
+        _step(1 + workOfIt);
+        if ((_covered += coveredByIt) > _allowed) throw _tooMuch;
+        if (turn.isFlat) return;
+        canvas
+          ..save()
+          ..transform(turn.back.matrix)
+          ..drawPicture(picture)
+          ..restore();
+      };
+    };
+  }
+
+  /// Everything painted until the function that it gives is called goes through a filter.
+  void Function() _filter(Part part, Rect Function()? boundsOf) {
+    if (!_open.add(part)) throw _inItself;
+    _open.remove(part);
+    final done = _keep();
+    return () {
+      final source = done(), region = _regionOf(part, 'filterUnits', boundsOf?.call());
+      if (!_open.add(part)) throw _inItself;
+      final made = filtered(
+        _joined(part, (one) => one.parts.any((step) => step.name.startsWith('fe'))).$2.parts.toList(), part,
+        source: source, pictureOf: _shownIn, region: region, onLayer: (weight) => _cover(region ?? Offset.zero & const Size(1e9, 1e9), weight),
+      );
+      _open.remove(part);
+      if (region == null) _layers += max(0, (made?.cost ?? 0) - 1);
+      if (made == null || _layers > _mostLayers) {
+        _missing.add('filters');
+        return source(_canvas);
+      }
+      _canvas.save();
+      if (region != null) _canvas.clipRect(region);
+      made.paint(_canvas);
+      _canvas.restore();
+    };
+  }
+
+  /// A part of the file as one step of a filter. Cairo puts whole plots together like this.
+  Made? _shownIn(Part image) {
+    final shown = _shownBy(image), wear = Wearing();
+    if (shown == null) return null;
+    final place = Offset(_across(image, 'x', wear) ?? 0, _down(image, 'y', wear) ?? 0), done = _keep();
+    final width = _across(image, 'width', wear), height = _down(image, 'height', wear);
+    if (width != null && height != null) _canvas.clipRect(place & Size(max(0, width), max(0, height)));
+    _canvas.translate(place.dx, place.dy);
+    _draw(shown, wear);
+    return (paint: done(), cost: 1);
   }
 
   // ---- Pictures.

@@ -24,12 +24,14 @@ const _largest = 30.0;
 /// What gives a new command a meaning. A short text could then stand for a huge one.
 final _defining = RegExp(r'\\(?:def|gdef|edef|xdef|let|futurelet|global|long|newcommand|renewcommand|providecommand)(?![a-zA-Z@])');
 
-/// Throws a `Mistake`.
-List<Node> readEquation(String text) {
+/// Throws a `Mistake`. `isBlock` when it has a line of its own, which only one with a tag needs.
+List<Node> readEquation(String text, {bool isBlock = true}) {
   if (text.length > _longest) throw const Mistake('it is too long');
   final defining = _defining.firstMatch(text);
   if (defining != null) throw Mistake('${defining[0]} cannot be used here');
-  return _Reader(text).all();
+  final reader = _Reader(text), parts = reader.all();
+  if (reader._hasTags && !isBlock) throw const Mistake(r'\tag only works in an equation on its own line');
+  return [...parts, if (reader._tag case final tag?) Tag(tag)];
 }
 
 const _notDone = Mistake('something is missing at its end, such as a }');
@@ -40,6 +42,16 @@ const _small = {
   'ₖ': 'k', 'ₜ': 't',
 };
 const _levels = {r'\displaystyle': 0, r'\textstyle': 1, r'\scriptstyle': 2, r'\scriptscriptstyle': 3};
+const _sizes = {
+  r'\tiny': 1, r'\sixptsize': 2, r'\scriptsize': 3, r'\footnotesize': 4, r'\small': 5, r'\normalsize': 6, r'\large': 7, r'\Large': 8, r'\LARGE': 9,
+  r'\huge': 10, r'\Huge': 11,
+};
+/// Between the two parts of a fraction, and the brackets around it.
+const _between = {
+  r'\over': (left: '', right: '', hasLine: true), r'\above': (left: '', right: '', hasLine: true), r'\atop': (left: '', right: '', hasLine: false),
+  r'\choose': (left: '(', right: ')', hasLine: false), r'\brace': (left: '{', right: '}', hasLine: false),
+  r'\brack': (left: '[', right: ']', hasLine: false),
+};
 const _kinds = {
   r'\mathord': 'ord', r'\mathbin': 'bin', r'\mathrel': 'rel', r'\mathopen': 'open', r'\mathclose': 'close', r'\mathpunct': 'punct', r'\mathinner': 'inner',
 };
@@ -53,6 +65,10 @@ class _Reader {
   _Reader(this.text, [this.depth = 0]);
   final String text;
   int at = 0, depth;
+
+  /// Of the row that is read now, or of the whole equation.
+  Words? _tag;
+  bool _hasTags = false;
 
   List<Node> all() {
     final parts = _list();
@@ -104,7 +120,9 @@ class _Reader {
   // ---- Lists of parts.
 
   /// Until something that ends a group, which stays.
-  List<Node> _list({bool isCell = false, bool isOption = false}) {
+  /// `onBar` is what stands for a `|` or `\|` in it: how many of them there were, and whether it is the double one.
+  List<Node> _list({bool isCell = false, bool isOption = false, List<Node>? Function(int count, bool isDouble)? onBar}) {
+    var bars = 0;
     if (++depth > _deepest) throw const Mistake('it is too deep');
     final parts = <Node>[];
     while (true) {
@@ -112,23 +130,40 @@ class _Reader {
       if (next == null || next == '}' || next == r'\right' || next == r'\end' || next == r'$' || isOption && next == ']') break;
       if (isCell && (next == '&' || next == r'\\' || next == r'\cr')) break;
       if (next == '&') throw const Mistake('& cannot stand there');
+      if (onBar != null && (next == '|' || next == r'\|')) {
+        if (onBar(bars, next == r'\|' || _pieceAt(_afterSpaces(at) + 1) == '|') case final instead?) {
+          _take();
+          if (next == '|') _skip('|');
+          parts.addAll(instead);
+          bars++;
+          continue;
+        }
+      }
       if (next == r'\\' || next == r'\newline') {
         _take();
         _size();
         parts.add(const Break());
         continue;
       }
-      if (next == r'\over') {
+      if (_between[next] case (:final left, :final right, :final hasLine)?) {
         _take();
-        final above = Group([...parts]);
-        parts.clear();
-        parts.add(Fraction(above, Group(_list(isCell: isCell, isOption: isOption))));
+        final line = next == r'\above' ? _spaceHere() : null, above = Group([...parts]);
+        parts
+          ..clear()
+          ..add(Fraction(
+            above, Group(_list(isCell: isCell, isOption: isOption)), left: left, right: right, line: line, hasLine: hasLine && (line == null || line.size > 0),
+          ));
         break;
       }
       // What holds until the end of the group.
       if (_levels[next] case final level?) {
         _take();
         parts.add(Styled(level, _list(isCell: isCell, isOption: isOption)));
+        break;
+      }
+      if (_sizes[next] case final size?) {
+        _take();
+        parts.add(Sized(size, _list(isCell: isCell, isOption: isOption)));
         break;
       }
       if (switches[next] case final font?) {
@@ -281,6 +316,15 @@ class _Reader {
     return delimiters[piece] ?? (throw Mistake('$piece is not a bracket'));
   }
 
+  /// A bracket of this kind in braces or not. Without one, or with another sign, there is none.
+  String _side(String kind) {
+    final isIn = _skip('{');
+    if (isIn && _skip('}')) return '';
+    final piece = _take();
+    if (isIn && !_skip('}')) throw _notDone;
+    return signs[piece]?.kind == kind ? delimiters[piece] ?? '' : '';
+  }
+
   // ---- One part: a sign, a group or a command with what it is given.
 
   List<Node> _one() {
@@ -312,6 +356,23 @@ class _Reader {
     return _other(next);
   }
 
+  /// `\set{x | y}`: the bar in it gets spaces, and is as high as the brackets if these grow.
+  List<Node> _barred(String command) {
+    final isIn = _skip('{'), parts = !isIn ? [_argument()] : _list(onBar: (count, isDouble) => switch (command) {
+      r'\Braket' => const [Space(3, 'mu'), Middle('∣'), Space(3, 'mu')],
+      _ when count > 0 => null,
+      r'\Set' => [const Space(5, 'mu'), Middle(isDouble ? '∥' : '∣'), const Space(5, 'mu')],
+      _ => isDouble ? null : const [Sign('∣', 'rel')],
+    });
+    if (isIn && !_skip('}')) throw _peek() == null ? _notDone : Mistake('${_peek()} cannot stand there');
+    const near = Space(3, 'mu'), far = Space(4, 'mu');
+    return switch (command) {
+      r'\Braket' => [Fenced('⟨', parts, '⟩')],
+      r'\Set' => [Fenced('{', [far, ...parts, far], '}')],
+      _ => [const Sign('{', 'open'), near, ...parts, near, const Sign('}', 'close')],
+    };
+  }
+
   static List<Node> _letters(String name) => [for (final letter in name.split('')) Sign(letter, 'ord')];
 
   List<Node> _other(String command) {
@@ -322,6 +383,22 @@ class _Reader {
           above, below, hasLine: !isBinom, left: isBinom ? '(' : '', right: isBinom ? ')' : '', isContinued: command == r'\cfrac',
           level: command.startsWith(r'\d') || command == r'\cfrac' ? 0 : command.startsWith(r'\t') ? 1 : null,
         )];
+      case r'\genfrac':
+        final left = _side('open'), right = _side('close'), thick = _peek() == '{' ? _raw() : _take(), level = _peek() == '{' ? _raw() : _take();
+        final line = thick.isEmpty ? null : _space(_length.matchAsPrefix('$thick ')) ?? (throw Mistake('$thick is not a length'));
+        return [Fraction(
+          _argument(), _argument(), left: left, right: right, line: line, hasLine: line == null || line.size > 0,
+          level: const {'0': 0, '1': 1, '2': 2, '3': 3}[level],
+        )];
+      case r'\bra' || r'\ket' || r'\braket':
+        final inside = Group(_partsOf(_argument()));
+        return [Group(kind: 'inner', [
+          command == r'\ket' ? const Sign('∣', 'ord') : const Sign('⟨', 'open'), inside, command == r'\bra' ? const Sign('∣', 'ord') : const Sign('⟩', 'close'),
+        ])];
+      case r'\Bra' || r'\Ket':
+        return [Fenced(command == r'\Bra' ? '⟨' : '∣', _partsOf(_argument()), command == r'\Bra' ? '∣' : '⟩')];
+      case r'\Braket' || r'\Set' || r'\set':
+        return _barred(command);
       case r'\sqrt':
         final index = _option();
         return [Root(_argument(), index)];
@@ -355,7 +432,32 @@ class _Reader {
       case r'\begin':
         return [_begin(_raw())];
       case r'\boxed' || r'\fbox':
-        return [Boxed(command == r'\boxed' ? Styled(0, _partsOf(_argument())) : Words(r'\text', _words()))];
+        return [Boxed(command == r'\boxed' ? Styled(0, _partsOf(_argument())) : _wordsOnly())];
+      case r'\colorbox':
+        return [Boxed(isFramed: false, isFilled: true, fill: _colour(_raw()), _wordsOnly())];
+      case r'\fcolorbox':
+        final frame = _colour(_raw()), fill = _colour(_raw());
+        return [Boxed(isFilled: true, frame: frame, fill: fill, _wordsOnly())];
+      case r'\cancel' || r'\bcancel' || r'\xcancel' || r'\sout':
+        return [Struck(const {r'\cancel': '/', r'\bcancel': r'\', r'\xcancel': 'x'}[command] ?? '-', _argument())];
+      case r'\rule':
+        final shift = _size();
+        return [Bar(_spaceHere(), _spaceHere(), shift)];
+      case r'\smash':
+        final sides = RegExp(r'\s*\[\s*([^\]]*?)\s*\]').matchAsPrefix(text, at);
+        if (sides != null) at = sides.end;
+        // With another letter, nothing is taken away.
+        final said = sides?[1] ?? 'tb', isKnown = RegExp(r'^[tb]*$').hasMatch(said);
+        return [Smashed(_argument(), hasHeight: !isKnown || !said.contains('t'), hasDepth: !isKnown || !said.contains('b'))];
+      case r'\tag':
+        final isAlone = _skip('*'), words = _words();
+        if (_tag != null) throw const Mistake('it has two tags');
+        const open = Sign('(', 'ord', isWord: true), close = Sign(')', 'ord', isWord: true);
+        _tag = Words(r'\text', isAlone ? words : [open, ...words, close]);
+        _hasTags = true;
+        return const [];
+      case r'\underbar':
+        return [Line(Words(r'\text', _words()), isOver: false)];
       case r'\textcolor':
         final colour = _colour(_raw());
         return [Coloured(colour, _partsOf(_argument()))];
@@ -421,6 +523,12 @@ class _Reader {
 
   // ---- Words.
 
+  /// As large in a script as anywhere else.
+  Node _wordsOnly() => Styled(1, [Words(r'\text', _words())]);
+
+  /// Commands that words can have too.
+  static const _inWords = {r'\fbox', r'\colorbox', r'\fcolorbox', r'\rule'};
+
   List<Node> _words() {
     if (!_skip('{')) return [Sign(_take(), 'ord', isWord: true)];
     if (++depth > _deepest) throw const Mistake('it is too deep');
@@ -462,6 +570,15 @@ class _Reader {
         add(' ');
       } else if (wordFonts.contains(piece)) {
         parts.add(Words(piece, _words()));
+      } else if (_inWords.contains(piece)) {
+        parts.addAll(_other(piece));
+      } else if (piece == r'\sout') {
+        parts.add(Struck('-', Group(_words())));
+      } else if (_sizes[piece] case final size?) {
+        at = _afterSpaces(at);
+        if (++depth > _deepest) throw const Mistake('it is too deep');
+        parts.add(Sized(size, _wordsHere()));
+        depth--;
       } else if (wordSigns[piece] case final sign?) {
         if (RegExp(r'[a-zA-Z]$').hasMatch(piece)) at = _afterSpaces(at);
         add(sign);
@@ -481,16 +598,11 @@ class _Reader {
 
   // ---- Rows and columns.
 
-  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<int> lines) grid) {
+  /// Each row can have a tag of its own if it gets `tags`.
+  Grid _rows(Grid Function(List<List<List<Node>>> rows, List<Space?> gaps, List<List<bool>> lines) grid, {List<Words?>? tags}) {
     if (++depth > _deepest) throw const Mistake('it is too deep');
-    final rows = <List<List<Node>>>[], gaps = <Space?>[], lines = <int>[];
-    int linesHere() {
-      var count = 0;
-      while (_skip(r'\hline')) {
-        count++;
-      }
-      return count;
-    }
+    final rows = <List<List<Node>>>[], gaps = <Space?>[], lines = <List<bool>>[];
+    List<bool> linesHere() => [for (var next = _peek(); next == r'\hline' || next == r'\hdashline'; next = _peek()) _take() == r'\hdashline'];
 
     lines.add(linesHere());
     var row = <List<Node>>[];
@@ -498,6 +610,10 @@ class _Reader {
       row.add(_list(isCell: true));
       if (_skip('&')) continue;
       rows.add(row);
+      if (tags != null) {
+        tags.add(_tag);
+        _tag = null;
+      }
       if (_skip(r'\\') || _skip(r'\cr')) {
         gaps.add(_size());
         lines.add(linesHere());
@@ -508,11 +624,11 @@ class _Reader {
       break;
     }
     // A last row with nothing in it is only the end of the one before.
-    if (rows.length > 1 && rows.last.length == 1 && rows.last.single.isEmpty) {
+    if (rows.length > 1 && rows.last.length == 1 && rows.last.single.isEmpty && tags?.last == null) {
       rows.removeLast();
       gaps.removeLast();
     } else {
-      lines.add(0);
+      lines.add(const []);
     }
     depth--;
     return grid(rows, gaps, lines);
@@ -524,8 +640,10 @@ class _Reader {
   Node _begin(String name) {
     final Node node;
     final plain = name.replaceFirst('*', '');
+    // In another part, a tag is one of the whole equation.
+    final tags = const {'align', 'alignat', 'gather', 'equation'}.contains(plain) && depth == 1 ? <Words?>[] : null;
     if (_brackets[plain] case (final left, final right)?) {
-      final side = name.endsWith('*') && _peek() == '[' ? _side() : 'c';
+      final side = name.endsWith('*') && _peek() == '[' ? _placeOf() : 'c';
       final grid = _rows((rows, gaps, lines) => Grid(
         rows: rows, gaps: gaps, lines: lines, level: 1,
         columns: [for (var i = 0; i < _width(rows); i++) (side: side, before: i == 0 ? 0 : null, after: i == _width(rows) - 1 ? 0 : null)],
@@ -535,10 +653,10 @@ class _Reader {
       switch (plain) {
         case 'array' || 'darray':
           final spec = _raw().replaceAll(' ', '');
-          final columns = <Column>[], bars = <int, int>{};
+          final columns = <Column>[], bars = <int, List<bool>>{};
           for (final letter in spec.split('')) {
             if (letter == '|' || letter == ':') {
-              bars[columns.length] = (bars[columns.length] ?? 0) + 1;
+              (bars[columns.length] ??= []).add(letter == ':');
             } else if (const {'l', 'c', 'r'}.contains(letter)) {
               columns.add((side: letter, before: null, after: null));
             } else {
@@ -554,12 +672,12 @@ class _Reader {
             rows: rows, gaps: gaps, lines: lines, level: 2, stretch: 0.5, isSmall: true,
             columns: [for (var i = 0; i < _width(rows); i++) (side: 'c', before: i == 0 ? 0 : null, after: i == _width(rows) - 1 ? 0 : null)],
           ));
-        case 'cases' || 'dcases' || 'rcases':
+        case 'cases' || 'dcases' || 'rcases' || 'drcases':
           final grid = _rows((rows, gaps, lines) => Grid(
-            rows: rows, gaps: gaps, lines: lines, level: plain == 'dcases' ? 0 : 1, stretch: 1.2,
+            rows: rows, gaps: gaps, lines: lines, level: plain.startsWith('d') ? 0 : 1, stretch: 1.2,
             columns: const [(side: 'l', before: 0, after: 1), (side: 'l', before: 0, after: 0)],
           ));
-          node = Fenced(plain == 'rcases' ? '' : '{', [grid], plain == 'rcases' ? '}' : '');
+          node = plain.contains('r') ? Fenced('', [grid], '}') : Fenced('{', [grid], '');
         case 'aligned' || 'align' || 'split' || 'alignedat' || 'alignat':
           final isAt = plain.endsWith('at');
           if (isAt) _raw();
@@ -568,12 +686,13 @@ class _Reader {
             rows: [for (final row in rows) [for (final (i, cell) in row.indexed) i.isOdd ? [const Group([]), ...cell] : cell]],
             gaps: gaps, lines: lines, level: 0, isLoose: true,
             columns: [for (var i = 0; i < _width(rows); i++) (side: i.isOdd ? 'l' : 'r', before: i.isEven && i > 0 && !isAt ? 1 : 0, after: 0)],
-          ));
+            tags: tags ?? const [],
+          ), tags: tags);
         case 'gathered' || 'gather' || 'equation':
           node = _rows((rows, gaps, lines) {
             if (_width(rows) > 1) throw const Mistake('& cannot stand there');
-            return Grid(rows: rows, gaps: gaps, lines: lines, level: 0, isLoose: plain != 'equation', columns: const [(side: 'c', before: 0, after: 0)]);
-          });
+            return Grid(rows: rows, gaps: gaps, lines: lines, level: 0, isLoose: plain != 'equation', columns: const [(side: 'c', before: 0, after: 0)], tags: tags ?? const []);
+          }, tags: tags);
         default:
           throw Mistake('\\begin{$name} is not known');
       }
@@ -586,7 +705,7 @@ class _Reader {
 
   static int _width(List<List<List<Node>>> rows) => rows.fold(0, (most, row) => row.length > most ? row.length : most);
 
-  String _side() {
+  String _placeOf() {
     final match = RegExp(r'\s*\[\s*([lcr])\s*\]').matchAsPrefix(text, at);
     if (match == null) throw const Mistake('a column can only be l, c or r');
     at = match.end;

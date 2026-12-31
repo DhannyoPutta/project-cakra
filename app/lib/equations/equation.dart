@@ -17,16 +17,18 @@ import 'set.dart';
 const _larger = 1.21;
 
 /// What was set, or why not. A story asks for the same ones each time a letter is typed.
-final _done = <(String, bool), ({List<List<Box>> lines, String? wrong})>{};
+typedef _Done = ({List<List<Box>> lines, List<Tagged> tags, String? wrong});
+final _done = <(String, bool), _Done>{};
 const _mostDone = 300;
 
-({List<List<Box>> lines, String? wrong}) _set(String text, bool isBlock) {
+_Done _set(String text, bool isBlock) {
   if (_done[(text, isBlock)] case final done?) return done;
   if (_done.length >= _mostDone) _done.clear();
   try {
-    return _done[(text, isBlock)] = (lines: setEquation(readEquation(text), isBlock: isBlock, measure: _measure), wrong: null);
+    final tags = <Tagged>[], lines = setEquation(readEquation(text, isBlock: isBlock), isBlock: isBlock, measure: _measure, tags: tags);
+    return _done[(text, isBlock)] = (lines: lines, tags: tags, wrong: null);
   } on Mistake catch (mistake) {
-    return _done[(text, isBlock)] = (lines: const [], wrong: mistake.why);
+    return _done[(text, isBlock)] = (lines: const [], tags: const [], wrong: mistake.why);
   }
 }
 
@@ -57,25 +59,45 @@ class Equation extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);
-    final (:lines, :wrong) = _set(text, true);
+    final (:lines, :tags, :wrong) = _set(text, true);
     if (wrong != null) return Text.rich(TextSpan(children: _instead(text, wrong, look, size)), textAlign: TextAlign.center);
-    return Semantics(
-      label: text, excludeSemantics: true,
-      child: Center(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Column(mainAxisSize: MainAxisSize.min, spacing: size / 2, children: [
-            for (final line in lines) _Drawn(joined(line), size * _larger, colour ?? look.colours.text),
-          ]),
-        ),
-      ),
-    );
+    return Semantics(label: text, excludeSemantics: true, child: tags.isEmpty ? _middle(look, [for (final line in lines) joined(line)]) : _tagged(look, lines, tags));
+  }
+
+  Widget _drawn(Look look, List<Box> lines) =>
+      Column(mainAxisSize: MainAxisSize.min, spacing: size / 2, children: [for (final line in lines) _Drawn(line, size * _larger, colour ?? look.colours.text)]);
+
+  Widget _middle(Look look, List<Box> lines) =>
+      Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _drawn(look, lines)));
+
+  /// With its tags at the right end of the place, each on the line of its row.
+  Widget _tagged(Look look, List<List<Box>> lines, List<Tagged> tags) {
+    final wide = tags.map((tag) => tag.box.width).reduce(max), bodies = <Box>[], sides = <Box>[];
+    for (final (i, line) in lines.indexed) {
+      final body = joined(line), own = tags.where((tag) => tag.line == i);
+      // Both have the same height, so that they stay next to each other.
+      final height = own.fold(body.height, (most, tag) => max(most, tag.box.height - tag.down));
+      final depth = own.fold(body.depth, (most, tag) => max(most, tag.box.depth + tag.down));
+      bodies.add(Pile([(x: 0, y: 0, box: body)], body.width, height, depth));
+      sides.add(Pile([for (final tag in own) (x: wide - tag.box.width, y: tag.down, box: tag.box)], wide, height, depth));
+    }
+    final side = wide * size * _larger, gap = SizedBox(width: size);
+    return LayoutBuilder(builder: (context, constraints) {
+      final isNarrow = constraints.maxWidth < 4 * (side + size) || !constraints.hasBoundedWidth;
+      if (isNarrow) {
+        return Center(child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: [_drawn(look, bodies), gap, _drawn(look, sides)]),
+        ));
+      }
+      // As much room at the left, so that the equation stays in the middle.
+      return Row(children: [SizedBox(width: side), gap, Expanded(child: _middle(look, bodies)), gap, _drawn(look, sides)]);
+    });
   }
 }
 
 /// An equation between other words.
 List<InlineSpan> equationSpans(String text, Look look, {double size = Fonts.size, Color? colour}) {
-  final (:lines, :wrong) = _set(text, false);
+  final (:lines, tags: _, :wrong) = _set(text, false);
   if (wrong != null) return _instead(text, wrong, look, size);
   var isFirst = true;
   final spans = <InlineSpan>[];
@@ -201,8 +223,15 @@ class _RenderDrawn extends RenderBox {
         final line = max(1.0, frame * _em), paint = Paint()..color = _in(colour)..style = PaintingStyle.stroke..strokeWidth = line;
         final rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em).deflate(line / 2);
         strokes.add((canvas, offset) => canvas.drawRect(rect.shift(offset), paint));
-      case Rule(:final colour, :final isJoined):
+      case Rule(:final colour, isDashed: true):
         final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, y * _em);
+        strokes.add((canvas, offset) {
+          for (final piece in _dashes(_sharp(rect.shift(offset)))) {
+            canvas.drawRect(piece, paint);
+          }
+        });
+      case Rule(:final colour, :final isJoined):
+        final paint = Paint()..color = _in(colour), rect = Rect.fromLTRB(x * _em, (y - box.height) * _em, (x + box.width) * _em, (y + box.depth) * _em);
         strokes.add((canvas, offset) => canvas.drawRect(isJoined ? rect.shift(offset) : _sharp(rect.shift(offset)), paint));
       case Shape(:final colour, :final from, :final to):
         final paint = Paint()..color = _in(colour), left = x * _em, top = (y - box.height) * _em;
@@ -217,6 +246,16 @@ class _RenderDrawn extends RenderBox {
           canvas.restore();
         });
     }
+  }
+
+  /// Pieces three times as long as the line is thick, with nearly as much between them. It starts and ends with one.
+  static Iterable<Rect> _dashes(Rect line) {
+    final isUp = line.width < line.height, long = isUp ? line.height : line.width, piece = 3 * (isUp ? line.width : line.height);
+    final count = ((long / piece - 1) / 2).ceil().clamp(1, 1000), step = (long - piece) / count;
+    return [
+      for (var i = 0; i <= count; i++)
+        isUp ? Rect.fromLTWH(line.left, line.top + i * step, line.width, piece) : Rect.fromLTWH(line.left + i * step, line.top, piece, line.height),
+    ];
   }
 
   /// A thin line is at least one pixel thick and starts at a whole one. Between two, it would be grey.

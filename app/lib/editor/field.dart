@@ -11,13 +11,12 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import 'code_line.dart';
 import 'controller.dart';
+import 'unseen.dart';
 
 const lineHeight = 20.0;
 const _digits = '0123456789';
 
-/// What the engine does not take, because nobody would see that it is there, and what moves the cursor of a terminal.
-final _unseen = RegExp('[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u00a0\\u00ad\\u061c\\u115f\\u1160\\u1680\\u180b-\\u180e\\u2000-\\u200f\\u2028-\\u202f\\u205f-\\u206f\\u2800\\u3000\\u3164\\ufe00-\\ufe0f\\ufeff\\ufff9-\\ufffc]');
-final _special = RegExp('\\t|${_unseen.pattern}');
+final _special = RegExp('\\t|${unseen.pattern}');
 final _plain = RegExp(r'^[\x20-\x7e]*$');
 
 /// The letters of the code in the colours of a look.
@@ -238,6 +237,21 @@ class RenderCodeField extends RenderBox {
     final index = _lineAt(own.dy);
     final offset = _paragraphOf(index).getPositionForOffset(own.translate(0, -_topOf(index))).offset;
     return CodeLinePosition(index: index, offset: min(offset, controller.lines[index].text.length));
+  }
+
+  /// The sign at this place that stands for what nobody would see.
+  Unseen? unseenAt(Offset point) {
+    if (isOnNumbers(point)) return null;
+    final CodeLinePosition(:index, :offset) = placeAt(point);
+    final text = controller.lines[index].text;
+    for (int at = max(0, offset - 1); at <= offset && at < text.length; at++) {
+      if (!unseen.hasMatch(text[at])) continue;
+      for (final box in _paragraphOf(index).getBoxesForRange(at, at + 1)) {
+        final place = Rect.fromLTWH(box.left, _rowOf(box), box.right - box.left, lineHeight).shift(_origin.translate(0, _topOf(index)));
+        if (place.contains(point)) return (words: nameOf(text.codeUnitAt(at)), at: place);
+      }
+    }
+    return null;
   }
 
   /// Whether the pointer is on the numbers.

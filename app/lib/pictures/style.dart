@@ -7,6 +7,7 @@ import 'dart:ui';
 
 import '../look/path.dart';
 import 'colours.dart';
+import 'xml.dart';
 
 /// `translate(…) rotate(…)` and so on, as six numbers: what is at `x, y` goes to
 /// `a x + c y + e, b x + d y + f`.
@@ -25,6 +26,13 @@ class Turn {
 
   /// How much larger it makes things, over all directions.
   double get size => sqrt((a * d - b * c).abs());
+
+  /// What undoes it. Only for one that is not flat.
+  Turn get back {
+    final size = a * d - b * c;
+    return Turn(d / size, -b / size, -c / size, a / size, 0, 0).after(Turn.move(-e, -f));
+  }
+
   bool get isFlat => !size.isFinite || size < 1e-12 || ![a, b, c, d, e, f].every((one) => one.isFinite);
   Float64List get matrix => Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
 
@@ -100,10 +108,17 @@ class Wearing {
       isEvenOdd = other.isEvenOdd, isClipEvenOdd = other.isClipEvenOdd,
       families = other.families, letter = other.letter, weight = other.weight, isSlanted = other.isSlanted, anchor = other.anchor, isVisible = other.isVisible,
       keepsSpaces = other.keepsSpaces, between = other.between, betweenWords = other.betweenWords, line = other.line,
-      isSharp = other.isSharp, isUnderlined = other.isUnderlined;
+      markStart = other.markStart, markMiddle = other.markMiddle, markEnd = other.markEnd, contextFill = other.contextFill,
+      contextStroke = other.contextStroke, isSharp = other.isSharp, isSmooth = other.isSmooth, isUnderlined = other.isUnderlined;
 
   Ink fill = (colour: const Color(0xff000000), id: null), stroke = (colour: null, id: null);
   Color colour = const Color(0xff000000);
+
+  /// Of the line that a sign is on.
+  Ink? contextFill, contextStroke;
+
+  /// The names of the signs at the ends and corners of lines.
+  String? markStart, markMiddle, markEnd;
   double fillAlpha = 1, strokeAlpha = 1, miter = 4, letter = 16, between = 0, betweenWords = 0;
 
   /// These can be a part of the size of the drawing, so they stay text until it is known.
@@ -111,7 +126,7 @@ class Wearing {
   String? dashes;
   StrokeCap cap = StrokeCap.butt;
   StrokeJoin join = StrokeJoin.miter;
-  bool isEvenOdd = false, isClipEvenOdd = false, isSlanted = false, isVisible = true, keepsSpaces = false, isSharp = false, isUnderlined = false;
+  bool isEvenOdd = false, isClipEvenOdd = false, isSlanted = false, isVisible = true, keepsSpaces = false, isSharp = false, isUnderlined = false, isSmooth = true;
   List<String> families = const ['serif'];
   int weight = 400;
 
@@ -121,6 +136,8 @@ class Wearing {
   Ink _ink(String value, Ink before) {
     if (value == 'none') return (colour: null, id: null);
     if (value.toLowerCase() == 'currentcolor') return (colour: colour, id: null);
+    if (value == 'context-fill') return contextFill ?? (colour: null, id: null);
+    if (value == 'context-stroke') return contextStroke ?? (colour: null, id: null);
     if (_address.firstMatch(value) case final match?) {
       final other = match[2]!.trim();
       return (colour: other.isEmpty || other == 'none' ? null : readColour(other), id: match[1]!.trim());
@@ -176,8 +193,18 @@ class Wearing {
         betweenWords = lengthOf(value, letter: letter) ?? 0;
       case 'white-space':
         keepsSpaces = value.startsWith('pre') || value == 'break-spaces';
+      case 'marker':
+        markStart = markMiddle = markEnd = idIn(value);
+      case 'marker-start':
+        markStart = idIn(value);
+      case 'marker-mid':
+        markMiddle = idIn(value);
+      case 'marker-end':
+        markEnd = idIn(value);
       case 'image-rendering':
         isSharp = const {'pixelated', 'crisp-edges', 'optimizeSpeed', '-webkit-optimize-contrast'}.contains(value);
+      case 'shape-rendering':
+        isSmooth = value != 'crispEdges' && value != 'optimizeSpeed';
       case 'text-decoration' || 'text-decoration-line':
         isUnderlined = value.contains('underline');
       case 'font-family':
@@ -223,22 +250,26 @@ const outside = {
   'fill', 'stroke', 'color', 'fill-opacity', 'stroke-opacity', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
   'stroke-dasharray', 'stroke-dashoffset', 'fill-rule',
   'clip-rule', 'visibility', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'letter-spacing', 'word-spacing',
-  'image-rendering', 'text-decoration', 'font-family', 'font-size',
+  'image-rendering', 'shape-rendering', 'text-decoration', 'font-family', 'font-size',
   'font-weight', 'font-style', 'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode',
+  'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
 };
 
-typedef _Rule = ({String? element, String? id, List<String> classes, int weight, List<(String, String)> values});
+/// Which parts are meant: those of one kind, with a class or an id, or with all of that.
+typedef _Kind = ({String? element, String? id, List<String> classes});
 
-/// The rules of `<style>`: those for an element, a class or an id, or for all three at once.
+/// `around` are the parts that it has to be in, from the outside. `isNext` when nothing may stand between.
+typedef _Rule = ({_Kind kind, List<({_Kind kind, bool isNext})> around, int weight, List<(String, String)> values});
+
+/// The rules of `<style>`.
 class Rules {
   final _byKey = <String, List<_Rule>>{};
   int _count = 0;
 
-  /// There was one of another kind, such as for one part in another.
+  /// There was one of another kind, such as for what the pointer is on.
   bool hasOthers = false;
 
-  static const _most = 1000;
+  static const _most = 1000, _mostAround = 8;
   static final _selector = RegExp(r'^(\*|[a-zA-Z][\w-]*)?((?:[.#][\w-]+)*)$'), _piece = RegExp(r'[.#][\w-]+'), _spaces = RegExp(r'\s+');
 
   void read(String text) {
@@ -255,20 +286,35 @@ class Rules {
       final names = pieces.first.split(';').last;
       final values = valuesIn(pieces.last);
       for (final name in names.split(',')) {
-        final match = name.length > 200 ? null : _selector.firstMatch(name.trim());
-        if (match == null || match[0]!.isEmpty || _count >= _most) {
+        final kinds = <_Kind>[], areNext = <bool>[];
+        var isNext = false, isKnown = name.length <= 200 && _count < _most, weight = 0;
+        for (final word in isKnown ? name.replaceAll('>', ' > ').trim().split(_spaces) : const <String>[]) {
+          if (word == '>' && kinds.isNotEmpty && !isNext) {
+            isNext = true;
+            continue;
+          }
+          final match = _selector.firstMatch(word);
+          isKnown = isKnown && match != null && match[0]!.isNotEmpty;
+          if (!isKnown) break;
+          final element = match[1] == '*' ? null : match[1];
+          String? id;
+          final classes = <String>[];
+          for (final piece in _piece.allMatches(match[2]!)) {
+            piece[0]!.startsWith('#') ? id = piece[0]!.substring(1) : classes.add(piece[0]!.substring(1));
+          }
+          weight += (id == null ? 0 : 100) + classes.length * 10 + (element == null ? 0 : 1);
+          if (kinds.isNotEmpty) areNext.add(isNext);
+          kinds.add((element: element, id: id, classes: classes));
+          isNext = false;
+        }
+        if (!isKnown || isNext || kinds.isEmpty || kinds.length > _mostAround) {
           hasOthers = true;
           continue;
         }
-        final element = match[1] == '*' ? null : match[1];
-        String? id;
-        final classes = <String>[];
-        for (final piece in _piece.allMatches(match[2]!)) {
-          piece[0]!.startsWith('#') ? id = piece[0]!.substring(1) : classes.add(piece[0]!.substring(1));
-        }
-        final weight = ((id == null ? 0 : 100) + classes.length * 10 + (element == null ? 0 : 1)) * _most + _count++;
-        final key = id != null ? '#$id' : classes.isNotEmpty ? '.${classes.first}' : element ?? '*';
-        (_byKey[key] ??= []).add((element: element, id: id, classes: classes, weight: weight, values: values));
+        final kind = kinds.last, key = kind.id != null ? '#${kind.id}' : kind.classes.isNotEmpty ? '.${kind.classes.first}' : kind.element ?? '*';
+        (_byKey[key] ??= []).add((
+          kind: kind, around: [for (final (i, one) in areNext.indexed) (kind: kinds[i], isNext: one)], weight: weight * _most + _count++, values: values,
+        ));
       }
     }
   }
@@ -289,16 +335,43 @@ class Rules {
       (one.substring(0, colon).trim(), one.substring(colon + 1).replaceFirst('!important', '').trim()),
   ];
 
+  static List<String> _classesOf(Part part) => part.values['class']?.split(_spaces).take(100).toList() ?? const [];
+
+  static bool _is(_Kind kind, Part part, [List<String>? classes]) =>
+      (kind.element == null || kind.element == part.name) && (kind.id == null || kind.id == part.values['id']) &&
+      (kind.classes.isEmpty || kind.classes.every((classes ?? _classesOf(part)).contains));
+
+  /// Whether the part is in others as the rule says, from the outside to it.
+  static bool _isIn(_Rule rule, Part part, void Function(int) onWork) {
+    final last = rule.around.length - 1;
+    if (last < 0) return true;
+    final outside = <Part>[];
+    for (var one = part.around; one != null; one = one.around) {
+      outside.add(one);
+    }
+    onWork(1 + outside.length * rule.around.length ~/ 8);
+    // Up to where the rule was found somewhere, and up to where it was found with the part before.
+    final found = List.filled(last + 1, false), before = List.filled(last + 1, false);
+    for (final one in outside.reversed) {
+      for (var i = last; i >= 0; i--) {
+        final isHere = (i == 0 || (rule.around[i - 1].isNext ? before : found)[i - 1]) && _is(rule.around[i].kind, one);
+        before[i] = isHere;
+        found[i] = found[i] || isHere;
+      }
+    }
+    return (rule.around[last].isNext ? before : found)[last];
+  }
+
   /// What the rules say about a part, the strongest last. `onWork` gets how much there was to do.
-  Iterable<(String, String)> about(String element, String? id, String? classes, void Function(int) onWork) {
+  Iterable<(String, String)> about(Part part, void Function(int) onWork) {
     if (_byKey.isEmpty) return const [];
-    final own = classes == null ? const <String>[] : classes.split(_spaces).take(100).toList();
+    final own = _classesOf(part), id = part.values['id'];
     final found = <_Rule>[];
-    for (final key in {'*', element, if (id != null) '#$id', for (final one in own) '.$one'}) {
+    for (final key in {'*', part.name, if (id != null) '#$id', for (final one in own) '.$one'}) {
       for (final rule in _byKey[key] ?? const <_Rule>[]) {
         onWork(1);
-        if (rule.element != null && rule.element != element || rule.id != null && rule.id != id || !rule.classes.every(own.contains)) continue;
-        onWork(5 + rule.values.length);
+        if (!_is(rule.kind, part, own) || !_isIn(rule, part, onWork)) continue;
+        onWork(1 + rule.values.length ~/ 4);
         found.add(rule);
       }
     }
