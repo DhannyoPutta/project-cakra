@@ -28,7 +28,7 @@ void main(List<String> words) {
   WidgetsFlutterBinding.ensureInitialized();
   addLicences();
   // A part that breaks says so in its place, and the rest goes on.
-  ErrorWidget.builder = (_) => const _Broken();
+  ErrorWidget.builder = (_) => const Broken();
   unawaited(clearOldPages());
   runApp(Main(folder: words.where((word) => !word.startsWith('--')).firstOrNull, hasTerminal: words.contains('--terminal')));
 }
@@ -181,12 +181,17 @@ class _Problem extends StatelessWidget {
   )));
 }
 
-class _Broken extends StatelessWidget {
-  const _Broken();
+/// In the place of a part that broke while it was drawn, however large that place is.
+@visibleForTesting
+class Broken extends StatelessWidget {
+  const Broken();
 
   @override
-  Widget build(BuildContext context) => const Text(
-    'Something went wrong here. The rest still works.', textDirection: TextDirection.ltr,
-    style: TextStyle(fontFamily: Fonts.text, fontSize: Fonts.calm, color: Color(0xffd0453b)),
+  Widget build(BuildContext context) => const LimitedBox(
+    maxWidth: 400,
+    child: Text(
+      'This part cannot be shown. This is a bug on our side. Your files are as they were. Open another tab, or start the app again.',
+      textDirection: TextDirection.ltr, style: TextStyle(fontFamily: Fonts.text, fontSize: Fonts.calm, color: Color(0xffd0453b)),
+    ),
   );
 }
