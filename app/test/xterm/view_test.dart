@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cakrawala_app/parts/edit_menu.dart';
 import 'package:cakrawala_app/parts/menu.dart';
 import 'package:cakrawala_app/xterm/xterm.dart';
@@ -44,6 +46,57 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     now('b', isDone: true);
     expect(typed.toString(), '你好是ab');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a letter that comes while the field is cleared does not bring all before it again', (tester) async {
+    final typed = StringBuffer(), waiting = <Completer<void>>[];
+    var field = '';
+    await show(tester, TerminalView(Terminal(onOutput: typed.write), autofocus: true));
+    // The system hears of what the app says only when the test lets it, and answers then.
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.textInput, (call) async {
+      if (call.method != 'TextInput.setEditingState') return null;
+      waiting.add(Completer());
+      await waiting.last.future;
+      return null;
+    });
+    void letters(String text) => tester.testTextInput.updateEditingValue(TextEditingValue(text: field += text, selection: TextSelection.collapsed(offset: field.length)));
+    Future<void> hears({bool isAnswered = true}) async {
+      field = '';
+      if (isAnswered) waiting.removeLast().complete();
+      await tester.pump();
+    }
+
+    letters('rm x');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(waiting, hasLength(1));
+    letters('y');
+    expect(typed.toString(), 'rm xy');
+    await hears();
+    letters('l');
+    expect(typed.toString(), 'rm xyl');
+    await tester.pump(const Duration(milliseconds: 500));
+    // It has heard, and the same letter comes before its answer does.
+    await hears(isAnswered: false);
+    letters('l');
+    waiting.removeLast().complete();
+    await tester.pump();
+    letters('s');
+    expect(typed.toString(), 'rm xylls');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('what an input program has open is not cleared, however long that takes', (tester) async {
+    await show(tester, TerminalView(Terminal(), autofocus: true));
+    void now(String text, TextRange composing) =>
+        tester.testTextInput.updateEditingValue(TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length), composing: composing));
+    now('a', TextRange.empty);
+    now('aに', const TextRange(start: 1, end: 2));
+    tester.testTextInput.log.clear();
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.testTextInput.log.map((call) => call.method), isNot(contains('TextInput.setEditingState')));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });

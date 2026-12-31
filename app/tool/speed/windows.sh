@@ -34,14 +34,14 @@ powershell.exe -NoProfile -Command '
     flutter build windows --release --no-pub -t tool/speed/main.dart
     exit $LASTEXITCODE'
 
-# With the priority of any other program. It ends by itself, after five minutes at the latest.
-echo "it runs now, for about two minutes"
+# With the priority of any other program. It ends by itself, also if something hangs.
+echo "it runs now, for about $rounds minutes"
 powershell.exe -NoProfile -Command '
     $place = "$env:LOCALAPPDATA\cakra-win\flutter-speed"
     $env:APP_AWAY = "1"
     $words = "`"$place\out`" '"$rounds"'"
     $app = Start-Process -FilePath "$place\app\build\windows\x64\runner\Release\cakrawala-app.exe" -ArgumentList $words -PassThru
-    if (-not $app.WaitForExit(330000)) { $app.Kill() }'
+    if (-not $app.WaitForExit(60000 * ('"$rounds"' + 3))) { $app.Kill() }'
 if [ ! -f "$place/out/speed.json" ]; then
     echo "it ended without a result" >&2
     exit 1
