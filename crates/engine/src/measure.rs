@@ -7,8 +7,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use crate::clock;
 use crate::command::Type;
 use crate::files::{self, Look};
 use crate::ledger::{Ended, Measurement};
@@ -99,9 +100,8 @@ impl Spent {
             loaded,
             after,
         } = note;
-        // The clock can jump, or the step can have changed its own note.
-        let since = UNIX_EPOCH.checked_add(at);
-        let own = since.and_then(|at| SystemTime::now().duration_since(at).ok());
+        // The step can have changed its own note.
+        let own = clock::now().and_then(|now| now.checked_sub(at));
         usage.took = usage.took.min(own.unwrap_or(usage.took));
         let ending =
             |all: Duration| after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
@@ -161,7 +161,7 @@ impl SoFar {
 struct Note {
     /// The processor time before the user's own function began.
     before: Duration,
-    /// The time of day then.
+    /// What `clock::now` said then.
     at: Duration,
     /// The processor time when its packages were loaded, before its tables were read.
     loaded: Option<Duration>,

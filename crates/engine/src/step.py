@@ -75,7 +75,8 @@ class Note:
         self.path = Path(job["began"]) if "began" in job else None
         self.before = processor_time()
         self.loaded = loaded
-        self.at = time.time()
+        # The time of day can jump, and this cannot. `clock.rs` reads the same one.
+        self.at = time.perf_counter()
 
     def write(self, after=""):
         if not self.path:

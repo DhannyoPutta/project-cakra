@@ -11,6 +11,7 @@ mod cache;
 pub mod changes;
 pub mod choice;
 pub mod clear;
+mod clock;
 pub mod command;
 pub mod complexity;
 pub mod computer;

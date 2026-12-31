@@ -166,6 +166,34 @@ fn work_in_a_thread_during_an_import_is_work() {
     assert!((1.4..2.3).contains(&own), "{found:?}");
 }
 
+/// WSL does that every half a minute, by up to a second. Here the step does it, because the
+/// clock belongs to the whole computer.
+#[test]
+fn a_clock_that_is_set_back_does_not_shorten_a_step() {
+    let demo = Demo::new(
+        "[nodes.x]\ncode = \"x.py\"\ngives = \"value\"\n",
+        &[
+            (
+                "x.py",
+                "import time\n\
+                 right = time.time\n\
+                 time.time = lambda: right() + 0.8\n\
+                 time.sleep(3)\n\
+                 def run():\n\
+                 \x20   time.time = right\n\
+                 \x20   time.sleep(1)\n\
+                 \x20   return 1\n",
+            ),
+            ("pyproject.toml", include_str!("python/pyproject.toml")),
+            ("uv.lock", include_str!("python/uv.lock")),
+        ],
+    );
+    let took = seconds(only_one(&demo, "x").took);
+    // With what comes before the function, it would be 4 or more. It would be 0.2 if the clock
+    // counted, and a busy computer takes a little off.
+    assert!((0.5..3.0).contains(&took), "{took}");
+}
+
 /// Many people import a package only where they need it.
 #[test]
 fn loading_inside_the_function_is_known_apart() {
