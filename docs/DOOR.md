@@ -14,7 +14,7 @@ The core counts, grades, reads files and finds the words. A launcher asks, draws
 cakrawala board --launcher [--terminal] [FOLDER]
 ```
 
-It prints one line of JSON and nothing else. It always has `door`, and one of these:
+It prints one line of JSON, and later only answers about the settings. It always has `door`, and one of these:
 
 | Line | What it means |
 |---|---|
@@ -28,7 +28,26 @@ Read what comes on its error output, or throw it away. If nobody does and it is 
 
 One core runs for each user, and it finds the others through a folder in their home. Where that cannot be written, each start is a core of its own and gives a new `address`, never `opened`.
 
-`--terminal` lets the launcher open shells. Without it, the calls for that refuse.
+`--terminal` lets the launcher open shells. Without it, the calls for that refuse, unless the user switched the terminal on in the settings.
+
+## The settings
+
+What holds for every project is in `settings.toml` in the user's own folder. No call reads or changes it, because then whoever gets hold of the key could take a limit away or switch the terminal on. Write a line of JSON to the input of the core instead, and it prints one with the same `id`:
+
+```
+{"id": 1, "settings": {}}
+{"id": 1, "settings": {"ask_from": "extreme", "time": null, "memory": "8 GB", "disk": null, "terminal": false, "file": "/home/you/.local/share/cakrawala/settings.toml", "version": "0.1.0"}}
+```
+
+A line changes what it names. What it does not name stays, and so do the notes of the user in the file.
+
+| Setting | What it can be |
+|---|---|
+| `ask_from` | Steps from this weight on ask before they run: `light`, `medium`, `heavy`, `extreme`, or `never`. |
+| `time`, `memory`, `disk` | The most that one step may take: a text such as `2 h` or `8 GB`, or `none`. `null` is as usual: no limit, and for memory 80% of the computer. |
+| `terminal` | Whether launchers have a terminal. It counts at once. `false` ends what runs in the terminals, so ask before (`GET /api/terminals`). |
+
+The weight and the limits count from the next run on. If something is wrong, the line has `problem`, a sentence for the user, and nothing changed. That is also so if the file has a mistake that somebody wrote by hand. An `id` of `null` means that your line could not be read.
 
 ## Ask it
 
@@ -68,7 +87,7 @@ Lines that begin with `:` say nothing. Whoever is slow gets only the newest. Aft
 | `POST /api/close` | `{at}`. What runs there goes on. |
 | `GET /api/parts` | Every ready-made part for cards, with its settings. |
 | `POST /api/areas` | Remembers where the areas of the launcher are. |
-| `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, `#rrggbb`, or nothing (`""`) as long as nobody chose. A post has only what changed. |
+| `GET /api/look`, `POST /api/look` | `theme` (`dark`, `light`, `computer`), and `dark` and `light`, what is behind the cards there: a name, `#rrggbb`, or nothing (`""`) as long as nobody chose. `size` is how large everything is, in percent, from 50 to 400. A post has only what changed. |
 | `POST /api/page` | Gives a `path` where a browser gets this page once. Take out first what could reach the network, as `app/lib/clean.dart` does. |
 
 ## For one project

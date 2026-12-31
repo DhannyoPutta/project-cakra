@@ -1,5 +1,6 @@
 //! The terminal of a project: a shell of the user, started in the folder of the project. It
-//! can do everything that the user can, so it is only there with `cakrawala board --terminal`.
+//! can do everything that the user can, so it is only there with `cakrawala board --terminal`,
+//! or if the user switched it on in an app.
 //!
 //! A shell belongs to the project and not to a page. It goes on when no page looks, and each
 //! page first gets what it said last.
@@ -67,8 +68,7 @@ pub struct NewSize {
 }
 
 pub struct Terminal {
-    /// Nothing if the board was started without terminals.
-    folder: Option<PathBuf>,
+    folder: PathBuf,
     now: Mutex<Now>,
     /// Says that a shell said something, or that there is a new one.
     news: watch::Sender<()>,
@@ -76,6 +76,8 @@ pub struct Terminal {
 
 #[derive(Default)]
 struct Now {
+    /// Whether the user wants one. Without that, no call does anything.
+    is_on: bool,
     shell: Option<Arc<Shell>>,
     /// How many there ever were.
     count: u32,
@@ -190,28 +192,50 @@ pub struct Heard {
 }
 
 impl Terminal {
-    /// `folder` is where its shell starts. Nothing if there may be none.
-    pub fn new(folder: Option<PathBuf>) -> Self {
+    /// `folder` is where its shell starts.
+    pub fn new(folder: PathBuf, is_on: bool) -> Self {
+        let now = Now {
+            is_on,
+            ..Now::default()
+        };
         Self {
             folder,
-            now: Mutex::default(),
+            now: Mutex::new(now),
             news: watch::Sender::new(()),
         }
+    }
+
+    /// Switches it on, or off with everything that runs in it.
+    pub fn switch(&self, is_on: bool) {
+        let shell = {
+            let mut now = lock(&self.now);
+            now.is_on = is_on;
+            now.shell.clone()
+        };
+        if !is_on && let Some(shell) = shell {
+            shell.screen.end();
+        }
+    }
+
+    fn is_on(&self) -> bool {
+        lock(&self.now).is_on
     }
 
     /// Starts a shell, if none is there, and says which one is there now and whether it is new.
     /// If there is one, it only gets this size.
     pub fn open(self: &Arc<Self>, size: Size) -> Result<(u32, bool), No> {
         let size = size.checked()?;
-        let folder = self.folder.as_ref().ok_or_else(off)?;
         let mut now = lock(&self.now);
+        if !now.is_on {
+            return Err(off());
+        }
         if now.is_over {
             return Err(conflict("over", "the board is about to end"));
         }
         if let Some(shell) = now.shell.as_ref().filter(|shell| shell.is_alive()) {
             return shell.resize(size).map(|()| (shell.number, false));
         }
-        let started = system::start(folder, size);
+        let started = system::start(&self.folder, size);
         let (screen, output, input) = started.map_err(|error| {
             let message = format!("could not start your shell: {error}");
             conflict("trouble", plain(&message))
@@ -300,7 +324,7 @@ impl Terminal {
     /// The one with this number, if it has not ended. Another page can have started a new one,
     /// and what was typed for the old one could mean something else there.
     fn shell(&self, number: u32) -> Result<Arc<Shell>, No> {
-        if self.folder.is_none() {
+        if !self.is_on() {
             return Err(off());
         }
         let shell = lock(&self.now).shell.clone();
@@ -316,7 +340,7 @@ impl Terminal {
 
     /// For a page that is at `place`.
     pub fn listen(self: &Arc<Self>, place: Option<Place>) -> Result<Page, No> {
-        if self.folder.is_none() {
+        if !self.is_on() {
             return Err(off());
         }
         lock(&self.now).pages += 1;
@@ -431,7 +455,7 @@ impl Shell {
 }
 
 fn off() -> No {
-    let message = "The terminal is switched off. Start the board with `cakrawala board --terminal` to have it.";
+    let message = "The terminal is switched off. Switch it on in the settings of the app, or start the board with `cakrawala board --terminal`.";
     conflict("off", message)
 }
 
@@ -524,7 +548,7 @@ mod tests {
 
     #[test]
     fn without_the_switch_there_is_no_terminal() {
-        let terminal = Arc::new(Terminal::new(None));
+        let terminal = Arc::new(Terminal::new(PathBuf::new(), false));
         let size = Size {
             columns: 80,
             rows: 24,

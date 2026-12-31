@@ -28,8 +28,11 @@ enum Theme {
     Computer,
 }
 
+/// How large everything can be, in percent.
+const SIZES: std::ops::RangeInclusive<u16> = 50..=400;
+
 /// Without a colour, it is as at first.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Look {
     theme: Theme,
@@ -38,6 +41,24 @@ pub struct Look {
     dark: String,
     #[serde(deserialize_with = "colour")]
     light: String,
+    /// How large everything in an app is, in percent. A browser has that itself.
+    #[serde(default = "usual", deserialize_with = "size")]
+    size: u16,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            dark: String::new(),
+            light: String::new(),
+            size: usual(),
+        }
+    }
+}
+
+fn usual() -> u16 {
+    100
 }
 
 /// What somebody chose just now. The rest stays, because another page can have changed that since.
@@ -49,6 +70,21 @@ pub struct Choice {
     dark: Option<String>,
     #[serde(deserialize_with = "some_colour")]
     light: Option<String>,
+    #[serde(deserialize_with = "some_size")]
+    size: Option<u16>,
+}
+
+fn some_size<'de, D: Deserializer<'de>>(from: D) -> Result<Option<u16>, D::Error> {
+    size(from).map(Some)
+}
+
+fn size<'de, D: Deserializer<'de>>(from: D) -> Result<u16, D::Error> {
+    let size = u16::deserialize(from)?;
+    if SIZES.contains(&size) {
+        Ok(size)
+    } else {
+        Err(serde::de::Error::custom("nothing can be this large"))
+    }
 }
 
 fn some_colour<'de, D: Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
@@ -89,6 +125,7 @@ impl Look {
             theme: choice.theme.unwrap_or(self.theme),
             dark: choice.dark.unwrap_or_else(|| self.dark.clone()),
             light: choice.light.unwrap_or_else(|| self.light.clone()),
+            size: choice.size.unwrap_or(self.size),
         }
     }
 
@@ -111,15 +148,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_theme_and_two_colours_are_kept() {
+    fn only_a_theme_two_colours_and_a_size_are_kept() {
         let home = tempfile::tempdir().expect("folder");
         let home = home.path().join("new");
         assert_eq!(Look::read(&home), Look::default());
-        let text = r##"{"theme":"light","dark":"Navy","light":"#a0B1c2"}"##;
+        let text = r##"{"theme":"light","dark":"Navy","light":"#a0B1c2","size":125}"##;
         let look: Look = serde_json::from_str(text).expect("sound");
         look.write(&home).expect("written");
         assert_eq!(Look::read(&home), look);
+        // One from before there was a size.
+        fs::write(
+            home.join(FILE),
+            r#"{"theme":"light","dark":"Navy","light":""}"#,
+        )
+        .expect("write");
+        let old = Look::read(&home);
+        assert_eq!((old.theme, old.size), (Theme::Light, 100));
         for wrong in [
+            r#"{"theme":"dark","dark":"","light":"","size":0}"#,
+            r#"{"theme":"dark","dark":"","light":"","size":100000}"#,
+            r#"{"theme":"dark","dark":"","light":"","size":"125"}"#,
             r#"{"theme":"pink","dark":"","light":""}"#,
             r#"{"theme":"dark","dark":"Navy"}"#,
             r#"{"theme":"dark","dark":"","light":"","path":"../x"}"#,
@@ -141,6 +189,7 @@ mod tests {
             theme: Theme::Computer,
             dark: "Navy".to_owned(),
             light: "#a0b1c2".to_owned(),
+            ..Look::default()
         };
         let page = look.on("<!doctype html>\n<html lang=\"en\">\n<html again>");
         let first =
