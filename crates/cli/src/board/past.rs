@@ -21,6 +21,7 @@ use cakrawala_engine::recipe::is_remote;
 use cakrawala_engine::store::Store;
 use cakrawala_engine::stories;
 use cakrawala_engine::views::{self, charts};
+use cakrawala_engine::wires as all_wires;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -31,7 +32,7 @@ use super::proposals;
 use super::question::pieces;
 use super::session::{Session, conflict, lock};
 use super::state::{self, Seen, shows};
-use super::{compared, parts};
+use super::{compared, parts, wires};
 use crate::history::facts::{self, Changed, Old, Reads, Texts};
 use crate::show::{plain, seconds, size};
 use crate::{ask, progress};
@@ -348,6 +349,8 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         .collect();
     let cards = seen.cards().chain(charts.iter().map(|card| &card[..]));
     let places = places::read(&folder, cards);
+    let wires = seen.project.as_ref().map(all_wires::all);
+    let colours = wires::read(&folder, wires.unwrap_or_default());
     for (field, value) in [
         ("past", about(&looked.past)),
         ("trouble", Value::Null),
@@ -358,6 +361,7 @@ pub fn state(session: &Session, id: i64) -> Result<Value, No> {
         ("looks", 0.into()),
         ("tries", json!([])),
         ("places", json!(places.known)),
+        ("wire_colours", json!(colours.known)),
         ("placed", 0.into()),
         ("open_cards", json!(session.cards_open())),
         ("proposals", proposals::none()),
@@ -597,7 +601,8 @@ pub fn question(session: &Session, id: i64) -> Result<Value, No> {
     let back = plan(session, &now, &looked, &store)?;
     let (changed, new) = back.files();
     let is_card = |file: &&&str| file.starts_with(&format!("{}/", places::FOLDER));
-    let cards = changed.iter().chain(&new).filter(is_card).count();
+    let of_board = changed.iter().chain(&new).filter(is_card);
+    let (wires, cards): (Vec<&&str>, Vec<_>) = of_board.partition(|file| all_wires::is_file(file));
     let named = |files: &[&str]| {
         let files = files.iter().filter(|file| !is_card(file));
         files.map(|file| visible(file)).collect::<Vec<_>>()
@@ -611,7 +616,8 @@ pub fn question(session: &Session, id: i64) -> Result<Value, No> {
         "run": about(&looked.past),
         "changed": named(&changed),
         "new": named(&new),
-        "cards": cards,
+        "cards": cards.len(),
+        "wires": wires.len(),
         "stays": all(&back.stays),
         "missing": all(&back.missing),
         "fits": fits,

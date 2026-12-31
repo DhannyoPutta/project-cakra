@@ -23,6 +23,7 @@ use cakrawala_engine::recipe::Recipes;
 use cakrawala_engine::shown;
 use cakrawala_engine::status::{Standing, Why};
 use cakrawala_engine::store::{SavedResult, Store};
+use cakrawala_engine::wires;
 use console::strip_ansi_codes;
 use serde_json::{Value, json};
 
@@ -347,7 +348,7 @@ fn shape(
         "overall": overall(project, found, standings),
         "order": project.nodes.iter().map(|node| &node.name).collect::<Vec<_>>(),
         "steps": steps.collect::<Vec<_>>(),
-        "wires": wires(project),
+        "wires": wires::of_steps(project),
     })
 }
 
@@ -365,29 +366,6 @@ fn without_steps(folder: &Path, problems: &[Problem], trouble: Option<&str>) -> 
         "steps": null,
         "wires": null,
     })
-}
-
-/// Each line on the board: from a result to an input, or from the answer of a choice to a
-/// step.
-fn wires(project: &Project) -> Vec<Value> {
-    let mut wires = Vec::new();
-    for node in &project.nodes {
-        for input in &node.inputs {
-            let (result, _) = project.source(input);
-            wires.push(json!({
-                "from": input.node, "result": result, "to": node.name, "input": input.name,
-                "answer": null,
-            }));
-        }
-        for after in &node.after {
-            let answer = after.answer.map(|answer| answer.to_string());
-            wires.push(json!({
-                "from": after.node, "result": null, "to": node.name, "input": null,
-                "answer": answer,
-            }));
-        }
-    }
-    wires
 }
 
 fn overall(
