@@ -106,9 +106,9 @@ LRESULT Window::Handle(UINT message, WPARAM wide, LPARAM data) noexcept {
         if (system_) system_->TellFull(wide == SIZE_MAXIMIZED);
       }
       return 0;
-    // It stays away also when it fills a screen.
-    case WM_GETMINMAXINFO:
-      if (is_away_) reinterpret_cast<MINMAXINFO*>(data)->ptMaxPosition.x = kAway;
+    // Windows brings a full one back onto a screen, whatever the window says, and nobody wants to see it there.
+    case WM_SYSCOMMAND:
+      if (is_away_ && (wide & 0xFFF0) == SC_MAXIMIZE) return 0;
       break;
     case WM_ACTIVATE:
       if (view_ && LOWORD(wide) != WA_INACTIVE) SetFocus(view_->view()->GetNativeWindow());
