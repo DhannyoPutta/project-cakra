@@ -19,24 +19,37 @@ const _look = 12.0;
 const _most = 12;
 
 /// `others` are all cards but the two that the wire connects. Nothing if the way is free.
-Detour? detourOf(Offset from, Offset to, Iterable<Rect> others, [Lane? lane]) {
+Detour? detourOf(Offset from, Offset to, Iterable<Rect> others, [Lane? lane]) => lookAround(from, to, others, lane).way;
+
+/// The same, with where it looked for cards. As long as nothing changes there, the way is the same.
+({Detour? way, Rect? looked}) lookAround(Offset from, Offset to, Iterable<Rect> others, [Lane? lane]) {
   // A wire that goes back makes a turn anyway.
-  if (to.dx <= from.dx) return null;
+  if (to.dx <= from.dx) return (way: null, looked: null);
+  final area = _Area(), way = _detourIn(area, from, to, others, lane);
+  return (way: way, looked: area.all);
+}
+
+class _Area {
+  Rect? all;
+  void add(Rect more) => all = all?.expandToInclude(more) ?? more;
+}
+
+Detour? _detourIn(_Area area, Offset from, Offset to, Iterable<Rect> others, Lane? lane) {
   final near = [for (final box in others) if (box.left < to.dx && box.right > from.dx) box];
-  final inWay = _hits(pointsOf(from, to, null, lane), near);
+  final inWay = _hits(pointsOf(from, to, null, lane), near, area);
   if (inWay.isEmpty) return null;
   final middle = (from.dy + to.dy) / 2;
-  final above = _goAround(from, to, near, inWay, isAbove: true, lane: lane), below = _goAround(from, to, near, inWay, isAbove: false, lane: lane);
+  final above = _goAround(from, to, near, inWay, area, isAbove: true, lane: lane), below = _goAround(from, to, near, inWay, area, isAbove: false, lane: lane);
   if (above == null || below == null) return above ?? below;
   return (above.y - middle).abs() <= (below.y - middle).abs() ? above : below;
 }
 
-Detour? _goAround(Offset from, Offset to, List<Rect> near, Set<int> first, {required bool isAbove, Lane? lane}) {
+Detour? _goAround(Offset from, Offset to, List<Rect> near, Set<int> first, _Area area, {required bool isAbove, Lane? lane}) {
   final group = {...first};
   for (var tries = 0; tries < _most; tries++) {
     final all = [for (final i in group) near[i]].reduce((one, other) => one.expandToInclude(other));
     final way = (left: all.left - _air, right: all.right + _air, y: isAbove ? all.top - _air : all.bottom + _air);
-    final hits = _hits(pointsOf(from, to, way, lane), near);
+    final hits = _hits(pointsOf(from, to, way, lane), near, area);
     if (hits.isEmpty) return way;
     // One that is still in the way is one that the wire cannot get around on this side.
     if (group.containsAll(hits)) return null;
@@ -62,13 +75,14 @@ List<Stop> pointsOf(Offset from, Offset to, Detour? way, [Lane? lane]) {
 const _level = 3;
 
 /// Which of the boxes the wire runs behind, by their numbers.
-Set<int> _hits(List<Stop> points, List<Rect> boxes) {
+Set<int> _hits(List<Stop> points, List<Rect> boxes, _Area area) {
   final found = <int>{};
   for (var i = 1; i < points.length; i++) {
     final at = points[i - 1].at, end = points[i].at;
     final (first, second) = pullsOf(points[i - 1], end);
     final left = min(min(at.dx, first.dx), min(second.dx, end.dx)), right = max(max(at.dx, first.dx), max(second.dx, end.dx));
     final top = min(at.dy, end.dy), bottom = max(at.dy, end.dy);
+    area.add(Rect.fromLTRB(left - 1, top - 1, right + 1, bottom + 1));
     final parts = (((end.dx - at.dx).abs() + bottom - top) / _look).ceil() + 1, isDown = at.dy <= end.dy;
     Offset on(int part) => _between(at, first, second, end, part / parts);
     for (final (i, box) in boxes.indexed) {

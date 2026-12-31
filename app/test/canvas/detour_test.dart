@@ -56,4 +56,31 @@ void main() {
     fresh.show(cards: cards, wires: wires, places: {...places, name: places[name]! + const Offset(0, 40)}, chosen: null, isSnapping: true);
     expect([for (final way in scene.ways.values) way.points], [for (final way in fresh.ways.values) way.points]);
   });
+
+  test('when a card moves, only wires near it are looked at again, and all go as on a new board', () {
+    final random = chance(5);
+    final (:cards, :wires, places: first) = madeUp(100);
+    final scene = Scene(arrow: const Size(8, 6));
+    addTearDown(scene.dispose);
+    void show(Scene scene, List<Card> cards, Map<String, Offset> places) => scene.show(cards: cards, wires: wires, places: places, chosen: null, isSnapping: true);
+    var places = first, here = cards, most = 0, all = 0;
+    show(scene, here, places);
+    expect(scene.searched, scene.ways.length);
+    for (var round = 0; round < 60; round++) {
+      final name = cards[random(cards.length)].name, by = Offset(20.0 * (random(30) - 15), 20.0 * (random(30) - 15));
+      places = {...places, name: places[name]! + by};
+      // Now and then, a card goes away or comes back.
+      if (round % 10 == 9) here = here.length == cards.length ? [for (final card in cards) if (card.name != name) card] : cards;
+      show(scene, here, places);
+      most = scene.searched > most ? scene.searched : most;
+      all += scene.searched;
+      final fresh = Scene(arrow: const Size(8, 6));
+      show(fresh, here, places);
+      expect(scene.ways.keys, fresh.ways.keys);
+      expect([for (final way in scene.ways.values) way.points], [for (final way in fresh.ways.values) way.points], reason: 'round $round, $name by $by');
+      fresh.dispose();
+    }
+    expect(most / wires.length, lessThan(0.3));
+    expect(all / 60 / wires.length, lessThan(0.15));
+  });
 }
