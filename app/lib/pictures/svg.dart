@@ -89,6 +89,9 @@ Future<({Drawing? drawing, String? wrong})> readSvg(Uint8List bytes) async {
     return (drawing: await reader.read(), wrong: null);
   } on Unreadable catch (wrong) {
     return (drawing: null, wrong: wrong.why);
+  } on Object {
+    // Whatever else goes wrong in a file from anybody, there is a reason to read, and not an empty place.
+    return (drawing: null, wrong: 'something in it cannot be read');
   } finally {
     // The drawing keeps what it needs of them.
     for (final image in images.values) {
@@ -118,6 +121,8 @@ const _mostWork = 150000, _mostLayers = 400, _mostSmallLayers = 20000, _mostDash
 /// Each layer in another one keeps a whole picture in the memory.
 const _mostNested = 16;
 
+/// So long can one part hold up the window. Everything is counted, so this is only for what nobody thought of.
+const _tooLong = Duration(seconds: 2);
 
 /// What a part has that does not go on to the parts in it.
 const _own = {
@@ -141,7 +146,6 @@ class _Reader {
     final waiting = [root];
     while (waiting.isNotEmpty) {
       final part = waiting.removeLast();
-      _many++;
       if (part.values['id'] case final id?) _ids.putIfAbsent(id, () => part);
       if (part.name == 'style') _rules.read(part.words);
       if (part.name == 'image') _pictures.add(part);
@@ -152,7 +156,6 @@ class _Reader {
 
   final Part root;
   final Map<String, ui.Image> images;
-  int _many = 0;
   final _ids = <String, Part>{}, _pictures = <Part>[], _rules = Rules(), _missing = <String>{};
   final _open = <Part>{}, _clips = <String, List<Path>?>{}, _fades = <String, _Fade?>{};
   final _pieces = <ui.Picture>[];
@@ -166,6 +169,7 @@ class _Reader {
 
   void _step([int count = 1]) {
     if ((_work += count) > _mostWork) throw const Unreadable('it has too many parts');
+    if (_watch.elapsed > _tooLong) throw const Unreadable('it takes too long');
   }
 
   /// The size of what is painted on now, and how much of it was, in its own units.
@@ -355,15 +359,15 @@ class _Reader {
     }
   }
 
-  /// So long nothing else in the window has to wait, if there are that many parts.
-  static const _slice = Duration(milliseconds: 6), _manyParts = 1000;
+  /// So long nothing else in the window has to wait.
+  static const _slice = Duration(milliseconds: 6);
   final _watch = Stopwatch();
 
   Future<ui.Picture> _recordAll() async {
     final recorder = ui.PictureRecorder();
     _canvas = Canvas(recorder);
     _isDrawing = true;
-    if (_many > _manyParts) _watch.start();
+    _watch.start();
     try {
       if (_enter(root, Wearing()) case (:final look, :final leave)?) {
         await _drawAll(root.parts, look.wear);
