@@ -87,4 +87,27 @@ void main() {
     expect(added, ['orders data/orders.csv']);
     await tester.pump(const Duration(seconds: 1));
   });
+
+  testWidgets('Enter sends the last letters too, if they are not drawn yet', (tester) async {
+    final added = <String>[];
+    await show(tester, _onBoard(NewData(nameFor: (file) => file, onAdd: ({required name, required data}) async {
+      added.add('$name $data');
+      return null;
+    })));
+    await tester.pump();
+    tester.testTextInput.enterText('sales');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(added, ['sales sales']);
+    await show(tester, _onBoard(NewStep(from: null, isAnswer: false, codeFor: _codeFor, onAdd: ({required name, required kind, required from}) async {
+      added.add(name);
+      return null;
+    })));
+    await tester.pump();
+    tester.testTextInput.enterText('w');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(seconds: 1));
+    expect(added.last, 'w');
+  });
 }

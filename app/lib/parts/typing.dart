@@ -17,7 +17,7 @@ class Typing extends StatefulWidget {
   const Typing({
     super.key, required this.words, required this.value, required this.onType, required this.style, this.hint, this.hintColour, this.why, this.isWrong = false,
     this.isOff = false,
-    this.isFirst = false, this.isPicked = false, this.align = TextAlign.start, this.rows, this.most, this.only, this.onKey, this.onLeave, this.focus,
+    this.isFirst = false, this.isPicked = false, this.align = TextAlign.start, this.rows, this.most, this.only, this.make, this.onKey, this.onLeave, this.focus,
   });
 
   /// What belongs into it, for screen readers.
@@ -49,6 +49,10 @@ class Typing extends StatefulWidget {
 
   /// The only letters that arrive.
   final RegExp? only;
+
+  /// Makes something else of the text while it is typed. `onType` could do that too, but only for the
+  /// next frame, and a letter that comes before it would be lost.
+  final String Function(String text)? make;
 
   /// Hears each key before the field does. Not while signs are put together, as in Chinese.
   final KeyEventResult Function(KeyEvent event)? onKey;
@@ -108,8 +112,11 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
     super.dispose();
   }
 
+  bool get _isComposing => _text.value.isComposingRangeValid && !_text.value.composing.isCollapsed;
+
   void _fit() {
-    if (_text.text == widget.value) return;
+    // Signs that are put together would fall apart. When they are ready, `onType` hears of them.
+    if (_text.text == widget.value || _isComposing) return;
     final at = _text.selection.extentOffset, end = widget.value.length;
     _text.value = TextEditingValue(text: widget.value, selection: TextSelection.collapsed(offset: at < 0 || at > end ? end : at));
   }
@@ -146,9 +153,16 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     if (_menu.currentState!.onKey(event)) return KeyEventResult.handled;
-    final composing = _text.value.composing;
     // Enter and the arrows belong to the signs that are put together.
-    if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
+    if (_isComposing) return KeyEventResult.ignored;
+    // Where a line ends is asked of what is drawn, and the last letters may not be drawn yet.
+    final drawn = _editable.renderEditable;
+    if (drawn.plainText != _text.text) {
+      drawn
+        ..text = _editable.buildTextSpan()
+        // Asking for a place is what lays it out.
+        ..getLocalRectForCaret(_text.selection.extent);
+    }
     if (event is KeyDownEvent && (event.logicalKey == LogicalKeyboardKey.contextMenu ||
         (event.logicalKey == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed))) {
       _menu.currentState!.open(_focus.rect.bottomLeft);
@@ -159,7 +173,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
 
   @override
   Widget build(BuildContext context) {
-    final Typing(:words, :value, :style, :hint, :why, :isWrong, :isOff, :align, :rows, :most, :only) = widget;
+    final Typing(:words, :value, :style, :hint, :why, :isWrong, :isOff, :align, :rows, :most, :only, :make) = widget;
     final colours = Look.of(context).colours, hinted = style.copyWith(color: isOff ? colours.onOff : widget.hintColour ?? colours.hint),
       isEmpty = _text.text.isEmpty;
     final validation = isWrong ? SemanticsValidationResult.invalid : SemanticsValidationResult.none;
@@ -178,7 +192,7 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
       selectionColor: _hasFocus ? colours.main.withValues(alpha: 0.4) : null,
       selectionHeightStyle: BoxHeightStyle.max, maxLines: rows == null ? 1 : null, minLines: rows, scrollController: _scroll, rendererIgnoresPointer: true,
       mouseCursor: SystemMouseCursors.text,
-      inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (most != null) LengthLimitingTextInputFormatter(most)],
+      inputFormatters: [if (only != null) FilteringTextInputFormatter.allow(only), if (make != null) _Makes(make), if (most != null) LengthLimitingTextInputFormatter(most)],
       autocorrect: false, enableSuggestions: false, onChanged: _onType,
       // Enter does not take the keyboard away.
       onEditingComplete: () {},
@@ -200,6 +214,23 @@ class TypingState extends State<Typing> implements TextSelectionGestureDetectorB
         )),
       ),
     );
+  }
+}
+
+class _Makes extends TextInputFormatter {
+  _Makes(this.make);
+  final String Function(String text) make;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue now) {
+    if (now.isComposingRangeValid && !now.composing.isCollapsed) return now;
+    final text = make(now.text);
+    if (text == now.text) return now;
+    // The cursor stays behind the letters that it was behind.
+    int placeOf(int at) => at < 0 ? text.length : make(now.text.substring(0, at)).length.clamp(0, text.length);
+    return TextEditingValue(text: text, selection: TextSelection(
+      baseOffset: placeOf(now.selection.baseOffset), extentOffset: placeOf(now.selection.extentOffset),
+    ));
   }
 }
 

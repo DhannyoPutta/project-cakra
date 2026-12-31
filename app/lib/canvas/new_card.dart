@@ -44,7 +44,7 @@ class _NewStepState extends State<NewStep> {
     final source = from == null ? null : (step: from.step, result: isAnswer ? _answer : from.result);
     final gets = from == null || isAnswer ? '' : 'Gets `${from.step}`. ';
     return _Ask(
-      words: 'Add step', isReady: _name.isNotEmpty, send: () => onAdd(name: _name, kind: _kind, from: source),
+      words: 'Add step', isReady: () => _name.isNotEmpty, send: () => onAdd(name: _name, kind: _kind, from: source),
       builder: (context, send) => [
         NamedRow(words: 'Name', children: [NameField(value: _name, onType: (name) => setState(() => _name = name), isFirst: true, onEnter: send)]),
         OneOf(words: 'What it is written in', all: _kinds, value: _kind, onPick: (kind) => setState(() => _kind = kind)),
@@ -70,19 +70,19 @@ class NewData extends StatefulWidget {
 class _NewDataState extends State<NewData> {
   String _data = '';
   String? _typed;
+  String get _name => _typed ?? widget.nameFor(_data);
 
   @override
   Widget build(BuildContext context) {
-    final name = _typed ?? widget.nameFor(_data);
     return Load(
       what: 'files', load: (server, _) => server.dataFiles(),
       builder: (context, files, _) => _Ask(
-        words: 'Add data', isReady: name.isNotEmpty && _data.trim().isNotEmpty, send: () => widget.onAdd(name: name, data: _data),
+        words: 'Add data', isReady: () => _name.isNotEmpty && _data.trim().isNotEmpty, send: () => widget.onAdd(name: _name, data: _data),
         builder: (context, send) => [
           NamedRow(words: 'File', children: [
             TextField(words: 'File', isCode: true, isFirst: true, offers: files ?? const [], value: _data, onType: (data) => setState(() => _data = data), onEnter: send),
           ]),
-          NamedRow(words: 'Name', children: [NameField(value: name, onType: (name) => setState(() => _typed = name), onEnter: send)]),
+          NamedRow(words: 'Name', children: [NameField(value: _name, onType: (name) => setState(() => _typed = name), onEnter: send)]),
           const _Small('A file in the project folder, or a web address of a csv or parquet file.'),
         ],
       ),
@@ -105,7 +105,7 @@ class _WhenState extends State<When> {
 
   @override
   Widget build(BuildContext context) => _Ask(
-    words: 'Connect', isReady: true, send: () => widget.onPick(_answer),
+    words: 'Connect', isReady: () => true, send: () => widget.onPick(_answer),
     builder: (context, _) => [
       _Answer(words: '`${widget.to}` runs when `${widget.from}` says', value: _answer, onPick: (answer) => setState(() => _answer = answer), isFirst: true),
     ],
@@ -116,7 +116,9 @@ class _WhenState extends State<When> {
 class _Ask extends StatefulWidget {
   const _Ask({required this.words, required this.isReady, required this.send, required this.builder});
   final String words;
-  final bool isReady;
+
+  /// Asked anew by Enter, which can come before the last letters are drawn.
+  final bool Function() isReady;
   final Future<String?> Function() send;
   final List<Widget> Function(BuildContext context, VoidCallback send) builder;
 
@@ -129,7 +131,7 @@ class _AskState extends State<_Ask> {
   bool _isSending = false;
 
   Future<void> _send() async {
-    if (!widget.isReady || _isSending) return;
+    if (!widget.isReady() || _isSending) return;
     setState(() => _isSending = true);
     final why = await widget.send();
     if (!mounted) return;
@@ -143,7 +145,7 @@ class _AskState extends State<_Ask> {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
     ...widget.builder(context, _send),
     if (_why case final why?) Message(kind: 'note', isSaid: true, child: Named(RegExp(r'[.!?]$').hasMatch(why) ? why : '$why.')),
-    Button(widget.words, kind: 'main', isOff: !widget.isReady || _isSending, onPress: _send),
+    Button(widget.words, kind: 'main', isOff: !widget.isReady() || _isSending, onPress: _send),
   ]);
 }
 
@@ -181,9 +183,10 @@ class NameField extends StatelessWidget {
   final bool isFirst;
   final VoidCallback? onEnter;
 
+  static String _made(String name) => name.toLowerCase().replaceAll(RegExp('[^a-z0-9_]'), '_').replaceFirst(RegExp('^[^a-z]+'), '');
+
   @override
   Widget build(BuildContext context) => TextField(
-    words: 'Name', isCode: true, isFirst: isFirst, value: value, onEnter: onEnter,
-    onType: (name) => onType(name.toLowerCase().replaceAll(RegExp('[^a-z0-9_]'), '_').replaceFirst(RegExp('^[^a-z]+'), '')),
+    words: 'Name', isCode: true, isFirst: isFirst, value: value, onEnter: onEnter, make: _made, onType: (name) => onType(_made(name)),
   );
 }
