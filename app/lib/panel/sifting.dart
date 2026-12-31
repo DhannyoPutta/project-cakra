@@ -94,7 +94,8 @@ class _SiftBarState extends State<SiftBar> {
 }
 
 /// In one line. Where it is narrow, first the place of the file gets shorter, then the filters and
-/// the search, and then the name. If that is not enough, it does not say how large the table is.
+/// the search, and then the name. If that is not enough, it does not say how large the table is, and
+/// then not how it is called.
 class _InBar extends MultiChildLayoutDelegate {
   _InBar();
   static const _search = 200.0, _least = 120.0, _called = 0.45, _leastName = 48.0;
@@ -118,9 +119,11 @@ class _InBar extends MultiChildLayoutDelegate {
     // What the search needs, with what is around it.
     final others = hasChild('search') ? _least + 2 * Gaps.s : 0.0;
     atEnd('many', 22, max(0, end - x - _leastName - others));
-    final most = min(_called * size.width, max(0.0, end - x - others)), name = lay('name', most);
+    final rest = max(0.0, end - x - others);
+    // A letter or two of it say nothing, and the panel says above what is open.
+    final most = rest < _leastName ? 0.0 : min(_called * size.width, rest), name = lay('name', most);
     put('name', x, 22);
-    x += name + Gaps.s;
+    if (name > 0) x += name + Gaps.s;
     if (hasChild('from')) {
       // Without the name, a few letters say nothing.
       final room = size.width + 2 * Gaps.xl < roomy ? 0.0 : most - name - Gaps.s, from = lay('from', room < Gaps.xl ? 0 : room);
@@ -128,8 +131,8 @@ class _InBar extends MultiChildLayoutDelegate {
       if (from > 0) x += from + Gaps.s;
     }
     if (!hasChild('search')) return;
-    x += Gaps.s;
-    final room = end - x, hasChips = hasChild('chips');
+    if (name > 0) x += Gaps.s;
+    final room = max(0.0, end - x), hasChips = hasChild('chips');
     // The search gets narrower ten times as easily.
     final chips = hasChips ? lay('chips', max(0, room - Gaps.s - _least)) : 0.0;
     final search = lay('search', _searchIn(room - (hasChips ? chips + Gaps.s : 0)), least: _searchIn(room - (hasChips ? chips + Gaps.s : 0)));
@@ -137,7 +140,7 @@ class _InBar extends MultiChildLayoutDelegate {
     if (hasChips) put('chips', x + search + Gaps.s, Heights.item);
   }
 
-  static double _searchIn(double room) => room.clamp(_least, _search);
+  static double _searchIn(double room) => max(0, min(room, _search));
 
   @override
   bool shouldRelayout(_InBar old) => false;

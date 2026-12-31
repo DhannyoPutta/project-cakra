@@ -287,7 +287,10 @@ void main() {
     handle.dispose();
   });
 
-  for (final (wide, name, search) in [(440.0, 'daily', ''), (440.0, 'a_name_that_is_much_longer_than_others', ''), (340.0, 'daily', 'east'), (340.0, 'a_name_that_is_much_longer_than_others', '')]) {
+  for (final (wide, name, search) in [
+    (440.0, 'daily', ''), (440.0, 'a_name_that_is_much_longer_than_others', ''), (340.0, 'daily', 'east'), (340.0, 'a_name_that_is_much_longer_than_others', ''),
+    for (final wide in [210.0, 230.0, 250.0, 270.0, 300.0]) ...[(wide, 'daily', ''), (wide, 'daily', 'east'), (wide, 'a_name_that_is_much_longer_than_others', '')],
+  ]) {
     testWidgets('in a side of $wide pixels, nothing of the table $name lies on its signs', (tester) async {
       useFakeSystem();
       final state = having('daily', {'results': [result('rows', 'parquet', name: name), result('text', 'value', name: 'x')]}), toasts = Toasts(), giving = Giving(toasts);
@@ -302,7 +305,7 @@ void main() {
         await tester.enterText(find.byType(EditableText).first, search);
         await wait(tester, 400);
       }
-      await see(tester, 'side-${wide.round()}-${name.length}');
+      await see(tester, 'side-${wide.round()}-${name.length}-${search.length}');
       final bar = tester.getRect(find.byType(SiftBar)), copy = tester.getRect(press('Copy the table, $name')), download = tester.getRect(press('Download the table, $name'));
       final field_ = tester.getRect(field('Search all columns')), many = tester.getRect(find.byType(OrNothing));
       expect(copy.right, lessThanOrEqualTo(download.left));
@@ -312,7 +315,7 @@ void main() {
       if (many.width > 0) expect(many.right, lessThanOrEqualTo(copy.left));
       expect(field_.right, lessThanOrEqualTo(many.width == 0 ? copy.left : many.left), reason: '$field_ $many $copy');
       expect(tester.getRect(find.text(name).first).right, lessThanOrEqualTo(field_.left));
-      expect(field_.width, greaterThanOrEqualTo(100));
+      expect(field_.width, greaterThanOrEqualTo(wide < 300 ? 70 : 100));
       expect(tester.takeException(), isNull);
     });
   }
