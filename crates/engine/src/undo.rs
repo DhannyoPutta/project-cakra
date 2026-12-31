@@ -73,6 +73,16 @@ impl Kept {
         }
     }
 
+    /// The same if its name also says what it is about. `change` gets both and gives both.
+    pub fn follow_to(&mut self, change: impl FnOnce(&str, &str) -> Option<(String, String)>) {
+        let text = std::str::from_utf8(&self.before).ok();
+        let new = text.and_then(|text| change(&self.name, text));
+        if let (None, Some((name, text))) = (&self.after, new) {
+            self.name = name;
+            self.before = text.into_bytes();
+        }
+    }
+
     /// Whether it is directly in this folder of the project.
     pub fn is_in(&self, folder: &str) -> bool {
         let parts = self.name.rsplit_once('/');
@@ -233,6 +243,20 @@ mod tests {
         assert_eq!(text(folder, PLACE).as_deref(), Some("by = [4, 3]\n"));
         // Once is enough.
         assert!(bring_back(folder, &all).is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_gone_can_come_back_with_another_name() {
+        let (project, mut all) = deleted();
+        for file in &mut all {
+            file.follow_to(|name, text| Some((name.replace("daily", "days"), text.to_uppercase())));
+        }
+        bring_back(project.path(), &all).expect("brought back");
+        let text = |name: &str| text(project.path(), name);
+        assert_eq!(text("layout/days.toml").as_deref(), Some("BY = [4, 3]\n"));
+        assert_eq!(text(PLACE), None);
+        // One that is still there keeps what it says.
+        assert_eq!(text(FILE).as_deref(), Some("# mine\r\nwith"));
     }
 
     #[test]

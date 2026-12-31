@@ -6,8 +6,8 @@
 //!   `{"format": 1, "files": {"nodes/a.sql": "HASH"}, "left_out": ["model.bin"]}`. The ledger
 //!   says for each run which one it was.
 //!
-//! These are the project file, the code that it names, where the user put the cards, and
-//! the views and stories. Never data, nothing hidden such as `.env`, and nothing outside the project. What the project
+//! These are the project file, the code that it names, where the user put the cards, the
+//! colours of the wires, and the views and stories. Never data, nothing hidden such as `.env`, and nothing outside the project. What the project
 //! names and is not here is in `left_out`.
 //!
 //! A version of one file that the user decided against, because it was changed in two places,
@@ -37,8 +37,9 @@ use crate::scout::{self, Scout};
 use crate::store::{ROOT, Store, if_exists};
 use crate::stories;
 use crate::views::{self, charts};
+use crate::wires;
 
-/// Where the user put the cards of the board, one file for each.
+/// Where the user put the cards of the board, one file for each, and which colours the wires have.
 pub const LAYOUT: &str = "layout";
 
 pub(crate) const FOLDER: &str = "history";
@@ -415,14 +416,16 @@ impl Reader<'_> {
         }
         let nodes = self.project.nodes.iter().map(|node| node.name.clone());
         let charts = charts::placed(&self.project.folder).into_iter();
-        for card in nodes.chain(charts.map(|name| charts::card_of(&name))) {
-            // A name that Windows keeps for devices gets a `-`.
-            for name in [format!("{card}.toml"), format!("{card}-.toml")] {
-                let path = folder.join(&name);
-                let is_file = |found: fs::Metadata| found.is_file();
-                if if_exists(fs::symlink_metadata(&path))?.is_some_and(is_file) {
-                    self.add_file(format!("{LAYOUT}/{name}"), &path, true)?;
-                }
+        let cards = nodes.chain(charts.map(|name| charts::card_of(&name)));
+        // A name that Windows keeps for devices gets a `-`.
+        let cards =
+            cards.flat_map(|card| ["", "-"].map(|end| format!("{LAYOUT}/{card}{end}.toml")));
+        let wires = wires::all(self.project).into_iter();
+        for name in cards.chain(wires.filter_map(|wire| wire.file())) {
+            let path = self.project.folder.join(&name);
+            let is_file = |found: fs::Metadata| found.is_file();
+            if if_exists(fs::symlink_metadata(&path))?.is_some_and(is_file) {
+                self.add_file(name, &path, true)?;
             }
         }
         Ok(())

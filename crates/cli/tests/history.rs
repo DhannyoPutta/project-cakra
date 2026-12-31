@@ -67,6 +67,9 @@ fn read(demo: &Demo, version: &str) -> (BTreeMap<String, String>, Value) {
     (texts.collect(), kept["left_out"].clone())
 }
 
+/// What is in the file of a wire does not matter here.
+const COLOUR: &str = "from = \"start.output\"\ncolour = \"teal\"\n";
+
 #[test]
 fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     let demo = small();
@@ -80,6 +83,10 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
     demo.write("views/README.md", "no view");
     demo.write("charts/sum.toml", "value = \"x\"\n");
     demo.write("layout/chart-sum.toml", "after = \"x\"\nby = [2, 0]\n");
+    // Of a wire that is there, of one that is not, and of the one to the chart.
+    demo.write("layout/wire-x-start-start-output.toml", COLOUR);
+    demo.write("layout/wire-x-start-other-output.toml", COLOUR);
+    demo.write("layout/wire-chart-sum--x-output.toml", COLOUR);
     demo.write("stories/x.md", "One more than `start`.\n");
     demo.write("stories/README.md", "no story");
     run(&demo);
@@ -106,13 +113,15 @@ fn each_run_remembers_the_project_and_the_same_is_kept_once() {
         second["layout/chart-sum.toml"],
         "after = \"x\"\nby = [2, 0]\n"
     );
-    assert_eq!(second.len(), 7);
+    assert_eq!(second["layout/wire-x-start-start-output.toml"], COLOUR);
+    assert_eq!(second["layout/wire-chart-sum--x-output.toml"], COLOUR);
+    assert_eq!(second.len(), 9);
     // A run that failed counts too, and nothing else is there.
     let (third, _) = version(2);
     assert_eq!(third["nodes/x.sql"], "SELECT broken FROM start");
     assert_eq!(versions.len(), 3);
     assert_eq!(list(&demo, "projects").len(), 3);
-    assert_eq!(list(&demo, "files").len(), 9);
+    assert_eq!(list(&demo, "files").len(), 10);
 }
 
 /// Two steps after each other, and one that needs neither.
