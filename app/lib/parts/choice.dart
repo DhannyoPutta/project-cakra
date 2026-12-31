@@ -13,7 +13,7 @@ import 'press.dart';
 /// One of several that show at once. The arrow keys choose the next one, and round. Tab comes to
 /// all of them only once.
 class OneBy extends StatefulWidget {
-  const OneBy({super.key, required this.words, required this.at, required this.names, required this.onPick, required this.builder, this.isFirst = false});
+  const OneBy({super.key, required this.words, required this.at, required this.names, required this.onPick, required this.builder, this.isFirst = false, this.onEnter});
 
   /// What is chosen here.
   final String words;
@@ -23,6 +23,9 @@ class OneBy extends StatefulWidget {
   final List<String> names;
   final ValueChanged<int> onPick;
   final bool isFirst;
+
+  /// Enter sends what it stands in.
+  final VoidCallback? onEnter;
 
   /// `one` makes a widget that can be clicked and that a screen reader knows as one of them.
   final Widget Function(BuildContext context, bool isFocused, Widget Function(int i, Widget Function(bool isOver) face) one) builder;
@@ -59,6 +62,8 @@ class _OneByState extends State<OneBy> {
       widget.onPick(widget.at < 0 ? (by > 0 ? 0 : count - 1) : (widget.at + by) % count);
     } else if (key == LogicalKeyboardKey.space) {
       if (widget.at < 0) widget.onPick(0);
+    } else if (widget.onEnter case final send? when event is KeyDownEvent && (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter)) {
+      send();
     } else {
       return KeyEventResult.ignored;
     }
@@ -95,7 +100,7 @@ class _OneByState extends State<OneBy> {
 
 /// Beside each other.
 class OneOf<T> extends StatelessWidget {
-  const OneOf({super.key, required this.words, required this.all, required this.value, required this.onPick, this.isFirst = false, this.isLow = false});
+  const OneOf({super.key, required this.words, required this.all, required this.value, required this.onPick, this.isFirst = false, this.isLow = false, this.onEnter});
 
   /// What is chosen here.
   final String words;
@@ -105,13 +110,14 @@ class OneOf<T> extends StatelessWidget {
   final T value;
   final ValueChanged<T> onPick;
   final bool isFirst, isLow;
+  final VoidCallback? onEnter;
 
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), colours = look.colours;
     return OneBy(
       words: words, at: all.indexWhere((one) => one.$1 == value), names: [for (final (_, words) in all) words], onPick: (i) => onPick(all[i].$1),
-      isFirst: isFirst,
+      isFirst: isFirst, onEnter: onEnter,
       builder: (context, isFocused, one) => CustomPaint(
         foregroundPainter: isFocused ? RingPainter(colours.main, round: Shapes.roundButton) : null,
         child: Container(

@@ -73,6 +73,33 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('Enter on a choice adds the step or draws the wire', (tester) async {
+    final done = <String>[];
+    await show(tester, _onBoard(When(from: 'many', to: 'total', onPick: (answer) async {
+      done.add(answer);
+      return null;
+    })));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(done, ['no']);
+    await show(tester, _onBoard(NewStep(from: null, isAnswer: false, codeFor: _codeFor, onAdd: ({required name, required kind, required from}) async {
+      done.add('$name $kind');
+      return null;
+    })));
+    await tester.pump();
+    tester.testTextInput.enterText('weekly');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.pump();
+    expect(done, ['no', 'weekly python']);
+  });
+
   testWidgets('data gets the name of its file until somebody types another one', (tester) async {
     final added = <String>[];
     await show(tester, _onBoard(NewData(nameFor: (file) => file.split('/').last.split('.').first, onAdd: ({required name, required data}) async {

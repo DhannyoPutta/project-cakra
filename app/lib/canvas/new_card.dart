@@ -47,9 +47,9 @@ class _NewStepState extends State<NewStep> {
       words: 'Add step', isReady: _name.isNotEmpty, send: () => onAdd(name: _name, kind: _kind, from: source),
       builder: (context, send) => [
         NamedRow(words: 'Name', children: [NameField(value: _name, onType: (name) => setState(() => _name = name), isFirst: true, onEnter: send)]),
-        OneOf(words: 'What it is written in', all: _kinds, value: _kind, onPick: (kind) => setState(() => _kind = kind)),
+        OneOf(words: 'What it is written in', all: _kinds, value: _kind, onPick: (kind) => setState(() => _kind = kind), onEnter: send),
         if (from != null && isAnswer)
-          _Answer(words: 'Runs when `${from.step}` says', value: _answer, onPick: (answer) => setState(() => _answer = answer)),
+          _Answer(words: 'Runs when `${from.step}` says', value: _answer, onPick: (answer) => setState(() => _answer = answer), onEnter: send),
         _Small('${gets}Its code goes into `${codeFor(_name, _kind)}`.'),
       ],
     );
@@ -106,8 +106,8 @@ class _WhenState extends State<When> {
   @override
   Widget build(BuildContext context) => _Ask(
     words: 'Connect', isReady: true, send: () => widget.onPick(_answer),
-    builder: (context, _) => [
-      _Answer(words: '`${widget.to}` runs when `${widget.from}` says', value: _answer, onPick: (answer) => setState(() => _answer = answer), isFirst: true),
+    builder: (context, send) => [
+      _Answer(words: '`${widget.to}` runs when `${widget.from}` says', value: _answer, onPick: (answer) => setState(() => _answer = answer), isFirst: true, onEnter: send),
     ],
   );
 }
@@ -149,15 +149,16 @@ class _AskState extends State<_Ask> {
 
 /// A question with its answers beside it.
 class _Answer extends StatelessWidget {
-  const _Answer({required this.words, required this.value, required this.onPick, this.isFirst = false});
+  const _Answer({required this.words, required this.value, required this.onPick, required this.onEnter, this.isFirst = false});
   final String words, value;
   final ValueChanged<String> onPick;
+  final VoidCallback onEnter;
   final bool isFirst;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, room) => Row(spacing: Gaps.m, children: [
     ConstrainedBox(constraints: BoxConstraints(maxWidth: 0.6 * room.maxWidth), child: Named(words)),
-    OneOf(words: 'The answer', all: _answers, value: value, onPick: onPick, isFirst: isFirst),
+    OneOf(words: 'The answer', all: _answers, value: value, onPick: onPick, onEnter: onEnter, isFirst: isFirst),
   ]));
 }
 
