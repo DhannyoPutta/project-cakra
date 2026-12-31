@@ -86,6 +86,9 @@ class FakeSystem implements System {
   Future<void> openAddress(String address) async => _ask('address $address');
 
   @override
+  Future<void> openFolder(String path) async => _ask('show $path');
+
+  @override
   Future<Uint8List?> copiedPicture() async {
     _ask('picture');
     return picture;

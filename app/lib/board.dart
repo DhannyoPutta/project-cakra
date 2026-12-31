@@ -57,7 +57,7 @@ import 'views/views_tab.dart';
 class Board extends StatefulWidget {
   const Board({
     super.key, required this.at, required this.state, required this.server, required this.arranging, required this.hasTerminal, required this.isTelling, required this.leaving,
-    required this.isUnderTab,
+    required this.isUnderTab, this.onSettings,
   });
 
   /// The number of its tab.
@@ -73,6 +73,9 @@ class Board extends StatefulWidget {
   /// It puts in here what it does before its tab closes.
   final Map<int, Leave> leaving;
   final bool isUnderTab;
+
+  /// Opens the settings at the page for the terminal.
+  final VoidCallback? onSettings;
 
   @override
   State<Board> createState() => _BoardState();
@@ -102,6 +105,7 @@ class _BoardState extends State<Board> {
   void didUpdateWidget(Board old) {
     super.didUpdateWidget(old);
     if (!identical(old.state, widget.state)) desk.state = widget.state;
+    desk.hasTerminal = widget.hasTerminal;
   }
 
   @override
@@ -308,7 +312,7 @@ class _BoardState extends State<Board> {
       state: then ?? shown, runThis: desk.runThis, bar: bar, order: order, pick: desk.pick, changes: desk.changes, turn: desk.turns.turn, open: desk.open,
       edits: desk.edits, telling: desk.telling,
       others: Others(
-        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave), page: pageOf,
+        code: (step) => Code(step: step.name, edits: desk.edits, version: '${step.timesOfCode}'), story: _story, terminal: (onLeave) => Terminal(shell: desk.shell, onLeave: onLeave, onSettings: widget.onSettings), page: pageOf,
         scratchpad: (_) => then != null ? soft('The scratchpad works with the project as it is now. Click Back to now to use it.') : Scratchpad(state: shown, trying: desk.trying, onStep: (name) => desk.goTo(name, 'Result')),
         views: (_) => Scrolled.one(isText: true, then != null ? ViewsThen(key: ValueKey(then.past.id), state: then, cardOf: cardOf) : Views(viewing: desk.viewing, state: shown, chosen: step?.name, parts: cardParts)),
         history: (_) => Scrolled.one(isText: true, HistoryTab(history: history, state: shown, pictureOf: pictureOf)),

@@ -50,6 +50,9 @@ abstract interface class System {
   /// Opens a page there that our core gives once (`openPage` in `clean.dart`).
   Future<void> openOurs(String address);
 
+  /// Shows a folder of this computer in the program of the system for that.
+  Future<void> openFolder(String path);
+
   /// The picture in the clipboard as a PNG, or null. Some programs put one next to a copied text, so
   /// ask for the text first.
   Future<Uint8List?> copiedPicture();
@@ -162,6 +165,21 @@ class NativeSystem implements System {
 
   @override
   Future<void> openOurs(String address) async => await _browse(ourAddress(address) ?? (throw const Refusal('bad_address', 'This is no page of Cakrawala')));
+
+  @override
+  Future<void> openFolder(String path) async {
+    final folder = Directory(path);
+    // A program with the name of the folder must not start instead.
+    if (!folder.isAbsolute || !folder.existsSync()) throw const Refusal('no_folder', 'This folder is not there');
+    if (_isAway) return;
+    final (program, words) = Platform.isWindows ? ('${_said['SystemRoot'] ?? r'C:\Windows'}\\explorer.exe', [folder.path])
+        : (Platform.isMacOS ? '/usr/bin/open' : 'xdg-open', [folder.path]);
+    try {
+      await Process.start(program, words, mode: ProcessStartMode.detached);
+    } on ProcessException {
+      throw Refusal('no_program', 'Nothing here shows folders. It is ${folder.path}');
+    }
+  }
 
   @override
   Future<Uint8List?> copiedPicture() => _ask('picture', const []);

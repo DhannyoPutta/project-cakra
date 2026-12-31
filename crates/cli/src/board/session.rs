@@ -346,7 +346,7 @@ impl Session {
                 .unwrap_or_default(),
             ..Now::default()
         };
-        let terminal = Terminal::new(has_terminal.then(|| folder.clone()));
+        let terminal = Terminal::new(folder.clone(), has_terminal);
         Ok(Self {
             folder,
             engine: engine()?,

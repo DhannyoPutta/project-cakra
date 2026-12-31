@@ -21,6 +21,7 @@ mod places;
 mod proposals;
 mod question;
 mod session;
+mod settings;
 pub mod state;
 mod stories;
 mod tabs;
@@ -181,7 +182,9 @@ fn serve(
             (taken, _) => break taken.flatten(),
         }
     };
-    let tabs = Arc::new(Tabs::new(options.terminal));
+    // With a mistake in the settings there is none. The app says so once somebody opens them.
+    let chosen = || has_launcher && ask::settings().is_ok_and(|settings| settings.terminal);
+    let tabs = Arc::new(Tabs::new(options.terminal || chosen()));
     let leaving = end_with(&tabs)?;
     if let Some(folder) = folder {
         tabs.open(folder)?;
@@ -202,7 +205,7 @@ fn serve(
         started(&address);
         if has_launcher {
             // Only now, so that it hears how it went also if it closed its input at once.
-            leaving.end_with_the_input();
+            leaving.listen();
         }
         if let Some(mailbox) = mailbox {
             let tabs = Arc::clone(&tabs);
@@ -306,11 +309,11 @@ impl Leaving {
         true
     }
 
-    /// For a launcher that closes the input or crashes. Otherwise the runs would go on, and
-    /// nobody could see or stop them.
-    fn end_with_the_input(self: Arc<Self>) {
+    /// Hears what the launcher says about the settings, until it closes the input or crashes.
+    /// Then this ends too. Otherwise the runs would go on, and nobody could see or stop them.
+    fn listen(self: Arc<Self>) {
         thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            settings::answer(io::stdin().lock(), &self.tabs);
             self.leave();
         });
     }

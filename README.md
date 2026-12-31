@@ -43,7 +43,7 @@ Before an extreme step starts, `run` asks you. In a script nobody can answer, so
 cakrawala run --limit time=10min --limit memory=4GB
 ```
 
-What should hold for every project goes into `settings.toml` in your own folder. That is `~/.local/share/cakrawala` on Linux, `~/Library/Application Support/cakrawala` on macOS and `%LOCALAPPDATA%\cakrawala` on Windows:
+What should hold for every project is in the settings of the app, behind the gear. The app keeps it in `settings.toml`, which you can also write yourself, in your own folder. That is `~/.local/share/cakrawala` on Linux, `~/Library/Application Support/cakrawala` on macOS and `%LOCALAPPDATA%\cakrawala` on Windows:
 
 ```toml
 ask_from = "heavy"      # or light, medium, extreme, never

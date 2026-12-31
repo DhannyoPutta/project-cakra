@@ -31,8 +31,8 @@ pub struct Tabs {
     opening: Mutex<()>,
     arrangement: Mutex<Arrangement>,
     look: Mutex<Look>,
-    /// Whether the user wants terminals on the board.
-    has_terminal: bool,
+    /// Whether the user wants terminals on the board. Only changed while `opening` is held.
+    has_terminal: AtomicBool,
     /// Says that something changed in one of them, but not what.
     news: watch::Sender<()>,
     /// How many pages listen.
@@ -69,7 +69,7 @@ impl Tabs {
             opening: Mutex::default(),
             arrangement: Mutex::new(arrangement.unwrap_or_default()),
             look: Mutex::new(look.unwrap_or_default()),
-            has_terminal,
+            has_terminal: AtomicBool::new(has_terminal),
             news: watch::Sender::new(()),
             pages: AtomicUsize::new(0),
             is_over: AtomicBool::new(false),
@@ -93,7 +93,11 @@ impl Tabs {
             return Ok(at);
         }
         proposal::interrupted(folder);
-        let session = Arc::new(Session::new(folder, self.news.clone(), self.has_terminal)?);
+        let session = Arc::new(Session::new(
+            folder,
+            self.news.clone(),
+            self.has_terminal(),
+        )?);
         let at = {
             let mut open = lock(&self.open);
             // Looked at while `open` is held, so `leave` sees each one that got this far.
@@ -190,8 +194,33 @@ impl Tabs {
             "running": running.map(|tab| tab.session.brief()).collect::<Vec<_>>(),
             "wanted": { "at": open.wanted.0, "times": open.wanted.1 },
             "arrangement": *lock(&self.arrangement),
-            "has_terminal": self.has_terminal,
+            "has_terminal": self.has_terminal(),
         })
+    }
+
+    pub fn has_terminal(&self) -> bool {
+        self.has_terminal.load(Ordering::SeqCst)
+    }
+
+    /// Switches the terminals of all projects on, or off with everything that runs in them.
+    pub fn switch_terminals(&self, is_on: bool) {
+        // One that opens right now would keep what was.
+        let _alone = lock(&self.opening);
+        if self.has_terminal.swap(is_on, Ordering::SeqCst) == is_on {
+            return;
+        }
+        let sessions: Vec<_> = {
+            let open = lock(&self.open);
+            let all = open.tabs.iter().map(|tab| Arc::clone(&tab.session));
+            all.collect()
+        };
+        // Programs get a moment to end, all of them the same one.
+        thread::scope(|scope| {
+            for session in &sessions {
+                scope.spawn(|| session.terminal.switch(is_on));
+            }
+        });
+        self.news.send_replace(());
     }
 
     /// The projects in whose terminal a program runs, also if their tab is closed. Nobody is told

@@ -23,6 +23,21 @@ void main() {
     expect(await core.end, 7);
   });
 
+  test('the settings go through its input, and each answer to its question', () async {
+    final core = await Core.start(from: fake(r'''echo '{"door":1,"address":"http://127.0.0.1:1","key":"abc"}'
+read one; read two
+echo '{"id":2,"problem":"`time` must be more than 0"}'; echo 'hello'
+case "$one" in '{"id":1,"settings":{"time":null}}') echo '{"id":1,"settings":{"ask_from":"heavy"}}';; esac
+read three; exit 3'''));
+    final first = core.settings({'time': null}), second = core.settings({'time': '0 h'});
+    await expectLater(second, throwsA(isA<Refusal>().having((no) => no.message, 'message', '`time` must be more than 0')));
+    expect(await first, {'ask_from': 'heavy'});
+    // One that ends keeps nobody waiting.
+    await expectLater(core.settings(const {}), throwsA(isA<Refusal>().having((no) => no.error, 'error', 'trouble')));
+    expect(await core.end, 3);
+    await expectLater(core.settings(const {}), throwsA(isA<Refusal>()));
+  });
+
   test('without a core next to the app, nothing else is started', () {
     expect(program, throwsA(isA<Refusal>().having((no) => no.error, 'error', 'no_core')));
   });

@@ -12,7 +12,7 @@ import 'themes/light.dart';
 const themes = {'dark': dark, 'light': light};
 
 class Looks {
-  const Looks({required this.theme, required this.canvas});
+  const Looks({required this.theme, required this.canvas, this.size = 100});
 
   /// `dark`, `light` or `computer`.
   final String theme;
@@ -20,12 +20,17 @@ class Looks {
   /// Behind the cards in each theme: one of its `canvases`, or an own colour as `#rrggbb`.
   final Map<String, String> canvas;
 
-  Looks copy({String? theme, Map<String, String>? canvas}) => Looks(theme: theme ?? this.theme, canvas: {...this.canvas, ...?canvas});
+  /// How large everything is, in percent.
+  final int size;
+
+  Looks copy({String? theme, Map<String, String>? canvas, int? size}) =>
+      Looks(theme: theme ?? this.theme, canvas: {...this.canvas, ...?canvas}, size: size ?? this.size);
 
   /// What changed since `before`, as the core wants it.
-  Map<String, String> since(Looks before) => {
+  Map<String, Object> since(Looks before) => {
     if (theme != before.theme) 'theme': theme,
     for (final MapEntry(:key, :value) in canvas.entries) if (value != before.canvas[key]) key: value,
+    if (size != before.size) 'size': size,
   };
 }
 
@@ -38,8 +43,9 @@ Looks readLooks(Map<String, dynamic> said) {
     return _own.hasMatch(canvas) || all.containsKey(canvas) ? canvas : all.keys.first;
   }
 
-  final theme = said['theme'];
-  return Looks(theme: theme == 'light' || theme == 'computer' ? theme as String : 'dark', canvas: {'dark': canvasOf('dark'), 'light': canvasOf('light')});
+  final theme = said['theme'], size = said['size'];
+  return Looks(theme: theme == 'light' || theme == 'computer' ? theme as String : 'dark', canvas: {'dark': canvasOf('dark'), 'light': canvasOf('light')},
+    size: size is int ? size : 100);
 }
 
 /// The grid and the lines for an own colour, lighter or darker than it, whatever is easier to see.

@@ -6,6 +6,7 @@ import 'dart:ui' as ui show Image;
 
 import 'package:flutter/painting.dart' show Offset;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'canvas/cards.dart';
 import 'canvas/layout.dart' show saidOf;
@@ -58,7 +59,7 @@ typedef Cards = ({List<Step> steps, Map<String, Step> byName, List<Card> cards, 
 const Cards _none = (steps: [], byName: {}, cards: [], wires: []);
 
 class Desk extends Teller {
-  Desk(this.server, this._state, {required this.hasTerminal, required this.arranging, required this.isTelling}) {
+  Desk(this.server, this._state, {required bool hasTerminal, required this.arranging, required this.isTelling}) : _hasTerminal = hasTerminal {
     _hearAll([opened, runs, history, proposing, changes, turns, charting, trying, viewing, pictures, _picturesThen]);
     placing.addListener(_onMoved);
     isTelling.addListener(_again);
@@ -66,7 +67,24 @@ class Desk extends Teller {
   }
 
   final Server server;
-  final bool hasTerminal;
+
+  /// The user can switch it at any time.
+  bool get hasTerminal => _hasTerminal;
+  bool _hasTerminal;
+  set hasTerminal(bool next) {
+    if (next == _hasTerminal) return;
+    _hasTerminal = next;
+    if (next) {
+      // Whoever switches it on wants to see it, but still has the settings before them.
+      _seen = picking(_seen, 'Terminal', tabsWith(arranging.areas, 'Terminal'));
+    } else {
+      final old = _shell;
+      _shell = null;
+      // It shows until the next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+    }
+    tell();
+  }
 
   /// The same in all projects.
   final Arranging arranging;
@@ -107,8 +125,9 @@ class Desk extends Teller {
   late final viewing = Viewing(server, _viewsOf(_state.views), say: say);
   late final pictures = CardPictures(), _picturesThen = CardPictures();
 
-  /// Nothing if the core was started without terminals.
-  late final shell = hasTerminal ? ShellScreen(server) : null;
+  /// Nothing while the terminal is switched off.
+  ShellScreen? get shell => hasTerminal ? _shell ??= ShellScreen(server) : null;
+  ShellScreen? _shell;
 
   final _heard = <ChangeNotifier>[];
   void _hearAll(List<ChangeNotifier> all) {
@@ -545,7 +564,7 @@ class Desk extends Teller {
     for (final one in [placing..removeListener(_onMoved), ..._heard.reversed]) {
       one.dispose();
     }
-    shell?.dispose();
+    _shell?.dispose();
     edits.dispose();
     telling.dispose();
     toasts.dispose();

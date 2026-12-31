@@ -105,7 +105,8 @@ class Whole extends Door {
     followed.add(path);
     final news = StreamController<Event>();
     unawaited(signal?.over.then((_) => news.close()));
-    _news.add(news);
+    // What a shell says comes on lines of its own.
+    if (path.startsWith('/api/changes')) _news.add(news);
     return news.stream;
   }
 

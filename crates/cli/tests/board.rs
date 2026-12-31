@@ -1325,11 +1325,16 @@ fn the_look_is_remembered_for_all_projects_and_comes_with_the_page() {
     let look = json!({ "theme": "light", "dark": "Navy", "light": "#c3ccd8" });
     assert_eq!(board.post("/api/look", &look).status, 200);
     // What is no page asks for it.
-    assert_eq!(board.get("/api/look").json(), look);
+    let mut kept = look.clone();
+    kept["size"] = 100.into();
+    assert_eq!(board.get("/api/look").json(), kept);
+    assert_eq!(board.post("/api/look", &json!({ "size": 125 })).status, 200);
+    assert_eq!(board.get("/api/look").json()["size"], 125);
     for (field, value) in [
         ("theme", json!("pink")),
         ("light", json!("\"><script>")),
         ("dark", json!("#12")),
+        ("size", json!(5)),
         ("path", json!("../x")),
     ] {
         let mut wrong = look.clone();
@@ -3050,4 +3055,159 @@ fn a_board_in_a_terminal_goes_to_the_app_that_is_open() {
     assert!(output.contains("now a tab in the Cakrawala"), "{output}");
     assert!(output.contains("terminal was decided"), "{output}");
     assert!(!output.contains("Ctrl-C"), "{output}");
+}
+
+/// Starts it as an app does, and gives a way to ask about the settings.
+fn app(demo: &Demo) -> (std::process::Child, impl FnMut(Value) -> Value, Value) {
+    let folder = demo.folder.path().to_str().expect("text").to_owned();
+    let mut command = command(demo, &["board", "--launcher", &folder], false);
+    let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
+    let mut said = std::io::BufReader::new(child.stdout.take().expect("output"));
+    let mut input = child.stdin.take().expect("input");
+    let mut line = String::new();
+    said.read_line(&mut line).expect("a line");
+    let first = serde_json::from_str(&line).expect("JSON");
+    let ask = move |question: Value| {
+        writeln!(input, "{question}").expect("ask");
+        let mut line = String::new();
+        said.read_line(&mut line).expect("an answer");
+        serde_json::from_str(&line).expect("JSON")
+    };
+    (child, ask, first)
+}
+
+#[test]
+fn an_app_reads_and_changes_the_settings() {
+    let demo = small();
+    let file = demo.home.path().join("settings.toml");
+    let (_child, mut ask, _) = app(&demo);
+    let usual = ask(json!({ "id": 7, "settings": {} }));
+    assert_eq!(usual["id"], 7);
+    let settings = &usual["settings"];
+    assert_eq!(settings["ask_from"], "extreme");
+    assert_eq!(settings["terminal"], false);
+    assert!(
+        settings["time"].is_null() && settings["memory"].is_null(),
+        "{usual}"
+    );
+    assert!(settings["version"].is_string());
+    assert!(!file.exists(), "asking writes nothing");
+
+    let change =
+        json!({ "id": 8, "settings": { "ask_from": "heavy", "time": "2 h", "memory": "none" } });
+    let changed = ask(change);
+    assert_eq!(changed["settings"]["time"], "2 h", "{changed}");
+    let text = std::fs::read_to_string(&file).expect("the file");
+    assert!(
+        text.contains("ask_from = \"heavy\"") && text.contains("2 h"),
+        "{text}"
+    );
+    let back = ask(json!({ "id": 9, "settings": { "time": null } }));
+    assert!(
+        back["settings"]["time"].is_null() && back["settings"]["memory"] == "none",
+        "{back}"
+    );
+
+    // Nothing that is wrong gets into the file, and what is wrong there already is not touched.
+    let before = std::fs::read_to_string(&file).expect("the file");
+    let wrong = ask(json!({ "id": 10, "settings": { "time": "long" } }));
+    assert!(
+        wrong["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("`time`")),
+        "{wrong}"
+    );
+    assert!(ask(json!({ "id": 11, "limit": 1 }))["problem"].is_string());
+    assert_eq!(std::fs::read_to_string(&file).expect("the file"), before);
+    demo.set("ask = 1\n");
+    let broken = ask(json!({ "id": 12, "settings": { "time": "1 h" } }));
+    assert!(
+        broken["problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("settings.toml:1:")),
+        "{broken}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the file"),
+        "ask = 1\n"
+    );
+}
+
+/// Asks the core of an app, and gives the whole answer.
+fn call(said: &Value, line: &str, body: &Value) -> String {
+    let host = said["address"].as_str().expect("an address");
+    let host = host.strip_prefix("http://").expect("http");
+    let key = said["key"].as_str().expect("a key");
+    let body = match body {
+        Value::Null => String::new(),
+        body => body.to_string(),
+    };
+    let length = body.len();
+    let request = format!(
+        "{line} HTTP/1.1\r\nConnection: close\r\nHost: {host}\r\nCakrawala-Key: {key}\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
+    );
+    let mut stream = std::net::TcpStream::connect(host).expect("connect");
+    stream.write_all(request.as_bytes()).expect("ask");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    answer
+}
+
+/// Without a new start. The next start of an app has it too, but not a board for a browser.
+#[test]
+fn an_app_switches_the_terminal_on_and_off() {
+    let demo = small();
+    let (mut child, mut ask, said) = app(&demo);
+    let size = json!({ "columns": 80, "rows": 20 });
+    let open = || call(&said, "POST /api/at/1/terminal", &size);
+    assert!(open().contains("switched off"));
+    // Whoever only has the address cannot change that.
+    assert!(
+        call(&said, "POST /api/settings", &json!({ "terminal": true })).starts_with("HTTP/1.1 404")
+    );
+
+    let on = ask(json!({ "id": 1, "settings": { "terminal": true } }));
+    assert_eq!(on["settings"]["terminal"], true, "{on}");
+    assert!(call(&said, "GET /api/tabs", &json!(null)).contains(r#""has_terminal":true"#));
+    let opened = open();
+    assert!(opened.contains(r#""is_new":true"#), "{opened}");
+    let beat = "while true; do echo x >> beats; sleep 0.05; done &\r";
+    if cfg!(unix) {
+        let typed = call(
+            &said,
+            "POST /api/at/1/terminal/keys",
+            &json!({ "shell": 1, "text": beat }),
+        );
+        assert!(typed.starts_with("HTTP/1.1 200"), "{typed}");
+        let since = std::time::Instant::now();
+        while !demo.folder.path().join("beats").exists() {
+            assert!(since.elapsed() < LONG, "nothing ran");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    ask(json!({ "id": 2, "settings": { "terminal": false } }));
+    assert!(open().contains("switched off"));
+    assert!(call(&said, "GET /api/tabs", &json!(null)).contains(r#""has_terminal":false"#));
+    if cfg!(unix) {
+        let size = || {
+            std::fs::metadata(demo.folder.path().join("beats"))
+                .expect("beats")
+                .len()
+        };
+        let before = size();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(size(), before, "it still runs");
+    }
+
+    ask(json!({ "id": 3, "settings": { "terminal": true } }));
+    assert!(open().contains(r#""is_new":true"#));
+    drop(ask);
+    child.wait().expect("an end");
+    let (mut child, ask, said) = app(&demo);
+    assert!(call(&said, "GET /api/tabs", &json!(null)).contains(r#""has_terminal":true"#));
+    drop(ask);
+    child.wait().expect("an end");
+    let board = Board::start(&demo, false);
+    assert_eq!(board.get("/api/tabs").json()["has_terminal"], false);
 }

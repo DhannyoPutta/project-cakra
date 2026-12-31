@@ -24,6 +24,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
 | `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. No system draws a bar above ours (`own_frame.dart`, and `frame` in each runner). |
+| `lib/settings/` | The settings of the user, for all projects. They go through the input of the core and not through the door. |
 | `lib/tabs/` | The row on top: the tabs, the logo, and the buttons of the window (`window_row.dart`). |
 | `tool/` | Checks the licences, and measures how smoothly a chart with very many points moves. |
 | `viewer/` | The closed viewer, which shows pages that a step made on Windows. |

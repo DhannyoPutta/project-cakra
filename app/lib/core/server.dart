@@ -117,7 +117,7 @@ class Server {
 Future<void> keepArrangement(Door door, Json arrangement) => door.post('/api/areas', arrangement);
 
 /// Remembers what changed of how the app looks, for all projects.
-Future<void> keepLooks(Door door, Map<String, String> changed) => door.post('/api/look', changed);
+Future<void> keepLooks(Door door, Map<String, Object> changed) => door.post('/api/look', changed);
 
 /// How the app looks. The core has the last word, because the web page can change it too.
 Future<Json> fetchLooks(Door door) async => await door.get('/api/look');
