@@ -3,6 +3,7 @@
 // `SEE=/some/folder flutter test …` writes the pictures there. Without it, none is written.
 
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:cakrawala_app/look/wear.dart';
@@ -51,3 +52,22 @@ Future<void> see(WidgetTester tester, String name) async {
     File('$folder/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
   });
 }
+
+/// The colours that show now in this part of the window.
+Future<Set<Color>> coloursIn(WidgetTester tester, Rect part) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first), all = <Color>{};
+  await tester.runAsync(() async {
+    final image = await boundary.toImage(), bytes = (await image.toByteData())!;
+    for (var y = part.top.ceil(); y < part.bottom.floor(); y++) {
+      for (var x = part.left.ceil(); x < part.right.floor(); x++) {
+        final dot = bytes.getUint32((y * image.width + x) * 4);
+        all.add(Color((dot & 0xff) << 24 | dot >> 8));
+      }
+    }
+    image.dispose();
+  });
+  return all;
+}
+
+/// How bright the brightest of them is, from 0 to 1. Thin letters never get all of their colour.
+double brightest(Set<Color> all) => all.map((one) => one.g).reduce(max);

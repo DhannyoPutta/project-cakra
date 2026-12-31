@@ -133,7 +133,7 @@ class Canvas extends StatefulWidget {
 
 /// A press on the board that is still going on. `grip` is where on the card it is.
 class _Press {
-  _Press(this.start, {this.pointer, this.name, this.grip = Offset.zero, this.point, this.fold}) : before = start;
+  _Press(this.start, {this.pointer, this.name, this.grip = Offset.zero, this.point, this.fold, this.isOnlyDrag = false}) : before = start;
   final Offset start, grip;
 
   /// Another finger is not the one that holds it. Of a chart, something else knows that.
@@ -143,6 +143,9 @@ class _Press {
   Offset before;
   bool isDrag = false;
 }
+
+  /// The middle button and Space do nothing without a drag.
+  final bool isOnlyDrag;
 
 @visibleForTesting
 class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
@@ -345,7 +348,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     if (_turnedAt case final turned? when (at - turned).distance < _unsteady) return;
     if (_isSpaceDown) _isSpaceUsed = true;
     // The middle button and Space move the board, also if that starts on a card.
-    if (!isPrimary || _isSpaceDown) return _take(_Press(at, pointer: event.pointer));
+    if (!isPrimary || _isSpaceDown) return _take(_Press(at, pointer: event.pointer, isOnlyDrag: true));
     if (widget.turning != null) _seeNear(at);
     final point = widget.editing == null ? null : scene.pointAt(at), name = point?.step ?? scene.cardAt(at);
     final fold = point == null && widget.onFold != null ? scene.foldAt(at) : null;
@@ -398,7 +401,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     final press = _press;
     if (press == null) return;
     _moveTo(at);
-    final _Press(:point, :name, :fold, :isDrag, :start) = press;
+    final _Press(:point, :name, :fold, :isDrag, :start, :isOnlyDrag) = press;
     final aim = scene.aimAt(at), landing = scene.drag?.landing.topLeft;
     _end();
     if (point != null && isDrag) {
@@ -415,15 +418,13 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     } else if (name != null) {
       scene.picked = null;
       _pick(name);
-    } else {
+    } else if (!isOnlyDrag) {
       _pressEmpty(start);
     }
     _setCursor(at);
   }
 
   void _pressEmpty(Offset at) {
-    // The middle button does nothing without a drag, and neither does Space.
-    if (_isSpaceDown || scene.cardAt(at) != null) return;
     final note = scene.noteAt(at), wire = widget.editing != null && note == null ? scene.wireNear(at) : null;
     scene.picked = wire;
     if (note != null) widget.telling?.onOpen(note);

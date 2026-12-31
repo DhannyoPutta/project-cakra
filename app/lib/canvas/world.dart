@@ -245,8 +245,6 @@ class World {
       ..save()
       ..translate(at.dx, at.dy)
       ..drawRRect(RRect.fromRectAndRadius(box, const Radius.circular(Shapes.round)), Paint()..color = colours.card);
-    final fold = !isFar && card.name == scene.overFold && !scene.isHolding ? foldOf(card) : null;
-    if (fold != null) canvas.drawRect(Rect.fromLTWH(1, fold.top + 1, card.size.width - 2, fold.height - 1), Paint()..color = colours.hover);
     final isChosen = card.name == scene.chosen || card.name == scene.target, isFailed = card.foot.tone == 'extreme';
     frame(canvas, box, isChosen || isFailed ? Shapes.lineChosen : Shapes.line, isChosen ? colours.main : isFailed ? colours.extreme : look.canvas.edge);
     // Larger than it is, the image would not be sharp, and then there are few cards.
@@ -259,6 +257,7 @@ class World {
 
 /// Around the card that has the keyboard.
 void paintRing(Canvas canvas, Rect box, Color colour) => canvas.drawRRect(
+    if (!isFar && card.name == scene.overFold && !scene.isHolding) drawFoldOver(canvas, card, look);
   RRect.fromRectAndRadius(box.inflate(1.5 * Shapes.focus), const Radius.circular(Shapes.round + 1.5 * Shapes.focus)),
   _stroke(colour, Shapes.focus),
 );

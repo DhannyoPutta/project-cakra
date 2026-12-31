@@ -8,6 +8,7 @@ import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/far.dart';
 import 'package:cakrawala_app/parts/press.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' hide Canvas, Flow, View;
 import 'package:flutter_test/flutter_test.dart';
@@ -179,6 +180,46 @@ void main() {
     expect([opened, tester.bed.chosen], [['daily'], null]);
     await tester.tap(find.text('Stories: on'));
     expect(turned, [false]);
+  });
+
+  testWidgets('the middle button moves the board and clicks nothing', (tester) async {
+    final opened = <String>[], heard = Heard();
+    await tester.open(Bed(flow: cafeFlow(), editing: heard.editing(), telling: (stories: const {'daily': 'Adds the sales.'}, isOn: true, onTurn: (_) {}, onOpen: opened.add)));
+    Future<void> press(Offset at) async {
+      final hand = await tester.grab(at, buttons: kMiddleMouseButton);
+      await hand.up();
+      await tester.pump();
+    }
+    await press(tester.inWindow(tester.scene.notes['daily']!.center));
+    expect(opened, isEmpty);
+    final way = tester.scene.ways.values.first.points, wire = tester.inWindow(middleOf(way));
+    await press(wire);
+    expect(tester.scene.picked, null);
+    await tester.click(wire);
+    final picked = tester.scene.picked;
+    expect(picked, isNotNull);
+    await press(tester.inWindow(tester.scene.notes['daily']!.center));
+    expect(tester.scene.picked, picked);
+  });
+
+  testWidgets('the line that opens the settings gets stronger words under the pointer', (tester) async {
+    await tester.open(Bed(flow: cafeFlow(), onFold: (_) {}));
+    final (:top, :height) = foldOf(tester.scene.byName['forecast']!)!;
+    final colours = Look.of(tester.element(find.byType(Canvas))).colours;
+    // Only the words at the left, because the number of changes at the right is always strong.
+    final words = Rect.fromLTWH(24, top + 4, 60, height - 8).shift(tester.inWindow(tester.placeOf('forecast')));
+    final calm = brightest(await coloursIn(tester, words));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: words.center);
+    await mouse.moveTo(words.center + const Offset(1, 0));
+    await tester.pump();
+    final over = await coloursIn(tester, words);
+    expect(over, contains(colours.hover));
+    expect(brightest(over), greaterThan(calm + 0.1));
+    await see(tester, 'over the settings');
+    await mouse.moveTo(Offset.zero);
+    await tester.pump();
+    expect(brightest(await coloursIn(tester, words)), calm);
   });
 
   testWidgets('settings open with a click or a key, and a second quick click is not for what is there now', (tester) async {

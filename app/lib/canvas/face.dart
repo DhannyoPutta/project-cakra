@@ -94,7 +94,7 @@ void drawPoint(Canvas canvas, String shape, Offset at, Look look) {
 
 const _signs = {'less': Signs.less, 'greater': Signs.greater, 'hide': Signs.hide, 'open': Signs.hide, 'folded': Signs.forward, 'tick': Signs.tick};
 
-void _drawSign(Canvas canvas, CardSign sign, Look look) {
+void _drawSign(Canvas canvas, CardSign sign, Look look, {Color? colour}) {
   const scale = signSize / 16;
   final isSolid = sign.kind == 'less' || sign.kind == 'greater', isFold = sign.kind == 'open' || sign.kind == 'folded', colours = look.colours;
   canvas
@@ -104,11 +104,31 @@ void _drawSign(Canvas canvas, CardSign sign, Look look) {
     ..drawPath(
       pathOf(_signs[sign.kind]!),
       Paint()
-        ..color = sign.kind == 'tick' ? colours.onMain : sign.isChanged && !isSolid ? colours.text : colours.soft
+        ..color = colour ?? (sign.kind == 'tick' ? colours.onMain : sign.isChanged && !isSolid ? colours.text : colours.soft)
         ..style = isSolid ? PaintingStyle.fill : PaintingStyle.stroke
         ..strokeWidth = (isFold ? Shapes.lineSign : Shapes.lineSignSmall) / scale,
     )
     ..restore();
+}
+
+/// The words of the line that opens the settings.
+void _drawFold(_Pen pen, Card card, double top, Color colour) {
+  final look = pen.look, words = look.words(size: Fonts.small, line: 29, colour: colour);
+  pen
+    ..left(foldWords(card.knobs), words, 29, top)
+    ..right(changedWords(card.knobs.where((knob) => knob.isSet).length), words.copyWith(color: look.colours.text), card.size.width - _side, top);
+}
+
+/// That line under the pointer, over the calm one.
+void drawFoldOver(Canvas canvas, Card card, Look look) {
+  if (foldOf(card) case (:final top, :final height)?) {
+    final colours = look.colours, box = Rect.fromLTWH(1, top + 1, card.size.width - 2, height - 1);
+    canvas
+      ..drawRect(box, Paint()..color = colours.card)
+      ..drawRect(box, Paint()..color = colours.hover);
+    _drawFold(_Pen(canvas, look), card, top + 1, colours.text);
+    _drawSign(canvas, signsOf(card).first, look, colour: colours.text);
+  }
 }
 
 /// All words of a card up close, and what else is on it. `picture` is that of its result.
@@ -152,10 +172,7 @@ void drawFace(Canvas canvas, Card card, Look look, ui.Image? picture) {
   final line = Paint()..color = colours.edge;
   if (foldOf(card) case (:final top, height: _)?) {
     canvas.drawRect(Rect.fromLTWH(1, top, width - 2, Shapes.line), line);
-    final words = soft.copyWith(height: 29 / Fonts.small);
-    pen
-      ..left(foldWords(card.knobs), words, 29, top + 1)
-      ..right(changedWords(card.knobs.where((knob) => knob.isSet).length), words.copyWith(color: colours.text), right, top + 1);
+    _drawFold(pen, card, top + 1, colours.soft);
     if (card.isOpen) _drawKnobs(pen, card, soft);
     for (final sign in signsOf(card)) {
       _drawSign(canvas, sign, look);
