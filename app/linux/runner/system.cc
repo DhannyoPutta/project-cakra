@@ -89,28 +89,15 @@ void OnPicture(GtkClipboard*, GdkPixbuf* picture, gpointer data) {
   Give(call, is_there ? fl_value_new_uint8_list(reinterpret_cast<uint8_t*>(bytes), length) : fl_value_new_null());
 }
 
-// A picture that this app copied, until another program copies something.
-struct Copied {
-  GBytes* picture;
-  // The same as SVG, or nothing.
-  GBytes* drawing;
-};
-
-enum { kPicture, kDrawing };
-
-void OnPaste(GtkClipboard*, GtkSelectionData* data, guint which, gpointer all) {
-  const auto* copied = static_cast<const Copied*>(all);
+// Gives a picture that this app copied.
+void OnPaste(GtkClipboard*, GtkSelectionData* data, guint, gpointer picture) {
   gsize length = 0;
-  const auto* bytes = static_cast<const guchar*>(g_bytes_get_data(which == kDrawing ? copied->drawing : copied->picture, &length));
+  const auto* bytes = static_cast<const guchar*>(g_bytes_get_data(static_cast<GBytes*>(picture), &length));
   gtk_selection_data_set(data, gtk_selection_data_get_target(data), 8, bytes, static_cast<gint>(length));
 }
 
-void OnOther(GtkClipboard*, gpointer all) {
-  auto* copied = static_cast<Copied*>(all);
-  g_bytes_unref(copied->picture);
-  g_clear_pointer(&copied->drawing, g_bytes_unref);
-  delete copied;
-}
+// Another program copied something.
+void OnOther(GtkClipboard*, gpointer picture) { g_bytes_unref(static_cast<GBytes*>(picture)); }
 
 GBytes* BytesOf(FlValue* list, size_t at) {
   FlValue* one = fl_value_get_list_value(list, at);
@@ -118,13 +105,11 @@ GBytes* BytesOf(FlValue* list, size_t at) {
   return g_bytes_new(fl_value_get_uint8_list(one), fl_value_get_length(one));
 }
 
-void Copy(FlMethodCall* call, GBytes* picture, GBytes* drawing) {
-  GtkTargetEntry kinds[] = {{const_cast<char*>("image/png"), 0, kPicture}, {const_cast<char*>("image/svg+xml"), 0, kDrawing}};
-  const guint count = drawing == nullptr ? 1 : 2;
+void Copy(FlMethodCall* call, GBytes* picture) {
+  GtkTargetEntry kind = {const_cast<char*>("image/png"), 0, 0};
   GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-  auto* copied = new Copied{picture, drawing};
-  if (!gtk_clipboard_set_with_data(clipboard, kinds, count, OnPaste, OnOther, copied)) {
-    OnOther(clipboard, copied);
+  if (!gtk_clipboard_set_with_data(clipboard, &kind, 1, OnPaste, OnOther, picture)) {
+    g_bytes_unref(picture);
     fl_method_call_respond_error(call, "not_copied", "The clipboard did not take it", nullptr, nullptr);
     return;
   }
@@ -203,7 +188,7 @@ void OnCall(FlMethodChannel*, FlMethodCall* call, gpointer) {
   } else if (strcmp(name, "picture") == 0) {
     gtk_clipboard_request_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), OnPicture, g_object_ref(call));
   } else if (strcmp(name, "copy") == 0) {
-    Copy(call, BytesOf(with, 0), BytesOf(with, 1));
+    Copy(call, BytesOf(with, 0));
   } else if (strcmp(name, "mark") == 0) {
     gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_PRIMARY), Words(with, 0), -1);
     Give(call, fl_value_new_null());

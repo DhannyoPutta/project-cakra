@@ -223,8 +223,7 @@ void System::Answer(const std::string& name, const EncodableList& with, Result& 
     if (!Browse(*Words(with, 0))) return result.Error("no_browser", "No browser could be started");
     result.Success();
   } else if (name == "copy") {
-    const auto* drawing = std::get_if<std::vector<uint8_t>>(&with.at(1));
-    const DWORD why = CopyPicture(window_, std::get<std::vector<uint8_t>>(with.at(0)), drawing == nullptr ? std::vector<uint8_t>{} : *drawing);
+    const DWORD why = CopyPicture(window_, std::get<std::vector<uint8_t>>(with.at(0)));
     if (why != 0) return result.Error("not_copied", "The clipboard did not take it (" + std::to_string(why) + ")");
     result.Success();
   } else if (name == "picture") {

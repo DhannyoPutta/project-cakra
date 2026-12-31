@@ -62,12 +62,12 @@ class FakeSystem implements System {
   }
 
   /// What was copied last.
-  ({Uint8List png, Uint8List? drawing})? copied;
+  Uint8List? copied;
 
   @override
-  Future<void> copyPicture(Uint8List png, {Uint8List? drawing}) async {
+  Future<void> copyPicture(Uint8List png) async {
     _ask('copy');
-    copied = (png: png, drawing: drawing);
+    copied = png;
   }
 
   @override

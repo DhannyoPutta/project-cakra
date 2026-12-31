@@ -119,11 +119,10 @@ void main() {
     expect(File(at('real.csv')).readAsStringSync(), 'before');
   }, skip: Platform.isWindows ? 'only an administrator can make links there' : false);
 
-  test('a picture goes to the clipboard as a PNG, and a drawing also as it is', () async {
-    final asked = answer((_) => null), png = Uint8List.fromList([1]), svg = Uint8List.fromList([2]);
+  test('a picture goes to the clipboard as a PNG', () async {
+    final asked = answer((_) => null), png = Uint8List.fromList([1]);
     await native.copyPicture(png);
-    await native.copyPicture(png, drawing: svg);
-    expect(asked, [isMethodCall('copy', arguments: [png, null]), isMethodCall('copy', arguments: [png, svg])]);
+    expect(asked, [isMethodCall('copy', arguments: [png])]);
   });
 
   test('a name fits every system', () {

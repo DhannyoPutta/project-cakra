@@ -6,7 +6,6 @@
 // Each line in `do.txt` is one of the calls below. What came of it is the next line in `says.txt`.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:cakrawala_app/core/door.dart';
@@ -30,7 +29,7 @@ Future<Object?> _do(Core? core, String line) async {
     case 'save': return system.saveFile('Save as', name: about, bytes: () => File(Platform.resolvedExecutable).readAsBytes().then((all) => all.sublist(0, 1000)));
     case 'address': await system.openAddress(about);
     case 'picture': return (await system.copiedPicture())?.take(8).toList();
-    case 'copy': await system.copyPicture(File(about).readAsBytesSync(), drawing: utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    case 'copy': await system.copyPicture(File(about).readAsBytesSync());
     case 'mark': system.keepMarked(about);
     case 'marked': return system.marked();
     case 'pictures': return (await system.choosePictures(about))?.map((one) => one.length).toList();

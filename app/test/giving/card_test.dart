@@ -47,7 +47,7 @@ void main() {
       final system = useFakeSystem(choice: '/c.png');
       await put(tester, theme: theme);
       await use(tester, 'Copy the chart, the card Cups');
-      final image = await read(tester, system.copied!.png);
+      final image = await read(tester, system.copied!);
       expect((image.width, image.height), (400, 200));
       expect(toasts.said, 'Copied the picture.');
       final first = (await tester.runAsync(() async => (await image.toByteData())!.buffer.asUint8List(0, 4)))!, card = themes[theme]!.colours.card;

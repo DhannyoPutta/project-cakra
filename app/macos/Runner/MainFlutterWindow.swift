@@ -113,7 +113,7 @@ class MainFlutterWindow: NSWindow {
     case "picture":
       result(picture().map { FlutterStandardTypedData(bytes: $0) })
     case "copy":
-      copy((with[0] as? FlutterStandardTypedData)?.data, drawing: (with[1] as? FlutterStandardTypedData)?.data, result)
+      copy((with[0] as? FlutterStandardTypedData)?.data, result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -160,11 +160,11 @@ class MainFlutterWindow: NSWindow {
     }
   }
 
-  // As a PNG, and a drawing as SVG too. The Mac makes a TIFF of the PNG for programs that want one.
-  private func copy(_ picture: Data?, drawing: Data?, _ result: @escaping FlutterResult) {
-    let board = NSPasteboard.general, svg = NSPasteboard.PasteboardType(UTType.svg.identifier)
-    board.declareTypes(drawing == nil ? [.png] : [.png, svg], owner: nil)
-    guard let picture, board.setData(picture, forType: .png), drawing.map({ board.setData($0, forType: svg) }) ?? true else {
+  // As a PNG. The Mac makes a TIFF of the PNG for programs that want one.
+  private func copy(_ picture: Data?, _ result: @escaping FlutterResult) {
+    let board = NSPasteboard.general
+    board.declareTypes([.png], owner: nil)
+    guard let picture, board.setData(picture, forType: .png) else {
       return result(FlutterError(code: "not_copied", message: "The clipboard did not take it", details: nil))
     }
     result(nil)

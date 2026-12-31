@@ -33,9 +33,9 @@ abstract interface class System {
   /// Writes it there, all of it or nothing (`saving.dart`).
   Future<void> writeFile(String path, Stream<List<int>> bytes);
 
-  /// Puts a picture on the clipboard, so that other programs can paste it. `drawing` is the same one as SVG,
-  /// for those that take that too.
-  Future<void> copyPicture(Uint8List png, {Uint8List? drawing});
+  /// Puts a picture on the clipboard, so that other programs can paste it. Never the SVG of a drawing: that is a
+  /// file of a stranger, and the other program may do what it says.
+  Future<void> copyPicture(Uint8List png);
 
   /// Lets the user choose one or more pictures, and reads them. The core still looks at what is in
   /// them. Without SVG, because that can have a program in it.
@@ -149,7 +149,7 @@ class NativeSystem implements System {
   Future<void> writeFile(String path, Stream<List<int>> bytes) => writeWhole(path, bytes);
 
   @override
-  Future<void> copyPicture(Uint8List png, {Uint8List? drawing}) => _ask('copy', [png, drawing]);
+  Future<void> copyPicture(Uint8List png) => _ask('copy', [png]);
 
   @override
   Future<List<Uint8List>?> choosePictures(String title) async {

@@ -69,7 +69,7 @@ bool Put(UINT format, const std::vector<uint8_t>& bytes) {
 
 }  // namespace
 
-DWORD CopyPicture(HWND window, const std::vector<uint8_t>& png, const std::vector<uint8_t>& drawing) {
+DWORD CopyPicture(HWND window, const std::vector<uint8_t>& png) {
   UINT width = 0, height = 0;
   std::vector<uint8_t> points;
   const HRESULT read = PointsOf(png, &width, &height, &points);
@@ -80,8 +80,7 @@ DWORD CopyPicture(HWND window, const std::vector<uint8_t>& png, const std::vecto
   for (int go = 0; go < 10 && !(is_open = OpenClipboard(window) != FALSE); go++) Sleep(10);
   if (!is_open) return GetLastError();
   // The best one comes first, because some programs take the first that they know.
-  const bool is_there = EmptyClipboard() != FALSE && (drawing.empty() || Put(RegisterClipboardFormatW(L"image/svg+xml"), drawing)) &&
-                        Put(RegisterClipboardFormatW(L"PNG"), png) && Put(CF_DIB, bitmap);
+  const bool is_there = EmptyClipboard() != FALSE && Put(RegisterClipboardFormatW(L"PNG"), png) && Put(CF_DIB, bitmap);
   const DWORD why = is_there ? 0 : GetLastError();
   CloseClipboard();
   return why;
