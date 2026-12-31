@@ -20,6 +20,7 @@ mod sample;
 mod scope;
 mod sift;
 mod size;
+mod spread;
 pub(crate) mod table;
 mod texts;
 mod weigh;
@@ -31,6 +32,7 @@ pub use draw::{Across, At, Drawing, Drawn};
 pub use figure::Showing;
 pub use peek::{Start, Wanted};
 pub use sift::{Filter, Listed, Listing, Sift, Sort};
+pub use spread::{Spread, Spreading};
 pub use write::{Form, Writing, Written};
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +79,7 @@ enum Request {
     /// The row of one point of it.
     Row(Showing, (f64, f64)),
     List(Listing),
+    Spread(Spreading),
     /// Everything of a table, in parts.
     Write(Writing),
 }
@@ -90,6 +93,7 @@ impl Request {
             | Self::Show(_)
             | Self::Row(..)
             | Self::List(_)
+            | Self::Spread(_)
             | Self::Write(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
@@ -115,7 +119,7 @@ fn is_on_web(input: &JobInput) -> bool {
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
 /// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, `Figure` for `Show`, a list of
-/// `Said` for `Row`, `Listed` for `List`, or
+/// `Said` for `Row`, `Listed` for `List`, `Spread` for `Spread`, or
 /// `Written` for `Write`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 

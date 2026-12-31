@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use super::{
-    Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Showing, Start, TOO_LONG,
-    Wanted, Weighed, Writing, Written,
+    Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Showing, Spread, Spreading,
+    Start, TOO_LONG, Wanted, Weighed, Writing, Written,
 };
 use crate::budget::after;
 use crate::complexity::Work;
@@ -291,6 +291,10 @@ impl Duck {
     }
 
     /// Reads which values a column has.
+    pub fn spread(&self, wanted: Spreading, stop: &AtomicBool) -> Result<Spread, Failure> {
+        self.look(&Request::Spread(wanted), stop)
+    }
+
     pub fn list(&self, wanted: Listing, stop: &AtomicBool) -> Result<Listed, Failure> {
         self.look(&Request::List(wanted), stop)
     }

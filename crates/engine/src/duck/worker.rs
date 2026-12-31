@@ -22,6 +22,7 @@ use super::figure;
 use super::kind;
 use super::peek;
 use super::sift;
+use super::spread;
 use super::write;
 use super::{Answer, Line, Reply, Request};
 use crate::choice;
@@ -65,6 +66,12 @@ pub fn main() -> ExitCode {
             );
         }
         Request::List(wanted) => tell(0, sift::list(&wanted).and_then(|listed| as_json(&listed))),
+        Request::Spread(wanted) => {
+            tell(
+                0,
+                spread::spread(&wanted).and_then(|spread| as_json(&spread)),
+            );
+        }
         Request::Weigh { steps, one_by_one } => {
             limit_memory();
             let begin = |step| say(&Line::Started(step));

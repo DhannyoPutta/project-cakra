@@ -95,6 +95,14 @@ fn a_table_is_sorted_and_filtered_as_a_whole() {
             ])
         );
         assert_eq!(values("id")["values"], Value::Null);
+        let path = format!("/api/at/1/steps/{step}/spread");
+        let spread = board.post(&path, &json!({})).json();
+        let column = |name: &str| {
+            let mut all = spread["columns"].as_array().expect("columns").iter();
+            all.find(|one| one["name"] == name).expect(name).clone()
+        };
+        assert_eq!(column("id")["is"], "number", "{spread}");
+        assert_eq!(column("shop")["is"], "value");
     }
     let odd = json!({ "sift": { "sort": { "column": "nobody", "down": false } } });
     let reply = board.post("/api/at/1/steps/visits/rows", &odd);

@@ -184,6 +184,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/copy", post(copied))
         .route("/steps/{step}/csv", post(csv))
         .route("/steps/{step}/values", post(values))
+        .route("/steps/{step}/spread", post(spread))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
         .route("/steps/{step}/style", get(style))
@@ -1122,6 +1123,21 @@ async fn values(
     let read = move |session: &Session, stop: &AtomicBool| {
         past::scene(session, past, |scene| {
             parts::values(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
+}
+
+async fn spread(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<parts::OfTable>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            parts::spread(scene, &step, wanted, stop)
         })
     };
     here.read_or_stop(read).await.map(Json)

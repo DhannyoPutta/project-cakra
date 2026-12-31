@@ -15,7 +15,7 @@ use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
 use cakrawala_engine::duck::{
-    Drawing, Drawn, Duck, Form, Listing, Showing, Sift, Start, Wanted, Writing,
+    Drawing, Drawn, Duck, Form, Listing, Showing, Sift, Spreading, Start, Wanted, Writing,
 };
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
@@ -320,6 +320,35 @@ pub fn values(
     let listed = scene.engine.list(listing, stop);
     let listed = listed.map_err(failed)?;
     Ok(json!({ "values": listed }))
+}
+
+/// The table whose columns somebody wants to know.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfTable {
+    result: Option<String>,
+    pub past: Option<i64>,
+    #[serde(default)]
+    knows: bool,
+}
+
+/// What all columns of a table are like.
+pub fn spread(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: OfTable,
+    stop: &AtomicBool,
+) -> Result<Value, No> {
+    let store = Store::new(scene.folder);
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
+    let source = table_of(scene, step, wanted.result.as_deref())?;
+    if !wanted.knows
+        && let Some(asks) = asks_before(scene.engine, &source, stop)
+    {
+        return Ok(json!({ "asks": asks }));
+    }
+    let spread = scene.engine.spread(Spreading { source }, stop);
+    Ok(json!(spread.map_err(failed)?))
 }
 
 /// A table that somebody wants as text, with its order and filters.
