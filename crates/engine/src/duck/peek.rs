@@ -5,7 +5,7 @@ use duckdb::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::sift::Sift;
-use super::worker::{Sources, check_saved, columns, name, open, quote};
+use super::worker::{columns, name, open_only, quote};
 use crate::run::{Failure, Source};
 
 /// Counting the rows of a text file reads all of it, so larger ones are not counted.
@@ -51,30 +51,13 @@ pub struct Start {
 }
 
 pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
-    let duckdb = open()?;
-    let mut sources = Sources {
-        duckdb: &duckdb,
-        allowed: Vec::new(),
-        folders: Vec::new(),
-        saved: std::collections::BTreeMap::new(),
-    };
-    let from = sources.from(&wanted.source)?;
     // One thread, because others would read on while the first rows are there already. To sort
     // or filter, all of them are needed.
     let threads = match wanted.sift.is_empty() {
         true => "SET threads = 1;",
         false => "",
     };
-    duckdb.execute_batch(&format!(
-        "{threads}
-         SET allowed_paths = [{}];
-         SET enable_external_access = false;
-         SET lock_configuration = true;",
-        sources.allowed.join(", ")
-    ))?;
-    for database in sources.saved.values() {
-        check_saved(&duckdb, database)?;
-    }
+    let (duckdb, from) = open_only(&wanted.source, threads)?;
     let from = format!("FROM {from}");
     let all = columns(&duckdb, &from)?;
     let picked = pick(&all, &wanted.columns)?;
@@ -137,13 +120,13 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
     })
 }
 
-struct Sifted {
+pub(super) struct Sifted {
     /// Where the rows come from, and in which order.
-    rows: String,
+    pub rows: String,
     condition: Option<String>,
 }
 
-fn sifted(
+pub(super) fn sifted(
     duckdb: &Connection,
     sift: &Sift,
     all: &[(String, String)],

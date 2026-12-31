@@ -24,12 +24,14 @@ pub(crate) mod table;
 mod texts;
 mod weigh;
 pub mod worker;
+mod write;
 
 pub use child::Duck;
 pub use draw::{Across, At, Drawing, Drawn};
 pub use figure::Showing;
 pub use peek::{Start, Wanted};
 pub use sift::{Filter, Listed, Listing, Sift, Sort};
+pub use write::{Form, Writing, Written};
 
 use serde::{Deserialize, Serialize};
 
@@ -75,13 +77,20 @@ enum Request {
     /// The row of one point of it.
     Row(Showing, (f64, f64)),
     List(Listing),
+    /// Everything of a table, in parts.
+    Write(Writing),
 }
 
 impl Request {
     fn uses_network(&self) -> bool {
         match self {
             Self::RemoteVersion(_) => true,
-            Self::Peek(_) | Self::Draw(_) | Self::Show(_) | Self::Row(..) | Self::List(_) => false,
+            Self::Peek(_)
+            | Self::Draw(_)
+            | Self::Show(_)
+            | Self::Row(..)
+            | Self::List(_)
+            | Self::Write(_) => false,
             Self::Weigh { steps, .. } => steps.iter().flat_map(|step| &step.inputs).any(is_on_web),
             Self::Run(jobs) => {
                 let steps = jobs.iter().flat_map(|job| &job.steps);
@@ -106,8 +115,8 @@ fn is_on_web(input: &JobInput) -> bool {
 
 /// The worker's answer: a version for `RemoteVersion`, and `Weighed` as JSON for
 /// `Weigh`, `Start` for `Peek`, `Drawn` for `Draw`, `Figure` for `Show`, a list of
-/// `Said` for `Row`, or
-/// `Listed` for `List`. `Run` answers with `None`.
+/// `Said` for `Row`, `Listed` for `List`, or
+/// `Written` for `Write`. `Run` answers with `None`.
 type Reply = Result<Option<String>, Failure>;
 
 /// One line of JSON on the worker's standard output.
@@ -115,6 +124,8 @@ type Reply = Result<Option<String>, Failure>;
 enum Line {
     /// This job of `Run` or step of `Weigh` has got its turn. Its time counts from now.
     Started(usize),
+    /// The next part of what `Write` writes. All of them come before the end.
+    Part(String),
     /// Comes as soon as a job ends.
     Ended(Answer),
 }

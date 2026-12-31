@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::peek::{MOST_COLUMNS, find};
 use super::table::is_number;
-use super::worker::{Sources, check_saved, columns, name, open, quote};
+use super::worker::{columns, name, open_only, quote};
 use crate::approval::visible;
 use crate::run::{Failure, Source};
 
@@ -235,23 +235,7 @@ pub struct Listing {
 pub type Listed = Option<Vec<(Option<String>, u64)>>;
 
 pub(super) fn list(wanted: &Listing) -> Result<Listed, Failure> {
-    let duckdb = open()?;
-    let mut sources = Sources {
-        duckdb: &duckdb,
-        allowed: Vec::new(),
-        folders: Vec::new(),
-        saved: std::collections::BTreeMap::new(),
-    };
-    let from = sources.from(&wanted.source)?;
-    duckdb.execute_batch(&format!(
-        "SET allowed_paths = [{}];
-         SET enable_external_access = false;
-         SET lock_configuration = true;",
-        sources.allowed.join(", ")
-    ))?;
-    for database in sources.saved.values() {
-        check_saved(&duckdb, database)?;
-    }
+    let (duckdb, from) = open_only(&wanted.source, "")?;
     let all = columns(&duckdb, &format!("FROM {from}"))?;
     let (column, _) = find(&all, &wanted.column)?;
     let value = format!("CAST({} AS VARCHAR)", name(column));
