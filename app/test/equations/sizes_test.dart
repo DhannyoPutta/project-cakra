@@ -56,6 +56,7 @@ const List<Sized> blocks = [
   (r'''\text{naïve café} + \sqrt[n]{x} \mathcal{O}(n \log n) \phantom{x} \mathllap{y} z''', 12.4078, 0.8492, 0.25),
   (r'''\underset{\theta}{\operatorname{arg\,max}} \; \prod\nolimits_{i=1}^n \hat{\theta}_{\text{MLE}}''', 8.5839, 1.1043, 0.9465),
   (r'''\begin{array}{l|r} \hline a & b \\[4pt] \hline \hline ccc & ddd \\ \hline \end{array}''', 4.8691, 1.815, 1.275),
+  (r'''\mathfrak{g} \mathfrak{ABC xyz 123} + x_{\mathfrak{p}} + \frak{a b}''', 9.9337, 0.6914, 0.2823),
 ];
 
 const List<Sized> inLines = [

@@ -168,10 +168,10 @@ const longArrows = {r'\xrightarrow', r'\xleftarrow', r'\xleftrightarrow', r'\xRi
 const Map<String, String> signFonts = {
   r'\mathbf': 'Main-Bold', r'\bold': 'Main-Bold', r'\mathrm': 'Main-Regular', r'\mathup': 'Main-Regular', r'\mathit': 'Main-Italic',
   r'\mathnormal': 'Math-Italic', r'\mathbb': 'AMS-Regular', r'\Bbb': 'AMS-Regular',
-  r'\mathcal': 'Caligraphic-Regular', r'\mathscr': 'Script-Regular', r'\mathsf': 'SansSerif-Regular', r'\mathtt': 'Typewriter-Regular', r'\boldsymbol': 'bold',
+  r'\mathcal': 'Caligraphic-Regular', r'\mathscr': 'Script-Regular', r'\mathfrak': 'Fraktur-Regular', r'\frak': 'Fraktur-Regular', r'\mathsf': 'SansSerif-Regular', r'\mathtt': 'Typewriter-Regular', r'\boldsymbol': 'bold',
   r'\bm': 'bold', r'\pmb': 'bold',
 };
-  const Map<String, String> switches = {r'\bf': 'Main-Bold', r'\rm': 'Main-Regular', r'\it': 'Main-Italic', r'\sf': 'SansSerif-Regular',
+const Map<String, String> switches = {r'\bf': 'Main-Bold', r'\rm': 'Main-Regular', r'\it': 'Main-Italic', r'\sf': 'SansSerif-Regular',
   r'\tt': 'Typewriter-Regular', r'\cal': 'Caligraphic-Regular'};
 const wordFonts = {r'\text', r'\textrm', r'\textnormal', r'\textbf', r'\textmd', r'\textit', r'\textup', r'\emph', r'\textsf', r'\texttt', r'\mbox', r'\hbox'};
 
