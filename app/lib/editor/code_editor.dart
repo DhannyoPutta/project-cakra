@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/wear.dart';
 import '../parts/edit_menu.dart';
+import '../parts/finding.dart';
 import '../parts/menu.dart';
 import '../system/system.dart';
 import 'code_line.dart';
@@ -73,7 +74,7 @@ class _Alone extends GestureArenaMember {
   void rejectGesture(int pointer) {}
 }
 
-class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient {
+class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient, Searched {
   final _fieldKey = GlobalKey();
   FocusNode? _own;
   FocusNode get _focus => widget.focusNode ?? (_own ??= FocusNode());
@@ -93,6 +94,7 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
     _code.addListener(_onChange);
     _edits = _code.edits;
     _focus.addListener(_onFocus);
+    _finding = Finding.maybeOf(context)?..changed();
   }
 
   @override
@@ -117,12 +119,17 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
   @override
   void deactivate() {
     if (_down.hasClients) _code.top = _down.offset;
+    _finding?.changed();
     super.deactivate();
   }
 
   @override
   void dispose() {
-    _code.removeListener(_onChange);
+    _code
+      ..removeListener(_onChange)
+      // It can live longer, and the search does not.
+      ..places = const []
+      ..place = null;
     _focus.removeListener(_onFocus);
     _close();
     _blinking?.cancel();
@@ -163,10 +170,57 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
   void _onChange() {
     _startBlink();
     _tellSystem();
+    if (!identical(_lines, _code.lines)) {
+      _lines = _code.lines;
+      _finding?.changed();
+    }
     if (_edits != _code.edits) {
       _edits = _code.edits;
       widget.onChanged?.call(_code.text);
     }
+  }
+
+  // Looking for words.
+
+  FindingState? _finding;
+  late List<CodeLine> _lines = _code.lines;
+
+  @override
+  int findAll(String words) {
+    if (words.isEmpty && _code.places.isEmpty) return 0;
+    final all = <CodeLineSelection>[];
+    for (final (y, line) in _code.lines.indexed) {
+      if (all.length >= mostPlaces) break;
+      for (final (:from, :to) in placesOf(line.text, words)) {
+        all.add(CodeLineSelection(base: CodeLinePosition(index: y, offset: from), extent: CodeLinePosition(index: y, offset: to)));
+      }
+    }
+    _code.find(all);
+    return all.length;
+  }
+
+  @override
+  void lookAt(int? place) {
+    _code.lookAt(place);
+    if (place == null || !widget.isAsTall) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && place < _code.places.length) _field.showOnScreen(rect: _field.rectOf(_code.places[place]).inflate(2 * lineHeight));
+    });
+  }
+
+  @override
+  int get next {
+    final at = _code.places.indexWhere((one) => one.start.compareTo(_code.selection.start) >= 0);
+    return at < 0 ? _code.places.length : at;
+  }
+
+  @override
+  String? get chosen => _code.selectedText;
+
+  @override
+  void goThere() {
+    if (_code.place case final at?) _code.select(_code.places[at]);
+    _focus.requestFocus();
   }
 
   // What the system puts together. It knows only the line of the cursor.

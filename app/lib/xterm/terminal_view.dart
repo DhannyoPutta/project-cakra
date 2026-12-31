@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show ViewportOffset;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:cakrawala_app/look/colours.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/parts/edit_menu.dart';
+import 'package:cakrawala_app/parts/finding.dart';
 import 'package:cakrawala_app/parts/menu.dart';
 import 'package:cakrawala_app/xterm/core/buffer/cell_offset.dart';
 import 'package:cakrawala_app/xterm/core/buffer/range_line.dart';
@@ -42,7 +45,7 @@ const _quiet = Duration(milliseconds: 80);
 /// Room for the bar at the right, as on every terminal.
 const _barWidth = 14.0;
 
-class _TerminalViewState extends State<TerminalView> {
+class _TerminalViewState extends State<TerminalView> implements Searched {
   final _editKey = GlobalKey<CustomTextEditState>();
   final _screenKey = GlobalKey();
   final _scroll = ScrollController();
@@ -62,7 +65,41 @@ class _TerminalViewState extends State<TerminalView> {
     _isTaking = _takesWheel;
     widget.terminal.addListener(_onTerminalChange);
     _node.addListener(_onFocusChange);
+    _finding = Finding.maybeOf(context)?..changed();
   }
+
+  // Looking for words.
+
+  FindingState? _finding;
+
+  @override
+  int findAll(String words) {
+    if (words.isEmpty) {
+      if (_controller.places.isNotEmpty) _controller.forgetPlaces();
+      return 0;
+    }
+    _controller.findAll(RegExp(RegExp.escape(words), caseSensitive: false, unicode: true));
+    return _controller.places.length;
+  }
+
+  @override
+  void lookAt(int? place) {
+    _controller.lookAt(place);
+    if (place == null) return;
+    // Not below the field of the search, which lies on the first lines.
+    final line = _controller.places[place].begin.y - widget.terminal.buffer.lines.dropped, by = line - _screen.topLine;
+    if (by < 3 || by >= _screen.rows) _scrollBy(by - _screen.rows ~/ 2);
+  }
+
+  /// What came last is what somebody mostly looks for.
+  @override
+  int get next => max(0, _controller.places.length - 1);
+
+  @override
+  String? get chosen => switch (_controller.selection) { final range? => widget.terminal.buffer.getText(range), _ => null };
+
+  @override
+  void goThere() => _node.requestFocus();
 
   @override
   void didUpdateWidget(TerminalView old) {
@@ -85,6 +122,10 @@ class _TerminalViewState extends State<TerminalView> {
 
   @override
   void dispose() {
+    _finding?.changed();
+    _controller
+      ..places = const []
+      ..place = null;
     widget.terminal.removeListener(_onTerminalChange);
     _node.removeListener(_onFocusChange);
     _resizing?.cancel();
@@ -128,6 +169,7 @@ class _TerminalViewState extends State<TerminalView> {
 
   void _onTerminalChange() {
     if (_isTaking != _takesWheel) setState(() => _isTaking = _takesWheel);
+    _finding?.changed(later: const Duration(milliseconds: 200));
     _placeInput();
   }
 
@@ -167,6 +209,8 @@ class _TerminalViewState extends State<TerminalView> {
     final keys = HardwareKeyboard.instance, key = event.logicalKey, isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final shift = keys.isShiftPressed, alt = keys.isAltPressed, ctrl = keys.isControlPressed, meta = keys.isMetaPressed;
     final hasOwn = isMac ? meta && !ctrl && !alt : ctrl && shift && !alt && !meta;
+    // For the search around it.
+    if (hasOwn && key == LogicalKeyboardKey.keyF) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.contextMenu) {
       _menu.currentState!.open(MatrixUtils.transformPoint(_screen.getTransformTo(null), _screen.cursorRect.bottomLeft));
     } else if (hasOwn && key == LogicalKeyboardKey.keyC || !isMac && ctrl && !shift && key == LogicalKeyboardKey.insert) {
@@ -330,6 +374,7 @@ class _TerminalViewState extends State<TerminalView> {
         physics: _isTaking ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics(),
         viewportBuilder: (context, offset) => _Screen(
           key: _screenKey, terminal: widget.terminal, controller: _controller, offset: offset, focusNode: _node, painter: _painter!, composingText: _composing, onFit: _onFit,
+          look: Look.of(context).colours,
         ),
       ),
     );
@@ -376,8 +421,9 @@ class _Plain extends ScrollBehavior {
 }
 
 class _Screen extends LeafRenderObjectWidget {
-  const _Screen({super.key, required this.terminal, required this.controller, required this.offset, required this.focusNode, required this.painter, required this.composingText, required this.onFit});
+  const _Screen({super.key, required this.terminal, required this.controller, required this.offset, required this.focusNode, required this.painter, required this.composingText, required this.onFit, required this.look});
 
+  final Colours look;
   final Terminal terminal;
   final TerminalController controller;
   final ViewportOffset offset;
@@ -388,11 +434,12 @@ class _Screen extends LeafRenderObjectWidget {
 
   @override
   RenderTerminal createRenderObject(BuildContext context) =>
-      RenderTerminal(terminal: terminal, controller: controller, offset: offset, focusNode: focusNode, painter: painter, composingText: composingText, onFit: onFit);
+      RenderTerminal(terminal: terminal, controller: controller, offset: offset, focusNode: focusNode, painter: painter, composingText: composingText, onFit: onFit, look: look);
 
   @override
   void updateRenderObject(BuildContext context, RenderTerminal screen) => screen
     ..offset = offset
+    ..look = look
     ..focusNode = focusNode
     ..painter = painter
     ..composingText = composingText;

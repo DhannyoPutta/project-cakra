@@ -1,5 +1,7 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
+import 'package:cakrawala_app/look/colours.dart';
+import 'package:cakrawala_app/parts/finding.dart' show paintPlace;
 import 'package:cakrawala_app/xterm/core/buffer/buffer.dart';
 import 'package:cakrawala_app/xterm/terminal.dart';
 import 'package:cakrawala_app/xterm/ui/controller.dart';
@@ -8,11 +10,20 @@ import 'package:cakrawala_app/xterm/ui/painter.dart';
 
 /// The screen of a terminal, and what was scrolled away above it. It always shows whole lines.
 class RenderTerminal extends RenderBox {
-  RenderTerminal({required this.terminal, required this.controller, required ViewportOffset offset, required FocusNode focusNode, required TerminalPainter painter, required this.onFit, String? composingText})
-    : _offset = offset, _focusNode = focusNode, _painter = painter, _composingText = composingText;
+  RenderTerminal({required this.terminal, required this.controller, required ViewportOffset offset, required FocusNode focusNode, required TerminalPainter painter, required this.onFit, required Colours look, String? composingText})
+    : _look = look, _offset = offset, _focusNode = focusNode, _painter = painter, _composingText = composingText;
 
   final Terminal terminal;
   final TerminalController controller;
+
+  /// For what somebody looks for.
+  Colours _look;
+  Colours get look => _look;
+  set look(Colours value) {
+    if (value == _look) return;
+    _look = value;
+    markNeedsPaint();
+  }
 
   /// So many columns and rows have room now.
   final void Function(int columns, int rows) onFit;
@@ -132,6 +143,15 @@ class RenderTerminal extends RenderBox {
       _painter.paintBackground(canvas, placeOf(y), buffer.lines[y]);
       if (selection?.on(y, terminal.viewWidth) case (:final start, end: final last) when last > start) {
         _painter.paintBox(canvas, placeOf(y, start), last - start, Color.alphaBlend(_painter.colours.selectionBackground, _painter.colours.background));
+      }
+    }
+    final dropped = buffer.lines.dropped;
+    for (final (i, place) in controller.places.indexed) {
+      for (int y = place.begin.y; y <= place.end.y; y++) {
+        final own = y - dropped;
+        if (own < top || own >= end) continue;
+        final (:start, end: last) = place.on(y, terminal.viewWidth)!;
+        if (last > start) paintPlace(canvas, placeOf(own, start) & Size((last - start) * cellSize.width, cellSize.height), look, isNow: i == controller.place);
       }
     }
     for (int y = top; y < end; y++) {

@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart' hide Looks;
+import '../parts/finding.dart';
 import '../parts/hint.dart';
 import '../parts/menu.dart';
 import '../parts/scrolled.dart';
@@ -76,7 +78,7 @@ class StoryEditor extends StatefulWidget {
 
 const _widest = 660.0;
 
-class StoryEditorState extends State<StoryEditor> implements TextSelectionGestureDetectorBuilderDelegate {
+class StoryEditorState extends State<StoryEditor> implements TextSelectionGestureDetectorBuilderDelegate, Searched {
   late final _text = StoryText(widget.text, isValue: widget.isValue);
   late final _scroll = ScrollController(initialScrollOffset: widget.memory?.top ?? 0);
   late final _undoing = widget.memory?.undoing ?? Undoing();
@@ -122,6 +124,46 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     _focus.addListener(_onFocus);
     WidgetsBinding.instance.addPostFrameCallback((_) => _tellInsets());
     _stay();
+    _finding = Finding.maybeOf(context)?..changed();
+  }
+
+  // Looking for words.
+
+  FindingState? _finding;
+  final _places = ValueNotifier<({List<Place> all, int? now})>((all: const [], now: null));
+
+  /// Not in what stands for something else, such as a chart, because nobody sees its text.
+  @override
+  int findAll(String words) {
+    final insets = _text.drawing.insets.values;
+    final all = [for (final one in placesOf(text, words)) if (!insets.any((inset) => one.from < inset.to && one.to > inset.from)) one], now = _places.value.now;
+    _places.value = (all: all, now: now == null || now >= all.length ? null : now);
+    return all.length;
+  }
+
+  @override
+  void lookAt(int? place) {
+    _places.value = (all: _places.value.all, now: place);
+    if (place == null) return;
+    final from = _places.value.all[place].from;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _editable.bringIntoView(TextPosition(offset: from));
+    });
+  }
+
+  @override
+  int get next {
+    final all = _places.value.all, at = all.indexWhere((one) => one.from >= _text.selection.start);
+    return at < 0 ? all.length : at;
+  }
+
+  @override
+  String? get chosen => _text.selection.isValid ? _text.selection.textInside(text) : null;
+
+  @override
+  void goThere() {
+    if (_places.value case (:final all, now: final at?)) _text.selection = TextSelection(baseOffset: all[at].from, extentOffset: all[at].to);
+    focus();
   }
 
   void _stay() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -151,6 +193,8 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
 
   @override
   void dispose() {
+    _finding?.changed();
+    _places.dispose();
     _hover?.cancel();
     _staying.dispose();
     _focus.dispose();
@@ -244,6 +288,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
     if (before.text != now.text) {
       if (!_isNew) WidgetsBinding.instance.addPostFrameCallback((_) => _isNew = false);
       _isNew = true;
+      _finding?.changed();
       _forgetLink();
       if (!_isOurs) {
         _undoing.did(before, now, isTyped: true);
@@ -429,7 +474,7 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
                   padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.l - forCursor, Gaps.xxl),
                   child: Stack(key: _around, clipBehavior: Clip.none, children: [
                     if (text.isEmpty && _writing != null) ExcludeSemantics(child: Text(_writing!.hint, style: style.copyWith(color: colours.soft))),
-                    CustomPaint(painter: _Behind(_text, () => _render, look), child: field),
+                    CustomPaint(painter: _Behind(_text, _places, () => _render, look), child: field),
                     if (_link case (:final words, :final at)) Positioned.fromRect(rect: at, child: IgnorePointer(child: Hint(tip: _tip, words: words, child: const SizedBox.expand()))),
                     if (_menu case final at?) Positioned.fromRect(
                       rect: (_around.currentContext!.findRenderObject()! as RenderBox).globalToLocal(at) & const Size(1, 1),
@@ -457,8 +502,9 @@ class StoryEditorState extends State<StoryEditor> implements TextSelectionGestur
 
 /// The grounds of code, below the letters.
 class _Behind extends CustomPainter {
-  _Behind(this.text, this.render, this.look) : super(repaint: text);
+  _Behind(this.text, this.places, this.render, this.look) : super(repaint: Listenable.merge([text, places]));
   final StoryText text;
+  final ValueListenable<({List<Place> all, int? now})> places;
   final RenderEditable Function() render;
   final Look look;
 
@@ -486,6 +532,13 @@ class _Behind extends CustomPainter {
         for (final ground in grounds) {
           canvas.drawRRect(RRect.fromRectAndRadius(ground, const Radius.circular(Shapes.roundWell)), tag);
         }
+      }
+    }
+    final (:all, :now) = places.value;
+    for (final (i, place) in all.indexed) {
+      if (place.to > text.text.length) break;
+      for (final box in own.getBoxesForSelection(TextSelection(baseOffset: place.from, extentOffset: place.to))) {
+        if (box.right > box.left) paintPlace(canvas, box.toRect(), look.colours, isNow: i == now);
       }
     }
   }

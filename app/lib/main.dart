@@ -14,6 +14,7 @@ import 'look/theme.dart';
 import 'look/wear.dart';
 import 'panel/arranging.dart';
 import 'parts/button.dart';
+import 'parts/finding.dart';
 import 'parts/message.dart';
 import 'projects.dart';
 import 'settings/settings.dart';
@@ -115,8 +116,9 @@ class _MainState extends State<Main> {
     if (_wearing case final wearing? when wearing.looks.size != larger.percent) wearing.looks = wearing.looks.copy(size: larger.percent);
   }
 
-  /// Ctrl and a comma, as in many programs.
+  /// Ctrl and a comma, as in many programs. And Ctrl-F where nothing with words has the keyboard.
   KeyEventResult _onKey(KeyEvent event) {
+    if (_settings == null && Finding.onKey(event)) return KeyEventResult.handled;
     final keys = HardwareKeyboard.instance, isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final hasOwn = isMac ? keys.isMetaPressed && !keys.isControlPressed : keys.isControlPressed && !keys.isMetaPressed;
     if (event is! KeyDownEvent || !hasOwn || keys.isAltPressed || event.logicalKey != LogicalKeyboardKey.comma || _wearing == null) return KeyEventResult.ignored;

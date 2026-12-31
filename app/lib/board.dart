@@ -37,6 +37,7 @@ import 'parts/choice.dart';
 import 'parts/message.dart';
 import 'parts/panel.dart';
 import 'parts/scrolled.dart';
+import 'parts/tabs.dart';
 import 'parts/toast.dart';
 import 'projects.dart' show Leave;
 import 'proposals/proposals.dart';
@@ -122,7 +123,11 @@ class _BoardState extends State<Board> {
   /// After somebody left an earlier run, the keyboard goes to the canvas, and not to a card, which the arrow keys would
   /// move. Without cards, it goes to the open tab. What is around the others comes last in the list.
   void _toCards() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted) (desk.isBare ? _inside.traversalDescendants.firstOrNull : _cards.traversalDescendants.lastOrNull)?.requestFocus();
+    if (!mounted) return;
+    if (!desk.isBare) return _cards.traversalDescendants.lastOrNull?.requestFocus();
+    final all = _inside.traversalDescendants;
+    final tab = all.where((one) => one.context?.findAncestorWidgetOfExactType<Tab>() != null).firstOrNull;
+    (tab ?? all.firstOrNull)?.requestFocus();
   });
 
   /// After a question whose button is gone, the keyboard goes to what the open tab shows. A hidden panel has only a row.

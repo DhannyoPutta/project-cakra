@@ -12,6 +12,7 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../named.dart';
 import '../names.dart';
+import '../parts/finding.dart';
 import '../parts/panel.dart';
 import '../parts/scrolled.dart';
 import '../parts/tabs.dart';
@@ -117,7 +118,10 @@ class _StepPanelState extends State<StepPanel> {
             return more == null ? row : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [row, more]);
           }),
           if (!isFolded)
-            Expanded(child: KeyedSubtree(key: ValueKey(isApart ? tab : '$tab of ${step?.name} ${then?.past.id}'), child: Builder(builder: (_) => body()))),
+            Expanded(child: KeyedSubtree(key: ValueKey(isApart ? tab : '$tab of ${step?.name} ${then?.past.id}'), child: Finding(
+              // Above the code there is room for it, and a terminal would get fewer lines.
+              isOver: tab == 'Code' || tab == 'Terminal', child: Builder(builder: (_) => body()),
+            ))),
         ]),
       )),
     );

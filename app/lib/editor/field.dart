@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../parts/finding.dart' show paintPlace;
 import 'code_line.dart';
 import 'controller.dart';
 import 'unseen.dart';
@@ -230,6 +231,9 @@ class RenderCodeField extends RenderBox {
 
   Rect caretAt(CodeLinePosition at) => (_origin + _spotOf(at.index, at.offset).translate(0, _topOf(at.index))) & const Size(1, lineHeight);
 
+  /// Of something in one line.
+  Rect rectOf(CodeLineSelection part) => caretAt(part.start).expandToInclude(caretAt(part.end));
+
   CodeLinePosition placeAt(Offset point) {
     final own = point - _origin;
     if (own.dy < 0) return const CodeLinePosition(index: 0, offset: 0);
@@ -259,7 +263,7 @@ class RenderCodeField extends RenderBox {
 
   // Layout.
 
-  int _seenMoves = 0;
+  int _seenMoves = 0, _seenLooks = 0;
 
   @override
   bool get isRepaintBoundary => true;
@@ -292,7 +296,7 @@ class RenderCodeField extends RenderBox {
         most = max(most, line.cells);
       }
     }
-    final isMoved = controller.moves != _seenMoves, down = _about.down, across = _about.across;
+    final isMoved = controller.moves != _seenMoves, isLooking = controller.looks != _seenLooks, down = _about.down, across = _about.across;
     down.applyViewportDimension(size.height);
     across.applyViewportDimension(size.width);
     // Before the cursor can be seen there has to be room for it.
@@ -302,12 +306,17 @@ class RenderCodeField extends RenderBox {
     }
 
     bound();
-    if (!isMoved) return;
+    if (!isMoved && !isLooking) return;
     _seenMoves = controller.moves;
-    if (!_about.hasFocus) return;
-    final caret = caretAt(controller.selection.extent), left = _gutter + Gaps.s;
-    final y = caret.top < 0 ? caret.top : caret.bottom > size.height ? caret.bottom - size.height : 0.0;
-    final x = _about.wraps ? 0.0 : caret.left < left ? caret.left - left : caret.right > size.width - Gaps.l ? caret.right - size.width + Gaps.l : 0.0;
+    _seenLooks = controller.looks;
+    final place = isLooking ? controller.place : null;
+    if (!_about.hasFocus && place == null) return;
+    final caret = place == null ? caretAt(controller.selection.extent) : rectOf(controller.places[place]), left = _gutter + Gaps.s;
+    // What somebody looks for comes into the middle, where one sees what is around it.
+    final y = caret.top >= 0 && caret.bottom <= size.height ? 0.0 : place != null ? caret.center.dy - size.height / 2 : caret.top < 0 ? caret.top : caret.bottom - size.height;
+    // And from far right it comes back, so that the lines are there from their beginning.
+    final isNear = place != null && caret.right + across.pixels <= size.width - Gaps.l;
+    final x = _about.wraps ? 0.0 : isNear ? -across.pixels : caret.left < left ? caret.left - left : caret.right > size.width - Gaps.l ? caret.right - size.width + Gaps.l : 0.0;
     if (y != 0) down.correctBy(y);
     if (x != 0) across.correctBy(x);
     if (y != 0 || x != 0) bound();
@@ -360,6 +369,14 @@ class RenderCodeField extends RenderBox {
     }
     if (isWriting) paintLine(selection.extent.index, colours.card);
     if (!selection.isCollapsed) _paintRange(canvas, offset + _origin, selection.start, selection.end, _ink.look.theme.terminal.selectionBackground);
+    for (final (i, CodeLineSelection(:start, :end)) in controller.places.indexed) {
+      // The text can be another one already, and they come after it.
+      if (start.index < first || start.index > last || end.offset > controller.lines[start.index].text.length) continue;
+      for (final box in _paragraphOf(start.index).getBoxesForRange(start.offset, end.offset)) {
+        final place = Rect.fromLTWH(box.left, _rowOf(box) + 1, box.right - box.left, lineHeight - 2);
+        paintPlace(canvas, place.shift(origin.translate(0, _topOf(start.index))), colours, isNow: i == controller.place);
+      }
+    }
     if (isWriting) {
       if (controller.brackets case (final here, final other)) {
         for (final at in [here, other]) {

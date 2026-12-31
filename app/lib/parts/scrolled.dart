@@ -7,8 +7,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../look/colours.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
+import 'finding.dart';
 import 'marking.dart';
 import 'press.dart';
 
@@ -271,15 +273,146 @@ class Note extends StatelessWidget {
 TextStyle _printed(BuildContext context, Color? colour) => Look.of(context).words(size: Fonts.point, line: 1.55 * Fonts.point, colour: colour, isCode: true);
 
 /// What a program wrote, line by line, as it did. For a few lines.
-class Printed extends StatelessWidget {
+class Printed extends StatefulWidget {
   const Printed(this.text, {super.key, this.colour});
   final String text;
   final Color? colour;
 
   @override
-  Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.only(bottom: Gaps.s),
-          child: SizedBox(width: double.infinity, child: Text(asPrinted(text), style: _printed(context, colour))));
+  State<Printed> createState() => _PrintedState();
+}
+
+class _PrintedState extends State<Printed> with _Found {
+  final _words = GlobalKey();
+
+  @override
+  String get shown => asPrinted(widget.text);
+
+  @override
+  void didUpdateWidget(Printed old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text) tellChange();
+  }
+
+  @override
+  void show(int place) => _showIn(_words, places[place]);
+
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: SizedBox(width: double.infinity, child: _Places(
+    key: _words, places: places, now: now, colours: Look.of(context).colours, child: Text(shown, style: _printed(context, widget.colour)),
+  )));
+}
+
+/// A text that can be searched as one, however it is drawn.
+mixin _Found<T extends StatefulWidget> on State<T> implements Searched {
+  /// As it stands on the screen.
+  String get shown;
+
+  List<Place> places = const [];
+  int? now;
+  FindingState? _finding;
+
+  void tellChange() => _finding?.changed();
+
+  /// Scrolls to it.
+  void show(int place);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_finding != null) return;
+    _finding = Finding.maybeOf(context);
+    tellChange();
+  }
+
+  @override
+  void dispose() {
+    tellChange();
+    super.dispose();
+  }
+
+  @override
+  int findAll(String words) {
+    if (words.isEmpty && places.isEmpty) return 0;
+    setState(() {
+      places = placesOf(shown, words);
+      now = switch (now) { final now? when now < places.length => now, _ => null };
+    });
+    return places.length;
+  }
+
+  @override
+  void lookAt(int? place) {
+    if (now != place) setState(() => now = place);
+    if (place != null) show(place);
+  }
+
+  @override
+  int get next => 0;
+
+  @override
+  String? get chosen => null;
+
+  @override
+  void goThere() => Scrolled.maybeOf(context)?.focus();
+}
+
+/// Scrolls until this place shows, with a line above and below it.
+void _showIn(GlobalKey words, Place place) => WidgetsBinding.instance.addPostFrameCallback((_) {
+  final box = words.currentContext?.findRenderObject();
+  if (box is RenderPlaces && box.attached && box.rectOf(place) != null) box.showOnScreen(rect: box.rectOf(place)!.inflate(1.55 * Fonts.point));
+});
+
+/// Draws places below the one text that is in it.
+class _Places extends SingleChildRenderObjectWidget {
+  const _Places({super.key, required this.places, required this.now, required this.colours, required super.child});
+  final List<Place> places;
+  final int? now;
+  final Colours colours;
+
+  @override
+  RenderPlaces createRenderObject(BuildContext context) => RenderPlaces(this);
+
+  @override
+  void updateRenderObject(BuildContext context, RenderPlaces renderObject) => renderObject.about = this;
+}
+
+class RenderPlaces extends RenderProxyBox {
+  RenderPlaces(this._about);
+  _Places _about;
+  set about(_Places next) {
+    final old = _about;
+    _about = next;
+    if (old.places != next.places || old.now != next.now || old.colours != next.colours) markNeedsPaint();
+  }
+
+  RenderParagraph? get _text {
+    RenderParagraph? text;
+    void look(RenderObject one) => one is RenderParagraph ? text = one : text == null ? one.visitChildren(look) : null;
+    visitChildren(look);
+    return text;
+  }
+
+  /// A place that goes on in the next line has a box in each.
+  List<Rect> _boxesOf(RenderParagraph text, Place place) => [
+    for (final box in text.getBoxesForSelection(TextSelection(baseOffset: place.from, extentOffset: place.to))) MatrixUtils.transformRect(text.getTransformTo(this), box.toRect()),
+  ];
+
+  Rect? rectOf(Place place) => switch (_text) { final text? => _boxesOf(text, place).firstOrNull, _ => null };
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_about.places.isNotEmpty) {
+      if (_text case final text?) {
+        for (final (i, place) in _about.places.indexed) {
+          for (final box in _boxesOf(text, place)) {
+            paintPlace(context.canvas, box.shift(offset), _about.colours, isNow: i == _about.now);
+          }
+        }
+      }
+    }
+    super.paint(context, offset);
+  }
 }
 
 /// The same for many lines. Only those that show are drawn.
@@ -291,21 +424,103 @@ class PrintedLong extends StatefulWidget {
   State<PrintedLong> createState() => _PrintedLongState();
 }
 
-class _PrintedLongState extends State<PrintedLong> {
-  late List<PartOfText> _parts = partsOf(asPrinted(widget.text));
+class _PrintedLongState extends State<PrintedLong> with _Found {
+  @override
+  late String shown = asPrinted(widget.text);
+  late List<PartOfText> _parts = partsOf(shown);
+
+  /// Where each part starts in the whole text, and the places in it. The keys are of those that are drawn.
+  late List<int> _starts = _startsOf(_parts);
+  final _keys = <int, GlobalKey>{};
+
+  static List<int> _startsOf(List<PartOfText> parts) {
+    var at = 0;
+    return [
+      for (final (:text, :endsLine) in parts) () {
+        final here = at;
+        at += text.length + (endsLine ? 1 : 0);
+        return here;
+      }(),
+    ];
+  }
 
   @override
   void didUpdateWidget(PrintedLong old) {
     super.didUpdateWidget(old);
-    if (old.text != widget.text) _parts = partsOf(asPrinted(widget.text));
+    if (old.text == widget.text) return;
+    shown = asPrinted(widget.text);
+    _parts = partsOf(shown);
+    _starts = _startsOf(_parts);
+    places = const [];
+    now = null;
+    tellChange();
+  }
+
+  /// The last part that starts before `at`.
+  int _partAt(int at) {
+    var from = 0, to = _parts.length - 1;
+    while (from < to) {
+      final middle = (from + to + 1) >> 1;
+      _starts[middle] <= at ? from = middle : to = middle - 1;
+    }
+    return from;
+  }
+
+  /// Those of one part, counted from its start, and which of them is `now`.
+  (List<Place>, int?) _placesIn(int part) {
+    if (places.isEmpty) return (const [], null);
+    final start = _starts[part], end = start + _parts[part].text.length;
+    var from = 0, to = places.length;
+    while (from < to) {
+      final middle = (from + to) >> 1;
+      places[middle].to <= start ? from = middle + 1 : to = middle;
+    }
+    final own = <Place>[];
+    int? at;
+    for (var i = from; i < places.length && places[i].from < end; i++) {
+      if (i == now) at = own.length;
+      own.add((from: max(0, places[i].from - start), to: min(end, places[i].to) - start));
+    }
+    return (own, at);
+  }
+
+  /// Raised with each place that somebody wants to see, so that an old way there ends.
+  int _wanted = 0;
+
+  @override
+  void show(int place) {
+    final wanted = ++_wanted, part = _partAt(places[place].from);
+    void go(int tries) {
+      if (!mounted || wanted != _wanted) return;
+      final position = Scrollable.of(context).position;
+      final key = _keys[part];
+      final (own, at) = _placesIn(part);
+      if (key != null && key.currentContext != null && at != null) return _showIn(key, own[at]);
+      // Nobody knows how high the parts before it are until they are drawn, so this comes closer in steps.
+      final drawn = [for (final one in _keys.entries) if (one.value.currentContext != null) one.key]..sort();
+      if (tries == 0) return;
+      const perPart = 40 * 1.55 * Fonts.point;
+      final near = drawn.isEmpty ? 0 : part > drawn.last ? drawn.last : drawn.first;
+      position.jumpTo((position.pixels + (part - near) * perPart).clamp(position.minScrollExtent, double.maxFinite));
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => go(tries - 1))
+        ..ensureVisualUpdate();
+    }
+
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => go(40))
+      ..ensureVisualUpdate();
   }
 
   @override
   Widget build(BuildContext context) {
-    final style = _printed(context, null);
+    final style = _printed(context, null), colours = Look.of(context).colours;
     return SliverPadding(
       padding: const EdgeInsets.only(bottom: Gaps.s),
-      sliver: SliverList.builder(itemCount: _parts.length, itemBuilder: (_, i) => _Part(_parts[i], style: style)),
+      sliver: SliverList.builder(itemCount: _parts.length, itemBuilder: (_, i) {
+        final (own, at) = _placesIn(i);
+        return _Part(_parts[i], style: style, places: own, now: at, colours: colours, words: _keys[i] ??= GlobalKey());
+      }),
     );
   }
 }
@@ -351,9 +566,13 @@ List<PartOfText> partsOf(String text) {
 }
 
 class _Part extends StatefulWidget {
-  const _Part(this.part, {required this.style});
+  const _Part(this.part, {required this.style, required this.places, required this.now, required this.colours, required this.words});
   final PartOfText part;
   final TextStyle style;
+  final List<Place> places;
+  final int? now;
+  final Colours colours;
+  final GlobalKey words;
 
   @override
   State<_Part> createState() => _PartState();
@@ -370,7 +589,9 @@ class _PartState extends State<_Part> {
 
   @override
   Widget build(BuildContext context) => SelectionContainer(delegate: _marked,
-      child: SizedBox(width: double.infinity, child: Text(widget.part.text, style: widget.style)));
+      child: SizedBox(width: double.infinity, child: _Places(
+        key: widget.words, places: widget.places, now: widget.now, colours: widget.colours, child: Text(widget.part.text, style: widget.style),
+      )));
 }
 
 /// Between two parts is the end of a line, which is in neither of them.

@@ -62,6 +62,25 @@ class CodeLineEditingController extends ChangeNotifier {
   /// Goes up with each change by hand.
   int edits = 0;
 
+  /// Where the words stand that somebody looks for, and which of them they look at.
+  List<CodeLineSelection> places = const [];
+  int? place;
+
+  /// Goes up whenever that one should be seen.
+  int looks = 0;
+
+  void find(List<CodeLineSelection> all) {
+    places = all;
+    if (place case final at? when at >= all.length) place = null;
+    notifyListeners();
+  }
+
+  void lookAt(int? at) {
+    place = at;
+    if (at != null) looks++;
+    notifyListeners();
+  }
+
   /// How far it was scrolled when it showed last.
   double top = 0;
 

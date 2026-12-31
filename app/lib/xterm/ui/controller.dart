@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:cakrawala_app/system/system.dart';
 import 'package:cakrawala_app/xterm/core/buffer/buffer.dart';
+import 'package:cakrawala_app/xterm/core/buffer/cell_offset.dart';
 import 'package:cakrawala_app/xterm/core/buffer/line.dart';
 import 'package:cakrawala_app/xterm/core/buffer/range_line.dart';
+import 'package:cakrawala_app/xterm/core/cell.dart';
 import 'package:cakrawala_app/xterm/terminal.dart';
 
 /// What is selected in a terminal, and what is done with it. It holds on to the text while more comes.
@@ -69,6 +71,53 @@ class TerminalController extends ChangeNotifier {
   Future<void> pasteMarked() async {
     final text = await system.marked();
     if (text != null && text.isNotEmpty) give(text);
+  }
+
+  /// Where the words stand that somebody looks for, and which of them they look at. A line is counted with those
+  /// that were dropped since, so it stays the same while more comes.
+  List<BufferRangeLine> places = const [];
+  int? place;
+
+  static final _any = RegExp('');
+
+  /// Looks in all lines. One that is too long for the screen is one all the same.
+  void findAll(RegExp words) {
+    final buffer = terminal.buffer, lines = buffer.lines, dropped = lines.dropped, all = <BufferRangeLine>[];
+    final text = StringBuffer();
+    // The cell of each letter, and the one behind the last.
+    final cells = <CellOffset>[];
+    for (int y = 0; words != _any && y < buffer.height; y++) {
+      final line = lines[y], isWhole = y + 1 >= buffer.height || !lines[y + 1].isWrapped, last = isWhole ? line.getTrimmedLength() : line.length;
+      for (int x = 0; x < last; x++) {
+        final code = line.getCodePoint(x);
+        if (code == 0 && x > 0 && line.getWidth(x - 1) == 2) continue;
+        final letter = code == 0 ? ' ' : Joined.textOf(code);
+        text.write(letter);
+        for (int i = 0; i < letter.length; i++) {
+          cells.add(CellOffset(x, y + dropped));
+        }
+      }
+      if (!isWhole) continue;
+      if (text.isNotEmpty) {
+        for (final found in words.allMatches(text.toString())) {
+          final end = cells[found.end - 1];
+          all.add(BufferRangeLine(cells[found.start], CellOffset(end.x + (lines[end.y - dropped].getWidth(end.x) == 2 ? 2 : 1), end.y)));
+        }
+      }
+      text.clear();
+      cells.clear();
+    }
+    places = all;
+    if (place case final at? when at >= all.length) place = null;
+    notifyListeners();
+  }
+
+  void forgetPlaces() => findAll(_any);
+
+  void lookAt(int? at) {
+    if (at == place) return;
+    place = at;
+    notifyListeners();
   }
 
   String? _asked;
