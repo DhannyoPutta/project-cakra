@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "frame.h"
+
 namespace {
 
 GtkWindow* window = nullptr;
@@ -114,6 +116,15 @@ void SetLook(bool is_dark, int64_t page) {
   g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", is_dark, nullptr);
   const GdkRGBA colour = {((page >> 16) & 255) / 255.0, ((page >> 8) & 255) / 255.0, (page & 255) / 255.0, 1};
   fl_view_set_background_color(view, &colour);
+  SetFrameColour(&colour);
+}
+
+gboolean OnState(GtkWidget*, GdkEventWindowState* event, gpointer) {
+  if ((event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) == 0) return FALSE;
+  g_autoptr(FlValue) about = fl_value_new_list();
+  fl_value_append_take(about, fl_value_new_bool((event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0));
+  fl_method_channel_invoke_method(channel, "full", about, nullptr, nullptr, nullptr);
+  return FALSE;
 }
 
 void OnCall(FlMethodChannel*, FlMethodCall* call, gpointer) {
@@ -124,6 +135,18 @@ void OnCall(FlMethodChannel*, FlMethodCall* call, gpointer) {
     Give(call, fl_value_new_null());
   } else if (strcmp(name, "look") == 0) {
     SetLook(fl_value_get_bool(fl_value_get_list_value(with, 0)), fl_value_get_int(fl_value_get_list_value(with, 1)));
+    Give(call, fl_value_new_null());
+  } else if (strcmp(name, "frame") == 0) {
+    SetFree(fl_value_get_list_value(with, 0));
+    Give(call, fl_value_new_null());
+  } else if (strcmp(name, "toggle") == 0) {
+    ToggleFull(window);
+    Give(call, fl_value_new_null());
+  } else if (strcmp(name, "minimize") == 0) {
+    gtk_window_iconify(window);
+    Give(call, fl_value_new_null());
+  } else if (strcmp(name, "close") == 0) {
+    Close(window);
     Give(call, fl_value_new_null());
   } else if (strcmp(name, "folder") == 0) {
     Choose(call, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, Words(with, 0), "_Open", Words(with, 1), nullptr);
@@ -156,6 +179,7 @@ void Listen(GtkWindow* of, FlView* in) {
   fl_method_channel_set_method_call_handler(channel, OnCall, nullptr, nullptr);
   // As long as the window is there, somebody can ask.
   g_object_set_data_full(G_OBJECT(window), "channel", channel, g_object_unref);
+  g_signal_connect(window, "window-state-event", G_CALLBACK(OnState), nullptr);
   gtk_drag_dest_set(GTK_WIDGET(view), static_cast<GtkDestDefaults>(GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_DROP), nullptr, 0, GDK_ACTION_COPY);
   gtk_drag_dest_add_uri_targets(GTK_WIDGET(view));
   g_signal_connect(view, "drag-data-received", G_CALLBACK(OnDrop), nullptr);

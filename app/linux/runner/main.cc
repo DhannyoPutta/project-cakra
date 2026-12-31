@@ -7,6 +7,7 @@
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 
+#include "frame.h"
 #include "order.h"
 #include "place.h"
 #include "system.h"
@@ -45,18 +46,19 @@ void OnActivate(GtkApplication* application, gpointer words) {
   gtk_window_set_application(window, application);
   gtk_window_set_title(window, "Cakrawala");
   SetIcon(window);
+  g_autoptr(FlDartProject) project = fl_dart_project_new();
+  fl_dart_project_set_dart_entrypoint_arguments(project, static_cast<char**>(words));
+  FlView* view = fl_view_new(project);
+  gtk_widget_show(GTK_WIDGET(view));
+  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
+  OwnFrame(window, view);
+  // After that, because GTK then knows of the shadow around the place.
   if (is_away) {
     gtk_window_set_default_size(window, kWidth, kHeight);
     gtk_window_move(window, kAway, 0);
   } else {
     Remember(window);
   }
-
-  g_autoptr(FlDartProject) project = fl_dart_project_new();
-  fl_dart_project_set_dart_entrypoint_arguments(project, static_cast<char**>(words));
-  FlView* view = fl_view_new(project);
-  gtk_widget_show(GTK_WIDGET(view));
-  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
   g_signal_connect(view, "first-frame", G_CALLBACK(OnFirstFrame), window);
   // It draws only once it has its place in the window.
   gtk_widget_realize(GTK_WIDGET(view));
