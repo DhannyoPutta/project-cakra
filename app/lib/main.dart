@@ -16,6 +16,7 @@ import 'parts/button.dart';
 import 'parts/message.dart';
 import 'projects.dart';
 import 'story/on_board.dart';
+import 'system/aloud.dart';
 import 'system/licences.dart';
 import 'system/system.dart';
 import 'tabs/row.dart' show Wearing;
@@ -45,7 +46,7 @@ class Main extends StatefulWidget {
 
 class _MainState extends State<Main> {
   late final _closing = AppLifecycleListener(onExitRequested: _onExit);
-  final _projects = GlobalKey<ProjectsState>(), _leaving = <int, Leave>{}, _isTelling = Telling();
+  final _projects = GlobalKey<ProjectsState>(), _leaving = <int, Leave>{}, _isTelling = Telling(), _aloud = Aloud();
   Core? _core;
   Following? _following;
   Wearing? _wearing;
@@ -58,6 +59,7 @@ class _MainState extends State<Main> {
   void initState() {
     super.initState();
     _closing;
+    _aloud.begin();
     unawaited(_start());
   }
 
@@ -112,6 +114,7 @@ class _MainState extends State<Main> {
       _isLeaving = false;
     }
     _isOver = true;
+    _aloud.end();
     if (_core case final core?) {
       if (_isArranged) await _keepAreas(core.door);
       await _stop(core);
@@ -139,6 +142,7 @@ class _MainState extends State<Main> {
 
   @override
   void dispose() {
+    _aloud.end();
     _closing.dispose();
     _following?.dispose();
     _wearing?.dispose();

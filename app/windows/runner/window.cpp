@@ -76,10 +76,10 @@ LRESULT Window::Handle(UINT message, WPARAM wide, LPARAM data) noexcept {
     if (const std::optional<LRESULT> answer = view_->HandleTopLevelWindowProc(window_, message, wide, data)) return *answer;
   }
   switch (message) {
+    // Everything is saved, and the core has ended. Flutter would take itself apart now, and it breaks
+    // there for some seconds when a screen reader has read a sentence that was called out.
     case WM_DESTROY:
-      system_ = nullptr;
-      view_ = nullptr;
-      PostQuitMessage(0);
+      TerminateProcess(GetCurrentProcess(), EXIT_SUCCESS);
       return 0;
     case WM_NCDESTROY: {
       HWND gone = window_;

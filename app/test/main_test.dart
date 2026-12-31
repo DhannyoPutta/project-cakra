@@ -164,6 +164,15 @@ void main() {
     await app.close();
   });
 
+  testWidgets('windows calls out why the core did not start', (tester) async {
+    final hears = tester.ensureSemantics(), app = _App(tester)..starts.add(() => throw Exception('it is not here'));
+    await app.start();
+    await tester.pump();
+    expect([for (final one in tester.takeAnnouncements()) one.message], [contains('it is not here')]);
+    await app.close();
+    hears.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('a core that does not answer at first is stopped before another one starts', (tester) async {
     final app = _App(tester);
     app.starts.add(() => app.made()..door.answer = (_, _) => throw const Refusal('trouble', 'Cakrawala does not answer'));
@@ -240,6 +249,20 @@ void main() {
     expect(await said, AppExitResponse.exit);
     await app.close();
   });
+
+  testWidgets('nothing is called out any more once the window closes', (tester) async {
+    final hears = tester.ensureSemantics(), app = _App(tester);
+    await app.open();
+    tester.takeAnnouncements();
+    expect(await app.exit(), AppExitResponse.exit);
+    // It ends because the app wanted that. A screen reader that asks about it holds the window for seconds.
+    app.core.door.end();
+    await settle(tester);
+    expect(allWords(tester), contains('Cakrawala does not answer'));
+    expect([for (final one in tester.takeAnnouncements()) one.message], isEmpty);
+    await app.close();
+    hears.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('trouble at the end does not hold the window open', (tester) async {
     final app = _App(tester);
