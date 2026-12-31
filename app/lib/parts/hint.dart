@@ -37,7 +37,8 @@ class Hint extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 360), padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
           decoration: BoxDecoration(color: colours.tip, border: Border.all(color: colours.edge, width: Shapes.line), borderRadius: BorderRadius.circular(Shapes.roundItem)),
-          child: Text(words, style: look.words(size: Fonts.small, line: Fonts.lineSmall)),
+          // It can be about words that are marked, and is none of them.
+          child: SelectionContainer.disabled(child: Text(words, style: look.words(size: Fonts.small, line: Fonts.lineSmall))),
         ),
       );
     },

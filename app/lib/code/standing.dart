@@ -8,6 +8,7 @@ import '../look/wear.dart';
 import '../named.dart';
 import '../parts/button.dart';
 import '../parts/flow.dart';
+import '../parts/marking.dart';
 import '../parts/menu.dart';
 import '../parts/message.dart';
 import '../state.dart' show sentence;
@@ -99,7 +100,8 @@ class _WhichVersionState extends State<WhichVersion> {
 
   static Widget _lines(BuildContext context, String text, Set<int> marked) {
     final look = Look.of(context), style = look.words(size: Fonts.point, line: Fonts.line, isCode: true);
-    return SelectableRegion(selectionControls: emptyTextSelectionControls, child: Padding(
+    // Whoever copies a part of one version wants nothing of the other.
+    return OwnHands(child: Marking(child: Padding(
       padding: const EdgeInsets.symmetric(vertical: Gaps.xs),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         for (final (i, line) in text.split('\n').indexed)
@@ -108,6 +110,6 @@ class _WhichVersionState extends State<WhichVersion> {
             child: Text(line, style: style),
           ),
       ]),
-    ));
+    )));
   }
 }

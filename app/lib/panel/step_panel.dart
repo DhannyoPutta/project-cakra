@@ -90,7 +90,7 @@ class _StepPanelState extends State<StepPanel> {
     // It stands before the tabs if there is only this row.
     final isFirst = bar.isAlone || bar.isHidden;
     Widget body() {
-      if (step != null && there.isEmpty) return Scrolled.one(_Nothing(step: step.name, why: notOfData[tab]!));
+      if (step != null && there.isEmpty) return Scrolled.one(isText: true, _Nothing(step: step.name, why: notOfData[tab]!));
       if (isApart || step == null) return _ofProject(tab, tabs);
       if (then == null) return _ofStep(tab, step);
       return Here(server: Here.of(context).asOf(then.past.id), child: _ofThen(tab, step));

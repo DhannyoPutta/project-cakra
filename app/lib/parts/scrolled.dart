@@ -9,8 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
-import 'above.dart';
-import 'menu.dart';
+import 'marking.dart';
 import 'press.dart';
 
 /// Whether what has the keyboard is typed into, such as a field, the code or the terminal. Then its
@@ -33,7 +32,7 @@ class Scrolled extends StatefulWidget {
 
   /// The same around one thing that is as wide as there is room.
   Scrolled.one(Widget child, {Key? key, String? about, EdgeInsets padding = around, bool isText = false})
-    : this(key: key, slivers: [SliverToBoxAdapter(child: child)], about: about, padding: padding, isText: isText);
+    : this(key: key, slivers: [SliverToBoxAdapter(child: InLines(child: child))], about: about, padding: padding, isText: isText);
 
   /// The room that a panel leaves at its edges.
   static const around = EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.m);
@@ -59,7 +58,7 @@ class Scrolled extends StatefulWidget {
 class ScrolledState extends State<Scrolled> {
   static const _perKey = 40.0;
 
-  final _down = ScrollController(), _across = ScrollController(), _focus = FocusNode();
+  final _down = ScrollController(), _across = ScrollController(), _focus = MarkingFocus();
   final _isRinged = ValueNotifier(false);
 
   /// What is marked in a part that draws its words itself, such as a table.
@@ -148,11 +147,7 @@ class ScrolledState extends State<Scrolled> {
       ]),
     )));
     all = isText
-        ? DefaultSelectionStyle(
-            selectionColor: main.withValues(alpha: 0.4), mouseCursor: SystemMouseCursors.text,
-            child: SelectableRegion(focusNode: _focus, selectionControls: emptyTextSelectionControls, contextMenuBuilder: (_, region) => _TextMenu(region),
-                child: all),
-          )
+        ? Marking(focus: _focus, child: all)
         : Focus(focusNode: _focus, child: GestureDetector(excludeFromSemantics: true, onTap: _focus.requestFocus, child: all));
     all = Semantics(
       container: true, explicitChildNodes: true, label: about,
@@ -191,42 +186,6 @@ class _High extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_High old) => old.high != high;
-}
-
-/// Behind the right button, for words that can be marked.
-class _TextMenu extends StatelessWidget {
-  const _TextMenu(this.region);
-  final SelectableRegionState region;
-
-  @override
-  Widget build(BuildContext context) {
-    final words = {ContextMenuButtonType.copy: 'Copy', ContextMenuButtonType.selectAll: 'Select all'};
-    return CustomSingleChildLayout(
-      delegate: _AtPoint(region.contextMenuAnchors.primaryAnchor),
-      child: Raised(child: Padding(padding: const EdgeInsets.all(Gaps.xs), child: IntrinsicWidth(child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final item in region.contextMenuButtonItems)
-            if (words[item.type] case final words?) Item(words, onPress: () => item.onPressed?.call()),
-        ],
-      )))),
-    );
-  }
-}
-
-class _AtPoint extends SingleChildLayoutDelegate {
-  _AtPoint(this.at);
-  final Offset at;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints room) => room.loosen();
-
-  @override
-  Offset getPositionForChild(Size room, Size own) =>
-      Offset(at.dx.clamp(0, max(0, room.width - own.width)), at.dy.clamp(0, max(0, room.height - own.height)));
-
-  @override
-  bool shouldRelayout(_AtPoint old) => old.at != at;
 }
 
 /// Lets what is in it scroll to the side. It stays where it is itself: whoever is too wide, such as

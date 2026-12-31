@@ -9,6 +9,7 @@ import '../look/theme.dart';
 import '../named.dart';
 import 'above.dart';
 import 'button.dart';
+import 'marking.dart';
 
 /// So long it stays.
 const _read = Duration(seconds: 6), _offered = Duration(seconds: 8);
@@ -82,7 +83,7 @@ class Toast extends StatelessWidget {
     builder: (context, _) => toasts.isEmpty ? const SizedBox() : Padding(
       padding: EdgeInsets.only(bottom: isAbove && !(this.toasts.isEmpty) ? Gaps.s : 0),
       child: Over(child: Raised(round: Shapes.roundButton, child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s), child: toasts.offer == null ? _Said(toasts) : _Offered(toasts),
+        padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s), child: toasts.offer == null ? Marking(child: _Said(toasts)) : _Offered(toasts),
       ))),
     ),
   ));
@@ -111,7 +112,7 @@ class _Offered extends StatefulWidget {
 }
 
 class _OfferedState extends State<_Offered> {
-  final _focus = FocusNode(canRequestFocus: false, skipTraversal: true);
+  final _focus = FocusNode(canRequestFocus: false, skipTraversal: true), _marked = MarkingFocus(skipTraversal: true);
 
   /// Where the keyboard was before it came here.
   FocusNode? _before;
@@ -128,6 +129,7 @@ class _OfferedState extends State<_Offered> {
   void dispose() {
     FocusManager.instance.removeListener(_onFocus);
     _focus.dispose();
+    _marked.dispose();
     super.dispose();
   }
 
@@ -137,7 +139,8 @@ class _OfferedState extends State<_Offered> {
 
   void _hold({bool? isOver}) {
     _isOver = isOver ?? _isOver;
-    widget.toasts.hold(_isOver || _focus.hasFocus);
+    // Who only marked its words has not come to stay.
+    widget.toasts.hold(_isOver || _focus.hasFocus && !_marked.hasFocus);
   }
 
   void _leave() {
@@ -150,7 +153,7 @@ class _OfferedState extends State<_Offered> {
     onEnter: (_) => _hold(isOver: true), onExit: (_) => _hold(isOver: false),
     child: Focus(focusNode: _focus, onFocusChange: (_) => _hold(), child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
       // A title can be long. The buttons stay in sight.
-      Flexible(child: _Said(widget.toasts)),
+      Flexible(child: Marking(focus: _marked, child: _Said(widget.toasts))),
       Button(widget.toasts.offer!.words, onPress: () {
         final act = widget.toasts.offer!.act;
         _leave();

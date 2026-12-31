@@ -9,6 +9,7 @@ import 'package:cakrawala_app/parts/button.dart';
 import 'package:cakrawala_app/parts/message.dart';
 import 'package:cakrawala_app/terminal/shell_screen.dart';
 import 'package:cakrawala_app/terminal/terminal.dart';
+import 'package:cakrawala_app/xterm/terminal_view.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../made_up.dart';
 import '../see.dart';
+import '../system/fake.dart';
 
 /// Remembers all that was said and typed.
 class Shells {
@@ -246,6 +248,15 @@ void main() {
       await key(LogicalKeyboardKey.enter);
       await tester.pump();
       expect((shells.typed, button('Paste').evaluate().length, shells.screen.focus.hasFocus), ('cd data\rls\rrm old.csv\r', 0, true));
+      // The middle button asks the same.
+      useFakeSystem().isMarked = 'ls -l\nrm new.csv\n';
+      await tester.tapAt(tester.getCenter(find.byType(TerminalView)), kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect((shells.typed, find.text('Paste 2 lines?').evaluate().length), ('cd data\rls\rrm old.csv\r', 1));
+      await key(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect((shells.typed, button('Paste').evaluate().length), ('cd data\rls\rrm old.csv\r', 0));
       // A shell that is told where pasted text ends needs no question.
       shells.say('\x1b[?2004h');
       await hear(shells);

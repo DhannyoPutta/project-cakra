@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'hint.dart';
+import 'marking.dart';
 
 /// `isFocused` is whether the keyboard came to it, `hasFocus` also if a click brought it there, and
 /// `isHeld` only while the pointer is down on it.
@@ -116,6 +117,10 @@ class _PressState extends State<Press> {
     super.dispose();
   }
 
+  /// Its words can be marked too, from beside it. The pointer still says that one can press.
+  Widget _inWords(BuildContext context, Widget child) => !isAmongWords(context) ? child
+      : DefaultSelectionStyle.merge(mouseCursor: widget.isOff ? SystemMouseCursors.basic : SystemMouseCursors.click, child: child);
+
   @override
   Widget build(BuildContext context) {
     final Press(:about, :isOff, :hint, :ring, :kind, :isOn) = widget;
@@ -138,8 +143,7 @@ class _PressState extends State<Press> {
             widget.onOver?.call(isOver);
           },
           onFocusChange: (_) => setState(() => _isByKey = isByKey),
-          child: Listener(onPointerDown: (_) => _wasOff = widget.isOff, child: GestureDetector(
-            behavior: HitTestBehavior.opaque, excludeFromSemantics: true,
+          child: Listener(onPointerDown: (_) => _wasOff = widget.isOff, child: Tapped(
             onTapDown: (_) {
               // Once it is on, Enter would do what nobody pressed. The same goes for a press that began before.
               if (_wasOff) return;
@@ -149,8 +153,8 @@ class _PressState extends State<Press> {
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: () => _wasOff ? null : _press(),
             child: CustomPaint(
               foregroundPainter: isFocused && ring != null ? RingPainter(main, round: widget.round, away: ring, aside: widget.aside) : null,
-              child: ExcludeSemantics(excluding: about != null, child: widget.builder(context,
-                (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff))),
+              child: ExcludeSemantics(excluding: about != null, child: _inWords(context, widget.builder(context,
+                (isOver: _isOver && !isOff, isFocused: isFocused, hasFocus: _focus.hasPrimaryFocus, isHeld: _isHeld && !isOff)))),
             ),
           )),
         ),

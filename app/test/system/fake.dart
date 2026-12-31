@@ -69,6 +69,15 @@ class FakeSystem implements System {
     return picture;
   }
 
+  /// The words that were marked last, here or in another program.
+  String? isMarked;
+
+  @override
+  Future<String?> marked() async => isMarked;
+
+  @override
+  void keepMarked(String words) => isMarked = words;
+
   @override
   void setTitle(String title) => this.title = title;
 

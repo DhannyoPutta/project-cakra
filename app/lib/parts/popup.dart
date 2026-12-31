@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import 'above.dart';
+import 'marking.dart';
 import 'menu.dart';
 
 /// Stands anywhere near what opens it, and has no size. With a `child` and `isOpen`, it can also
@@ -164,7 +165,7 @@ class PopupWords extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 320),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
-        child: DefaultTextStyle(style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: isSoft ? look.colours.soft : null), child: child),
+        child: DefaultTextStyle(style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: isSoft ? look.colours.soft : null), child: Marking(child: child)),
       ),
     ));
   }

@@ -56,7 +56,7 @@ class Story extends StatelessWidget {
       builder: (context, value, problem) => ListenableBuilder(listenable: edit, builder: (context, _) {
         // What was typed stays also when the file cannot be read any more.
         final isHere = edit.isUnsaved || (value != null && edit.last != null), standing = edit.standing, theirs = standing.theirs;
-        if (!isHere) return problem == null ? const SizedBox.shrink() : Scrolled.one(Note(sentence(problem)));
+        if (!isHere) return problem == null ? const SizedBox.shrink() : Scrolled.one(isText: true, Note(sentence(problem)));
         const around = EdgeInsets.symmetric(horizontal: Gaps.l);
         final isChanged = standing.is_ == 'changed' && theirs != null, hasTrouble = standing.why?.isNotEmpty ?? false;
         return Padding(padding: const EdgeInsets.only(top: Gaps.m), child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.s, children: [
@@ -83,10 +83,10 @@ class ToldStory extends StatelessWidget {
   Widget build(BuildContext context) => Load<CodeRead>(
     what: 'story', load: (server, signal) async => CodeRead(await server.read(step, 'story', signal: signal)),
     builder: (context, value, problem) {
-      if (problem != null) return Scrolled.one(Note(sentence(problem)));
+      if (problem != null) return Scrolled.one(isText: true, Note(sentence(problem)));
       if (value == null) return const SizedBox.shrink();
       final text = value.text ?? '';
-      if (text.isEmpty) return Scrolled.one(const Note('This step had no story in this run.'));
+      if (text.isEmpty) return Scrolled.one(isText: true, const Note('This step had no story in this run.'));
       return Padding(padding: const EdgeInsets.only(top: Gaps.m), child: _Drawn(step: step, state: state, parts: parts, text: text));
     },
   );

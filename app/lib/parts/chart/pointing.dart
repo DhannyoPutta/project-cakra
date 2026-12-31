@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../look/theme.dart';
 import '../../look/wear.dart';
+import '../marking.dart';
 import '../press.dart' show RingPainter;
 import '../saving/passing.dart';
 import 'letters.dart';
@@ -174,7 +175,7 @@ class _PointingState extends State<Pointing> {
         },
         child: MouseRegion(
           opaque: false, onExit: (_) => _forget(),
-          child: Listener(
+          child: OwnHands(hasWords: true, child: Listener(
             behavior: HitTestBehavior.opaque, onPointerHover: (event) => _choose(_keyAt(event.localPosition)),
             onPointerDown: (event) {
               _focus.requestFocus();
@@ -220,7 +221,7 @@ class _PointingState extends State<Pointing> {
                 ],
               ),
             ),
-          ),
+          )),
         ),
       ),
     );
