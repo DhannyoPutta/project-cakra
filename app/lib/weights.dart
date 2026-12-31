@@ -18,19 +18,24 @@ class Weights extends StatelessWidget {
     final overall = state.overall, heaviest = overall?.heaviest, fastest = overall?.fastest, steps = state.steps ?? const <Step>[];
     final soft = Look.of(context).words(size: Fonts.small, line: Fonts.lineSmall, colour: Look.of(context).colours.soft);
     final known = [for (final step in steps) if (step.weight != null) step]..sort((a, b) => b.weight!.bytes.compareTo(a.weight!.bytes));
+    // Whole, because nothing else says it all.
+    Widget why(String words) => Padding(padding: const EdgeInsets.only(left: Shapes.mark + Gaps.s, bottom: Gaps.xs), child: Text(words, style: soft));
     return Padding(
       padding: const EdgeInsets.fromLTRB(Gaps.s, Gaps.xs, Gaps.s, Gaps.s),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         if (known.isNotEmpty) ...[Scale(steps: steps, heaviest: heaviest?.step), const SizedBox(height: Gaps.m)],
-        for (final step in known) _Line(
-          step, more: step.name != heaviest?.step ? '' : switch (heaviest!.mostly) {
-            null => 'heaviest', 'learned' => 'heaviest, learned from its last run', final mostly => 'heaviest, mostly $mostly',
-          },
-        ),
+        for (final step in known) ...[
+          _Line(
+            step, more: step.name != heaviest?.step ? '' : switch (heaviest!.mostly) {
+              null => 'heaviest', 'learned' => 'heaviest, learned from its last run', final mostly => 'heaviest, mostly $mostly',
+            },
+          ),
+          // Why it can be heavier than that.
+          if (step.unknown case final unknown?) why(unknown.why),
+        ],
         for (final step in steps) if (step.weight == null && step.unknown != null) ...[
           _Line(step),
-          // Whole, because nothing else says it all.
-          Padding(padding: const EdgeInsets.only(left: Shapes.mark + Gaps.s, bottom: Gaps.xs), child: Text(step.unknown!.why, style: soft)),
+          why(step.unknown!.why),
         ],
         if (fastest case Fastest(:final step, :final growth, :final more) when growth != null || more != null) Padding(
           padding: const EdgeInsets.only(top: Gaps.s),
@@ -38,6 +43,9 @@ class Weights extends StatelessWidget {
             namedSpan('`$step` grows fastest${growth == null ? '' : ', as `$growth`'}.${more == null ? '' : ' ${large(more)}'}'),
           ])),
         ),
+        // The row at the top has no room for them in a narrow window.
+        for (final (:kind, :text) in notesOnTop(state)) if (kind == 'aged' || kind == 'later')
+          Padding(padding: const EdgeInsets.only(top: Gaps.s), child: Text.rich(TextSpan(style: soft, children: [namedSpan(text)]))),
       ]),
     );
   }

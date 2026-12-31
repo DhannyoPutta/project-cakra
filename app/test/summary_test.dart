@@ -7,6 +7,7 @@ import 'package:cakrawala_app/run_button.dart';
 import 'package:cakrawala_app/runs.dart';
 import 'package:cakrawala_app/state.dart';
 import 'package:cakrawala_app/summary.dart';
+import 'package:cakrawala_app/weights.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -190,6 +191,26 @@ void main() {
     expect(tester.renderObject<RenderParagraph>(find.text(why)).didExceedMaxLines, isFalse);
     expect(find.text('Unknown'), findsOneWidget);
     await see(tester, 'weights unknown');
+  });
+
+  testWidgets('all that the top says is in the weights too, because a narrow window has no room for it', (tester) async {
+    final state = heavy(const {}, {
+      'shopping': {'weight': null, 'unknown': {'why': 'It reads a result that is not there yet.', 'place': null, 'until': 'run'}},
+      'chart': {
+        'weight': {...heavy().overall!.json['heaviest'] as Json, 'words': 'heavy', 'grade': 'heavy', 'bytes': 4.8e11, 'by': 'guess', 'part': 0.1},
+        'unknown': {'why': 'It loops over a list that nobody knows.', 'place': null, 'until': null}, 'old': 'yes', 'standing': {'is': 'would_run'},
+      },
+    });
+    await top(tester, state, wide: 420, high: 700);
+    await tester.tap(grade, warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 200));
+    final inside = find.byType(Weights);
+    final notes = notesOnTop(state);
+    expect(notes.map((one) => one.kind), containsAll(['open', 'aged']));
+    for (final words in ['It loops over a list that nobody knows.', notes.firstWhere((one) => one.kind == 'aged').text]) {
+      expect(find.descendant(of: inside, matching: find.textContaining(words, findRichText: true)), findsOneWidget, reason: words);
+    }
+    await see(tester, 'weights narrow');
   });
 
   testWidgets('in a narrow window the last run is left out, but never that it failed', (tester) async {
