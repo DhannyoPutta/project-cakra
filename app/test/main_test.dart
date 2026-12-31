@@ -207,6 +207,68 @@ void main() {
     await app.close();
   });
 
+  testWidgets('it also asks for a program in a terminal of the app', (tester) async {
+    final app = Running(tester);
+    var busy = <String>[];
+    List<Json> named(List<String> names) => [for (final name in names) {'name': name, 'folder': '/home/you/$name'}];
+    app.starts.add(() => app.made()..door.answer = (path, body) => path == '/api/terminals' ? {'busy': named(busy)} : null);
+    await app.open();
+    Future<void> runs(List<String> names, {bool hasTerminal = true}) async {
+      app.core.door.say('row', {...rowOf([tabOf(1, 'cafe'), tabOf(2, 'taxi')]), 'has_terminal': hasTerminal, 'running': named(names)});
+      await settle(tester);
+    }
+    AppExitResponse? said;
+    Future<void> leave() async {
+      said = null;
+      unawaited(tester.binding.handleRequestAppExit().then((answer) => said = answer));
+      await settle(tester);
+    }
+    await runs([]);
+    busy = ['cafe'];
+    await leave();
+    expect(allWords(tester), contains('A program still runs in the terminal of cafe'));
+    expect(allWords(tester), contains('It stops if Cakrawala closes now, and what it has not saved is lost.'));
+    await see(tester, 'leaving a program');
+    // News about something else changes nothing.
+    app.core.door.say('state', cafeWith());
+    await settle(tester);
+    await tester.hitWords('Keep it open');
+    expect([find.byType(LeavingRun).evaluate().length, said], [0, AppExitResponse.cancel]);
+
+    busy = ['cafe', 'taxi'];
+    await leave();
+    expect(allWords(tester), contains('Programs still run in the terminals of cafe and taxi'));
+    await tester.hitWords('Keep it open');
+
+    // The run is done, and the program is not.
+    await runs(['cafe']);
+    busy = ['cafe'];
+    await leave();
+    expect(allWords(tester), contains('What runs there stops if Cakrawala closes now, also in the terminal. Steps that are done stay done, but what a program has not saved is lost.'));
+    await see(tester, 'leaving a run and a program');
+    await runs([]);
+    expect(allWords(tester), contains('A program still runs in the terminal of cafe'));
+    await tester.hitWords('Stop it and close');
+    expect(said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('a core that does not say what its terminals do is no reason to stay', (tester) async {
+    for (final answer in [() => throw const Refusal('nothing', 'There is nothing.'), () => Completer<Object?>().future]) {
+      final app = Running(tester);
+      app.starts.add(() => app.made()..door.answer = (path, body) => path == '/api/terminals' ? answer() : null);
+      await app.open();
+      app.core.door.say('row', {...rowOf([tabOf(1, 'cafe')]), 'has_terminal': true});
+      await settle(tester);
+      AppExitResponse? said;
+      unawaited(tester.binding.handleRequestAppExit().then((answer) => said = answer));
+      await tester.pump(const Duration(seconds: 3));
+      await settle(tester);
+      expect(said, AppExitResponse.exit);
+      await app.close();
+    }
+  });
+
   testWidgets('a core that does not answer any more is no reason to ask', (tester) async {
     final app = Running(tester);
     await app.open();

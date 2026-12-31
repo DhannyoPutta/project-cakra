@@ -164,7 +164,7 @@ class ProjectsState extends State<Projects> {
 
   void _hear() => setState(() {
     // It is done, so there is nothing to ask any more, and whoever waited for it can look at it.
-    if ((_following.row?.running ?? const []).isEmpty) _answer(isLeft: false);
+    if (_running.isEmpty && _busy.isEmpty) _answer(isLeft: false);
     final open = {for (final tab in _following.row?.tabs ?? const <ProjectTab>[]) tab.at};
     _bodies.removeWhere((at, _) => !open.contains(at));
     for (final at in _nodes.keys.where((at) => !open.contains(at)).toList()) {
@@ -189,15 +189,33 @@ class ProjectsState extends State<Projects> {
 
   /// Waits for an answer while something runs that would stop with the window.
   Completer<bool>? _leaving;
+
+  /// The projects in whose terminal a program ran when the window was about to close.
+  List<String> _busy = const [];
+  List<String> get _running => _following.row?.running ?? const [];
   void _answer({required bool isLeft}) => _leaving?.isCompleted ?? true ? null : _leaving!.complete(isLeft);
 
   Future<bool> _leaveRuns() async {
-    if (!mounted || (_following.row?.running ?? const []).isEmpty) return true;
+    final busy = await _busyNow();
+    if (!mounted || _running.isEmpty && busy.isEmpty) return true;
+    _busy = busy;
     final leaving = Completer<bool>();
     setState(() => _leaving = leaving);
     final isLeft = await leaving.future;
+    _busy = const [];
     if (mounted) setState(() => _leaving = null);
     return isLeft;
+  }
+
+  /// Only the core knows it, and it does not tell when that changes. One that does not answer keeps nobody here.
+  Future<List<String>> _busyNow() async {
+    if (_following.lost != null || !(_following.row?.hasTerminal ?? false)) return const [];
+    try {
+      final said = await _following.door.get('/api/terminals').timeout(const Duration(seconds: 2));
+      return [for (final one in said['busy'] as List) titleOf(Project(one))];
+    } on Object {
+      return const [];
+    }
   }
 
   Future<void> _close(ProjectTab tab) async {
@@ -243,11 +261,11 @@ class ProjectsState extends State<Projects> {
 
   @override
   Widget build(BuildContext context) {
-    final look = Look.of(context), row = _following.row, lost = _following.lost, sides = _following.sides, running = row?.running ?? const <String>[];
+    final look = Look.of(context), row = _following.row, lost = _following.lost, sides = _following.sides;
     final waiting = Text('Looking at the project…', style: look.words(colour: look.colours.soft));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m, children: [
-      if (_leaving != null && running.isNotEmpty)
-        LeavingRun(running: running, onClose: () => _answer(isLeft: true), onStay: () => _answer(isLeft: false)),
+      if (_leaving != null)
+        LeavingRun(running: _running, busy: _busy, onClose: () => _answer(isLeft: true), onStay: () => _answer(isLeft: false)),
       if (lost != null) Message(kind: 'note', isSaid: true, child: Text(lost)),
       if (row != null) Expanded(child: _all(row, sides, waiting)) else if (lost == null) waiting,
     ]);
