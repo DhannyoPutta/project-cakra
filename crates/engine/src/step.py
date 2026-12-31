@@ -61,7 +61,7 @@ def main(job):
         return
     returned = run(**arguments)
     save(returned, {name: to for name, to in job["gives"].items() if name not in paths})
-    note.write(processor_time())
+    note.end()
     # Again, because a function can import files too.
     check_files(project, job)
 
@@ -88,6 +88,11 @@ class Note:
             os.replace(new, self.path)
         except OSError:
             pass
+
+    def end(self):
+        self.write(f"{processor_time()} {time.perf_counter()}")
+        # What is loaded from now on belongs to the ending, and would write over this.
+        self.path = None
 
     def count_loading(self):
         """What the function loads itself counts as loading too. Python asks here only for

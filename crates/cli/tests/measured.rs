@@ -364,6 +364,49 @@ fn ending_python_is_known_apart() {
     assert!(own[0] < 0.5 && own[1] > 1.0, "{own:?}");
 }
 
+/// The same for the time that passes. Otherwise a small step seems to have waited for
+/// something. What a step leaves running for longer than starting took is no ending.
+#[test]
+fn waiting_for_python_to_end_is_known_apart() {
+    let took = |code: &str| {
+        let demo = Demo::new(
+            "[nodes.x]\ncode = \"x.py\"\nuses = [\"late.py\"]\ngives = \"value\"\n",
+            &[
+                ("x.py", code),
+                (
+                    "late.py",
+                    "import time\n\
+                     end = time.process_time() + 0.1\n\
+                     while time.process_time() < end: pass\n",
+                ),
+                ("pyproject.toml", include_str!("python/pyproject.toml")),
+                ("uv.lock", include_str!("python/uv.lock")),
+            ],
+        );
+        seconds(only_one(&demo, "x").took)
+    };
+    let ending = took(
+        "import atexit, time\n\
+         time.sleep(3)\n\
+         def end():\n\
+         \x20   import late\n\
+         \x20   time.sleep(2)\n\
+         atexit.register(end)\n\
+         def run():\n\
+         \x20   time.sleep(0.5)\n\
+         \x20   return 1\n",
+    );
+    // It would be 2.5 or more. A busy computer takes a little off, or adds some.
+    assert!((0.1..2.0).contains(&ending), "{ending}");
+    let left = took(
+        "import threading, time\n\
+         def run():\n\
+         \x20   threading.Thread(target=time.sleep, args=[10]).start()\n\
+         \x20   return 1\n",
+    );
+    assert!(left > 3.0, "{left}");
+}
+
 /// Some packages start other programs while they load, as matplotlib does to list the
 /// fonts. Windows does not tell Python about the time of those.
 #[cfg(unix)]

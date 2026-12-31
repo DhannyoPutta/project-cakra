@@ -99,15 +99,24 @@ impl Spent {
             at,
             loaded,
             after,
+            ended,
         } = note;
         // The step can have changed its own note.
-        let own = clock::now().and_then(|now| now.checked_sub(at));
-        usage.took = usage.took.min(own.unwrap_or(usage.took));
+        let now = clock::now();
+        let since = |then: Duration| now.and_then(|now| now.checked_sub(then));
+        let own = usage.took.min(since(at).unwrap_or(usage.took));
         let ending =
             |all: Duration| after.map_or(Duration::ZERO, |after| all.saturating_sub(after));
+        // What takes longer than loading everything is something that the step left running,
+        // and that is its work. The same goes for the processor time, and what counts as work
+        // there also takes its time here.
+        let left = usage
+            .processor
+            .map(|all| ending(all).saturating_sub(before));
+        let passed = ended.and_then(since).unwrap_or_default();
+        let passed = passed.saturating_sub(left.unwrap_or_default());
+        usage.took = own.saturating_sub(passed.min(usage.took - own).min(MOST_STARTING));
         let starting = usage.processor.map(|all| {
-            // What takes longer than loading everything is something that the step
-            // left running, and that is its work.
             let around = before.saturating_add(ending(all).min(before));
             around.min(all).min(MOST_STARTING)
         });
@@ -167,6 +176,8 @@ struct Note {
     loaded: Option<Duration>,
     /// The processor time after the function, if it got that far.
     after: Option<Duration>,
+    /// What `clock::now` said then.
+    ended: Option<Duration>,
 }
 
 fn read(note: &Path) -> Option<Note> {
@@ -176,7 +187,7 @@ fn read(note: &Path) -> Option<Note> {
     }
     let mut text = String::new();
     let file = File::open(note).ok()?;
-    file.take(100).read_to_string(&mut text).ok()?;
+    file.take(200).read_to_string(&mut text).ok()?;
     let seconds = |text: &str| Duration::try_from_secs_f64(text.parse().ok()?).ok();
     let mut parts = text.trim_end().split(' ').map(seconds);
     Some(Note {
@@ -184,6 +195,7 @@ fn read(note: &Path) -> Option<Note> {
         at: parts.next()??,
         loaded: parts.next().flatten(),
         after: parts.next().flatten(),
+        ended: parts.next().flatten(),
     })
 }
 
@@ -323,6 +335,69 @@ mod tests {
             let found = spent(&note);
             assert_eq!(found.starting, Some(Duration::from_secs(1)), "{text}");
             assert!(found.usage.took <= Duration::from_secs(1), "{text}");
+        }
+    }
+
+    /// The program took 10 seconds, and its function began and ended so long ago.
+    #[test]
+    fn ending_takes_off_as_much_as_starting_took() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        for (began, ended, took) in [
+            (4.0, Some("3"), 1.0),
+            (4.0, Some("0"), 4.0),
+            // It was stopped before its end.
+            (4.0, None, 4.0),
+            // Starting took 2 seconds, so the other 5 are something that it left running.
+            (8.0, Some("7"), 6.0),
+            // The step can write anything there.
+            (4.0, Some("9"), 0.0),
+            (4.0, Some("-999999999"), 4.0),
+            (4.0, Some("nan"), 4.0),
+        ] {
+            let now = clock::now().expect("a clock").as_secs_f64();
+            let ended = ended.map(|ago| now - ago.parse::<f64>().expect("a number"));
+            let ended = ended.map(|ended| ended.to_string()).unwrap_or_default();
+            std::fs::write(&note, format!("0 {} 0 0 {ended}", now - began)).expect("write");
+            let usage = Usage {
+                took: Duration::from_secs(10),
+                ..Usage::default()
+            };
+            let found = Spent::new(usage, Some(&note)).usage.took.as_secs_f64();
+            // The file is written and read in between.
+            assert!((found - took).abs() < 0.5, "{began} {ended}: {found}");
+        }
+    }
+
+    /// Of the time and of the work, the same part of the ending has to go. Otherwise a step
+    /// that waited looks like one that only worked.
+    #[test]
+    fn what_stays_of_the_ending_stays_in_both() {
+        let folder = tempfile::tempdir().expect("folder");
+        let note = folder.path().join("began");
+        // All of it took so long, the function began and ended so long ago, loading took so
+        // much work, and so did ending.
+        for (all, [began, ended], [before, after], took) in [
+            // Ending only worked, and more than loading did.
+            (11, [6, 3], [1, 3], 5.0),
+            (11, [6, 3], [1, 1], 3.0),
+            // With many threads.
+            (11, [6, 3], [1, 30], 6.0),
+            // Nothing takes 40 seconds to end.
+            (100, [45, 40], [1, 0], 25.0),
+        ] {
+            let now = clock::now().expect("a clock").as_secs_f64();
+            let [began, ended] = [began, ended].map(|ago| now - f64::from(ago));
+            // The function itself did no work.
+            let text = format!("{before} {began} 0 {before} {ended}");
+            std::fs::write(&note, text).expect("write");
+            let usage = Usage {
+                took: Duration::from_secs(all),
+                processor: Some(Duration::from_secs(before + after)),
+                ..Usage::default()
+            };
+            let found = Spent::new(usage, Some(&note)).usage.took.as_secs_f64();
+            assert!((found - took).abs() < 0.5, "{all} {after}: {found}");
         }
     }
 
