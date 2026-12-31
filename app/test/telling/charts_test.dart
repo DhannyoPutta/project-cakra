@@ -162,6 +162,15 @@ void main() {
     expect(tester.getRect(find.textContaining('It takes columns that fit')).bottom, lessThanOrEqualTo(tester.getRect(find.byType(Raised)).bottom - 12));
   });
 
+  testWidgets('Enter takes the chart of the words as they are typed, not as they are drawn', (tester) async {
+    final (:added, :asked) = await putNew(tester, Told(), from: 'daily');
+    tester.testTextInput.enterText('spread');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect([for (final one in added) (one['show'] as Map)['part'], for (final one in asked) one.part], isNot(['line_chart']));
+    expect(added.length + asked.length, 1);
+  });
+
   testWidgets('without a wire one chooses the result, and a word finds a chart', (tester) async {
     final hold = tester.ensureSemantics();
     final (:added, asked: _) = await putNew(tester, Told(), chosen: 'products', theme: 'light');

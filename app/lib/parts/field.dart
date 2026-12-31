@@ -25,7 +25,7 @@ class TextField extends StatefulWidget {
     this.isOff = false,
     this.isFirst = false, this.isLow = false, this.unit, this.width, this.isCode = false, this.isSearch = false, this.onEnter, this.onEscape, this.onKey,
     this.onLeave,
-    this.letters, this.most, this.isPicked = false, this.offers, this.focus,
+    this.letters, this.most, this.make, this.isPicked = false, this.offers, this.focus,
   });
 
   /// What belongs into it.
@@ -66,6 +66,9 @@ class TextField extends StatefulWidget {
   /// As wide as so many letters.
   final int? letters;
   final int? most;
+
+  /// Makes something else of the text while it is typed.
+  final String Function(String text)? make;
 
   /// Whoever comes here can type over what is there.
   final bool isPicked;
@@ -164,7 +167,7 @@ class _TextFieldState extends State<TextField> {
         before: isSearch ? Shape(Signs.search, colour: look.colours.soft) : null, unit: unit,
         child: Typing(
           words: words, value: value, style: style, hint: hint, why: wrong, isWrong: widget.isWrong || wrong != null, isOff: isOff, isFirst: widget.isFirst,
-          isPicked: widget.isPicked, most: widget.most, focus: _focus, onKey: _onKey,
+          isPicked: widget.isPicked, most: widget.most, make: widget.make, focus: _focus, onKey: _onKey,
           onLeave: () {
             _offer(false);
             widget.onLeave?.call();
@@ -259,11 +262,13 @@ class _NumberFieldState extends State<NumberField> {
     if (mounted) setState(() => _typed = text);
   }
 
-  void _give(num next) => widget.onType(_plain(max(widget.from ?? double.negativeInfinity, min(widget.to ?? double.infinity, next))));
+  num _within(num next) => max(widget.from ?? double.negativeInfinity, min(widget.to ?? double.infinity, next));
+  void _give(num next) => widget.onType(_plain(_within(next)));
 
   void _turn(num by) {
+    // `value` may not know the last letters yet.
+    final typed = numberIn(_typed ?? ''), value = typed == null ? widget.value : _within(typed);
     _type(null);
-    final value = widget.value;
     // The first press shows where it begins.
     _give(value == null ? widget.from ?? 0 : value + by);
   }
