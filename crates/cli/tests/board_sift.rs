@@ -165,3 +165,212 @@ fn a_read_ends_when_nobody_waits_for_it() {
         "{whole:?}, {after:?}"
     );
 }
+
+/// A table with everything that a file of text can stumble over.
+fn odd_values() -> Demo {
+    Demo::new(
+        "[nodes.odd]\ncode = \"odd.sql\"\nsave = true\n\
+         [nodes.one]\ncode = \"one.sql\"\nsave = true\n",
+        &[
+            (
+                "odd.sql",
+                "FROM (VALUES
+                     (1, '=1+1', DATE '2026-03-01', 0.1::DOUBLE),
+                     (2, 'a, \"b\"', NULL, 1e300::DOUBLE),
+                     (3, E'two\\nlines', NULL, NULL),
+                     (4, '', NULL, -0.5::DOUBLE),
+                     (5, NULL, NULL, NULL),
+                     (6, E'a\\ttab', NULL, NULL),
+                     (7, '\"quoted', NULL, NULL),
+                     (8, ' space', NULL, NULL),
+                     (9, repeat('long', 100), NULL, NULL)
+                 ) AS t(id, \"the, name\", day, share)",
+            ),
+            (
+                "one.sql",
+                "SELECT * FROM (VALUES ('a'), (NULL), ('b')) AS t(word)",
+            ),
+        ],
+    )
+}
+
+fn saved(board: &Board, step: &str, body: &Value) -> String {
+    let reply = board.post(&format!("/api/at/1/steps/{step}/csv"), body);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.header("content-type"),
+        Some("text/csv; charset=utf-8")
+    );
+    reply.text()
+}
+
+fn copied(board: &Board, step: &str, body: &Value) -> Value {
+    let reply = board.post(&format!("/api/at/1/steps/{step}/copy"), body);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    reply.json()
+}
+
+/// Nothing is cut, rounded or made safe: what is in the table is in the file.
+#[test]
+fn a_table_is_saved_and_copied_as_it_is() {
+    let demo = odd_values();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "odd" }));
+    board.run(&json!({ "step": "one" }));
+    let long = "long".repeat(100);
+    let expected = format!(
+        "id,\"the, name\",day,share\n\
+         1,=1+1,2026-03-01,0.1\n\
+         2,\"a, \"\"b\"\"\",,1e+300\n\
+         3,\"two\nlines\",,\n\
+         4,\"\",,-0.5\n\
+         5,,,\n\
+         6,a\ttab,,\n\
+         7,\"\"\"quoted\",,\n\
+         8,\" space\",,\n\
+         9,{long},,\n"
+    );
+    assert_eq!(saved(&board, "odd", &json!({ "sift": {} })), expected);
+    // An empty line would be no row for whoever reads it.
+    let only = saved(&board, "one", &json!({ "sift": {} }));
+    assert_eq!(only, "word\na\n\"\"\nb\n");
+
+    let reply = copied(&board, "odd", &json!({ "sift": {} }));
+    let expected = format!(
+        "id\tthe, name\tday\tshare\n\
+         1\t=1+1\t2026-03-01\t0.1\n\
+         2\ta, \"b\"\t\t1e+300\n\
+         3\t\"two\nlines\"\t\t\n\
+         4\t\t\t-0.5\n\
+         5\t\t\t\n\
+         6\t\"a\ttab\"\t\t\n\
+         7\t\"\"\"quoted\"\t\t\n\
+         8\t space\t\t\n\
+         9\t{long}\t\t\n"
+    );
+    assert_eq!(
+        reply,
+        json!({ "text": expected, "rows": 9, "has_more": false })
+    );
+}
+
+#[test]
+fn all_rows_are_saved_as_they_are_sorted_and_filtered() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "copy" }));
+    let mut all: Vec<(i64, i64)> = (0..500)
+        .filter(|i| i % 4 == 0)
+        .map(|i| (10001 + i, (i * 7919) % 500 * 1000))
+        .collect();
+    all.sort_unstable_by_key(|(_, visitors)| -visitors);
+    let sift = json!({
+        "sort": { "column": "visitors", "down": true },
+        "filters": [{ "column": "shop", "among": ["Harbour"] }],
+    });
+    for (ask, step, sign) in [
+        ("csv", "visits", ','),
+        ("csv", "copy", ','),
+        ("copy", "copy", '\t'),
+    ] {
+        let mut expected = format!("id{sign}shop{sign}visitors\n");
+        for (id, visitors) in &all {
+            expected += &format!("{id}{sign}Harbour{sign}{visitors}\n");
+        }
+        let body = json!({ "sift": sift });
+        let text = match ask {
+            "csv" => saved(&board, step, &body),
+            _ => copied(&board, step, &body)["text"]
+                .as_str()
+                .expect("text")
+                .to_owned(),
+        };
+        assert_eq!(text, expected, "{ask} {step}");
+    }
+}
+
+/// More than one page of it, and more than fits in one piece.
+#[test]
+fn a_large_table_is_saved_whole_and_copied_from_the_start() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "large" }));
+    let csv = "/api/at/1/steps/large/csv";
+    let asks = board.post(csv, &json!({ "sift": {} })).json();
+    assert!(asks["asks"]["grade"].is_string(), "{asks}");
+
+    let sift = json!({ "filters": [{ "column": "c", "to": "299999" }] });
+    let text = saved(&board, "large", &json!({ "sift": sift, "knows": true }));
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("a,b,c"));
+    let mut count = 0;
+    for line in lines {
+        assert_eq!(line, format!("1,2,{count}"));
+        count += 1;
+    }
+    assert_eq!(count, 300_000);
+
+    // The start is there at once, so nobody has to say yes first.
+    let start = copied(&board, "large", &json!({ "sift": {} }));
+    let text = start["text"].as_str().expect("text");
+    let rows = start["rows"].as_u64().expect("a number") as usize;
+    assert_eq!(start["has_more"], true);
+    assert_eq!(text.lines().count(), rows + 1);
+    assert_eq!(
+        text.lines().last(),
+        Some(&format!("1\t2\t{}", rows - 1)[..])
+    );
+    let sorted = json!({ "sift": { "sort": { "column": "c", "down": true } } });
+    let asks = board.post("/api/at/1/steps/large/copy", &sorted).json();
+    assert!(asks["asks"]["grade"].is_string(), "{asks}");
+}
+
+#[test]
+fn a_table_that_cannot_be_read_is_refused_and_no_empty_file() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    for ask in ["csv", "copy"] {
+        let of =
+            |step: &str, body: &Value| board.post(&format!("/api/at/1/steps/{step}/{ask}"), body);
+        let plain = json!({ "sift": {} });
+        assert_eq!(of("copy", &plain).status, 404, "{ask}: no result yet");
+        assert_eq!(of("nobody", &plain).status, 404, "{ask}");
+        let odd = json!({ "sift": { "sort": { "column": "nobody", "down": false } } });
+        let reply = of("visits", &odd);
+        assert_eq!(reply.status, 409, "{ask}");
+        assert_eq!(reply.json()["message"], "there is no column 'nobody'");
+        assert_eq!(of("visits", &json!({ "sift": { "x": 1 } })).status, 422);
+    }
+}
+
+/// Somebody who stops saving leaves nothing behind that reads on, and saving is not in the way
+/// of those who look.
+#[test]
+fn saving_ends_when_nobody_waits_for_it() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "large" }));
+    let sift = json!({ "sort": { "column": "c", "down": true } });
+    let body = json!({ "sift": sift, "knows": true });
+    for _ in 0..8 {
+        board.post_and_leave(
+            "/api/at/1/steps/large/csv",
+            &body,
+            Duration::from_millis(100),
+        );
+    }
+    let since = Instant::now();
+    let few = json!({ "sift": { "filters": [{ "column": "c", "to": "1" }] }, "knows": true });
+    assert_eq!(saved(&board, "large", &few), "a,b,c\n1,2,0\n1,2,1\n");
+    assert!(since.elapsed() < Duration::from_secs(10), "{since:?}");
+    // What did not fit in memory is gone too.
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    let since = Instant::now();
+    while std::fs::read_dir(&drafts).is_ok_and(|left| left.count() > 0) {
+        assert!(
+            since.elapsed() < Duration::from_secs(10),
+            "it is still there"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

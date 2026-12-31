@@ -27,7 +27,8 @@ use cakrawala_engine::views;
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Semaphore;
+use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
@@ -36,7 +37,7 @@ use super::parts;
 use super::past;
 use super::places::Place;
 use super::proposals;
-use super::session::{Began, Moment, NewChart, NewCode, NewShape, Order, Session};
+use super::session::{Began, Moment, NewChart, NewCode, NewShape, Order, Session, conflict};
 use super::stories;
 use super::tabs::Tabs;
 use super::terminal::{Heard as Said, NewSize, Page as Listener, Place as Spot, Size};
@@ -55,6 +56,10 @@ const LONGEST_CODE: usize = 32 * 1024 * 1024;
 /// How many parts are read at the same time. Each can start DuckDB.
 const AT_ONCE: usize = 4;
 
+/// How many tables are saved at the same time. They have places of their own, because one can take
+/// minutes, and the board goes on meanwhile.
+const SAVED_AT_ONCE: usize = 2;
+
 /// How often a long read finds out whether its project was closed.
 const LOOK_AGAIN: Duration = Duration::from_millis(200);
 
@@ -70,6 +75,9 @@ const MOST_TICKETS: usize = 16;
 /// How much of a file to send at once.
 const PIECE: usize = 64 * 1024;
 
+/// So many pieces of a table that is saved can wait.
+const WAITING: usize = 16;
+
 /// The page of `crates/cli/page`, built with `just page`, and the fingerprints of its script
 /// and styles. A browser runs nothing else, also if a text could ever get in as HTML.
 const PAGE: &str = include_str!("../../page/dist/page.html");
@@ -78,6 +86,7 @@ const POLICY: &str = include_str!("../../page/dist/policy.txt");
 struct Board {
     tabs: Arc<Tabs>,
     places: Semaphore,
+    saving: Arc<Semaphore>,
     tickets: Mutex<Vec<Ticket>>,
 }
 
@@ -111,6 +120,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
     let board = Arc::new(Board {
         tabs,
         places: Semaphore::new(AT_ONCE),
+        saving: Arc::new(Semaphore::new(SAVED_AT_ONCE)),
         tickets: Mutex::default(),
     });
     let nothing = || async {
@@ -162,6 +172,8 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/figure", post(figure))
         .route("/figure/row", post(row))
         .route("/steps/{step}/rows", get(rows).post(sifted))
+        .route("/steps/{step}/copy", post(copied))
+        .route("/steps/{step}/csv", post(csv))
         .route("/steps/{step}/values", post(values))
         .route("/steps/{step}/drawn", get(drawn))
         .route("/steps/{step}/text", get(text))
@@ -254,6 +266,15 @@ async fn work<T: Send + 'static>(
     })
 }
 
+/// Goes away with a question, and then nobody waits for the answer.
+struct Asked(Arc<AtomicBool>);
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 impl Here {
     /// Does work that takes a moment, while others are answered.
     async fn work<T: Send + 'static>(
@@ -285,13 +306,6 @@ impl Here {
         &self,
         work: impl FnOnce(&Session, &AtomicBool) -> Result<T, No> + Send + 'static,
     ) -> Result<T, No> {
-        /// Goes away with the question.
-        struct Asked(Arc<AtomicBool>);
-        impl Drop for Asked {
-            fn drop(&mut self) {
-                self.0.store(true, Ordering::SeqCst);
-            }
-        }
         let asked = Asked(Arc::default());
         let stop = Arc::clone(&asked.0);
         let read = self.read(move |session| work(session, &stop));
@@ -937,6 +951,129 @@ async fn sifted(
         })
     };
     here.read_or_stop(read).await.map(Json)
+}
+
+/// The start of a table as text.
+async fn copied(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<parts::Taking>, JsonRejection>,
+) -> Answer {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    let read = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            parts::copied(scene, &step, wanted, stop)
+        })
+    };
+    here.read_or_stop(read).await.map(Json)
+}
+
+/// A table on its way to whoever saves it.
+struct Saving {
+    pieces: mpsc::Receiver<Result<parts::Piece, No>>,
+    session: Arc<Session>,
+    asked: Asked,
+    /// The next one can begin when this one is through.
+    _place: OwnedSemaphorePermit,
+}
+
+impl Saving {
+    /// The next piece. After the last one there is nothing, also if the end never came.
+    async fn next(&mut self) -> Option<Result<parts::Piece, No>> {
+        loop {
+            if let Ok(piece) = tokio::time::timeout(LOOK_AGAIN, self.pieces.recv()).await {
+                return piece;
+            }
+            if self.session.is_over.load(Ordering::SeqCst) {
+                self.asked.0.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// All rows of a table as a file. Only a few pieces are in memory at once: whoever saves it
+/// slowly makes the engine wait.
+async fn csv(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Json<parts::Taking>, JsonRejection>,
+) -> Result<Response, No> {
+    let wanted = body(given)?;
+    let past = wanted.past;
+    here.first_look().await;
+    let place = Arc::clone(&here.board.saving).acquire_owned().await;
+    let gone = |_| conflict("trouble", "Cakrawala is closing");
+    let asked = Asked(Arc::default());
+    let stop = Arc::clone(&asked.0);
+    let (send, pieces) = mpsc::channel(WAITING);
+    let mut saving = Saving {
+        pieces,
+        session: Arc::clone(&here.session),
+        asked,
+        _place: place.map_err(gone)?,
+    };
+    let session = Arc::clone(&here.session);
+    tokio::task::spawn_blocking(move || {
+        let mut tell = |piece| hand_over(&send, Ok(piece), &session, &stop);
+        let done = past::scene(&session, past, |scene| {
+            parts::csv(scene, &step, wanted, &stop, &mut tell)
+        });
+        // Nothing after the last piece is the good end, as an empty text.
+        let end = done.map(|()| parts::Piece::Text(String::new()));
+        hand_over(&send, end, &session, &stop);
+    });
+    // Waits for the first piece, so that what is wrong with the question is said as usual.
+    let first = match saving.next().await {
+        Some(Ok(parts::Piece::Text(text))) => text,
+        Some(Ok(parts::Piece::Asks(asks))) => {
+            return Ok(Json(json!({ "asks": asks })).into_response());
+        }
+        Some(Err(no)) => return Err(no),
+        None => return Err(conflict("trouble", "this table could not be read")),
+    };
+    let pieces = stream::unfold(Some((first, saving)), |now| async {
+        let (text, mut saving) = now?;
+        if text.is_empty() {
+            return None;
+        }
+        let next = match saving.next().await {
+            Some(Ok(parts::Piece::Text(next))) => Some((next, saving)),
+            // The answer breaks off, so nobody takes this for the whole table.
+            _ => return Some((Err(std::io::Error::other("it broke off")), None)),
+        };
+        Some((Ok(Bytes::from(text)), next))
+    });
+    let mut answer = Response::new(Body::from_stream(pieces));
+    let headers = answer.headers_mut();
+    let kind = HeaderValue::from_static("text/csv; charset=utf-8");
+    headers.insert(header::CONTENT_TYPE, kind);
+    let policy = HeaderValue::from_static(OF_A_RESULT);
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
+    let attached = HeaderValue::from_static("attachment");
+    headers.insert(header::CONTENT_DISPOSITION, attached);
+    Ok(answer)
+}
+
+/// Waits until there is room for it, but not for somebody who is gone.
+fn hand_over(
+    send: &mpsc::Sender<Result<parts::Piece, No>>,
+    mut piece: Result<parts::Piece, No>,
+    session: &Session,
+    stop: &AtomicBool,
+) {
+    while let Err(error) = send.try_send(piece) {
+        let TrySendError::Full(again) = error else {
+            stop.store(true, Ordering::SeqCst);
+            return;
+        };
+        if stop.load(Ordering::SeqCst) || session.is_over.load(Ordering::SeqCst) {
+            stop.store(true, Ordering::SeqCst);
+            return;
+        }
+        piece = again;
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 async fn values(

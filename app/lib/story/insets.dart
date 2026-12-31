@@ -81,17 +81,17 @@ class _OneCardState extends State<_OneCard> {
     final mistake = card.mistake, title = card.title, saves = mistake == null ? savesAs(card) : null;
     return Acts(
       name: title != null && title.isNotEmpty ? 'the card $title' : 'this card', about: inset.text,
-      onChange: mistake == null ? () => acts?.onChange(inset, card) : null, onDelete: () => acts?.onDelete(inset),
-      saves: saves, onSave: (now, way) => parts.give(now, title: saves!, way: way),
+      onChange: mistake == null ? () => acts?.onChange(inset, card) : null, onDelete: acts == null ? null : () => acts.onDelete(inset),
+      saves: saves, onSave: (now, way) => parts.give(now, title: saves!, way: way), what: ('story', inset.text, Here.of(context).past),
       builder: (context, now, more, below) {
         final ground = CardGround(
           isWrong: mistake != null, label: title ?? 'Card', most: double.infinity,
           child: widgets.Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
             if (mistake != null) ...[
-              TitleLine(title, more: acts == null ? null : more), WrongWords.of(mistake),
+              TitleLine(title, more: more), WrongWords.of(mistake),
               if (acts != null) const SoftWords('Click here to see its text, and correct it there.'),
             ]
-            else ViewCard(shows: showsOf(card), state: state, parts: parts, card: now, more: acts == null ? null : more),
+            else ViewCard(shows: showsOf(card), state: state, parts: parts, card: now, more: more),
             ?below,
           ]),
         );

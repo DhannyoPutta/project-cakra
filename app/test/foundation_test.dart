@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -109,6 +110,26 @@ void main() {
       expect((news.last as LostNews).why, 'Cakrawala has ended. Start it again.');
       await expectLater(door.get('/x'), throwsA(isA<Refusal>()));
       await server.close(force: true);
+    });
+
+    test('an answer that is on its way ends with its signal, also for the core', () async {
+      final isGone = Completer<void>();
+      final (door, server) = await core((request) async {
+        request.response.headers.set('Cakrawala-Proof', 'p1');
+        request.response.bufferOutput = false;
+        final more = Stream.periodic(const Duration(milliseconds: 2), (_) => List.filled(1000, 65));
+        await request.response.addStream(more).then<void>((_) {}, onError: (_) {});
+        isGone.complete();
+      });
+      addTearDown(() => server.close(force: true));
+      final signal = Signal();
+      final (:isJson, :bytes) = await door.fetch('/x', signal: signal);
+      expect(isJson, isFalse);
+      var many = 0;
+      await expectLater(bytes.forEach((piece) {
+        if ((many += piece.length) > 5000) signal.abort();
+      }).timeout(const Duration(seconds: 5)), throwsA(isA<Aborted>()));
+      await isGone.future.timeout(const Duration(seconds: 5));
     });
 
     test('what nobody needs any more is dropped', () async {

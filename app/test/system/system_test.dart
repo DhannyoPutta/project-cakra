@@ -80,6 +80,50 @@ void main() {
     await expectLater(native.saveFile('Save', name: 'a.png', bytes: bytes), refuses('not_saved'));
   });
 
+  test('a file that breaks off leaves nothing behind, and what was there stays', () async {
+    final path = at('sales.csv');
+    List<String> names() => [for (final one in folder.listSync()) one.path.split(Platform.pathSeparator).last]..sort();
+    File(path).writeAsStringSync('before');
+    Stream<List<int>> breaking(Object why) async* {
+      yield [1, 2];
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      // While it is written, it has another name.
+      expect(names(), hasLength(2));
+      expect(File(path).readAsStringSync(), 'before');
+      throw why;
+    }
+
+    for (final (why, no) in [(const HttpException('closed'), 'broke_off'), (const Refusal('stranger', 'It ended'), 'stranger')]) {
+      await expectLater(native.writeFile(path, breaking(why)), refuses(no));
+      expect(names(), ['sales.csv']);
+      expect(File(path).readAsStringSync(), 'before');
+    }
+    await expectLater(native.writeFile(path, breaking(const Aborted())), throwsA(isA<Aborted>()));
+    expect(names(), ['sales.csv']);
+    await native.writeFile(path, Stream.fromIterable([[97], [98, 99]]));
+    expect(names(), ['sales.csv']);
+    expect(File(path).readAsStringSync(), 'abc');
+    // A folder has this name.
+    Directory(at('folder.csv')).createSync();
+    await expectLater(native.writeFile(at('folder.csv'), Stream.value([1])), refuses('not_saved'));
+    expect(names(), ['folder.csv', 'sales.csv']);
+  });
+
+  test('a link stays one, and what it leads to is written', () async {
+    File(at('real.csv')).writeAsStringSync('before');
+    Link(at('link.csv')).createSync(at('real.csv'));
+    await native.writeFile(at('link.csv'), Stream.value([97]));
+    expect(FileSystemEntity.isLinkSync(at('link.csv')), isTrue);
+    expect(File(at('real.csv')).readAsStringSync(), 'a');
+  }, skip: Platform.isWindows ? 'only an administrator can make links there' : false);
+
+  test('a picture goes to the clipboard as a PNG, and a drawing also as it is', () async {
+    final asked = answer((_) => null), png = Uint8List.fromList([1]), svg = Uint8List.fromList([2]);
+    await native.copyPicture(png);
+    await native.copyPicture(png, drawing: svg);
+    expect(asked, [isMethodCall('copy', arguments: [png, null]), isMethodCall('copy', arguments: [png, svg])]);
+  });
+
   test('a name fits every system', () {
     for (final (name, clean) in [
       ('chart.png', 'chart.png'), ('../../etc/x.csv', '-..-etc-x.csv'), ('con.txt', '-con.txt'), ('LPT1', '-LPT1'), ('  .png', 'png'), ('', 'file'), ('...', 'file'), ('Übersicht 1.html', 'Übersicht 1.html'),

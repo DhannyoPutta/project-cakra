@@ -7,11 +7,15 @@ import 'package:flutter/widgets.dart';
 
 import '../core/door.dart';
 import '../core/here.dart';
+import '../giving/give_buttons.dart';
+import '../giving/giving.dart';
+import '../giving/of_step.dart';
 import '../history/history.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../parts/button.dart';
 import '../parts/message.dart';
+import '../parts/on_line.dart';
 import '../parts/photo.dart';
 import '../parts/scrolled.dart';
 import '../state.dart';
@@ -89,17 +93,29 @@ class _All extends StatelessWidget {
   Widget build(BuildContext context) => SliverMainAxisGroup(slivers: [
     for (final (i, result) in results.indexed) ...[
       if (i > 0) SliverToBoxAdapter(child: SizedBox(height: result.shows == 'rows' ? Gaps.xs : Gaps.l)),
-      // These say it themselves.
-      if (step.results.length > 1 && result.shows != 'text' && result.shows != 'rows') _called(result.name),
       KeyedSubtree(key: ValueKey(result.name), child: _Shown(step: step, result: result, page: page)),
     ],
   ]);
 }
 
-Widget _called(String name) => Results._box(Builder(builder: (context) => Padding(
-  padding: const EdgeInsets.only(bottom: Gaps.s),
-  child: Semantics(header: true, child: Text(name, style: Look.of(context).words(size: Fonts.point, weight: Fonts.strong, isCode: true))),
-)));
+/// A line with what one can do with a result at its end.
+class _Head extends StatelessWidget {
+  const _Head({required this.words, required this.give});
+  final Widget words;
+  final Give? give;
+
+  /// With one line of words.
+  static const high = Fonts.line + Gaps.s;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: Gaps.s),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(child: words),
+      if (give case final give?) OnLine(child: Padding(padding: const EdgeInsets.only(left: Gaps.s), child: GiveButtons(give))),
+    ]),
+  );
+}
 
 const _nothing = SliverToBoxAdapter();
 
@@ -111,9 +127,24 @@ class _Shown extends StatelessWidget {
 
   Object get _what => (result.name, step.version);
 
-  /// As high as the panel, but not lower than one can see something.
+  /// The name of the result, if there are several. What has none only gets the signs, or no line at all.
+  Widget _head(BuildContext context, {Widget? words}) {
+    final give = giveOf(Here.of(context), step, result), hasName = step.results.length > 1;
+    if (!hasName && words == null && (give == null || Giving.of(context) == null)) return _nothing;
+    return Results._box(_Head(give: give, words: words ?? (hasName
+        ? Semantics(header: true, child: Text(result.name, style: Look.of(context).words(size: Fonts.point, line: Fonts.line, weight: Fonts.strong, isCode: true)))
+        : const SizedBox())));
+  }
+
+  Widget _with(Widget head, Widget child) => SliverMainAxisGroup(slivers: [head, child]);
+
+  /// A sentence instead of the result.
+  Widget _only(BuildContext context, String words) => step.results.length > 1
+      ? _with(_head(context), Results._box(Note(words))) : _head(context, words: Note(words, below: 0));
+
+  /// As high as the panel with its head, but not lower than one can see something.
   Widget _asHigh(Widget Function(double high) child) =>
-      Results._box(Builder(builder: (context) => child(max(120, Scrolled.highOf(context)))));
+      Results._box(Builder(builder: (context) => child(max(120, Scrolled.highOf(context) - _Head.high))));
 
   @override
   Widget build(BuildContext context) => switch (result.shows) {
@@ -122,24 +153,24 @@ class _Shown extends StatelessWidget {
       what: _what, load: (server, signal) => server.read(step.name, 'text', about: {'result': result.name}, signal: signal),
       builder: (context, value, problem) => problem != null ? Results._box(Note(sentence(problem))) : value == null ? _nothing : _textOf(context, value),
     ),
-    'picture' when result.type == 'svg' => _page(),
-    'picture' => _picture(),
-    'page' => _page(),
-    'file' => Results._box(Note('A file that the board cannot show (${result.type}).')),
-    _ => Results._box(const Note('A folder. The board cannot show it yet.')),
+    'picture' when result.type == 'svg' => _with(_head(context), _page()),
+    'picture' => _with(_head(context), _picture()),
+    'page' => _with(_head(context), _page()),
+    'file' => _only(context, 'A file that the board cannot show (${result.type}).'),
+    _ => _only(context, 'A folder. The board cannot show it yet.'),
   };
 
   Widget _textOf(BuildContext context, Json value) {
     final String text = value['text'];
     if (result.type == 'value' || result.type == 'choice') {
       final look = Look.of(context);
-      return Results._box(Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: Text.rich(TextSpan(children: [
+      return _head(context, words: Text.rich(TextSpan(children: [
         TextSpan(text: '${result.name}: ', style: TextStyle(color: look.colours.soft)),
         TextSpan(text: text, style: look.words(isCode: true, weight: Fonts.strong)),
-      ]))));
+      ])));
     }
     return SliverMainAxisGroup(slivers: [
-      if (step.results.length > 1) _called(result.name),
+      _head(context),
       SliverPadding(padding: const EdgeInsets.symmetric(horizontal: Gaps.l), sliver: PrintedLong(text)),
       if (value['has_more'] == true) Results._box(const Note('Only the start of it.')),
     ]);

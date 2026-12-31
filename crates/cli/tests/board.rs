@@ -1057,6 +1057,11 @@ fn without_a_look_at_the_yes_no_data_is_shown() {
     assert!(state["trouble"].is_string(), "{state:#}");
     let reply = board.get("/api/at/1/steps/dot/rows");
     assert_eq!(reply.status, 409, "{}", reply.text());
+    for ask in ["rows", "csv", "copy"] {
+        let path = format!("/api/at/1/steps/dot/{ask}");
+        let reply = board.post(&path, &json!({ "sift": {} }));
+        assert_eq!(reply.status, 409, "{ask}: {}", reply.text());
+    }
     // There is no question that a yes could answer.
     for part in ["log", "why"] {
         let reply = board.get(&format!("/api/at/1/steps/x/{part}"));

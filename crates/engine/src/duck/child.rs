@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use super::{
     Answer, Drawing, Drawn, Line, Listed, Listing, Reply, Request, Showing, Start, TOO_LONG,
-    Wanted, Weighed,
+    Wanted, Weighed, Writing, Written,
 };
 use crate::budget::after;
 use crate::complexity::Work;
@@ -59,6 +59,10 @@ const NETWORK_ENVIRONMENT: &[&str] = &[
 
 /// How often to look whether a worker has finished or has to stop.
 const PAUSE: Duration = Duration::from_millis(5);
+
+/// So many lines of a worker can wait. With more, it waits, or a large table that somebody
+/// saves on a slow disk would fill the memory.
+const WAITING: usize = 64;
 
 /// How much longer than its limit a job may take to end by itself. While DuckDB
 /// plans or waits for a server, it does not react.
@@ -228,6 +232,7 @@ impl Duck {
                         done(job, reply.map(|_| ()));
                     }
                 }
+                Line::Part(_) => {}
             },
         );
         // These were still running when the process ended.
@@ -290,17 +295,41 @@ impl Duck {
         self.look(&Request::List(wanted), stop)
     }
 
+    /// Writes out a table as text. `part` gets one part after another, and the worker waits
+    /// when that takes long.
+    pub fn write(
+        &self,
+        wanted: Writing,
+        stop: &AtomicBool,
+        part: &mut dyn FnMut(String),
+    ) -> Result<Written, Failure> {
+        self.look_and_hear(&Request::Write(wanted), stop, part)
+    }
+
     fn look<T: DeserializeOwned>(
         &self,
         request: &Request,
         stop: &AtomicBool,
     ) -> Result<T, Failure> {
+        self.look_and_hear(request, stop, &mut |_| {})
+    }
+
+    fn look_and_hear<T: DeserializeOwned>(
+        &self,
+        request: &Request,
+        stop: &AtomicBool,
+        part: &mut dyn FnMut(String),
+    ) -> Result<T, Failure> {
         let mut result = None;
-        let ended = self.ask(request, stop, &mut |_, reply| {
-            result.get_or_insert(reply);
+        let ended = self.hear(request, stop, None, &mut |line| match line {
+            Line::Part(text) => part(text),
+            Line::Ended(Answer { reply, .. }) => {
+                result.get_or_insert(reply);
+            }
+            Line::Started(_) => {}
         });
         let is_gone = result.is_none();
-        let answer = read_answer(result.unwrap_or(Err(ended)));
+        let answer = read_answer(result.unwrap_or(Err(ended.why)));
         answer.map_err(|failure| {
             let is_engine = is_gone || can_come_from_others(&failure);
             match failure.why {
@@ -343,6 +372,7 @@ impl Duck {
                         all[*step] = Some(read_answer(reply));
                     }
                 }
+                Line::Part(_) => {}
             });
             let Some(first) = all.iter().position(Option::is_none) else {
                 break;
@@ -593,7 +623,7 @@ fn talk(
     let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let errors = read_all(child.stderr.take());
-    let (send, answers) = mpsc::channel();
+    let (send, answers) = mpsc::sync_channel(WAITING);
     thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             // One that is cut off counts as no answer.
@@ -626,6 +656,9 @@ fn talk(
                 match &line {
                     Line::Started(job) => running.set(*job, Some(Instant::now())),
                     Line::Ended(answer) => running.set(answer.job, None),
+                    // They can come without a pause.
+                    Line::Part(_) if stop.load(Ordering::Relaxed) => child.kill()?,
+                    Line::Part(_) => {}
                 }
                 tell(line);
             }

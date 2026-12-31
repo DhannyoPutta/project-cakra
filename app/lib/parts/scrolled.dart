@@ -259,12 +259,13 @@ class RenderSideways extends RenderProxyBox {
 
 /// A sentence about something that is missing or only a part.
 class Note extends StatelessWidget {
-  const Note(this.words, {super.key});
+  const Note(this.words, {super.key, this.below = Gaps.s});
   final String words;
+  final double below;
 
   @override
   Widget build(BuildContext context) =>
-      Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: Text(words, style: Look.of(context).words(colour: Look.of(context).colours.soft)));
+      Padding(padding: EdgeInsets.only(bottom: below), child: Text(words, style: Look.of(context).words(colour: Look.of(context).colours.soft)));
 }
 
 TextStyle _printed(BuildContext context, Color? colour) => Look.of(context).words(size: Fonts.point, line: 1.55 * Fonts.point, colour: colour, isCode: true);

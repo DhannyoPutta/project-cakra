@@ -31,6 +31,9 @@ class Toasts extends ChangeNotifier {
   bool get isEmpty => _words == null && _text == null;
   Offer? get offer => _offer;
 
+  /// The whole sentence that is there.
+  String get said => _text ?? [for (final word in _words ?? const <Word>[]) word.text].join();
+
   /// Names in `these` show as names. Without a text, what is there goes away.
   void say(String? text, {Offer? offer}) => _set(text, null, offer);
 

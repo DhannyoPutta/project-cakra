@@ -99,7 +99,7 @@ void main() {
   testWidgets('a card is changed, or deleted after a question', (tester) async {
     final hold = tester.ensureSemantics(), tab = Tab();
     await tab.put_(tester);
-    await tap(tester, find.bySemanticsLabel(RegExp('the card Cups sold')).first);
+    await tap(tester, find.bySemanticsLabel(RegExp('More about the card Cups sold')).first);
     await see(tester, 'views-menu');
     await tap(tester, press('Change'));
     await see(tester, 'form-change');
@@ -110,7 +110,7 @@ void main() {
     // What stays the same is sent as it is in the file.
     expect((tab.changes.last['shows'] as Json)['value'], 'total');
 
-    await tap(tester, find.bySemanticsLabel(RegExp('the card Cups sold')).first);
+    await tap(tester, find.bySemanticsLabel(RegExp('More about the card Cups sold')).first);
     await tap(tester, press('Delete'));
     expect(wordsIn(tester), contains('Delete this card?'));
     await see(tester, 'views-delete');
@@ -122,7 +122,7 @@ void main() {
   testWidgets('the question goes away when another card stands there', (tester) async {
     final hold = tester.ensureSemantics(), tab = Tab();
     await tab.put_(tester);
-    await tap(tester, find.bySemanticsLabel(RegExp('the card Cups sold')).first);
+    await tap(tester, find.bySemanticsLabel(RegExp('More about the card Cups sold')).first);
     await tap(tester, press('Delete'));
     expect(wordsIn(tester), contains('Delete this card?'));
     final all = views();
@@ -136,7 +136,7 @@ void main() {
   testWidgets('why the core does not save it is said, and what was written stays', (tester) async {
     final hold = tester.ensureSemantics(), tab = Tab()..answer = (_) => throw const Refusal('changed', 'the file changed in the meantime');
     await tab.put_(tester);
-    await tap(tester, find.bySemanticsLabel(RegExp('the card Days')).first);
+    await tap(tester, find.bySemanticsLabel(RegExp('More about the card Days')).first);
     await tap(tester, press('Change'));
     await tap(tester, press('Save card'));
     expect(wordsIn(tester), contains('the file changed in the meantime.'));
@@ -207,7 +207,7 @@ void main() {
     final hold = tester.ensureSemantics(), tab = Tab();
     await tab.put_(tester);
     for (final way in ['Save as drawing (SVG)', 'Save its numbers (CSV)']) {
-      await tap(tester, find.bySemanticsLabel(RegExp('the card Cups sold')).first);
+      await tap(tester, find.bySemanticsLabel(RegExp('More about the card Cups sold')).first);
       await tap(tester, press(way));
     }
     expect(kept.names, ['cups-sold.svg', 'cups-sold.csv']);

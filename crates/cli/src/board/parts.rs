@@ -14,7 +14,9 @@ use axum::http::StatusCode;
 use cakrawala_engine::approval::{is_unseen, visible};
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Grade;
-use cakrawala_engine::duck::{Drawing, Drawn, Duck, Listing, Showing, Sift, Start, Wanted};
+use cakrawala_engine::duck::{
+    Drawing, Drawn, Duck, Form, Listing, Showing, Sift, Start, Wanted, Writing,
+};
 use cakrawala_engine::edit;
 use cakrawala_engine::history::LAYOUT;
 use cakrawala_engine::images::{self, Place};
@@ -49,6 +51,11 @@ const LONGEST_VALUE: usize = 200;
 
 /// So many different values of a column are a list to choose from.
 const MOST_VALUES: usize = 50;
+
+/// How much of a table is copied: so many rows, and no more than so many bytes. All of it goes
+/// through the memory of the program that asks, of the system and of the one that it is pasted in.
+const MOST_COPIED: usize = 100_000;
+const LONGEST_COPY: usize = 8 * 1024 * 1024;
 
 /// The longest text, in bytes. Of what a step printed, the end comes, because the reason
 /// for a failure is there.
@@ -313,6 +320,95 @@ pub fn values(
     let listed = scene.engine.list(listing, stop);
     let listed = listed.map_err(failed)?;
     Ok(json!({ "values": listed }))
+}
+
+/// A table that somebody wants as text, with its order and filters.
+#[derive(Deserialize)]
+pub struct Taking {
+    result: Option<String>,
+    /// The number of an earlier run.
+    pub past: Option<i64>,
+    sift: Sift,
+    #[serde(default)]
+    knows: bool,
+}
+
+/// What comes of a table that is written out.
+pub enum Piece {
+    Text(String),
+    /// It is a lot to read, and nobody said yes yet.
+    Asks(Value),
+}
+
+/// The start of a table with tabs, to paste it somewhere else.
+pub fn copied(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: Taking,
+    stop: &AtomicBool,
+) -> Result<Value, No> {
+    let (mut text, mut asks) = (String::new(), None);
+    let most = Some((MOST_COPIED, LONGEST_COPY));
+    let form = (Form::Tabs, most);
+    let mut tell = |piece| match piece {
+        Piece::Text(more) => text += &more,
+        Piece::Asks(value) => asks = Some(value),
+    };
+    let written = taken(scene, step, wanted, form, stop, &mut tell)?;
+    Ok(match asks {
+        Some(asks) => json!({ "asks": asks }),
+        None => json!({ "text": text, "rows": written.0, "has_more": written.1 }),
+    })
+}
+
+/// All rows of a table as a file of text, piece by piece.
+pub fn csv(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: Taking,
+    stop: &AtomicBool,
+    tell: &mut dyn FnMut(Piece),
+) -> Result<(), No> {
+    taken(scene, step, wanted, (Form::Csv, None), stop, tell).map(|_| ())
+}
+
+/// Gives how many rows there were, and whether there are more.
+fn taken(
+    scene: Scene<'_>,
+    step: &str,
+    wanted: Taking,
+    (form, most): (Form, Option<(usize, usize)>),
+    stop: &AtomicBool,
+    tell: &mut dyn FnMut(Piece),
+) -> Result<(u64, bool), No> {
+    let store = Store::new(scene.folder);
+    let _in_use = (!scene.results(step).is_empty()).then(|| store.in_use());
+    let source = table_of(scene, step, wanted.result.as_deref())?;
+    // The start of a table is there at once.
+    let is_all = most.is_none() || !wanted.sift.is_empty();
+    if is_all
+        && !wanted.knows
+        && let Some(asks) = asks_before(scene.engine, &source, stop)
+    {
+        tell(Piece::Asks(asks));
+        return Ok((0, false));
+    }
+    // Sorting can need more than the memory. It is deleted at the end, whatever happens.
+    let draft = wanted.sift.sort.is_some().then(|| store.draft());
+    let draft = draft
+        .transpose()
+        .map_err(|error| trouble(error.to_string()))?;
+    let writing = Writing {
+        source,
+        sift: wanted.sift,
+        form,
+        most,
+        spill: draft.as_ref().map(|draft| draft.file("sorting")),
+    };
+    let mut part = |text| tell(Piece::Text(text));
+    let written = scene.engine.write(writing, stop, &mut part);
+    let written = written.map_err(failed)?;
+    Ok((written.rows, written.has_more))
 }
 
 /// How heavy it is to read all of a table and sort it, unless that is light.

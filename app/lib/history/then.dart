@@ -8,8 +8,9 @@ import '../look/wear.dart';
 import '../parts/fit_grid.dart';
 import '../parts/list.dart';
 import '../pieces.dart';
+import '../views/acts.dart';
 import '../views/view_panel.dart';
-import '../views/views.dart' show View;
+import '../views/views.dart' show Shown, View, savesAs;
 import 'history.dart';
 
 /// Its parts ask the core for what they were in that run.
@@ -52,15 +53,23 @@ class _ViewsThenState extends State<ViewsThen> {
         Semantics(header: true, child: Text.rich(apartSpan(shown.title ?? name), style: look.words(line: Fonts.line, weight: Fonts.strong))),
       if (shown.mistake case final mistake?) WrongInView(mistake),
       FitGrid(least: 280, gap: Gaps.m, children: [
-        for (final (at, card) in cards.indexed)
-          ViewPanel(key: ValueKey((name, at)), about: card.title ?? 'Card ${at + 1}', children: [
-            if (card.mistake case final mistake?) ...[
-              if (card.title case final words?) Text.rich(apartSpan(words), style: title),
-              WrongInView(mistake),
-            ] else
-              Builder(builder: (context) => widget.cardOf(context, card, state: state, coming: const {})),
-          ]),
+        for (final (at, card) in cards.indexed) _card(card, key: ValueKey((name, at)), about: card.title ?? 'Card ${at + 1}', title: title),
       ]),
     ]));
+  }
+
+  Widget _card(Shown card, {required Key key, required String about, required TextStyle title}) {
+    if (card.mistake case final mistake?) {
+      return ViewPanel(key: key, about: about, children: [
+        if (card.title case final words?) Text.rich(apartSpan(words), style: title),
+        WrongInView(mistake),
+      ]);
+    }
+    return Acts(
+      key: key, name: about, about: '', onDelete: null, saves: savesAs(card), what: ('then', widget.state.past.id, key),
+      builder: (context, now, more, _) => RepaintBoundary(key: now.around, child: ViewPanel(about: about, children: [
+        widget.cardOf(context, card, state: widget.state, coming: const {}, signs: (card: now, more: more)),
+      ])),
+    );
   }
 }

@@ -22,6 +22,7 @@ use super::figure;
 use super::kind;
 use super::peek;
 use super::sift;
+use super::write;
 use super::{Answer, Line, Reply, Request};
 use crate::choice;
 use crate::flow::MOST;
@@ -56,6 +57,13 @@ pub fn main() -> ExitCode {
             figure::count(&wanted).and_then(|figure| as_json(&figure)),
         ),
         Request::Row(wanted, at) => tell(0, figure::row(&wanted, at).and_then(|row| as_json(&row))),
+        Request::Write(wanted) => {
+            let mut part = |text| say(&Line::Part(text));
+            tell(
+                0,
+                write::write(&wanted, &mut part).and_then(|written| as_json(&written)),
+            );
+        }
         Request::List(wanted) => tell(0, sift::list(&wanted).and_then(|listed| as_json(&listed))),
         Request::Weigh { steps, one_by_one } => {
             limit_memory();
@@ -239,6 +247,31 @@ fn prepare(jobs: &[Job]) -> Result<Vec<Prepared<'_>>, Failure> {
         check_saved(&duckdb, database)?;
     }
     Ok(prepared)
+}
+
+/// Opens DuckDB with one table and nothing else that it could reach, and gives what the table
+/// is called there. `settings` are ours, because nobody can change one afterwards.
+pub(super) fn open_only(source: &Source, settings: &str) -> Result<(Connection, String), Failure> {
+    let duckdb = open()?;
+    let mut sources = Sources {
+        duckdb: &duckdb,
+        allowed: Vec::new(),
+        folders: Vec::new(),
+        saved: BTreeMap::new(),
+    };
+    let from = sources.from(source)?;
+    duckdb.execute_batch(&format!(
+        "{settings}
+         SET allowed_paths = [{}];
+         SET enable_external_access = false;
+         SET lock_configuration = true;",
+        sources.allowed.join(", ")
+    ))?;
+    for database in sources.saved.values() {
+        check_saved(&duckdb, database)?;
+    }
+    drop(sources);
+    Ok((duckdb, from))
 }
 
 /// A saved result can come with the project, and could contain a query instead

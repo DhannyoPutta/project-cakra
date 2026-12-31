@@ -110,7 +110,7 @@ class InPage extends StatelessWidget {
 }
 
 /// Only the words of a card, and which run its results are from.
-Widget wordsOnCard(BuildContext context, Shown card, {required Project state, required Set<String> coming}) =>
+Widget wordsOnCard(BuildContext context, Shown card, {required Project state, required Set<String> coming, Object? signs}) =>
     Text('${card.title}: ${card.value ?? 'a chart'}${card.note == null ? '' : ', ${card.note}'} (${Here.of(context).past ?? 'now'})');
 
 /// All words that show in `where`, or in the whole window, a line for each text. Without the signs

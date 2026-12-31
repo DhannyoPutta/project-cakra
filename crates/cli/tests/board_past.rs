@@ -123,6 +123,11 @@ fn an_earlier_run_is_shown_as_it_was() {
         json!([["1", "7"], ["2", "5"]])
     );
     assert_eq!(rows("/steps/daily/rows"), json!([["1", "70"], ["2", "50"]]));
+    let then_as_text = json!({ "past": 1, "sift": { "sort": { "column": "day", "down": true } } });
+    let reply = board.post("/api/at/1/steps/daily/csv", &then_as_text);
+    assert_eq!(reply.text(), "day,cups\n2,5\n1,7\n");
+    let copied = post(&board, "/steps/daily/copy", &then_as_text);
+    assert_eq!(copied["text"], "day\tcups\n2\t5\n1\t7\n");
     let code = get(&board, "/steps/daily/code?past=1");
     let text = code["text"].as_str().expect("code");
     assert!(!text.contains("* 10"), "{text}");
@@ -307,6 +312,8 @@ fn nothing_of_the_history_is_shown_before_the_yes() {
         ("/history/1/star", json!({ "on": true })),
         ("/history/limit", json!({ "limit": "1 GB" })),
         ("/history/1/back", json!({ "id": "x" })),
+        ("/steps/daily/csv", json!({ "past": 1, "sift": {} })),
+        ("/steps/daily/copy", json!({ "past": 1, "sift": {} })),
         (
             "/figure",
             json!({ "past": 1, "show": {

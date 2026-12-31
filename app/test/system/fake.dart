@@ -49,6 +49,28 @@ class FakeSystem implements System {
   }
 
   @override
+  Future<String?> chooseFile(String title, {required String name}) async {
+    _ask('file $name');
+    return choice;
+  }
+
+  @override
+  Future<void> writeFile(String path, Stream<List<int>> bytes) async {
+    final all = BytesBuilder();
+    await bytes.forEach(all.add);
+    saved[path] = all.takeBytes();
+  }
+
+  /// What was copied last.
+  ({Uint8List png, Uint8List? drawing})? copied;
+
+  @override
+  Future<void> copyPicture(Uint8List png, {Uint8List? drawing}) async {
+    _ask('copy');
+    copied = (png: png, drawing: drawing);
+  }
+
+  @override
   Future<List<Uint8List>?> choosePictures(String title) async {
     _ask('pictures $title');
     return pictures;
