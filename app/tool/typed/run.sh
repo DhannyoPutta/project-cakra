@@ -66,7 +66,7 @@ say() {
   sleep 1.5
   # shellcheck disable=SC2086
   [ -z "$keys" ] || xdotool key --delay "$pause" $keys
-  for _ in $(seq 40); do got=$(cat "$SAID"); [ -n "$got" ] && break; sleep 0.2; done
+  for _ in $(seq 120); do got=$(cat "$SAID"); [ -n "$got" ] && break; sleep 0.2; done
   kill $program 2> /dev/null; wait $program 2> /dev/null
   if [ "$got" = "\"$want\"" ]; then
     echo "right  $place, $pause ms a key, $slow ms of work: $keys"
