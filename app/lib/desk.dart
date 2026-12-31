@@ -282,7 +282,14 @@ class Desk extends Teller {
   View? get chart => chartNamed(_wanted);
 
   /// What is chosen on the canvas.
-  String? get chosen => chart != null ? _wanted : step?.name;
+  String? get chosen => _isUnchosen ? null : chart != null ? _wanted : step?.name;
+
+  /// Somebody clicked beside all cards. The panel goes on with the last one, which may have something half typed.
+  bool _isUnchosen = false;
+  void unchoose() {
+    _isUnchosen = true;
+    tell();
+  }
 
   /// The step that the panel is about.
   Step? get step => cards.byName[_fed] ?? cards.byName[_firstOf(shown)] ?? cards.byName[_firstOf(then ?? shown)];
@@ -331,6 +338,7 @@ class Desk extends Teller {
 
   /// Goes to a step or a chart as soon as it is there.
   void goTo(String name, [String? tab]) {
+    _isUnchosen = false;
     _next = (name: name, tab: tab);
     _settle();
     tell();
@@ -338,6 +346,7 @@ class Desk extends Teller {
 
   /// Somebody clicked a card.
   void choose(String name) {
+    _isUnchosen = false;
     if (charting.draft != null && charting.draft!.chart == null) charting.drop();
     // Going somewhere else is no answer, so nothing runs.
     if (runs.open != null) runs.close();

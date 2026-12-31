@@ -36,6 +36,23 @@ void main() {
     expect(desk.cards.cards.map((card) => card.name), containsAll(['sales', 'chart']));
   });
 
+  test('without a chosen card, the panel is about the last one', () {
+    begin();
+    desk
+      ..choose('chart')
+      ..unchoose();
+    expect((desk.chosen, desk.step?.name), (null, 'chart'));
+    // News is no click.
+    desk.state = cafeState({'looks': 99});
+    expect(desk.chosen, null);
+    desk.choose('chart');
+    expect(desk.chosen, 'chart');
+    desk
+      ..unchoose()
+      ..goTo('daily');
+    expect(desk.chosen, 'daily');
+  });
+
   test('cards that say the same stay the same', () {
     begin();
     final before = desk.cards.cards;
