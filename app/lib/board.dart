@@ -127,7 +127,7 @@ class _BoardState extends State<Board> {
   @override
   Widget build(BuildContext context) => Here(server: widget.server, child: Stack(children: [
     Positioned.fill(child: ListenableBuilder(listenable: desk, builder: (context, _) => _whole())),
-    Positioned.fill(child: Toast(desk.toasts)),
+    Positioned.fill(child: Toast(desk.toasts, above: desk.around)),
   ]));
 
   Widget _whole() {

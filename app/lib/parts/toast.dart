@@ -20,7 +20,7 @@ typedef Word = ({String text, bool isName});
 /// What can be done about it.
 typedef Offer = ({String words, VoidCallback act});
 
-/// What is said now. A window has one of them and gives it to everybody who says something.
+/// What is said now. Whoever has one gives it to everybody who says something there.
 class Toasts extends ChangeNotifier {
   List<Word>? _words;
   String? _text;
@@ -62,19 +62,30 @@ class Toasts extends ChangeNotifier {
 
 /// Stands at the bottom of what it is in, in the middle: `Positioned.fill(child: Toast(toasts))`.
 class Toast extends StatelessWidget {
-  const Toast(this.toasts, {super.key});
+  const Toast(this.toasts, {super.key, this.above});
   final Toasts toasts;
+
+  /// Shows over the others, and does not take their place.
+  final Toasts? above;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.l, Gaps.xxl),
-    child: Align(alignment: Alignment.bottomCenter, child: Semantics(container: true, liveRegion: true, child: ListenableBuilder(
-      listenable: toasts,
-      builder: (context, _) => toasts.isEmpty ? const SizedBox() : Over(child: Raised(round: Shapes.roundButton, child: Padding(
+    child: Align(alignment: Alignment.bottomCenter, child: Column(mainAxisSize: MainAxisSize.min, children: [
+      if (above case final above?) _one(above, isAbove: true),
+      _one(toasts),
+    ])),
+  );
+
+  Widget _one(Toasts toasts, {bool isAbove = false}) => Semantics(container: true, liveRegion: true, child: ListenableBuilder(
+    listenable: toasts,
+    builder: (context, _) => toasts.isEmpty ? const SizedBox() : Padding(
+      padding: EdgeInsets.only(bottom: isAbove && !(this.toasts.isEmpty) ? Gaps.s : 0),
+      child: Over(child: Raised(round: Shapes.roundButton, child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gaps.m, vertical: Gaps.s), child: toasts.offer == null ? _Said(toasts) : _Offered(toasts),
       ))),
-    ))),
-  );
+    ),
+  ));
 }
 
 class _Said extends StatelessWidget {

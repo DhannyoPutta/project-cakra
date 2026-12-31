@@ -81,14 +81,15 @@ class Desk extends Teller {
   Project? get good => _good;
   Project? _good;
 
-  /// Two places for sentences: one for the project, and one above its cards.
-  final toasts = Toasts();
+  /// Two places for sentences: about the cards, and about what is around them. So the way back after
+  /// a delete stays while a run or a proposal says something.
+  final toasts = Toasts(), around = Toasts();
 
   late final edits = Edits(server, 'code'), telling = Edits(server, 'story');
   late final opened = Opened(server, _state.openCards);
   late final runs = Runs(server, _state, save: _saveForRun);
-  late final history = History(server, say: say, save: _saveTyped);
-  late final proposing = Proposing(server, Proposals(_state.proposals), say: say, save: _saveTyped);
+  late final history = History(server, say: _sayAround, save: _saveTyped);
+  late final proposing = Proposing(server, Proposals(_state.proposals), say: _sayAround, save: _saveTyped);
   late final changes = Changes(
     server, save: (step) => saveAll([edits, telling], (name) => name == step), onGone: _offer,
     forget: (step) {
@@ -123,6 +124,7 @@ class Desk extends Teller {
   static Word _name(String text) => (text: text, isName: true);
 
   void say(String? words) => isGone ? null : toasts.say(words);
+  void _sayAround(String? words) => isGone ? null : around.say(words);
 
   /// Code of a step that is gone holds up nothing. It is still there if the step comes back.
   bool _isHere(String step) => _good?.steps?.any((one) => one.name == step) ?? false;
@@ -520,7 +522,7 @@ class Desk extends Teller {
     _warned = isKnown ? null : lost;
     if (isKnown) return true;
     show();
-    say('$lost To close the tab without it, click × again.');
+    _sayAround('$lost To close the tab without it, click × again.');
     return false;
   }
 
@@ -540,5 +542,6 @@ class Desk extends Teller {
     edits.dispose();
     telling.dispose();
     toasts.dispose();
+    around.dispose();
   }
 }

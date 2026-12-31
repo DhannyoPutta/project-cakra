@@ -417,6 +417,24 @@ void main() {
     expect(tester.scene.cards, hasLength(6));
     final id = tester.scene.cards.last.name;
     await tester.clickCard(id);
+  testWidgets('something said about the project leaves the way back after a delete', (tester) async {
+    final board = OneBoard(tester);
+    board.core.answer = (path, _) => path.endsWith('/change') ? {'undo': 7} : null;
+    await board.open();
+    await tester.clickCard('shopping');
+    await tester.hit(tab('Setup'));
+    await tester.hitWords('Delete step');
+    await tester.hit(find.text('Delete step').hitTestable().last);
+    await board.say(cafeWith(without: ['shopping'], changed: {'looks': 2}));
+    deskOf(tester).history.say('That run cannot be compared.');
+    await settle(tester);
+    await see(tester, 'two messages');
+    expect(allWords(tester), contains('That run cannot be compared.'));
+    await tester.hitWords('Undo');
+    expect(board.core.to('/undo'), [{'id': 7}]);
+    await board.close();
+  });
+
     expect((tester.scene.chosen, deskOf(tester).step?.name), (id, 'daily'));
     // After it is gone, the panel stays there.
     await board.say(cafeWith(changed: {'looks': 2}));
