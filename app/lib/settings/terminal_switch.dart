@@ -58,8 +58,9 @@ class _TerminalSwitchState extends State<TerminalSwitch> {
       ),
       if (asks != null)
         Padding(padding: const EdgeInsets.only(bottom: Gaps.s), child: Message(kind: 'note', isSaid: true, acts: [
-          Button(isOn ? 'Keep it on' : 'Cancel', onPress: () => setState(() => _asks = null)),
-          Button(isOn ? 'Stop it and turn it off' : 'Turn it on', kind: 'main', onPress: () => unawaited(_go())),
+          // The main one never stops what runs, as when the window closes.
+          Button(isOn ? 'Keep it on' : 'Cancel', kind: isOn ? 'main' : 'plain', onPress: () => setState(() => _asks = null)),
+          Button(isOn ? 'Stop it and turn it off' : 'Turn it on', kind: isOn ? 'plain' : 'main', onPress: () => unawaited(_go())),
         ], child: Named(asks))),
     ]);
   }
