@@ -36,11 +36,20 @@ class Turn {
   bool get isFlat => !size.isFinite || size < 1e-12 || ![a, b, c, d, e, f].every((one) => one.isFinite);
   Float64List get matrix => Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
 
+  /// The upright place around `rect` after it.
+  Rect around(Rect rect) {
+    final center = rect.center, wide = rect.width / 2, high = rect.height / 2;
+    return Rect.fromCenter(
+      center: Offset(a * center.dx + c * center.dy + e, b * center.dx + d * center.dy + f),
+      width: 2 * (a.abs() * wide + c.abs() * high), height: 2 * (b.abs() * wide + d.abs() * high),
+    );
+  }
+
   static final _one = RegExp(r'(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)');
 
   static Turn read(String? text) {
     // A longer one is none that anybody means.
-    if (text == null || text.length > 10000) return none;
+    if (text == null || text.length > _longest) return none;
     var turn = none;
     for (final match in _one.allMatches(text)) {
       final numbers = numbersIn(match[2]!);
@@ -93,7 +102,7 @@ double? lengthOf(String? text, {double whole = 0, double letter = 16}) {
 typedef Ink = ({Color? colour, String? id});
 
 /// So long can one value be. Reading a longer one could take very long.
-const _longest = 2000;
+const _longest = 1000;
 final _address = RegExp('^\\s*url\\(\\s*["\']?\\s*#([^"\')]*)["\']?\\s*\\)\\s*(.*)\$', dotAll: true);
 
 /// The name in `url(#name)`.
@@ -123,7 +132,7 @@ class Wearing {
 
   /// These can be a part of the size of the drawing, so they stay text until it is known.
   String width = '1', dashStart = '0';
-  String? dashes;
+  List<String> dashes = const [];
   StrokeCap cap = StrokeCap.butt;
   StrokeJoin join = StrokeJoin.miter;
   bool isEvenOdd = false, isClipEvenOdd = false, isSlanted = false, isVisible = true, keepsSpaces = false, isSharp = false, isUnderlined = false, isSmooth = true;
@@ -145,6 +154,8 @@ class Wearing {
     final read = readColour(value);
     return read == null ? before : (colour: read, id: null);
   }
+
+  static final _between = RegExp(r'[\s,]+');
 
   static double? _share(String value) {
     final read = lengthOf(value, whole: 1);
@@ -174,7 +185,7 @@ class Wearing {
       case 'stroke-miterlimit':
         miter = max(1, double.tryParse(value) ?? miter);
       case 'stroke-dasharray':
-        dashes = value == 'none' ? null : value;
+        dashes = value == 'none' ? const [] : value.split(_between).where((one) => one.isNotEmpty).toList();
       case 'stroke-dashoffset':
         dashStart = value;
       case 'fill-rule':
@@ -209,7 +220,7 @@ class Wearing {
         isUnderlined = value.contains('underline');
       case 'font-family':
         final read = [for (final one in value.split(',')) one.replaceAll(RegExp('["\']'), '').trim()]..removeWhere((one) => one.isEmpty);
-        if (read.isNotEmpty) families = read;
+        if (read.isNotEmpty) families = read.take(20).toList();
       case 'font-size':
         letter = switch (value) {
           'xx-small' => 9, 'x-small' => 10, 'small' => 13, 'medium' => 16, 'large' => 18, 'x-large' => 24, 'xx-large' => 32,
@@ -252,8 +263,9 @@ const outside = {
   'clip-rule', 'visibility', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'letter-spacing', 'word-spacing',
   'image-rendering', 'shape-rendering', 'text-decoration', 'font-family', 'font-size',
   'font-weight', 'font-style', 'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
+  'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type', 'flood-color', 'flood-opacity', 'color-interpolation-filters',
 };
+const _onlyInside = {'font', 'marker', 'white-space', 'text-decoration-line'};
 
 /// Which parts are meant: those of one kind, with a class or an id, or with all of that.
 typedef _Kind = ({String? element, String? id, List<String> classes});
@@ -335,14 +347,18 @@ class Rules {
       (one.substring(0, colon).trim(), one.substring(colon + 1).replaceFirst('!important', '').trim()),
   ];
 
-  static List<String> _classesOf(Part part) => part.values['class']?.split(_spaces).take(100).toList() ?? const [];
+  /// The classes of each part that was asked for, because one is asked for again by each rule for what is in it.
+  final _classes = <Part, Set<String>>{};
+  Set<String> _classesOf(Part part) => _classes[part] ??= switch (part.values['class']) {
+    null => const {}, final text => text.substring(0, min(text.length, _longest)).split(_spaces).take(100).toSet(),
+  };
 
-  static bool _is(_Kind kind, Part part, [List<String>? classes]) =>
+  bool _is(_Kind kind, Part part) =>
       (kind.element == null || kind.element == part.name) && (kind.id == null || kind.id == part.values['id']) &&
-      (kind.classes.isEmpty || kind.classes.every((classes ?? _classesOf(part)).contains));
+      (kind.classes.isEmpty || kind.classes.every(_classesOf(part).contains));
 
   /// Whether the part is in others as the rule says, from the outside to it.
-  static bool _isIn(_Rule rule, Part part, void Function(int) onWork) {
+  bool _isIn(_Rule rule, Part part, void Function(int) onWork) {
     final last = rule.around.length - 1;
     if (last < 0) return true;
     final outside = <Part>[];
@@ -363,14 +379,14 @@ class Rules {
   }
 
   /// What the rules say about a part, the strongest last. `onWork` gets how much there was to do.
-  Iterable<(String, String)> about(Part part, void Function(int) onWork) {
+  Iterable<(String, String)> _about(Part part, void Function(int) onWork) {
     if (_byKey.isEmpty) return const [];
     final own = _classesOf(part), id = part.values['id'];
     final found = <_Rule>[];
     for (final key in {'*', part.name, if (id != null) '#$id', for (final one in own) '.$one'}) {
       for (final rule in _byKey[key] ?? const <_Rule>[]) {
         onWork(1);
-        if (!_is(rule.kind, part, own) || !_isIn(rule, part, onWork)) continue;
+        if (!_is(rule.kind, part) || !_isIn(rule, part, onWork)) continue;
         onWork(1 + rule.values.length ~/ 4);
         found.add(rule);
       }
@@ -378,4 +394,16 @@ class Rules {
     if (found.length > 1) found.sort((a, b) => a.weight - b.weight);
     return found.expand((rule) => rule.values);
   }
+
+  /// What is said about a part, by itself and by the rules, the strongest last. Only what is known here.
+  Map<String, String> saidOf(Part part, void Function(int) onWork) {
+    final values = part.values;
+    return {
+      for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
+      for (final (key, value) in _about(part, onWork)) if (_isKnown(key, value)) key: value,
+      if (values['style'] case final style?) for (final (key, value) in valuesIn(style)) if (_isKnown(key, value)) key: value,
+    };
+  }
+
+  static bool _isKnown(String name, String value) => value.length <= _longest && (outside.contains(name) || _onlyInside.contains(name));
 }
