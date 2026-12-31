@@ -225,6 +225,8 @@ Agreed to by the owner on 31 December 2026 (D64). In this order:
 2. **The door:** every call of the core is written down with a version, and the server is a part of its own that does not know our page. **Gate:** a small launcher in another language opens a project, runs it and shows its results, only from what is written down.
 3. **The app in Flutter**, one screen after the other, each next to the page of today. **Gate:** everything that the page can do, and the owner agrees to each screen.
 
+All three are done on Linux and Windows on 31 December 2026, and the owner agreed to the app after trying it on Windows (D64 to D70). Still open: the Mac, where the app was never started. A search in text and a menu for the right mouse button on pictures come later.
+
 ### Step 5: lasso
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 
