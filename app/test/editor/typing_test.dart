@@ -86,4 +86,28 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });
+
+  testWidgets('what is put together keeps its cursor, wherever the input program has it', (tester) async {
+    final code = CodeLineEditingController.fromText(''), told = <Object?>[];
+    int client = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.textInput, (call) async {
+      if (call.method == 'TextInput.setClient') client = (call.arguments as List).first as int;
+      if (call.method == 'TextInput.setEditingState') told.add(call.arguments);
+      return null;
+    });
+    await show(tester, CodeEditor(controller: code, autofocus: true));
+    told.clear();
+    // Fcitx has it before the letters. On Linux, Flutter forgets that something is put together as soon as
+    // it hears something else from here.
+    Map<String, Object> before(Map<String, Object> delta) => {...delta, 'selectionBase': 0, 'selectionExtent': 0};
+    await say(tester, client, [before(delta('', 'n', 0, 0))]);
+    await say(tester, client, [before(delta('n', 'ni', 0, 1))]);
+    expect(told, isEmpty);
+    expect((code.selection.extent.offset, code.composing), (0, const TextRange(start: 0, end: 2)));
+    await say(tester, client, [delta('ni', '你', 0, 2, isDone: true)]);
+    expect(told, isEmpty);
+    expect((code.text, code.selection.extent.offset), ('你', 1));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
 }

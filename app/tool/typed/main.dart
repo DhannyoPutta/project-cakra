@@ -3,8 +3,10 @@
 //
 //   flutter build linux --release -t tool/typed/main.dart
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cakrawala_app/canvas/new_card.dart' show NameField;
 import 'package:cakrawala_app/editor/code_editor.dart';
@@ -21,7 +23,7 @@ final _said = File(Platform.environment['SAID']!), _slow = int.parse(Platform.en
 void _say(String what) => _said.writeAsStringSync('${jsonEncode(what)}\n', mode: FileMode.append, flush: true);
 
 void main() async {
-  AppBinding();
+  Platform.environment['PLACE'] == 'silent' ? _Silent() : AppBinding();
   FocusManager.instance.addEarlyKeyEventHandler((_) {
     final since = Stopwatch()..start();
     while (since.elapsedMilliseconds < _slow) {}
@@ -34,8 +36,17 @@ void main() async {
     'terminal' => TerminalView(Terminal(onOutput: _say), autofocus: true),
     'code' => _Code(),
     'story' => const _Story(),
-    final place => _Field(isName: place == 'name'),
+    'started' => const SizedBox(),
+    final place => _Field(isName: place == 'name', saysAtEnd: place == 'closing' || place == 'silent'),
   }));
+  // What a program hears that the app starts.
+  if (Platform.environment['PLACE'] == 'started') _say(((await Process.run('env', const [])).stdout as String).split('\n').where((one) => one.contains('SYNC_MODE')).join(' '));
+}
+
+/// Never says that a key is done.
+class _Silent extends AppBinding {
+  @override
+  Future<void> handleSystemMessage(Object message) => (message as Map)['type'] == 'typed' ? Completer<void>().future : super.handleSystemMessage(message);
 }
 
 class _Code extends StatelessWidget {
@@ -47,10 +58,13 @@ class _Code extends StatelessWidget {
 }
 
 class _Field extends StatefulWidget {
-  const _Field({required this.isName});
+  const _Field({required this.isName, required this.saysAtEnd});
 
   /// Makes other letters of some.
   final bool isName;
+
+  /// Only once somebody closes the window.
+  final bool saysAtEnd;
 
   @override
   State<_Field> createState() => _FieldState();
@@ -60,6 +74,17 @@ class _FieldState extends State<_Field> {
   String _value = '';
 
   void _onType(String text) => setState(() => _value = text);
+
+  late final _closing = AppLifecycleListener(onExitRequested: () async {
+    _say(_value);
+    return AppExitResponse.exit;
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.saysAtEnd) _closing;
+  }
 
   @override
   Widget build(BuildContext context) => Align(child: widget.isName

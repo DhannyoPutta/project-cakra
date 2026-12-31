@@ -23,6 +23,7 @@ bool IsAway() {
 void OnFirstFrame(FlView* view, gpointer window) { gtk_widget_show(GTK_WIDGET(window)); }
 
 void OnActivate(GtkApplication* application, gpointer words) {
+  WaitForInputPrograms();
   // A menu is the only window that a desktop never moves and never gives the keyboard to.
   const bool is_away = IsAway();
   GtkWindow* window = GTK_WINDOW(gtk_window_new(is_away ? GTK_WINDOW_POPUP : GTK_WINDOW_TOPLEVEL));
@@ -53,7 +54,6 @@ void OnActivate(GtkApplication* application, gpointer words) {
 int main(int count, char** words) {
   // With Wayland, a program can not say where its window is.
   if (IsAway()) gdk_set_allowed_backends("x11");
-  WaitForInputPrograms();
   g_set_prgname(APPLICATION_ID);
   g_autoptr(GtkApplication) application = gtk_application_new(APPLICATION_ID, G_APPLICATION_NON_UNIQUE);
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), words + 1);

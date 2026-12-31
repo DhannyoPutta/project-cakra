@@ -241,13 +241,17 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
   @override
   AutofillScope? get currentAutofillScope => null;
 
-  void _take(int from, int to, String text, TextRange composing) {
+  /// `at` is where the cursor is then. An input program can have it before or inside of what it puts together,
+  /// and Flutter on Linux forgets that there is something as soon as it hears of another place from here.
+  void _take(int from, int to, String text, TextRange composing, TextSelection at) {
     final selection = _code.selection, isMany = selection.start.index != selection.end.index, index = selection.start.index;
     final (start, end) = isMany ? (selection.start, selection.end) : (CodeLinePosition(index: index, offset: from), CodeLinePosition(index: index, offset: to));
     final wasComposing = _code.composing.isValid, isComposing = composing.isValid && !composing.isCollapsed, by = isMany ? start.offset : 0;
     _code.replace(
       start, end, text, kind: isComposing || wasComposing ? 'compose' : text.isEmpty ? 'delete' : 'type',
       composing: isComposing ? TextRange(start: composing.start + by, end: composing.end + by) : TextRange.empty,
+      select: isComposing && at.isValid
+          ? CodeLineSelection(base: CodeLinePosition(index: index, offset: at.baseOffset + by), extent: CodeLinePosition(index: index, offset: at.extentOffset + by)) : null,
     );
   }
 
@@ -258,13 +262,13 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
     for (final delta in deltas) {
       final isStale = delta.oldText != _value.text;
       switch (delta) {
-        case TextEditingDeltaInsertion(:final insertionOffset, :final textInserted, :final composing):
+        case TextEditingDeltaInsertion(:final insertionOffset, :final textInserted, :final composing, :final selection):
           // The last key came before the system knew about the line.
-          isStale ? _code.replace(_code.selection.start, _code.selection.end, textInserted, kind: 'type') : _take(insertionOffset, insertionOffset, textInserted, composing);
-        case TextEditingDeltaDeletion(:final deletedRange, :final composing):
-          if (!isStale) _take(deletedRange.start, deletedRange.end, '', composing);
-        case TextEditingDeltaReplacement(:final replacedRange, :final replacementText, :final composing):
-          if (!isStale) _take(replacedRange.start, replacedRange.end, replacementText, composing);
+          isStale ? _code.replace(_code.selection.start, _code.selection.end, textInserted, kind: 'type') : _take(insertionOffset, insertionOffset, textInserted, composing, selection);
+        case TextEditingDeltaDeletion(:final deletedRange, :final composing, :final selection):
+          if (!isStale) _take(deletedRange.start, deletedRange.end, '', composing, selection);
+        case TextEditingDeltaReplacement(:final replacedRange, :final replacementText, :final composing, :final selection):
+          if (!isStale) _take(replacedRange.start, replacedRange.end, replacementText, composing, selection);
         case TextEditingDeltaNonTextUpdate(:final selection, :final composing):
           if (!isStale && selection.isValid && _code.selection.start.index == _code.selection.end.index) _takeSelection(selection, composing);
       }
@@ -295,7 +299,7 @@ class _CodeEditorState extends State<CodeEditor> implements DeltaTextInputClient
       last--;
     }
     _isTelling = false;
-    if (old != now) _take(start, end, now.substring(start, last), value.composing);
+    if (old != now) _take(start, end, now.substring(start, last), value.composing, value.selection);
     _known = value;
     _code.settleLine();
     _isTelling = true;
