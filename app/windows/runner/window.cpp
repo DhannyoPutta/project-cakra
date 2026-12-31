@@ -33,6 +33,8 @@ bool Window::Create(const flutter::DartProject& project) {
   WNDCLASSW kind = {};
   kind.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   kind.hInstance = GetModuleHandleW(nullptr);
+  // In `Runner.rc`.
+  kind.hIcon = LoadIconW(kind.hInstance, MAKEINTRESOURCEW(1));
   kind.lpszClassName = L"CAKRAWALA";
   kind.lpfnWndProc = Receive;
   RegisterClassW(&kind);
