@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:cakrawala_app/canvas/new_card.dart' show NameField;
 import 'package:cakrawala_app/editor/code_editor.dart';
@@ -34,8 +35,11 @@ void main() async {
     'terminal' => TerminalView(Terminal(onOutput: _say), autofocus: true),
     'code' => _Code(),
     'story' => const _Story(),
-    final place => _Field(isName: place == 'name'),
+    'started' => const SizedBox(),
+    final place => _Field(isName: place == 'name', saysAtEnd: place == 'closing'),
   }));
+  // What a program hears that the app starts.
+  if (Platform.environment['PLACE'] == 'started') _say(((await Process.run('env', const [])).stdout as String).split('\n').where((one) => one.contains('SYNC_MODE')).join(' '));
 }
 
 class _Code extends StatelessWidget {
@@ -47,10 +51,13 @@ class _Code extends StatelessWidget {
 }
 
 class _Field extends StatefulWidget {
-  const _Field({required this.isName});
+  const _Field({required this.isName, required this.saysAtEnd});
 
   /// Makes other letters of some.
   final bool isName;
+
+  /// Only once somebody closes the window.
+  final bool saysAtEnd;
 
   @override
   State<_Field> createState() => _FieldState();
@@ -60,6 +67,17 @@ class _FieldState extends State<_Field> {
   String _value = '';
 
   void _onType(String text) => setState(() => _value = text);
+
+  late final _closing = AppLifecycleListener(onExitRequested: () async {
+    _say(_value);
+    return AppExitResponse.exit;
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.saysAtEnd) _closing;
+  }
 
   @override
   Widget build(BuildContext context) => Align(child: widget.isName

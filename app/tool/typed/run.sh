@@ -56,6 +56,26 @@ try() {
   fi
 }
 
+# What it says by itself, after these keys. The desktop makes a close of alt+F4.
+say() {
+  [[ "$1 $2" == *"${ONLY:-}"* ]] || return 0
+  local place=$1 keys=$2 want=$3 got=''
+  : > "$SAID"
+  PLACE=$place SLOW=$slow "$app" > /dev/null 2>&1 & local program=$!
+  for _ in $(seq 100); do xdotool search --onlyvisible --name Cakrawala > /dev/null 2>&1 && break; sleep 0.1; done
+  sleep 1.5
+  # shellcheck disable=SC2086
+  [ -z "$keys" ] || xdotool key --delay "$pause" $keys
+  for _ in $(seq 40); do got=$(cat "$SAID"); [ -n "$got" ] && break; sleep 0.2; done
+  kill $program 2> /dev/null; wait $program 2> /dev/null
+  if [ "$got" = "\"$want\"" ]; then
+    echo "right  $place, $pause ms a key, $slow ms of work: $keys"
+  else
+    echo "WRONG  $place, $pause ms a key, $slow ms of work: $keys"$'\n'"$got"
+    wrong=1
+  fi
+}
+
 # 48 is the key right of the semicolon. By its name, xdotool would put it on another key for a moment.
 for speed in ${SPEEDS:-12,0 60,0 12,30 60,100}; do
   read -r pause slow <<< "${speed/,/ }"
@@ -69,5 +89,9 @@ for speed in ${SPEEDS:-12,0 60,0 12,30 60,100}; do
   try code 'a c Left b 48 e ctrl+s End Return' 'abéc'
   try story 'a b c BackSpace d ctrl+s Return' 'abd'
   try story 'a c Left b 48 e ctrl+s End Return' 'abéc'
+  try story 'a b End c ctrl+s Return' 'abc'
+  say closing 'a b c d e f g h i j k l alt+F4' 'abcdefghijkl'
 done
+say started '' ''
+IBUS_ENABLE_SYNC_MODE=0 say started '' 'IBUS_ENABLE_SYNC_MODE=0'
 exit $wrong
