@@ -349,6 +349,7 @@ void main() {
       String blurred(int times, String size, String deviation) => '<filter id="a" filterUnits="userSpaceOnUse" width="$size" height="$size">${'<feGaussianBlur stdDeviation="$deviation"/>' * times}</filter>';
       await ends('wide blurs', svg('${blurred(4, '1', '500')}${small * 10}'), over);
       await ends('many layers', svg('<filter id="a"><feColorMatrix result="a"/><feMerge>${'<feMergeNode in="a"/>' * 45}</feMerge></filter>${small * 5000}'), null);
+      await ends('thick letters', svg('<g transform="translate(50 0) rotate(93) scale(1 .01)">${'<text x="50" y="50" stroke="red" stroke-width="1e4" stroke-linejoin="round">abab</text>' * 40}</g>'), null);
       expect(others, isEmpty);
     });
   });

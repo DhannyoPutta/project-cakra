@@ -1352,6 +1352,11 @@ class _Reader {
       if (_patternOf(ink) != null) _missing.add('patterns on words');
       final paint = isLine ? _strokeOf(wear, alpha, bounds) : _paintOf(ink, alpha, bounds);
       if (paint == null) continue;
+      // Around letters, one that is much thicker than they are takes seconds.
+      if (isLine && paint.strokeWidth > 10 * wear.letter) {
+        _missing.add('a line that is far too large');
+        continue;
+      }
       _painted++;
       _cover(Offset.zero & Size(wear.letter * 0.6, wear.letter), _weightOf(paint, ink) * words.run.text.length, line: isLine ? paint.strokeWidth : null);
       // A letter can reach out of its place.
@@ -1360,11 +1365,25 @@ class _Reader {
     }
   }
 
-  static final _spaces = RegExp(r'[ \t\r\n]+');
+  static final _spaces = RegExp(r'[ \t\r\n]+'), _between = RegExp(r'[\s,]+');
+
+  static const _longestRun = 5000;
+
+  /// So many letters of a text can have places of their own.
+  static const _mostPlaces = 2000;
+
+  /// The places that a text says for its letters.
+  List<String> _placesOf(Part part, String name) {
+    final text = part.values[name];
+    if (text == null) return const [];
+    final places = text.substring(0, min(text.length, _mostPlaces * 20)).split(_between).take(_mostPlaces).toList();
+    _step(text.length < 100 ? 0 : 1 + places.length ~/ 10);
+    return places;
+  }
 
   void _collect(Part part, Wearing wear, List<_Run> runs, _Pen pen) {
     List<double> places(String name, double whole) => [
-      for (final one in (part.values[name] ?? '').split(RegExp(r'[\s,]+')).take(2000)) ?lengthOf(one, whole: whole, letter: wear.letter),
+      for (final one in _placesOf(part, name)) ?lengthOf(one, whole: whole, letter: wear.letter),
     ];
     final x = places('x', _view.width), y = places('y', _view.height), dx = places('dx', _view.width), dy = places('dy', _view.height);
     if (part.values['rotate'] != null) _missing.add('letters that are turned one by one');
@@ -1376,7 +1395,12 @@ class _Reader {
     var place = 0;
     void add(String text) {
       if (text.isEmpty) return;
-      _step(20 + text.length ~/ 4);
+      if (text.length > _longestRun) {
+        _missing.add('some of its many words');
+        text = text.substring(0, _longestRun);
+      }
+      // Letters that go to the right and to the left, and marks on each other, take longer the more there are.
+      _step(20 + text.length ~/ 4 + text.length * text.length ~/ 5000);
       runs.add(_Run(text, wear, pen.x, pen.y, pen.dx, pen.dy));
       pen
         ..x = null
@@ -1388,6 +1412,7 @@ class _Reader {
     for (final one in part.inside) {
       switch (one) {
         case String():
+          _step(one.length ~/ 100);
           var text = one.replaceAll(wear.keepsSpaces ? RegExp(r'[\t\r\n]') : _spaces, ' ');
           if (!wear.keepsSpaces && pen.isAfterSpace) text = text.trimLeft();
           if (text.isEmpty) continue;
