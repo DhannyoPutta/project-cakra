@@ -23,7 +23,6 @@ bool areTooClose(Rect one, Rect other) =>
 /// right, above or below. So only those lines have to be tried, the nearest ones first.
 Offset freePlace(Rect box, List<Rect> others) {
   final wanted = snap(box.topLeft);
-  bool isFree(Offset at) => !others.any((other) => areTooClose(at & box.size, other));
   List<double> lines(double at, double size, (double, double) Function(Rect other) sides) {
     final tried = {at};
     for (final other in others) {
@@ -45,10 +44,13 @@ Offset freePlace(Rect box, List<Rect> others) {
   var best = wanted, distance = double.infinity;
   for (final x in columns) {
     if ((x - wanted.dx).abs() >= distance) break;
+    // Only these can be in the way there. With many cards, most are somewhere else.
+    final near = [for (final other in others) if (x < other.right + square && other.left < x + box.width + square) other];
     for (final y in rows) {
       final far = (Offset(x, y) - wanted).distance;
       if (far >= distance) break;
-      if (isFree(Offset(x, y))) {
+      final at = Offset(x, y) & box.size;
+      if (!near.any((other) => areTooClose(at, other))) {
         (best, distance) = (Offset(x, y), far);
         break;
       }
