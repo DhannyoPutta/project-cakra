@@ -336,10 +336,10 @@ class _Reader {
   // ---- How a part looks.
 
   _Look _lookOf(Part part, Wearing around) {
-    final Part(:name, :values) = part;
+    final values = part.values;
     final all = <String, String>{
       for (final MapEntry(:key, :value) in values.entries) if (outside.contains(key)) key: value.trim(),
-      for (final (key, value) in _rules.about(name, values['id'], values['class'], _step)) key: value,
+      for (final (key, value) in _rules.about(part, _step)) key: value,
       if (values['style'] case final style?) for (final (key, value) in Rules.valuesIn(style)) key: value,
     };
     final space = values['space'];

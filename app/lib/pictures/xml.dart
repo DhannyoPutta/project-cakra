@@ -20,6 +20,9 @@ class Part {
   final String name;
   final Map<String, String> values;
 
+  /// The one that it is in.
+  Part? around;
+
   /// Parts and words, as they come.
   final List<Object> inside = [];
   Iterable<Part> get parts => inside.whereType<Part>();
@@ -121,7 +124,8 @@ class _Xml {
         // What is in another language is left out with all that is in it.
         final isKept = part != null && (open.isEmpty || open.last.part != null);
         if (isKept) {
-          root == null ? root = part : open.last.part!.inside.add(part);
+          part.around = open.lastOrNull?.part;
+          root == null ? root = part : part.around!.inside.add(part);
         } else if (open.isEmpty) {
           throw const Unreadable('it is no SVG');
         }

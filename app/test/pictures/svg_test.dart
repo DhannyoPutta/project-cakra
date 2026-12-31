@@ -47,9 +47,9 @@ Future<Color> at(String inside, double x, double y, {String more = ''}) async {
 void main() {
   group('like in Chrome', () {
     // How far the colours are apart, from 0 to 255 over the whole picture. The edges of letters and
-    // lines are never quite the same.
+    // lines are never quite the same. Those of R are without their words, whose letters are not here.
     const apart = {
-      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5,
+      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'r-svglite': 0.5,
     };
     for (final MapEntry(key: name, value: most) in apart.entries) {
       testWidgets(name, (tester) async {
@@ -90,6 +90,23 @@ void main() {
       expect(await at('$rules<rect class="a" id="b" style="fill: #008000 !important" width="100" height="100"/>', 50, 50), green);
       expect(await at('<g fill="blue" color="red"><rect width="50" height="100"/><rect x="50" width="50" height="100" fill="currentColor"/></g>', 75, 50), red);
       expect(await missingIn(rules), ['some rules of its styles']);
+    });
+  });
+
+  testWidgets('a rule for a part in another one', (tester) async {
+    await tester.runAsync(() async {
+      // R writes its plots like this.
+      const rules = '<style>.plot path, .plot rect{fill:none;stroke:none} .plot g.words path{fill:inherit} svg > g > rect.near{fill:blue} g > .far{fill:blue}</style>';
+      const whole = 'width="100" height="100"', path = '<path d="M0 0H100V100H0z"/>';
+      expect(await at('$rules<rect $whole fill="red"/><g class="plot"><g>$path<rect $whole/></g></g>', 50, 50), red);
+      expect(await at('$rules<g class="plot"><g class="words" fill="green">$path</g></g>', 50, 50), green);
+      expect(await at('$rules<g class="words" fill="green">$path</g>', 50, 50), green);
+      expect(await at('$rules<g><rect class="near" $whole/></g>', 50, 50), blue);
+      expect(await at('$rules<g><a><rect class="near far" fill="green" $whole/></a></g>', 50, 50), green);
+      // What a `use` shows is where it is written.
+      expect(await at('$rules<rect $whole fill="blue"/><g class="plot"><path id="p" d="M0 0H100V100H0z"/></g><use href="#p" fill="red"/>', 50, 50), blue);
+      expect(await missingIn(rules), isEmpty);
+      expect(await missingIn('<style>a b c d e f g h i{fill:red} g ~ rect{fill:red} rect:hover{fill:red} g[id]{fill:red}</style>'), ['some rules of its styles']);
     });
   });
 
@@ -195,6 +212,7 @@ void main() {
       await ends('spaces in values', svg('<rect width="9" height="9" fill="url(#a${' ' * 1000000}" transform="${'matrix(' * 100000}" stroke-width="${' ' * 1000000}"/>'), null);
       await ends('styles', svg('<style>${'a' * 1000000}${'/*' * 500000}</style><rect width="9" height="9"/>'), null);
       await ends('rules', svg('<style>${'.a{fill:red}' * 5000}</style>${'<rect class="a" width="9" height="9"/>' * 2000}'), many);
+      await ends('rules in each other', svg('<style>${[for (var i = 0; i < 900; i++) 'g g g g g g g rect{x:y}'].join()}</style>${'<g>' * 150}${'<rect width="9" height="9"/>' * 2000}${'</g>' * 150}'), many);
       // Small files that would take minutes to paint.
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
       final wild = 'M0 0${[for (var i = 0; i < 20000; i++) 'L${i * 7919 % 100} ${i * 6101 % 100}'].join()}';
