@@ -40,6 +40,8 @@ These numbers are from before the repairs of the long frames (see "What made sin
 | Moving the board beside an empty window | **Passes** in all 48 tries of zooming, moving and dragging, with the café and with 300 cards |
 | The moment when a zoom ends or a card is let go | The café passes in 53 of 54 quiet tries. **300 cards fail** in most: up to 6.7 ms later than an empty window |
 
+The owner decided on 31 December 2026 that the two that fail, 10,000 lines and 300 cards at the end of a movement, stay as they are.
+
 ## The runs
 
 | Run | Ended | Rounds | |
