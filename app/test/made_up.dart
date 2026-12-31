@@ -1,6 +1,7 @@
 // A core that is made up, for what asks it. Nothing goes over the network.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/core/server.dart';
@@ -32,6 +33,14 @@ class MadeUp extends Door {
 
   @override
   Future<Uint8List> bytes(String path, {Signal? signal}) async => await _hear(path, null, signal) as Uint8List;
+
+  /// A file is `Uint8List` or a stream of its pieces, and anything else is JSON.
+  @override
+  Future<Coming> fetch(String path, {Object? body, Signal? signal}) async => switch (await _hear(path, body, signal)) {
+    final Uint8List file => (isJson: false, bytes: Stream.value(file)),
+    final Stream<List<int>> pieces => (isJson: false, bytes: pieces),
+    final said => (isJson: true, bytes: Stream.value(utf8.encode(jsonEncode(said)))),
+  };
 
   @override
   Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) => _hear(path, body, signal);

@@ -41,6 +41,20 @@ class Server {
   /// The rows of a table in another order, or only some of them: `result`, `knows`, `from`, `most` and `sift`.
   Future<Json> sifted(String step, Json about, {Signal? signal}) async => await door.post('$_start/steps/${_name(step)}/rows', {...about, 'past': ?past}, signal: signal);
 
+  /// The start of a table as text, to paste it elsewhere: `result`, `knows` and `sift`. Gives `{text, rows, has_more}` or `{asks}`.
+  Future<Json> copyTable(String step, Json about, {Signal? signal}) async => await door.post('$_start/steps/${_name(step)}/copy', {...about, 'past': ?past}, signal: signal);
+
+  /// All rows of it as CSV, or what it asks before.
+  Future<({Json? asks, Stream<List<int>>? file})> saveTable(String step, Json about, {Signal? signal}) async {
+    final coming = await door.fetch('$_start/steps/${_name(step)}/csv', body: {...about, 'past': ?past}, signal: signal);
+    if (!coming.isJson) return (asks: null, file: coming.bytes);
+    return (asks: (jsonDecode(await utf8.decodeStream(coming.bytes)) as Json)['asks'] as Json, file: null);
+  }
+
+  /// A result as a file, piece by piece.
+  Future<Stream<List<int>>> openFile(String step, String? result, {Signal? signal}) async =>
+      (await door.fetch(_of(step, 'file', {'result': result}), signal: signal)).bytes;
+
   /// Which values a column has.
   Future<Json> values(String step, Json about, {Signal? signal}) async => await door.post('$_start/steps/${_name(step)}/values', {...about, 'past': ?past}, signal: signal);
 

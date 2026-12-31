@@ -44,6 +44,9 @@ class Aborted implements Exception {
 /// One message of a stream.
 typedef Event = ({String name, String data});
 
+/// An answer that is still on its way.
+typedef Coming = ({bool isJson, Stream<List<int>> bytes});
+
 class Door {
   Door(String address, {HttpClient? client}) : _client = client ?? HttpClient() {
     final at = Uri.parse(address);
@@ -125,6 +128,13 @@ class Door {
     final all = BytesBuilder(copy: false);
     await (await _ask(path, signal: signal)).forEach(all.add);
     return all.takeBytes();
+  }
+
+  /// An answer as it comes, for what can be larger than the memory: whoever takes it slowly makes the core
+  /// wait. If it breaks off, the stream ends with a mistake.
+  Future<Coming> fetch(String path, {Object? body, Signal? signal}) async {
+    final answer = await _ask(path, body: body, signal: signal);
+    return (isJson: answer.headers.contentType?.subType == 'json', bytes: answer);
   }
 
   /// Messages until the stream ends or nobody listens any more.
