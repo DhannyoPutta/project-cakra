@@ -139,12 +139,12 @@ void main() {
 
   for (final theme in ['dark', 'light']) {
     testWidgets('the window asks before it closes while something runs, $theme', (tester) async {
-      final app = _App(tester);
+      final app = Running(tester);
       app.starts.add(() => app.made()..door.answer = (path, body) => path == '/api/look' && body == null ? {'theme': theme} : null);
       await app.open();
-      final tabs = [{..._tab(1, 'cafe'), 'is': 'running'}, _tab(2, 'taxi')];
+      final tabs = [{...tabOf(1, 'cafe'), 'is': 'running'}, tabOf(2, 'taxi')];
       Future<void> runs(List<String> names) async {
-        app.core.door.say('row', {..._row(tabs), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
+        app.core.door.say('row', {...rowOf(tabs), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
         await settle(tester);
       }
       app.core.door.say('state', cafeWith(changed: {'run': {'step': null, 'is_light': false, 'seconds': 700, 'is_stopping': false, 'has_started': true}}));
@@ -162,10 +162,10 @@ void main() {
   }
 
   testWidgets('it also asks for a run whose tab is closed, and no longer than something runs', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
     Future<void> runs(List<String> names) async {
-      app.core.door.say('row', {..._row([_tab(1, 'cafe')]), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
+      app.core.door.say('row', {...rowOf([tabOf(1, 'cafe')]), 'running': [for (final name in names) {'name': name, 'folder': '/home/you/$name'}]});
       await settle(tester);
     }
     AppExitResponse? said;
@@ -195,9 +195,9 @@ void main() {
   });
 
   testWidgets('a core that does not answer any more is no reason to ask', (tester) async {
-    final app = _App(tester);
+    final app = Running(tester);
     await app.open();
-    app.core.door.say('row', {..._row([_tab(1, 'cafe')]), 'running': [{'name': 'cafe', 'folder': '/home/you/cafe'}]});
+    app.core.door.say('row', {...rowOf([tabOf(1, 'cafe')]), 'running': [{'name': 'cafe', 'folder': '/home/you/cafe'}]});
     await settle(tester);
     app.core.door.end();
     await settle(tester);
