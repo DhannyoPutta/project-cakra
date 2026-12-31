@@ -511,7 +511,8 @@ impl Session {
         now.is_elsewhere || now.run.as_ref().is_some_and(|run| !run.is_light)
     }
 
-    /// Whether something that the user started here would stop with the core. A run in a terminal goes on.
+    /// Whether a run or a try that the user started here would stop with the core. What runs in the
+    /// terminal of the board is for `Terminal::is_busy`, and what runs in another one goes on.
     pub fn ends_with_the_core(&self) -> bool {
         let runs = lock(&self.now)
             .run

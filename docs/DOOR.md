@@ -62,6 +62,7 @@ Lines that begin with `:` say nothing. Whoever is slow gets only the newest. Aft
 |---|---|
 | `GET /api/tabs` | `tabs` (each with `at`, its number in all calls), `running` (projects, each with `name` and `folder`, in which something runs that stops when the core ends, also if their tab is closed: ask before you end it), `wanted` (the tab that somebody just asked for), `arrangement`, `has_terminal`. |
 | `GET /api/changes` | See above. |
+| `GET /api/terminals` | `busy`: the projects, each with `name` and `folder`, in whose terminal a program runs, also in the background or with a closed tab. It stops when the core ends, so ask for this just before that. No event tells it. |
 | `GET /api/known` | Projects that were open before: `id`, `name`, `folder`. |
 | `POST /api/open` | `{id}` of a known one. Gives `{at}`. No call takes a path. For another folder, start the core once more. |
 | `POST /api/close` | `{at}`. What runs there goes on. |

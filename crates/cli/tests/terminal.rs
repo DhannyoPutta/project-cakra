@@ -305,6 +305,45 @@ fn the_end_of_the_board_ends_everything_in_it() {
     }
 }
 
+/// The names of the projects in whose terminal a program runs, once these are all.
+fn until_busy(board: &Board, names: &[&str]) {
+    let since = Instant::now();
+    loop {
+        let busy = board.get("/api/terminals").json();
+        let busy: Vec<_> = busy["busy"].as_array().expect("a list").iter().collect();
+        if busy.iter().map(|project| &project["name"]).eq(names) {
+            return;
+        }
+        assert!(since.elapsed() < LONG, "never {names:?}: {busy:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// So that a launcher can ask before it ends the core, and with it what runs there.
+#[test]
+fn it_is_known_in_which_terminals_a_program_runs() {
+    let demo = small();
+    let board = Board::start_with_terminal(&demo);
+    beside(&demo);
+    until_busy(&board, &[]);
+    open(&board, 2);
+    open(&board, 1);
+    // A shell that waits is no program that somebody would miss.
+    enter(&board, 1, "echo \"re$(echo ady)\"");
+    until(&board, &of(1), "ready");
+    until_busy(&board, &[]);
+    start_beating(&board, demo.folder.path(), "", "&");
+    until_busy(&board, &["demo"]);
+    // Also if no tab shows it.
+    board.post("/api/close", &json!({ "at": 1 }));
+    until_busy(&board, &["demo"]);
+    let known = board.get("/api/known").json();
+    board.post("/api/open", &json!({ "id": known[0]["id"] }));
+    enter(&board, 1, "exit");
+    until(&board, &of(1), "");
+    until_busy(&board, &[]);
+}
+
 /// Then the system has to do it. For what runs in the background, some shells do not listen
 /// to it, as in every terminal.
 #[test]

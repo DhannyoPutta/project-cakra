@@ -194,6 +194,18 @@ impl Tabs {
         })
     }
 
+    /// The projects in whose terminal a program runs, also if their tab is closed. Nobody is told
+    /// when that changes, so it is for the moment before the core ends.
+    pub fn busy_terminals(&self) -> Vec<Value> {
+        let sessions: Vec<_> = {
+            let open = lock(&self.open);
+            let all = open.tabs.iter().map(|tab| Arc::clone(&tab.session));
+            all.collect()
+        };
+        let busy = sessions.iter().filter(|session| session.terminal.is_busy());
+        busy.map(|session| session.brief()).collect()
+    }
+
     /// The projects that were open at some time and are not now.
     pub fn others(&self) -> Result<Value, No> {
         let trouble = |message: String| conflict("trouble", plain(&message));

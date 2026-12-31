@@ -362,6 +362,13 @@ impl Terminal {
         is_idle
     }
 
+    /// Whether a program runs in it that would end with the core. The shell itself is none.
+    pub fn is_busy(&self) -> bool {
+        // Not with the lock, because looking takes a moment.
+        let shell = lock(&self.now).shell.clone();
+        shell.is_some_and(|shell| shell.is_alive() && shell.screen.is_busy())
+    }
+
     /// Ends the shell with everything that it started.
     pub fn end(&self) {
         let shell = {

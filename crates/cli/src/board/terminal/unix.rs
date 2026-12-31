@@ -99,6 +99,13 @@ impl Screen {
         }
     }
 
+    /// Whether something that was started in it still runs, and not only the shell itself.
+    pub fn is_busy(&self) -> bool {
+        // Until all of it has ended, the number belongs to this one.
+        let has_ended = lock(&self.has_ended);
+        !*has_ended && members(self.session).iter().any(|id| *id != self.session)
+    }
+
     /// Ends all that was started in it. What was started with `setsid` is on its own, as in
     /// every terminal.
     pub fn end(&self) {

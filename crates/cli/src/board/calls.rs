@@ -194,6 +194,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route(&format!("{RESULTS}{{code}}"), get(show_page))
         .route("/api/tabs", get(tabs_shown))
         .route("/api/changes", get(changes))
+        .route("/api/terminals", get(terminals))
         .route("/api/known", get(known))
         .route("/api/parts", get(all_parts))
         .route("/api/open", post(open))
@@ -673,6 +674,13 @@ async fn keep_look(State(board): Shared, given: Result<Json<Choice>, JsonRejecti
 
 async fn tabs_shown(State(board): Shared) -> Json<Value> {
     Json(board.tabs.shown())
+}
+
+/// What a launcher asks before it ends the core.
+async fn terminals(State(board): Shared) -> Answer {
+    let tabs = Arc::clone(&board.tabs);
+    let busy = work(move || Ok(tabs.busy_terminals())).await?;
+    Ok(Json(json!({ "busy": busy })))
 }
 
 /// The same for every project, so nothing of one is in it.

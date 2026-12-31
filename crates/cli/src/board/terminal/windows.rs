@@ -310,8 +310,13 @@ impl Screen {
         unsafe { WaitForSingleObject(self.shell.as_raw_handle(), INFINITE) };
     }
 
-    /// Whether anything that was started in it still runs.
-    fn is_busy(&self) -> bool {
+    /// Whether something that was started in it still runs, and not only the shell itself.
+    pub fn is_busy(&self) -> bool {
+        self.count().is_some_and(|count| count > 1)
+    }
+
+    /// How many programs run in it, with the shell. Nothing if Windows does not say it.
+    fn count(&self) -> Option<u32> {
         let mut found = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: the job is ours as long as `self` is there. The pointer and the size are
         // those of `found`, which has the type that belongs to this question.
@@ -324,7 +329,7 @@ impl Screen {
                 null_mut(),
             )
         };
-        went_well == 0 || found.ActiveProcesses > 0
+        (went_well != 0).then_some(found.ActiveProcesses)
     }
 
     /// Ends all that was started in it.
@@ -336,7 +341,7 @@ impl Screen {
         // for another thread.
         let closing = thread::Builder::new().spawn(move || drop(console));
         // The shell may be gone already, and what it started still has something to finish.
-        until(|| !self.is_busy());
+        until(|| self.count() == Some(0));
         // SAFETY: the job is ours as long as `self` is there.
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
         if let Ok(closing) = closing {
