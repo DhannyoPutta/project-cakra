@@ -1212,8 +1212,8 @@ Asked for by the owner and agreed to after trying it on Windows. Only for the ap
 - **The system still moves and sizes the window,** so edges, double clicks and the window menu work as everywhere.
 - **Two signs copy and save what shows:** a picture as a picture, a table as rows that a spreadsheet takes, or as a CSV file. They stand above the result and on the cards of a view.
 - **The core makes the rows, not the app,** so any launcher can offer the same (`docs/DOOR.md`).
-- **Searching in text and a menu for the right mouse button come later.**
-- **Known limits:** folders, tries of the scratchpad, pictures in a story and small charts on the canvas have no such signs yet. A cell that begins with `=` is written as it is, and a spreadsheet can take it for a formula. The Mac was never tried.
+- **Searching in text and a menu for the right mouse button** came right after it (D71).
+- **Known limits:** folders, tries of the scratchpad, pictures in a story and small charts on the canvas have no such signs. All but folders have the menu of D71. A cell that begins with `=` is written as it is, and a spreadsheet can take it for a formula.
 
 ### D69. Settings in the app, and each one counts at once (31 December 2026)
 Asked for by the owner, so that most things need no restart and no flag, and agreed to from a drawing.
@@ -1235,3 +1235,12 @@ Asked for by the owner, as a choice and never forced, and agreed to from a drawi
 - **Each has a small file in `layout/`,** beside the places of the cards, so the colours come along with Git and with the project. They follow a new name of a step, a result or an input, go with the wire, and come back with undo or an earlier run. They never decide whether a step runs.
 - **Known limits:** a wire is chosen with the mouse only, and then the keyboard works for its colours. A colour that is newer than an earlier run stays when that run comes back, as the place of a card does.
 - **The board in a browser does not show them.** Only the app does, and any launcher can (`docs/DOOR.md`).
+
+### D71. The app searches in text, and pictures have a menu (31 December 2026)
+Agreed to by the owner from a drawing. Only for the app.
+
+- **Ctrl and F opens a small field** at the top right of an area: for code, what a step printed, a story and the terminal. On a Mac it is Cmd and F. It marks all places, says "3 of 12", and begins at the cursor. Enter and the arrows go on, Shift and Enter goes back, and Escape leaves the cursor at the word.
+- **In a terminal it is Ctrl, Shift and F** on Linux and Windows, because the shell and many programs use Ctrl and F themselves. It begins with what came last.
+- **Large and small letters are the same.** There is no replacing.
+- **The right mouse button on a picture or a chart** offers to copy and to download it. That works in results, on the cards of views, for small charts on the canvas, in stories and in the scratchpad. The two signs of D68 do the same, for the keyboard too.
+- **Known limits:** at most 10,000 places in each text. In a terminal, a place in the very first lines can lie below the field. In what a step printed, a word is not found where a line of more than 4,000 letters is cut.

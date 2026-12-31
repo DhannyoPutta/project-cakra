@@ -20,7 +20,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/look/`, `lib/parts/`, `lib/knobs/`, `lib/equations/` | Colours and sizes, controls, settings, equations. They know nothing about projects. |
 | `lib/parts/chart/`, `lib/charts/`, `lib/views/` | Ready-made charts, chart cards on the canvas, and the cards of views. |
 | `lib/canvas/`, `lib/panel/`, `lib/code/`, `lib/story/`, `lib/history/`, `lib/proposals/`, `lib/scratch/`, `lib/terminal/` | One part of the board each. |
-| `lib/giving/` | The two signs at a result that copy and save it. |
+| `lib/giving/` | The two signs at a result that copy and save it, and the same behind the right mouse button. |
 | `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
 | `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. No system draws a bar above ours (`own_frame.dart`, and `frame` in each runner). |
@@ -47,7 +47,8 @@ What knows nothing of widgets stays that way: figures and words in one file, wid
 | `lib/places.dart`, `colouring.dart` | Where the cards are, and which wires have a colour. Both show at once and tell the core afterwards. |
 | `lib/parts/` | All controls: `Popup`, `Menu`, `Tabs`, `Bar`, `Message`, `Question`, `Toasts`, fields, `Tag`, `Section`, `Swatches`. `Panel` (`panel.dart`) is only the ground with round corners. |
 | `lib/core/teller.dart` | `Teller`: state that several widgets share, and that tells them when it changed. |
-| `lib/giving/` | `Give`: how something is copied and saved. `GiveButtons` shows it, `giveOf` knows it for each kind of result, `giveCard` for a chart. |
+| `lib/giving/` | `Give`: how something is copied and saved. `GiveButtons` shows it, `giveOf` knows it for each kind of result, `giveCard` for a chart, `givePicture` for any other picture. `GiveMenu` around a picture is its menu. |
+| `lib/parts/finding.dart` | `Finding`: the search with Ctrl and F, around everything that belongs together. Whatever has words in it and is not `Printed`, `CodeEditor`, a story or the terminal becomes `Searched`, and is found too. |
 | `lib/parts/press.dart`, `button.dart`, `hint.dart` | `Press` is under everything that is pressed: pointer, keyboard, ring, screen reader. `Button`, `SignButton`, `Shape`, `Working`, `Buttons`, `Hint`. |
 
 ## Rules
