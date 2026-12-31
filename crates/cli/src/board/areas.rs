@@ -42,6 +42,9 @@ enum Part {
     /// They stand in one row, and one of them is open.
     Tabs {
         tabs: Vec<Tab>,
+        /// Only their names show.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_folded: bool,
     },
     /// The sizes only say how large the parts are next to each other.
     Split {
@@ -73,7 +76,13 @@ impl Default for Arrangement {
             is_hidden: false,
             areas: Part::Split {
                 way: Way::Column,
-                parts: vec![Part::Cards {}, Part::Tabs { tabs }],
+                parts: vec![
+                    Part::Cards {},
+                    Part::Tabs {
+                        tabs,
+                        is_folded: false,
+                    },
+                ],
                 sizes: vec![3.0, 2.0],
             },
         }
@@ -88,7 +97,7 @@ fn sound<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Part, D::Error> {
                 *cards += 1;
                 true
             }
-            Part::Tabs { tabs } => {
+            Part::Tabs { tabs, .. } => {
                 let is_new = |tab: &Tab| {
                     let is_new = !seen.contains(tab);
                     seen.push(*tab);
@@ -138,7 +147,7 @@ mod tests {
         let home = tempfile::tempdir().expect("folder");
         let home = home.path().join("new");
         assert_eq!(Arrangement::read(&home), Arrangement::default());
-        let text = r#"{"is_hidden":true,"areas":{"is":"split","way":"row","parts":[{"is":"tabs","tabs":["Code"]},{"is":"cards"}],"sizes":[1.5,2.0]}}"#;
+        let text = r#"{"is_hidden":true,"areas":{"is":"split","way":"row","parts":[{"is":"tabs","tabs":["Code"],"is_folded":true},{"is":"cards"}],"sizes":[1.5,2.0]}}"#;
         let moved: Arrangement = serde_json::from_str(text).expect("sound");
         moved.write(&home).expect("written");
         assert_eq!(Arrangement::read(&home), moved);
@@ -156,6 +165,20 @@ mod tests {
         for (areas, is_sound) in [
             (cards.to_owned(), true),
             (split(&both, "1,2"), true),
+            (
+                split(
+                    &both.replace("[\"Code\"]", "[\"Code\"],\"is_folded\":true"),
+                    "1,2",
+                ),
+                true,
+            ),
+            (
+                split(
+                    &both.replace("[\"Code\"]", "[\"Code\"],\"is_folded\":1"),
+                    "1,2",
+                ),
+                false,
+            ),
             // After many moves, a size can be tiny.
             (split(&both, "0.00001,2"), true),
             // Without the cards, or with them twice.

@@ -18,6 +18,7 @@ import '../parts/tabs.dart';
 import '../parts/tag.dart';
 import '../state.dart';
 import 'areas.dart' show isOfProject;
+import 'rail.dart';
 import 'results.dart';
 import 'room.dart';
 import 'said.dart';
@@ -82,13 +83,22 @@ class _StepPanelState extends State<StepPanel> {
   /// So wide the row is at least to say more than the tabs. The card says it too.
   static const _roomy = 620.0, _tight = 340.0;
 
+  /// About what a tab needs, and all that is not one.
+  static const _perTab = 64.0, _besides = 340.0;
+
   @override
   Widget build(BuildContext context) {
-    final StepPanel(:step, :state, :bar, :order) = widget;
+    final StepPanel(:step, :state, :bar, :order, :pick) = widget;
     final (:there, :tabs, :tab) = shownIn(step, bar.tabs, order);
     final isApart = isOfProject(tab), then = thenOf(state);
-    // It stands before the tabs if there is only this row.
-    final isFirst = bar.isAlone || bar.isHidden;
+    void open(String tab) {
+      pick(tab, bar.tabs);
+      bar.onOpen!(tab);
+    }
+
+    if (bar.fold == 'rail') return Rail(bar: bar, tabs: tabs, onOpen: open);
+    // Where all is about it, its name stands before the tabs.
+    final isFirst = bar.isOfStep, isFolded = bar.fold != null;
     Widget body() {
       if (step != null && there.isEmpty) return Scrolled.one(isText: true, _Nothing(step: step.name, why: notOfData[tab]!));
       if (isApart || step == null) return _ofProject(tab, tabs);
@@ -101,40 +111,64 @@ class _StepPanelState extends State<StepPanel> {
       child: Panel(padding: EdgeInsets.zero, child: ClipRRect(
         borderRadius: BorderRadius.circular(Shapes.roundPanel),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          LayoutBuilder(builder: (context, room) => _row(room.maxWidth, there, tabs, tab, isFirst: isFirst)),
-          if (!bar.isHidden)
+          LayoutBuilder(builder: (context, room) {
+            final wide = room.maxWidth, row = _row(wide, there, tabs, tab, isFirst: isFirst, onPick: isFolded ? open : (tab) => pick(tab, bar.tabs));
+            final more = wide >= _roomy || isFolded || isApart || step == null || there.isEmpty || then != null ? null : _more(tab, step);
+            return more == null ? row : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [row, more]);
+          }),
+          if (!isFolded)
             Expanded(child: KeyedSubtree(key: ValueKey(isApart ? tab : '$tab of ${step?.name} ${then?.past.id}'), child: Builder(builder: (_) => body()))),
         ]),
       )),
     );
   }
 
-  Widget _row(double wide, List<String> there, List<String> tabs, String tab, {required bool isFirst}) {
-    final StepPanel(:step, :state, :bar, :pick, :changes, :edits, :telling) = widget;
-    final isThen = thenOf(state) != null, isRoomy = wide >= _roomy, isOpen = !bar.isHidden, firstApart = tabs.where(isOfProject).firstOrNull;
+  /// Whether what somebody changes in this tab is kept.
+  Widget? _kept(String tab, Seen step) => switch (tab) {
+    'Code' => _Kept(edit: widget.edits.of(step.name)),
+    'Story' => _Kept(edit: widget.telling.of(step.name)),
+    'Setup' => ListenableBuilder(listenable: widget.changes, builder: (_, _) => _Standing(widget.changes.standing)),
+    _ => null,
+  };
+
+  /// What has no room in the row, in a line of its own. It is the same in all tabs, so that nothing jumps.
+  Widget? _more(String tab, Seen step) {
+    final kept = _kept(tab, step);
+    if (weightWords(step) == null && kept == null) return null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.m, Gaps.l, 0),
+      child: Row(spacing: Gaps.m, children: [Expanded(child: _About(step, isTight: true)), ?kept]),
+    );
+  }
+
+  Widget _row(double wide, List<String> there, List<String> tabs, String tab, {required bool isFirst, required ValueChanged<String> onPick}) {
+    final StepPanel(:step, :state, :bar) = widget;
+    final isThen = thenOf(state) != null, isRoomy = wide >= _roomy, isOpen = bar.fold == null, isRight = bar.side == 'right', firstApart = tabs.where(isOfProject).firstOrNull;
+    final standing = [
+      if (isRoomy && step != null && !isThen) ...[
+        if (isFirst || bar.tabs.contains('Result')) _About(step),
+        if (isOpen && there.isNotEmpty) ?_kept(tab, step),
+      ],
+      if (!isFirst && !isOfProject(tab) && step != null && wide >= _tight) Name(step.name, isQuiet: true),
+    ];
     return Bar(
-      isClosed: bar.isHidden, onPointerDown: bar.onPointerDown, onPress: bar.onPress,
+      isClosed: !isOpen, onPointerDown: bar.onPointerDown, onPress: isOpen || bar.onOpen == null ? null : () => bar.onOpen!(),
+      isSignFirst: isRight,
       children: [
+        if (isRight) bar.buttons(tab),
         if (isFirst && step != null) Name(step.name),
-        if (isOpen)
-          Tabs(key: _tabs, at: tabs.indexOf(tab), count: tabs.length, onGo: (at) => pick(tabs[at], bar.tabs), children: [
+        // A row that is folded has only one line.
+        if (isOpen || wide >= _besides + _perTab * tabs.length)
+          Tabs(key: _tabs, at: isOpen ? tabs.indexOf(tab) : -1, count: tabs.length, onGo: (at) => onPick(tabs[at]), children: [
             for (final one in tabs)
               Tab(
-                one, key: ValueKey(one), isOn: one == tab, isApart: one == firstApart, focus: bar.focusOf(one), onPress: () => pick(one, bar.tabs),
+                one, key: ValueKey(one), isOn: isOpen && one == tab, isApart: one == firstApart, focus: bar.focusOf(one), onPress: () => onPick(one),
                 onPointerDown: (event) => bar.onTakeTab(event, one), onMenu: bar.onMenu == null ? null : (opener, at) => bar.onMenu!(one, opener, at),
               ),
           ]),
       ],
       end: [
-        Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
-          if (isRoomy && step != null && !isThen) ...[
-            if (isFirst || bar.tabs.contains('Result')) _About(step),
-            if (isOpen && there.isNotEmpty && (tab == 'Code' || tab == 'Story')) _Kept(edit: (tab == 'Code' ? edits : telling).of(step.name)),
-          ],
-          if (isRoomy && isOpen && !isThen && tab == 'Setup') ListenableBuilder(listenable: changes, builder: (_, _) => _Standing(changes.standing)),
-          if (!isFirst && !isOfProject(tab) && step != null && wide >= _tight) Name(step.name, isQuiet: true),
-          bar.buttons(tab),
-        ]),
+        if (standing.isNotEmpty || !isRight) Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [...standing, if (!isRight) bar.buttons(tab)]),
       ],
     );
   }
@@ -193,19 +227,26 @@ class _Nothing extends StatelessWidget {
 
 /// How heavy the step is.
 class _About extends StatelessWidget {
-  const _About(this.step);
+  const _About(this.step, {this.isTight = false});
   final Step step;
+
+  /// The words end early where they have no room.
+  final bool isTight;
 
   @override
   Widget build(BuildContext context) {
     final words = weightWords(step), growth = step.growth, look = Look.of(context), note = TextStyle(color: look.colours.note);
     if (words == null) return const SizedBox.shrink();
     final (:work, :by, :isGuess) = words;
+    Widget cut(String words, [TextStyle? style]) {
+      final text = Text(words, style: style, overflow: TextOverflow.ellipsis);
+      return isTight ? Flexible(child: text) : text;
+    }
+
     return DefaultTextStyle(
       style: look.words(size: Fonts.point, colour: look.colours.soft), maxLines: 1, softWrap: false,
       child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
-        work == null ? Text('weight unknown', style: note) : Text(work), if (growth != null) Tag(growth),
-        if (by != null) Text(by, style: isGuess ? note : null),
+        work == null ? cut('weight unknown', note) : cut(work), if (growth != null) Tag(growth), if (by != null) cut(by, isGuess ? note : null),
       ]),
     );
   }

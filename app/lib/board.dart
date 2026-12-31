@@ -154,7 +154,7 @@ class _BoardState extends State<Board> {
     SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
     if (hasCards)
       SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
-        final least = desk.isBare || desk.arranging.isHidden ? lowest : max(lowest, leastOf(desk.arranging.areas).height);
+        final least = desk.isBare ? lowest : max(lowest, leastOf(desk.arranging.shown).height);
         return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
       })),
   ];
@@ -225,7 +225,7 @@ class _BoardState extends State<Board> {
   Widget _canvas() {
     final Desk(:cards, :placing, :then, :turns) = desk;
     return Canvas(
-      isOld: desk.isOld && then == null, cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onFold: desk.opened.turn,
+      isOld: desk.isOld && then == null, cards: cards.cards, wires: cards.wires, places: desk.places, pictures: desk.picturesNow, chosen: desk.chosen, onChoose: desk.choose, onUnchoose: desk.unchoose, onFold: desk.opened.turn,
       onPlace: then == null ? placing.put : null, isSnapping: placing.isSnapping, onSnap: placing.snap, tidyWords: placing.isTidied ? 'Put back' : 'Tidy up', onTidy: placing.tidy,
       telling: (stories: desk.stories, isOn: desk.isTelling.value, onTurn: (isOn) => desk.isTelling.value = isOn, onOpen: (name) => desk.showTab(name, 'Story')),
       editing: then == null ? _editing() : null, turning: then == null ? (onTurn: turns.turn, onMore: (name) => desk.showTab(name, 'Setup')) : null, face: _face,

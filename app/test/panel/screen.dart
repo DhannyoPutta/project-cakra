@@ -34,6 +34,9 @@ Object? usualAnswer(Asked asked) => asked.path.contains('/rows')
     ? rowsOf([('day', 'DATE'), ('cups', 'BIGINT')], [['2026-01-01', '4000'], ['2026-01-02', null]])
     : {'text': 'So it is.', 'when': 'today 10:00', 'has_more': false, 'instead': null, 'file': 'cakrawala.toml', 'line': 3};
 
+/// All tabs in one row below the cards, as somebody put them there.
+final below = Part.split('column', [Part.cards(), Part.tabs(tabs)], const [6, 4]);
+
 /// A project that somebody looks at.
 class Screen {
   Screen({Project? state, this.step = 'daily', FutureOr<Object?> Function(Asked asked)? answer, Arrangement? first, this.runThis})
@@ -41,7 +44,7 @@ class Screen {
     final (one, other) = madeUp(answer ?? usualAnswer);
     server = one;
     door = other;
-    arranging = Arranging(door, first ?? Arrangement.of(usual(), isHidden: false));
+    arranging = Arranging(door, first ?? Arrangement.of(below, isHidden: false));
     changes = Changes(server, save: (_) async => null, forget: (_) {}, onGone: (_, _) {});
     edits = Edits(server, 'code');
     telling = Edits(server, 'story');

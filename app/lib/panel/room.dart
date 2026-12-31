@@ -1,5 +1,5 @@
 // The cards and the tabs of a step share the room. Each tab can be dragged next to an area or into
-// its row, the lines between the areas can be dragged too, and all areas can be hidden. Everything
+// its row, the lines between the areas can be dragged too, and each area can be folded. Everything
 // also works with the keyboard, the moving through a small menu.
 
 import 'dart:math';
@@ -20,7 +20,7 @@ import 'move_menu.dart';
 /// What an area needs for its row.
 class BarOf {
   const BarOf._({
-    required this.tabs, required this.isAlone, required this.isHidden, required this.onPointerDown, required this.onPress, required this.onTakeTab,
+    required this.tabs, required this.fold, required this.side, required this.onPointerDown, required this.onOpen, required this.onTakeTab,
     required this.onMenu, required this.focusOf, required this.buttons, Iterable<FocusNode> nodes = const [],
   }) : _nodes = nodes;
 
@@ -29,22 +29,27 @@ class BarOf {
   factory BarOf.ofProjectOnly() {
     final nodes = {for (final tab in ofProject) tab: FocusNode()};
     return BarOf._(
-      tabs: ofProject, isAlone: true, isHidden: false, onPointerDown: null, onPress: null, onTakeTab: (_, _) {}, onMenu: null, focusOf: (tab) => nodes[tab]!,
+      tabs: ofProject, fold: null, side: 'bottom', onPointerDown: null, onOpen: null, onTakeTab: (_, _) {}, onMenu: null, focusOf: (tab) => nodes[tab]!,
       buttons: (_) => const SizedBox.shrink(), nodes: nodes.values,
     );
   }
 
   final List<String> tabs;
 
-  /// There is no other one.
-  final bool isAlone;
+  /// All that a step has is here, so the row begins with its name.
+  bool get isOfStep => ofStep.every(tabs.contains);
 
-  /// Only the row shows. It says so by itself what brings the rest back.
-  final bool isHidden;
+  /// What is left of it while it is folded, a `rail` or a `row`. Nothing while it is open.
+  final String? fold;
 
-  /// For the row itself, which is taken to move all of its tabs, or pressed while it is hidden.
+  /// Where it stands: `left`, `right`, `top` or `bottom`.
+  final String side;
+
+  /// For the row itself, which is taken to move all of its tabs, or pressed while it is folded.
   final PointerDownEventListener? onPointerDown;
-  final VoidCallback? onPress;
+
+  /// Opens it, with this tab or as it was.
+  final void Function([String? tab])? onOpen;
 
   /// For each tab.
   final void Function(PointerDownEvent event, String tab) onTakeTab;
@@ -93,13 +98,11 @@ class Areas extends StatefulWidget {
 }
 
 class _AreasState extends State<Areas> {
-  static const _hiddenId = 0;
-
   /// Several projects that show hear the same key. Only the first one does it, for all of them.
   static KeyEvent? _heard;
 
-  final _room = GlobalKey(), _hold = Hold(), _taken = ValueNotifier<_Taken?>(null), _hide = FocusNode();
-  final _tabs = <String, FocusNode>{}, _more = <int, FocusNode>{};
+  final _room = GlobalKey(), _hold = Hold(), _taken = ValueNotifier<_Taken?>(null);
+  final _tabs = <String, FocusNode>{}, _more = <int, FocusNode>{}, _folds = <int, FocusNode>{};
 
   /// What is in an area is only built again if something about it changed, not for each size.
   final _built = <int, ({Object of, Widget area})>{};
@@ -110,10 +113,13 @@ class _AreasState extends State<Areas> {
 
   /// What was pressed last at the end of a row. It does not take the row along.
   int? _onButtons;
-  late bool _wasHidden = _isHidden;
   bool _isSeen = true;
 
-  bool get _isHidden => widget.arranging.isHidden && widget.question == null;
+  /// The areas as they show. A question needs one that is open.
+  Part get _areas {
+    final Arranging(:shown, :last) = widget.arranging;
+    return fitting(widget.question != null && shown.isAllFolded ? folding(shown, (_) => false) : shown, _box, last ?? (widget.question == null ? null : 'Result'));
+  }
 
   @override
   void initState() {
@@ -130,7 +136,6 @@ class _AreasState extends State<Areas> {
       widget.arranging.addListener(_onNews);
     }
     _built.clear();
-    _afterHiding();
   }
 
   @override
@@ -139,41 +144,38 @@ class _AreasState extends State<Areas> {
     FocusManager.instance.removeLateKeyEventHandler(_onKey);
     _hold.dispose();
     _taken.dispose();
-    for (final node in [_hide, ..._tabs.values, ..._more.values]) {
+    for (final node in [..._tabs.values, ..._more.values, ..._folds.values]) {
       node.dispose();
     }
     super.dispose();
   }
 
-  void _onNews() => setState(_afterHiding);
-
-  /// What had the keyboard is gone now, so it goes to what brings it back.
-  void _afterHiding() {
-    if (_wasHidden == _isHidden) return;
-    _wasHidden = _isHidden;
-    if (_isHidden) _menu = null;
-    final at = FocusManager.instance.primaryFocus?.context;
-    if (at?.findAncestorWidgetOfExactType<_Area>() != null && at!.findAncestorStateOfType<_AreasState>() == this) _focusNext(_hide);
+  void _onNews() {
+    if (_areas.isAllFolded) _menu = null;
+    // What had the keyboard can be gone now, so it goes to what brings it back.
+    final at = FocusManager.instance.primaryFocus?.context, area = at?.findAncestorWidgetOfExactType<_Area>();
+    if (area != null && at!.findAncestorStateOfType<_AreasState>() == this) {
+      final isOpen = _now.leaves.any((leaf) => leaf.fold == null && leaf.tabs?.first == area.tabs.first);
+      if (isOpen && tabsFolded(_areas).contains(area.tabs.first)) _focusNext(_folds[area.id]!);
+    }
+    setState(() {});
   }
 
   void _focusNext(FocusNode node) => WidgetsBinding.instance.addPostFrameCallback((_) => mounted && node.context != null ? node.requestFocus() : null);
 
   FocusNode _focusOf(String tab) => _tabs[tab] ??= FocusNode();
 
-  void _toggle() {
-    _setMenu(null);
-    widget.arranging.isHidden = !widget.arranging.isHidden;
-  }
-
   KeyEventResult _onKey(KeyEvent event) {
-    final keys = HardwareKeyboard.instance;
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyP || keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
-    // What it asks has to be seen. Another project can still hide its own.
+    final keys = HardwareKeyboard.instance, arranging = widget.arranging, letter = event.character;
+    if (event is! KeyDownEvent || keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
+    final side = letter == '[' ? 'left' : letter == ']' ? 'right' : null;
+    if (side == null && event.logicalKey != LogicalKeyboardKey.keyP) return KeyEventResult.ignored;
+    // What it asks has to be seen. Another project can still fold its own.
     if (isTyping() || !_isSeen || widget.question != null || identical(_heard, event)) return KeyEventResult.ignored;
+    if (side != null && !arranging.turnSide(side, _areas)) return KeyEventResult.ignored;
     _heard = event;
-    _toggle();
+    if (side == null) arranging.turnAll();
+    _setMenu(null);
     return KeyEventResult.handled;
   }
 
@@ -183,7 +185,8 @@ class _AreasState extends State<Areas> {
 
   void _move(List<String> tabs, String shown, Goal goal) {
     _setMenu(null);
-    widget.arranging.areas = moved(widget.arranging.areas, tabs, goal);
+    // What is folded for now stays so, also if all of it was.
+    widget.arranging.place(moved(widget.arranging.areas, tabs, goal), shown);
     widget.onMoved(shown);
     _focusNext(_focusOf(shown));
   }
@@ -203,40 +206,44 @@ class _AreasState extends State<Areas> {
     }, end: () => _taken.value = null);
   }
 
-  BarOf _barOf(int id, List<String> tabs, {required bool isLast}) {
-    final isAlone = tabs.length == _everyTab, isHidden = _isHidden, areas = widget.arranging.areas;
-    // In a room with only the cards and all tabs, there is one other place that is of use.
-    final other = areas.isSplit && areas.way == 'row' ? 'bottom' : 'right';
-    final more = _more[id] ??= FocusNode();
+  BarOf _barOf(int id, List<String> tabs, String? fold, String side) {
+    final more = _more[id] ??= FocusNode(), isFolded = fold != null, arranging = widget.arranging;
+    final where = side == 'left' || side == 'right' ? 'the $side side' : 'the $side', key = switch (side) { _ when tabs.length == _everyTab => ' (P)', 'left' => ' ([)', 'right' => ' (])', _ => '' };
+    void turn() {
+      _setMenu(null);
+      arranging.fold(tabs.first, isFolded: !isFolded);
+    }
+
     return BarOf._(
-      tabs: tabs, isAlone: isAlone, isHidden: isHidden, focusOf: _focusOf, onPress: isHidden ? _toggle : null,
-      onPointerDown: isHidden ? null : (event) => event.pointer == _onButtons ? null : _take(event, tabs, widget.openOf(tabs), tabs.join(', ')),
+      tabs: tabs, fold: fold, side: side, focusOf: _focusOf,
+      onOpen: ([tab]) {
+        turn();
+        if (tab != null) _focusNext(_focusOf(tab));
+      },
+      onPointerDown: isFolded ? null : (event) => event.pointer == _onButtons ? null : _take(event, tabs, widget.openOf(tabs), tabs.join(', ')),
       onTakeTab: (event, tab) => _take(event, [tab], tab, tab),
       onMenu: (tab, opener, at) => _setMenu((tab: tab, tabs: tabs, opener: opener, at: at)),
       buttons: (open) => Listener(
         onPointerDown: (event) => _onButtons = event.pointer,
-        child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, children: [
-          if (!isHidden) SignButton(
+        // What folds it is next to the cards on both sides.
+        child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.xs, textDirection: side == 'right' ? TextDirection.rtl : TextDirection.ltr, children: [
+          if (!isFolded) SignButton(
             words: 'Move $open', sign: Signs.more, isLow: true, isOpen: _menu?.tab == open, focus: more,
             onPress: () => _setMenu(_menu?.tab == open ? null : (tab: open, tabs: tabs, opener: more, at: null)),
           ),
-          if (!isHidden && isAlone) SignButton(
-            words: 'Move to the $other', sign: other == 'right' ? Signs.toRight : Signs.toBottom, isLow: true,
-            onPress: () => _move(tabs, open, (at: 'cards', side: other)),
+          SignButton(
+            words: '${isFolded ? 'Open' : 'Fold'} $where$key', sign: Signs.sides[side]!.line, solid: Signs.sides[side]!.solid, isLow: true,
+            focus: _folds[id] ??= FocusNode(), onPress: turn,
           ),
-          if (isHidden || isLast)
-            SignButton(words: isHidden ? 'Show (P)' : 'Hide (P)', sign: isHidden ? Signs.show : Signs.hide, isLow: true, focus: _hide, onPress: _toggle),
         ]),
       ),
     );
   }
 
-  Widget _areaOf(int id, List<String> tabs, {required bool isLast}) {
-    final areas = widget.arranging.areas, of = (tabs.join(' '), isLast, _isHidden, areas.isSplit ? areas.way : '',
-        tabs.contains(_menu?.tab) ? _menu!.tab : null);
-    final old = _built[id];
+  Widget _areaOf(int id, List<String> tabs, String? fold, String side) {
+    final of = (tabs.join(' '), fold, side, tabs.contains(_menu?.tab) ? _menu!.tab : null), old = _built[id];
     if (old != null && old.of == of) return old.area;
-    final area = widget.area(_barOf(id, tabs, isLast: isLast));
+    final area = widget.area(_barOf(id, tabs, fold, side));
     _built[id] = (of: of, area: area);
     return area;
   }
@@ -244,7 +251,7 @@ class _AreasState extends State<Areas> {
   @override
   Widget build(BuildContext context) {
     _isSeen = Visibility.of(context);
-    final areas = widget.arranging.areas, least = _isHidden ? lowest : max(lowest, leastOf(areas).height);
+    final least = max(lowest, leastOf(_areas).height);
     return LayoutBuilder(builder: (context, room) {
       _box = Offset.zero & Size(room.maxWidth, max(least, room.maxHeight.isFinite ? room.maxHeight : least));
       // Less room is only a part of what the board needs.
@@ -254,24 +261,21 @@ class _AreasState extends State<Areas> {
 
   Widget _inRoom() {
     final Areas(:arranging, :cards, :question, :openOf) = widget;
-    final areas = arranging.areas, isHidden = _isHidden, now = _now = isHidden ? laidHidden(_box) : laid(areas, _box);
+    final areas = arranging.areas, shown = _areas, now = _now = laid(shown, _box);
     final all = [for (final leaf in now.leaves) ?leaf.tabs];
-    if (!isHidden) {
-      _known = named(_known, [for (final tabs in all) (tabs: tabs, open: openOf(tabs))]);
-      _built.removeWhere((id, _) => !_known.any((one) => one.id == id));
-    }
-    final last = all.last, menu = _menu;
+    _known = named(_known, [for (final tabs in all) (tabs: tabs, open: openOf(tabs))]);
+    _built.removeWhere((id, _) => !_known.any((one) => one.id == id));
+    final menu = _menu;
     // Whoever is asked something should not have to look for it.
     final asked = question == null ? null : largestOf(now);
     var i = 0;
     Widget of(Leaf leaf) {
       final tabs = leaf.tabs;
       if (tabs == null) return Positioned.fromRect(key: const ValueKey('cards'), rect: leaf.box, child: RepaintBoundary(child: cards));
-      final id = isHidden ? _hiddenId : _known[i++].id;
-      final isAsked = leaf == asked;
+      final id = _known[i++].id, isAsked = leaf == asked;
       return Positioned.fromRect(
         key: ValueKey(isAsked ? 'question' : id), rect: leaf.box,
-        child: _Area(child: RepaintBoundary(child: isAsked ? question! : _areaOf(id, tabs, isLast: identical(tabs, last)))),
+        child: _Area(id: id, tabs: tabs, child: RepaintBoundary(child: isAsked ? question! : _areaOf(id, tabs, leaf.fold, leaf.side))),
       );
     }
 
@@ -279,8 +283,8 @@ class _AreasState extends State<Areas> {
       for (final leaf in now.leaves) of(leaf),
       for (final edge in now.edges)
         Positioned.fromRect(key: ValueKey([...edge.path, 'after', edge.after].join(' ')), rect: edge.box, child: _Line(
-          edge: edge, pointIn: _pointIn, onSize: (edge, size) => arranging.areas = resized(arranging.areas, edge, size, _box),
-          onEven: () => arranging.areas = evened(arranging.areas, edge, _box),
+          edge: edge, pointIn: _pointIn, onSize: (edge, size) => arranging.areas = foldedAs(resized(_areas, edge, size, _box), arranging.areas),
+          onEven: () => arranging.areas = foldedAs(evened(_areas, edge, _box), arranging.areas),
         )),
       Positioned.fill(child: IgnorePointer(child: ValueListenableBuilder(valueListenable: _taken, builder: (_, taken, _) => taken == null
           ? const SizedBox.shrink()
@@ -288,7 +292,7 @@ class _AreasState extends State<Areas> {
               if (taken.goal case (:final goal, :final box)) Positioned.fromRect(rect: box, child: Target(goalWords(goal))),
               Positioned(left: taken.at.dx + 12, top: taken.at.dy + 10, child: InHand(taken.words)),
             ])))),
-      if (menu != null && !isHidden)
+      if (menu != null)
         Positioned(left: 0, top: 0, child: MoveMenu(
           tab: menu.tab, tabs: menu.tabs, opener: menu.opener, at: menu.at, others: [for (final tabs in all) if (!tabs.contains(menu.tab)) tabs],
           isUsual: isUsual(areas),
@@ -307,7 +311,9 @@ final _everyTab = tabs.length;
 
 /// Says that something stands in an area, and not among the cards.
 class _Area extends StatelessWidget {
-  const _Area({required this.child});
+  const _Area({required this.id, required this.tabs, required this.child});
+  final int id;
+  final List<String> tabs;
   final Widget child;
 
   @override

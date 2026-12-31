@@ -1193,3 +1193,14 @@ Agreed to by the owner from a picture of it. Only for the app, but the core tell
 - **The main button keeps the window open.** The other one stops everything and closes.
 - **If the core does not answer, the window closes** after two seconds at most. Nobody is held by a core that is broken.
 - **Known limits:** a loop of the shell itself, without a program, is not noticed. A shell with a helper of its own beside it, as some prompts have, can lead to a question too many.
+
+### D67. Areas to the left and right of the cards that fold (31 December 2026)
+Asked for by the owner and agreed to from a drawing. Only for the app.
+
+- **The project is on the left, the step on the right.** Views, History and Proposals stand on the left, Result and the other tabs of a step on the right, and Scratchpad and Terminal below, folded at first. Every tab can still be dragged anywhere.
+- **Each area folds on its own** to a narrow strip with the names of its tabs. A click on a name opens it there. The button shows a frame with one side filled, and on both sides it is next to the cards.
+- **Keys:** `[` for the left side, `]` for the right side, and `P` for all of them.
+- **In a narrow window, areas fold by themselves,** so that the cards keep 420 pixels: the left side first, the step last. What somebody opened last stays open.
+- **Who never moved an area gets these places. Who did keeps their own,** and "Put everything back" gives the new ones.
+- **A card can be left again** with a click beside the cards, or with Escape. The step stays on the right, because an empty area would help nobody.
+- **Known limit:** the web page does not know folded areas. It shows them open, and forgets that they were folded when somebody moves one there.

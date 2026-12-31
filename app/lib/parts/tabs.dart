@@ -13,7 +13,7 @@ import 'line.dart';
 import 'press.dart';
 
 class Bar extends StatelessWidget {
-  const Bar({super.key, required this.children, this.end = const [], this.onPointerDown, this.isClosed = false, this.onPress});
+  const Bar({super.key, required this.children, this.end = const [], this.onPointerDown, this.isClosed = false, this.onPress, this.isSignFirst = false});
 
   /// From the left on. What has no room goes into a second line.
   final List<Widget> children;
@@ -28,6 +28,9 @@ class Bar extends StatelessWidget {
   final bool isClosed;
   final VoidCallback? onPress;
 
+  /// It begins with a small button, which has room around its sign already.
+  final bool isSignFirst;
+
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);
@@ -35,7 +38,7 @@ class Bar extends StatelessWidget {
       decoration: BoxDecoration(border: isClosed ? null : Border(bottom: BorderSide(color: look.colours.edge, width: Shapes.line))),
       child: Container(
         constraints: const BoxConstraints(minHeight: Heights.bar), width: double.infinity,
-        padding: EdgeInsets.fromLTRB(Gaps.l, 0, Gaps.s, isClosed ? 0 : Shapes.line),
+        padding: EdgeInsets.fromLTRB(isSignFirst ? Gaps.s : Gaps.l, 0, Gaps.s, isClosed ? 0 : Shapes.line),
         child: DefaultTextStyle(style: look.words(size: Fonts.calm), child: _Flow(hasEnd: end.isNotEmpty, children: [
           ...children,
           if (end.isNotEmpty) Wrap(spacing: Gaps.l, crossAxisAlignment: WrapCrossAlignment.center, children: end),

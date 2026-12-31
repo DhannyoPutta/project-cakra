@@ -132,6 +132,12 @@ abstract final class Signs {
   static const looks = 'm2 8a6 6 0 1 0 12 0a6 6 0 1 0-12 0zm6-6v12m2-11.6v11.2m2-9.7v8.2';
   /// For what is kept for good.
   static const star = 'm8 1.8l1.9 3.9l4.3 .6l-3.1 3l.7 4.3l-3.8 -2l-3.8 2l.7 -4.3l-3.1 -3l4.3 -.6z';
+  /// To fold an area, or to open it: where it stands in the window.
+  static const _frame = 'm3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5z';
+  static const sides = {
+    'left': (line: _frame, solid: 'm3.6 4.6h2.6v6.8h-2.6z'), 'right': (line: _frame, solid: 'm9.8 4.6h2.6v6.8h-2.6z'),
+    'top': (line: _frame, solid: 'm3.6 4.6h8.8v2.6h-8.8z'), 'bottom': (line: _frame, solid: 'm3.6 8.8h8.8v2.6h-8.8z'),
+  };
   static const hide = 'm3.5 6l4.5 4.5l4.5-4.5';
   static const show = 'm3.5 10l4.5-4.5l4.5 4.5';
   /// What opens with a click.
