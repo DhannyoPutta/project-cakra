@@ -226,7 +226,7 @@ const outside = {
   'clip-rule', 'visibility', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'letter-spacing', 'word-spacing',
   'image-rendering', 'text-decoration', 'font-family', 'font-size',
   'font-weight', 'font-style', 'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode',
+  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
 };
 
 /// Which parts are meant: those of one kind, with a class or an id, or with all of that.

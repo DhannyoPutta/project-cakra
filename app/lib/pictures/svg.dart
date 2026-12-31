@@ -116,7 +116,7 @@ const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 2
 /// What a part has that does not go on to the parts in it.
 const _own = {
   'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode',
+  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
 };
 
 /// These are for other parts, or for nobody who looks.
@@ -374,11 +374,12 @@ class _Reader {
     if (turn != null && turn.isFlat) return null;
     final clip = own['clip-path'];
     bool has(String name) => own[name] != null && own[name] != 'none';
-    if (has('mask')) _missing.add('masks');
+    final maskId = has('mask') ? idIn(own['mask']) : null, maskPart = _ids[maskId], mask = maskPart?.name == 'mask' ? maskPart : null;
+    if (has('mask') && maskId == null) _missing.add('masks of another kind');
     if (has('filter')) _missing.add('filters');
     if (has('marker') || has('marker-start') || has('marker-mid') || has('marker-end')) _missing.add('signs at the ends of lines');
     if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
-    final needsSave = turn != null || clip != null, needsLayer = alpha < 1 && !(isOne?.call(look) ?? false);
+    final needsSave = turn != null || clip != null, needsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
     if (needsSave) _canvas.save();
     if (turn != null) _canvas.transform(turn.matrix);
     if (clip != null && clip != 'none') {
@@ -387,15 +388,17 @@ class _Reader {
       if (id == null) _missing.add('a clip of a kind that is not known');
     }
     final isLayer = needsLayer && _layers < _mostLayers;
-    if (needsLayer && !isLayer) _missing.add('some parts that let others through');
+    if (needsLayer && !isLayer) _missing.add(mask == null ? 'some parts that let others through' : 'some of its many masks');
     if (isLayer) {
       final size = boundsOf == null ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
-      if (size == null) _layers++;
+      // A mask is painted everywhere, also where there is nothing.
+      if (size == null) _layers += mask == null ? 1 : 4;
       _cover(size ?? Offset.zero & const Size(1e9, 1e9), 0.25);
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
     _alpha = needsLayer ? 1 : alpha;
     return (look: look, leave: () {
+      if (isLayer && mask != null) _hide(mask, boundsOf?.call(look));
       if (isLayer) _canvas.restore();
       if (needsSave) _canvas.restore();
     });
@@ -860,6 +863,51 @@ class _Reader {
       _lettersOf[id] = _letters - lettersNow;
     }
     return whole;
+  }
+
+  // ---- Masks.
+
+  /// The part of a layer that a mask or a filter is for. `null` when that needs the size of a group, which nobody knows.
+  Rect? _regionOf(Part part, String units, Rect? bounds) {
+    final isOwn = part.values[units] == 'userSpaceOnUse';
+    if (!isOwn && bounds == null) return null;
+    final whole = isOwn ? _view : const Size(1, 1);
+    double at(String name, String other, double whole) => lengthOf(part.values[name] ?? other, whole: whole) ?? 0;
+    final region = Rect.fromLTWH(
+      at('x', '-10%', whole.width), at('y', '-10%', whole.height), max(0, at('width', '120%', whole.width)), max(0, at('height', '120%', whole.height)),
+    );
+    if (isOwn) return region;
+    return Rect.fromLTWH(bounds!.left + region.left * bounds.width, bounds.top + region.top * bounds.height, region.width * bounds.width, region.height * bounds.height);
+  }
+
+  /// How bright a colour is, as how much shows.
+  static const _bright = ColorFilter.matrix([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2125, 0.7154, 0.0721, 0, 0]);
+
+  /// Takes away from the layer that is painted now what a mask does not show.
+  void _hide(Part mask, Rect? bounds) {
+    if (!_open.add(mask)) throw _inItself;
+    final isAlpha = _lookOf(mask, Wearing()).own['mask-type'] == 'alpha', region = _regionOf(mask, 'maskUnits', bounds);
+    final paint = Paint()..blendMode = BlendMode.dstIn;
+    if (!isAlpha) paint.colorFilter = _bright;
+    _cover(Offset.zero & const Size(1e9, 1e9), 0.25);
+    _canvas
+      ..saveLayer(null, paint)
+      ..save();
+    // What lets through is as bright as on black.
+    if (!isAlpha) _canvas.drawColor(const Color(0xff000000), BlendMode.src);
+    if (region != null) _canvas.clipRect(region);
+    final isBySize = mask.values['maskContentUnits'] == 'objectBoundingBox';
+    if (isBySize && bounds != null) _canvas.transform(Turn(bounds.width, 0, 0, bounds.height, bounds.left, bounds.top).matrix);
+    if (isBySize && bounds == null) _missing.add('a mask by the size of a group');
+    _around(mask, Wearing(), (look) {
+      for (final one in mask.parts) {
+        _draw(one, look.wear);
+      }
+    });
+    _canvas
+      ..restore()
+      ..restore();
+    _open.remove(mask);
   }
 
   // ---- Pictures.

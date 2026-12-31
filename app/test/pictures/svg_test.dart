@@ -49,7 +49,7 @@ void main() {
     // How far the colours are apart, from 0 to 255 over the whole picture. The edges of letters and
     // lines are never quite the same. Those of R are without their words, whose letters are not here.
     const apart = {
-      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'r-svglite': 0.5,
+      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'r-svglite': 0.5, 'r-svglite-mask': 0.5,
     };
     for (final MapEntry(key: name, value: most) in apart.entries) {
       testWidgets(name, (tester) async {
@@ -150,6 +150,33 @@ void main() {
     });
   });
 
+  testWidgets('a mask hides what is dark in it', (tester) async {
+    await tester.runAsync(() async {
+      // On blue, a red part with this mask.
+      String masked(String mask, {String more = '', String part = '<rect width="100" height="100" fill="red" mask="url(#m)"/>'}) =>
+          '<mask id="m" $more>$mask</mask><rect width="100" height="100" fill="blue"/>$part';
+      const half = '<rect width="50" height="100" fill="white"/>';
+      expect([await at(masked(half), 20, 50), await at(masked(half), 80, 50)], [red, blue]);
+      expect(await at(masked('<rect width="100" height="100"/>'), 50, 50), blue, reason: 'black hides');
+      expect(await at(masked('<rect width="100" height="100"/>', more: 'mask-type="alpha"'), 50, 50), red);
+      expect(await at(masked('<rect width="100" height="100"/>', more: 'style="mask-type: alpha"'), 50, 50), red);
+      expect((await at(masked('<rect width="100" height="100" fill="white" fill-opacity=".5"/>'), 50, 50)).r, closeTo(0.5, 0.01));
+      expect((await at(masked('<rect width="100" height="100" fill="lime"/>'), 50, 50)).r, closeTo(0.715, 0.01));
+      expect(await at(masked(half, part: '<g mask="url(#m)" opacity=".999"><rect width="100" height="100" fill="red"/><circle/></g>'), 80, 50), blue);
+      expect(await at(masked(half, part: '<g transform="translate(50)"><rect width="100" height="100" fill="red" mask="url(#m)"/></g>'), 80, 50), red);
+      // Its own place and size, and those of the part.
+      expect(await at(masked('<rect width="100" height="100" fill="white"/>', more: 'x="0" width=".5"'), 80, 50), blue);
+      expect(await at(masked('<rect width="100" height="100" fill="white"/>', more: 'maskUnits="userSpaceOnUse" x="0" y="0" width="50" height="100"'), 80, 50), blue);
+      expect(await at(masked('<rect width=".5" height="1" fill="white"/>', more: 'maskContentUnits="objectBoundingBox"'), 20, 50), red);
+      expect(await at(masked('<rect width=".5" height="1" fill="white"/>', more: 'maskContentUnits="objectBoundingBox"'), 80, 50), blue);
+      // One in another, and one that is not there.
+      final both = '<mask id="n"><rect height="50" width="100" fill="white"/></mask>${masked(half, more: 'mask="url(#n)"')}';
+      expect([await at(both, 20, 20), await at(both, 20, 80), await at(both, 80, 20)], [red, blue, blue]);
+      expect(await at('<rect width="100" height="100" fill="red" mask="url(#m)"/>', 50, 50), red);
+      expect(await missingIn(masked(half)), isEmpty);
+    });
+  });
+
   testWidgets('its size and proportions', (tester) async {
     await tester.runAsync(() async {
       Future<Size> size(String start) async {
@@ -170,7 +197,8 @@ void main() {
   testWidgets('what it does not show is said', (tester) async {
     await tester.runAsync(() async {
       expect(await missingIn(''), isEmpty);
-      expect(await missingIn('<filter id="f"/><g filter="url(#f)" mask="url(#m)"><path d="M0 0h9" marker-end="url(#x)"/></g>'), ['filters', 'masks', 'signs at the ends of lines']);
+      expect(await missingIn('<filter id="f"/><g filter="url(#f)"><path d="M0 0h9" marker-end="url(#x)"/></g>'), ['filters', 'signs at the ends of lines']);
+      expect(await missingIn('<mask id="m" maskContentUnits="objectBoundingBox"/><g mask="url(#m)"/><g mask="linear-gradient(red, blue)"/>'), ['a mask by the size of a group', 'masks of another kind']);
       expect(await missingIn('<script>alert(1)</script><foreignObject><p>x</p></foreignObject>'), ['parts of a web page', 'scripts']);
       expect(await missingIn('<image href="https://example.org/a.png" width="9" height="9"/><image href="/etc/a.png"/><image href="file:///a.png"/>'), ['pictures from outside']);
       expect(await missingIn('<use href="other.svg#a"/>'), ['parts of other files']);
@@ -195,6 +223,7 @@ void main() {
         expect(watch.elapsedMilliseconds, lessThan(5000), reason: name);
       }
 
+      const full = 'width="100" height="100"', over = 'too much of it lies on each other';
       const many = 'it has too many parts', deep = 'it is too deep', inItself = 'a part of it is in itself';
       final laughs = [for (var i = 1; i < 10; i++) '<!ENTITY l$i "${'&l${i - 1};' * 10}">'].join();
       await ends('laughs', '<!DOCTYPE svg [<!ENTITY l0 "ha">$laughs]><svg xmlns="http://www.w3.org/2000/svg"><text>&l9;</text></svg>', 'it uses &l9; and does not say in plain words what that is');
@@ -209,6 +238,9 @@ void main() {
       await ends('clips', svg('<clipPath id="a" clip-path="url(#a)"><rect width="9" height="9"/></clipPath><rect clip-path="url(#a)" width="9" height="9"/>'), inItself);
       await ends('gradients', svg('<linearGradient id="a" href="#b"/><linearGradient id="b" href="#a"/><rect fill="url(#a)" width="9" height="9"/>'), inItself);
       await ends('patterns', svg('<pattern id="a" width="1" height="1"><rect fill="url(#a)" width="9" height="9"/></pattern><rect fill="url(#a)" width="9" height="9"/>'), inItself);
+      await ends('masks', svg('<mask id="a"><rect mask="url(#b)" width="9" height="9"/></mask><mask id="b" mask="url(#a)"/><rect mask="url(#a)" width="9" height="9"/>'), inItself);
+      final masks = [for (var i = 1; i < 30; i++) '<mask id="m$i">${'<rect mask="url(#m${i - 1})" width="9" height="9"/>' * 2}</mask>'].join();
+      await ends('laughs with masks', svg('<mask id="m0"><rect width="9" height="9"/></mask>$masks<rect mask="url(#m29)" width="9" height="9"/>'), over);
       final uses = [for (var i = 1; i < 12; i++) '<g id="u$i">${'<use href="#u${i - 1}"/>' * 10}</g>'].join();
       await ends('laughs with use', svg('<g id="u0"><rect width="1" height="1"/></g>$uses'), many);
       await ends('unclosed', '<svg xmlns="http://www.w3.org/2000/svg"><g>', 'it is not whole, or it is no SVG');
@@ -228,7 +260,6 @@ void main() {
       await ends('rules', svg('<style>${'.a{fill:red}' * 5000}</style>${'<rect class="a" width="9" height="9"/>' * 2000}'), many);
       await ends('rules in each other', svg('<style>${[for (var i = 0; i < 900; i++) 'g g g g g g g rect{x:y}'].join()}</style>${'<g>' * 150}${'<rect width="9" height="9"/>' * 2000}${'</g>' * 150}'), many);
       // Small files that would take minutes to paint.
-      const full = 'width="100" height="100"', over = 'too much of it lies on each other';
       final wild = 'M0 0${[for (var i = 0; i < 20000; i++) 'L${i * 7919 % 100} ${i * 6101 % 100}'].join()}';
       await ends('large layers', svg('<g opacity=".5"><rect $full/><rect width="50" height="50"/></g>' * 5000), over);
       await ends('large areas', svg('<rect $full fill-opacity=".5"/>' * 20000), over);
@@ -240,6 +271,8 @@ void main() {
       await ends('long clip again', svg('<clipPath id="a"><path d="$wild"/></clipPath>${'<rect clip-path="url(#a)" width="5" height="5"/>' * 5000}'), many);
       await ends('large dashes', svg('<path d="${'M0 0L100 100L100 0L0 100' * 200}" stroke="red" stroke-width="50" stroke-dasharray=".5"/>' * 20), null);
       await ends('long line', svg('<path d="$wild" fill="none" stroke="red"/>'), null);
+      await ends('large masks', svg('<mask id="m"><rect $full fill="white"/></mask>${'<rect $full mask="url(#m)"/>' * 5000}'), over);
+      await ends('group masks', svg('<mask id="m"><rect width="9" height="9" fill="white"/></mask>${'<g mask="url(#m)"><rect width="9" height="9"/></g>' * 20000}'), null);
       await ends('layers', svg('<g opacity=".5"><rect width="9" height="9"/></g>' * 20000), null);
     });
   });
