@@ -28,7 +28,17 @@ An overlay of the owner was running, and the graphics card was busy, also while 
 | Our own work, 10,000 lines | **Fails** by a little: one frame of up to 9.5 ms |
 | Moving the board beside an empty window | **Not known.** No try was quiet, in none of the three runs. To be measured again on a free computer |
 
-These numbers are from before the repairs of the long frames (see "What made single frames long"). After them, Windows was not measured again.
+These numbers are from before the repairs of the long frames (see "What made single frames long").
+
+**Since run E, on a quiet computer with the repaired app:**
+
+| | Result |
+| --- | --- |
+| Marks 3, 4 and 5 | **Pass** |
+| Our own work, café and 300 cards | **Passes**: at most 2.2 and 6.7 ms |
+| Our own work, 10,000 lines | **Fails** by a little, as before: one frame of up to 8.2 ms |
+| Moving the board beside an empty window | **Passes** in all 48 tries of zooming, moving and dragging, with the café and with 300 cards |
+| The moment when a zoom ends or a card is let go | The café passes in 53 of 54 quiet tries. **300 cards fail** in most: up to 6.7 ms later than an empty window |
 
 ## The runs
 
@@ -134,7 +144,42 @@ Run D, 31 December 2026, 4 rounds with the code of b27b313c. The overlay was sti
 
 The café stays within 2.3 ms. 10,000 lines have one frame of up to 11.5 ms, which was not changed.
 
+### Run E, on a quiet computer
+
+Run E, 31 December 2026, 19:35 to 19:42, 8 rounds with the code of b3b0e747. No game was open, and the proof held (20.01 of 20 ms). Nothing went wrong. **The screen was another one than in the runs before:** 60 pictures a second at 150 %, so 2160 x 1350 pixels, instead of 180 at 100 %. So its times cannot be put beside those of A to D, except our own work.
+
+| Letters, ms | Median | 95 of 100 | Worst of all | Our own work, 95 of 100 |
+| --- | --- | --- | --- | --- |
+| SQL, 5,000 lines | 14.2 | 22.9 | 25.0 | 1.7 |
+| Python, 5,000 lines | 13.4 | 22.0 | 24.5 | 1.5 |
+| Terminal, 25 / 60 / 120 ms | 10.9 / 14.0 / 16.3 | 21.8 / 21.0 / 22.0 | 23.4 | 0.4 |
+| Empty window | 8.7 to 9.3 | 17.4 to 17.7 | 18.8 | 0.2 |
+
+All letters arrived, and 32 of 32 texts put together step by step were whole. A letter waits up to 16.7 ms for the next picture of such a screen.
+
+"Later" is by how much 95 of 100 frames came later than in the empty windows around them. Only quiet tries are in the last two columns.
+
+| Frames, ms | Our own work, worst | Drawing, worst | Later, median / worst | At most 2 ms later |
+| --- | --- | --- | --- | --- |
+| Café, zoom | 1.8 | 5.0 | 0.0 / 0.4 | 8 of 8 |
+| Café, a zoom ends | 0.6 | 41.6 | 0.3 / 38.7 | 23 of 24 |
+| Café, move the board | 0.8 | 2.5 | -0.2 / 0.2 | 8 of 8 |
+| Café, drag a card | 2.2 | 5.7 | 0.1 / 2.0 | 8 of 8 |
+| Café, let it go | 2.2 | 2.8 | 0.3 / 1.9 | 30 of 30 |
+| 300 cards, zoom | 3.2 | 7.3 | 0.0 / 0.4 | 8 of 8 |
+| 300 cards, a zoom ends | 3.4 | 8.1 | 3.7 / 6.7 | **1 of 22** |
+| 300 cards, move the board | 1.1 | 5.4 | -0.1 / 0.4 | 8 of 8 |
+| 300 cards, drag a card | 3.4 | 6.1 | 0.4 / 1.1 | 8 of 8 |
+| 300 cards, let it go | 6.7 | 6.1 | 3.3 / 5.6 | **13 of 32** |
+| 10,000 lines | **8.2** | 6.3 | 20.8 / 31.8 | 0 of 8 |
+
+- **One frame of the café took 41.6 ms to draw**, once in 24 ends of a zoom. The reason is not known.
+- **300 cards at the end of a movement** are later although our own work and the drawing stay below the 16.7 ms of a picture. The reason is not known. While something moves, nothing is late.
+- **A try right before this one crashed at its start**, before it measured anything. The build had put parts of the window from the morning together with newer ones. It was a fault of `windows.sh`, which did not compile them anew as `just app-windows` does, and the app does not have it.
+
 ## What does not count
+
+This is about the runs A, B and C. Run E has these numbers from a quiet computer.
 
 The time between two frames, in milliseconds. Even the empty window was late: the screen shows a new picture each 5.6 ms, and in the empty window 95 of 100 came within 29.8 ms in a usual try. So these numbers cannot tell the app from the rest of the computer.
 
@@ -156,11 +201,11 @@ The drawing on the graphics card has the same trouble. In the middle it takes 0.
 
 ## Not known
 
-- How long the frames take on Windows after the repairs.
-- Everything under "What does not count", on a free computer.
+- Moving the board on a quiet computer whose screen has 180 pictures a second.
+- Why 300 cards are later at the end of a movement.
 - The way of a letter before Flutter hears of it, and from the end of the drawing to the screen. From 14 ms up to the 33 ms of mark 4 there are 19 ms left for that.
 - A window that stands on the screen and has the keyboard.
 - A real input program for Japanese or Chinese, and a real keyboard.
 - The real core and a real shell. Here a made-up core answers at once.
 - How fast it is without the words for screen readers, and how much memory it takes.
-- A Mac was not tested. On Linux the program ran only in a container without a graphics card, so nothing is known about the drawing there.
+- The speed on a Mac was not measured. On Linux the program ran only in a container without a graphics card, so nothing is known about the drawing there.

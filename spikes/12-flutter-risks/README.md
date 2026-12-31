@@ -26,7 +26,7 @@ Written on 31 December 2026, after all of it ran. The marks above are as they we
 | 1. Another launcher | **Passes**, twice. The second time it used the door as it is written down in `docs/DOOR.md`, and ran the café from the start to the end |
 | 2. Our own copies | **Passes in the app.** It has no package besides Flutter, and its editor, terminal and colours for SQL, Python and shell code are our own |
 | 3. The terminal | **Failed at first on Windows, passes after a repair.** A letter typed half a second after the last one could send the whole line again |
-| 4. The editor | **Passes:** 95 of 100 letters are drawn within 13.7 ms. The way from there to the screen is not in it |
+| 4. The editor | **Passes:** 95 of 100 letters are drawn within 13.7 ms, and within 22.9 ms on a screen with 60 pictures a second. The way from there to the screen is not in it |
 | 5. Chinese and Japanese | **One case failed in the trial's editor. In the app all 32 pass**, with input programs that are imitated |
 | 6. A screen reader | **Failed at first, passes after repairs.** The words inside the terminal are not told |
 | 7. A view of ours | **Passes** |
@@ -36,9 +36,11 @@ Written on 31 December 2026, after all of it ran. The marks above are as they we
 
 What is still weak:
 
-- **Boards with 300 cards** had single frames of up to 26 ms where 7 ms would be right. After repairs only one is left, of up to 8.8 ms, when a card is let go. Whether the graphics card draws such boards in time is not known, because it was busy during all runs.
-- **10,000 lines at once** in the terminal have one frame of up to 11.5 ms.
+- **Boards with 300 cards** had single frames of up to 26 ms where 7 ms would be right. After the repairs, the last run on a quiet computer had none above 6.7 ms. Zooming, moving and dragging are as smooth as an empty window. Only the moment when a zoom ends or a card is let go is up to 6.7 ms later than that.
+- **10,000 lines at once** in the terminal have one frame of up to 11.5 ms, and of 8.2 ms on a quiet computer.
 - **The browser that Windows has crashes one of its own helpers** in the box of the viewer. It is the one that reports crashes. Nobody sees it and the page works, but the box cannot allow it. The owner decides about that before the viewer ships.
 - **Pages with scripts** worked in the test. In the app scripts stay off until the owner decides.
 
-Not tested: a Mac, phones, Linux with a graphics card, a real input program for Chinese or Japanese, Narrator or NVDA itself, Windows 10, and a computer without WebView2.
+A Mac of GitHub built the app, passed its tests and opened a project. Nobody used it there.
+
+Not tested: phones, Linux with a graphics card, a real input program for Chinese or Japanese, Narrator or NVDA itself, Windows 10, and a computer without WebView2.
