@@ -324,11 +324,22 @@ class _All {
       last = next;
     }
 
+    // A moment after it stands still, the cards are drawn sharp again. That belongs into no empty window.
+    const rest = Duration(milliseconds: 300);
     await move(time ~/ 2, sweep);
-    await _try('$what, zoom', move: () => move(time * 1.25, sweep));
-    // As close as one can still read the cards, so that most of them have all their words.
-    zoom(0.62 / scene.view.zoom);
     await nap(300);
+    await _try('$what, zoom', move: () async {
+      final range = await move(time * 1.25, sweep);
+      await nap(300);
+      return range;
+    });
+    // Close, far and close again. It ends as close as one can still read the cards, so that most of them have all their words.
+    for (final to in [0.62, far, 0.62]) {
+      await _try('$what, zoom ends', move: () {
+        zoom(to / scene.view.zoom);
+        return _speed.play(rest);
+      });
+    }
     // How far it goes depends only on the time. Per message of the mouse, a quick screen would lose all cards out of sight.
     var gone = Offset.zero;
     await _try('$what, move', move: () => move(time, (at) {
