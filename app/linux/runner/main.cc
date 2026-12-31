@@ -5,6 +5,7 @@
 #include <flutter_linux/flutter_linux.h>
 #include <gtk/gtk.h>
 
+#include "order.h"
 #include "place.h"
 #include "system.h"
 
@@ -43,6 +44,7 @@ void OnActivate(GtkApplication* application, gpointer words) {
   // It draws only once it has its place in the window.
   gtk_widget_realize(GTK_WIDGET(view));
   Listen(window, view);
+  KeepOrder(window, view);
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -51,6 +53,7 @@ void OnActivate(GtkApplication* application, gpointer words) {
 int main(int count, char** words) {
   // With Wayland, a program can not say where its window is.
   if (IsAway()) gdk_set_allowed_backends("x11");
+  WaitForInputPrograms();
   g_set_prgname(APPLICATION_ID);
   g_autoptr(GtkApplication) application = gtk_application_new(APPLICATION_ID, G_APPLICATION_NON_UNIQUE);
   g_signal_connect(application, "activate", G_CALLBACK(OnActivate), words + 1);

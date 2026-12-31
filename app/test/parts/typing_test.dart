@@ -1,5 +1,6 @@
 // What is typed into.
 
+import 'package:cakrawala_app/canvas/new_card.dart';
 import 'package:cakrawala_app/parts/field.dart';
 import 'package:cakrawala_app/parts/list.dart';
 import 'package:cakrawala_app/parts/menu.dart';
@@ -282,5 +283,52 @@ void main() {
     await show(tester, page(isMore: true));
     await tester.pump();
     expect(find.text('first true'), findsOneWidget);
+  });
+
+  // Keys can come before the ones ahead of them are drawn, on a slow computer. So nothing here waits
+  // for a frame between them.
+  testWidgets('a name is right as soon as it is typed, so that the next letter finds it so', (tester) async {
+    await show(tester, Kept('', builder: (now, set) => NameField(value: now, onType: set)));
+    await tap(tester, typed);
+    tester.testTextInput.enterText('A b');
+    expect((text(tester).value.text, text(tester).selection.extentOffset, tester.testTextInput.editingState!['text']), ('a_b', 3, 'a_b'));
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'a_ Cb', selection: TextSelection.collapsed(offset: 4)));
+    expect((text(tester).value.text, text(tester).selection.extentOffset, now(tester)), ('a__cb', 4, 'a__cb'));
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: '1a__cb', selection: TextSelection.collapsed(offset: 1)));
+    expect((text(tester).value.text, text(tester).selection.extentOffset), ('a__cb', 0));
+  });
+
+  testWidgets('an accent in a name can be put together, and only then becomes a line', (tester) async {
+    await show(tester, Kept('ab', builder: (now, set) => NameField(value: now, onType: set)));
+    await tap(tester, typed);
+    const half = TextEditingValue(text: 'ab´', selection: TextSelection.collapsed(offset: 3), composing: TextRange(start: 2, end: 3));
+    tester.testTextInput.updateEditingValue(half);
+    await tester.pump();
+    await tester.pump();
+    expect((text(tester).value, now(tester)), (half, 'ab_'));
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'abé', selection: TextSelection.collapsed(offset: 3)));
+    await tester.pump();
+    expect((text(tester).text, now(tester)), ('ab_', 'ab_'));
+  });
+
+  testWidgets('End goes behind letters that are not drawn yet', (tester) async {
+    await show(tester, Kept('ac', builder: (now, set) => TextField(words: 'Name', value: now, onType: set)));
+    await tap(tester, typed);
+    tester.testTextInput.updateEditingValue(const TextEditingValue(text: 'abc', selection: TextSelection.collapsed(offset: 2)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    expect(text(tester).selection.extentOffset, 3);
+  }, variant: linux);
+
+  testWidgets('an arrow counts on from the number that was just typed', (tester) async {
+    num now = 1;
+    await show(tester, StatefulBuilder(builder: (context, set) => NumberField(words: 'Rows', from: 0, to: 100, value: now, onType: (next) => set(() => now = next))));
+    await tap(tester, typed);
+    tester.testTextInput.enterText('12');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    expect(now, 13);
+    await tester.pump();
+    tester.testTextInput.enterText('500');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    expect(now, 99);
   });
 }

@@ -91,7 +91,8 @@ class _PickPartState extends State<PickPart> {
           TextField(
             words: 'Search all parts', isSearch: true, isFirst: true, width: double.infinity, value: _words, onType: (words) => setState(() => _words = words),
             onEnter: () {
-              final first = groups.values.firstOrNull?.first;
+              // The last letters may not be drawn yet.
+              final first = search(parts, _words).values.firstOrNull?.first;
               if (_words.trim().isNotEmpty && first != null) onPick(first);
             },
           ),

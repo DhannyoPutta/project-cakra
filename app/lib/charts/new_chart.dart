@@ -132,7 +132,8 @@ class _NewChartState extends State<NewChart> {
           words: 'Search all charts', hint: 'Search, for example “spread”', isSearch: true, isFirst: true, width: double.infinity, value: _words,
           onType: (words) => setState(() => _words = words),
           onEnter: () {
-            final first = seen.where((fit) => fit.lacks == null).firstOrNull;
+            // The last letters may not be drawn yet.
+            final first = found(fits, _words).where((fit) => fit.lacks == null).firstOrNull;
             if (first != null) _choose(first);
           },
         ),
