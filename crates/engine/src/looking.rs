@@ -21,9 +21,14 @@ use crate::complexity::{Amount, Grade};
 use crate::things::Thing;
 
 mod bytes;
+mod fasta;
+mod fastq;
 mod json;
+mod letters;
 mod lines;
+mod marks;
 mod picture;
+mod sam;
 mod strip;
 mod tree;
 
@@ -79,6 +84,12 @@ const READERS: &[Reader] = &[
     strip::EDF,
     strip::SIGNAL_NUMBERS,
     tree::READER,
+    fasta::READER,
+    fastq::READER,
+    sam::READER,
+    marks::VCF,
+    marks::GFF,
+    marks::BED,
     lines::READER,
     bytes::READER,
 ];
