@@ -349,6 +349,9 @@ void main() {
       String blurred(int times, String size, String deviation) => '<filter id="a" filterUnits="userSpaceOnUse" width="$size" height="$size">${'<feGaussianBlur stdDeviation="$deviation"/>' * times}</filter>';
       await ends('wide blurs', svg('${blurred(4, '1', '500')}${small * 10}'), over);
       await ends('many layers', svg('<filter id="a"><feColorMatrix result="a"/><feMerge>${'<feMergeNode in="a"/>' * 45}</feMerge></filter>${small * 5000}'), null);
+      // A thin place that is turned is as large as the upright one around it.
+      const thin = '<rect x="-20" y="-20" width="140" height=".01" filter="url(#a)"/>';
+      await ends('thin and turned', svg('<filter id="a"><feFlood/><feBlend mode="luminosity" in2="SourceGraphic"/></filter><g transform="rotate(41 50 50) translate(0 50)">${thin * 1000}</g>'), over);
       await ends('thick letters', svg('<g transform="translate(50 0) rotate(93) scale(1 .01)">${'<text x="50" y="50" stroke="red" stroke-width="1e4" stroke-linejoin="round">abab</text>' * 40}</g>'), null);
       expect(others, isEmpty);
     });

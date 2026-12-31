@@ -197,13 +197,15 @@ class _Reader {
   static double _sizeOf(Canvas canvas) => _turnOf(canvas).size;
 
   /// Counts what is painted, because a small file can cover the view many thousand times.
-  /// `line` is the thickness of a line along `path`, which covers less than its bounds.
-  void _cover(Rect bounds, double weight, {double? line, Path? path, Around? beyond}) {
+  /// `line` is the thickness of a line along `path`, which covers less than its bounds. A layer covers the upright place
+  /// around its bounds, also when they are thin and turned.
+  void _cover(Rect bounds, double weight, {double? line, Path? path, Around? beyond, bool isLayer = false}) {
     final now = _canvas.getTransform(), across = sqrt(now[0] * now[0] + now[1] * now[1]), down = sqrt(now[4] * now[4] + now[5] * now[5]);
     final around = bounds.inflate(line ?? 0);
     // What a blur needs around its place is painted too, also outside of the view.
     final more = Size(2 * (beyond?.across ?? 0) * across, 2 * (beyond?.down ?? 0) * down);
-    var area = (min(_place.width, around.width * across) + more.width) * (min(_place.height, around.height * down) + more.height);
+    final size = isLayer && !_isUpright ? _turnOf(_canvas).around(around).size : Size(around.width * across, around.height * down);
+    var area = (min(_place.width, size.width) + more.width) * (min(_place.height, size.height) + more.height);
     if (area.isNaN) area = _place.width * _place.height;
     var edges = 0.0;
     if (path != null) {
@@ -489,7 +491,7 @@ class _Reader {
     if (isLayer) {
       // A mask is painted everywhere, also where there is nothing.
       size == null ? _layers += mask == null ? 1 : 8 : _smallLayers++;
-      _cover(size ?? _all, 0.1);
+      _cover(size ?? _all, 0.1, isLayer: true);
       _deepest = max(_deepest, ++_nested);
       _canvas.saveLayer(size != null && size.isFinite ? size : null, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
     }
@@ -1154,7 +1156,7 @@ class _Reader {
     final isAlpha = _lookOf(mask, Wearing()).own['mask-type'] == 'alpha', region = _regionOf(mask, 'maskUnits', bounds);
     final paint = Paint()..blendMode = BlendMode.dstIn;
     if (!isAlpha) paint.colorFilter = _bright;
-    _cover(size ?? _all, 4);
+    _cover(size ?? _all, 4, isLayer: true);
     _deepest = max(_deepest, ++_nested);
     _canvas
       ..saveLayer(null, paint)
@@ -1241,7 +1243,7 @@ class _Reader {
       final made = filtered(
         steps, part, widest: 500 * _point / max(1e-6, _sizeOf(_canvas)), source: source, pictureOf: _shownIn, region: region, said: (one) => _saidOf(one).own, onStep: _step,
         // What is slanted is painted upright first, on a larger place.
-        onLayer: (weight, beyond) => _cover(place ?? _all, _isUpright ? weight : 3 * weight, beyond: beyond),
+        onLayer: (weight, beyond) => _cover(place ?? _all, _isUpright ? weight : 3 * weight, beyond: beyond, isLayer: true),
       );
       _open.remove(part);
       final layers = made?.cost ?? 0;
