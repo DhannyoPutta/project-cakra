@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 140" width="400" height="280">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker>
+<marker id="dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4"><circle cx="5" cy="5" r="5" fill="green"/></marker>
+<marker id="bar" markerWidth="4" markerHeight="8" refX="2" refY="4" orient="auto"><path d="M1 0V8" stroke="red" stroke-width="2"/></marker>
+<marker id="ink" style="overflow:visible" refX="0" refY="0" orient="auto" markerWidth="1" markerHeight="1" preserveAspectRatio="xMidYMid"><path transform="scale(0.5)" style="fill:context-stroke;fill-rule:evenodd;stroke:context-stroke;stroke-width:1pt" d="M 5.77,0 L -2.88,5 L -2.88,-5 Z"/></marker>
+<marker id="user" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="6" refY="6" orient="45"><rect width="12" height="12" fill="orange"/></marker>
+</defs>
+<path d="M10 20H70" stroke="black" stroke-width="2" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<polyline points="90,30 110,10 130,30 150,10 190,20" fill="none" stroke="blue" stroke-width="2" marker-mid="url(#dot)" marker-end="url(#arrow)"/>
+<path d="M10 60C30 30 50 90 70 60S90 40 90 70" fill="none" stroke="purple" stroke-width="2" style="marker-start:url(#bar);marker-mid:url(#bar);marker-end:url(#ink)"/>
+<g marker-end="url(#ink)" stroke="teal" stroke-width="3" fill="none"><line x1="110" y1="60" x2="150" y2="50"/><path d="M160 70A20 20 0 0 1 190 50"/></g>
+<path d="M20 100H60V130H20z" fill="#ddd" stroke="black" style="marker: url(#user)" opacity=".5"/>
+<polygon points="90,100 130,100 110,130" fill="none" stroke="black" marker-mid="url(#bar)" marker-start="url(#bar)" marker-end="url(#dot)"/>
+<path d="M150 100l20 0 0 20m10 0l10 0" fill="none" stroke="black" marker-mid="url(#bar)" marker-end="url(#arrow)"/>
+</svg>

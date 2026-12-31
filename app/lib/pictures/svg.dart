@@ -118,7 +118,7 @@ const _mostWork = 150000, _mostLayers = 400, _mostDashes = 50000, _mostTiles = 2
 /// What a part has that does not go on to the parts in it.
 const _own = {
   'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
+  'mix-blend-mode', 'mask-type',
 };
 
 /// These are for other parts, or for nobody who looks.
@@ -382,7 +382,6 @@ class _Reader {
     if (has('mask') && maskId == null) _missing.add('masks of another kind');
     final filterId = has('filter') ? idIn(own['filter']) : null, filterPart = _ids[filterId], filter = filterPart?.name == 'filter' ? filterPart : null;
     if (has('filter') && filterId == null) _missing.add('filters');
-    if (has('marker') || has('marker-start') || has('marker-mid') || has('marker-end')) _missing.add('signs at the ends of lines');
     if (has('mix-blend-mode') && own['mix-blend-mode'] != 'normal') _missing.add('mixed colours');
     final needsSave = turn != null || clip != null, needsLayer = mask != null || alpha < 1 && !(isOne?.call(look) ?? false);
     if (needsSave) _canvas.save();
@@ -395,7 +394,7 @@ class _Reader {
     final isLayer = needsLayer && _layers < _mostLayers;
     if (needsLayer && !isLayer) _missing.add(mask == null ? 'some parts that let others through' : 'some of its many masks');
     if (isLayer) {
-      final size = boundsOf == null ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
+      final size = boundsOf == null || _hasMarks(look.wear) ? null : boundsOf(look).inflate(_thicknessOf(look.wear) * max(1, look.wear.miter));
       // A mask is painted everywhere, also where there is nothing.
       if (size == null) _layers += mask == null ? 1 : 4;
       _cover(size ?? Offset.zero & const Size(1e9, 1e9), 0.25);
@@ -563,7 +562,7 @@ class _Reader {
     Path pathOf(_Look look) => path ??= _pathOf(part, look.wear) ?? Path();
     _around(
       part, around, boundsOf: (look) => pathOf(look).getBounds(),
-      isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)),
+      isOne: (look) => !(_isInk(look.wear.fill, look.wear.fillAlpha) && _isInk(look.wear.stroke, look.wear.strokeAlpha)) && !_hasMarks(look.wear),
       (look) {
         final wear = look.wear;
         if (!wear.isVisible) return;
@@ -571,6 +570,7 @@ class _Reader {
         if (!bounds.isFinite) return;
         _fill(shape, bounds, wear);
         _stroke(shape, bounds, wear, isEven: look.own['vector-effect'] == 'non-scaling-stroke');
+        if (_hasMarks(wear)) _drawMarks(part, wear);
       },
     );
   }
@@ -629,6 +629,86 @@ class _Reader {
     }
     _dashes += count.ceil();
     return dashed(shape, sides.length.isOdd ? [...sides, ...sides] : sides, start: lengthOf(wear.dashStart, whole: _slope, letter: wear.letter) ?? 0);
+  }
+
+  // ---- Signs at the ends and corners of lines, such as arrows.
+
+  /// A sign has no signs of its own.
+  bool _isMark = false;
+
+  Part? _markOf(String? id) {
+    final part = _ids[id];
+    return part?.name == 'marker' ? part : null;
+  }
+
+  bool _hasMarks(Wearing wear) => !_isMark && (_markOf(wear.markStart) ?? _markOf(wear.markMiddle) ?? _markOf(wear.markEnd)) != null;
+
+  void _drawMarks(Part part, Wearing wear) {
+    final corners = <Corner>[];
+    switch (part.name) {
+      case 'path':
+        final drawing = part.values['d'] ?? '';
+        _stepAlong(part, drawing);
+        readPath(drawing, onCorner: corners.add);
+      case 'line' || 'polyline' || 'polygon':
+        double at(String name, double whole) => lengthOf(part.values[name], whole: whole, letter: wear.letter) ?? 0;
+        final isLine = part.name == 'line';
+        final numbers = isLine ? [at('x1', _view.width), at('y1', _view.height), at('x2', _view.width), at('y2', _view.height)] : numbersIn(part.values['points'] ?? '');
+        if (numbers.length < 4) return;
+        // The same as a path.
+        final points = [for (var i = 0; i + 1 < numbers.length; i += 2) '${numbers[i]} ${numbers[i + 1]}'].join('L');
+        readPath('M$points${part.name == 'polygon' ? 'z' : ''}', onCorner: corners.add);
+    }
+    if (corners.isEmpty) return;
+    for (final (i, corner) in corners.indexed) {
+      // The only one of a path is its start and its end.
+      if (i == 0) _drawMark(_markOf(wear.markStart), corner, wear, isStart: true);
+      if (i > 0 && i < corners.length - 1) _drawMark(_markOf(wear.markMiddle), corner, wear);
+      if (i == corners.length - 1) _drawMark(_markOf(wear.markEnd), corner, wear);
+    }
+  }
+
+  void _drawMark(Part? mark, Corner corner, Wearing by, {bool isStart = false}) {
+    if (mark == null) return;
+    _step(5);
+    final look = _lookOf(mark, Wearing()..contextFill = by.fill..contextStroke = by.stroke), values = mark.values, box = _boxOf(mark);
+    double side(String name) => max(0, lengthOf(values[name], letter: by.letter) ?? 3);
+    final width = side('markerWidth'), height = side('markerHeight'), scale = values['markerUnits'] == 'userSpaceOnUse' ? 1.0 : _thicknessOf(by);
+    if (width == 0 || height == 0 || scale <= 0 || look.own['display'] == 'none') return;
+    final turn = box == null ? Turn.none : _into(box, Size(width, height), values['preserveAspectRatio']).$1;
+    double at(String name, double start, double whole) => switch (values[name]) {
+      'left' || 'top' => start, 'center' => start + whole / 2, 'right' || 'bottom' => start + whole, final text => lengthOf(text, whole: whole) ?? 0,
+    };
+    final x = at('refX', box?.left ?? 0, box?.width ?? width), y = at('refY', box?.top ?? 0, box?.height ?? height), orient = values['orient'] ?? '0';
+    final radians = !orient.startsWith('auto') ? (numbersIn(orient).firstOrNull ?? 0) * pi / 180
+        : _wayAt(corner) + (isStart && orient == 'auto-start-reverse' ? pi : 0);
+    final before = _view, alphaNow = _alpha;
+    _isMark = true;
+    _canvas
+      ..save()
+      ..translate(corner.at.dx, corner.at.dy)
+      ..rotate(radians)
+      ..scale(scale)
+      ..translate(-(turn.a * x + turn.e), -(turn.d * y + turn.f));
+    if (look.own['overflow'] != 'visible' && look.own['overflow'] != 'auto') _canvas.clipRect(Offset.zero & Size(width, height));
+    _canvas.transform(turn.matrix);
+    _view = box?.size ?? Size(width, height);
+    for (final one in mark.parts) {
+      _draw(one, look.wear);
+    }
+    _canvas.restore();
+    _view = before;
+    _alpha = alphaNow;
+    _isMark = false;
+  }
+
+  /// In the middle between where a line comes from and where it goes to, in radians.
+  static double _wayAt(Corner corner) {
+    final one = corner.before ?? corner.after, other = corner.after ?? corner.before;
+    if (one == null || other == null) return 0;
+    final sum = one / one.distance + other / other.distance;
+    // It goes back the way it came.
+    return sum.distance < 1e-6 ? one.direction + pi / 2 : sum.direction;
   }
 
   // ---- What it is painted with.

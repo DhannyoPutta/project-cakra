@@ -11,8 +11,12 @@ Path pathOf(String drawing) => _read[drawing] ??= readPath(drawing, onMistake: (
 /// For any drawing. It goes as far as the text can be read, as in a browser, and calls `onMistake` when
 /// that is not the end. Each place is made larger and moved on the way, because a drawing can be so long
 /// that a small place in it would be lost.
-Path readPath(String drawing, {double across = 1, double down = 1, Offset at = Offset.zero, void Function()? onMistake}) {
-  final path = Path();
+///
+/// `onCorner` gets each place where a line starts, ends or turns. It only fits when nothing is made larger.
+Path readPath(
+  String drawing, {double across = 1, double down = 1, Offset at = Offset.zero, void Function()? onMistake, void Function(Corner corner)? onCorner}
+) {
+  final path = Path(), corners = onCorner == null ? null : _Corners();
   final reader = PathNumbers(drawing);
   var x = 0.0, y = 0.0, startX = 0.0, startY = 0.0, bendX = 0.0, bendY = 0.0, command = '', before = '', isOpen = false;
   double px(double x) => at.dx + x * across;
@@ -36,6 +40,7 @@ Path readPath(String drawing, {double across = 1, double down = 1, Offset at = O
       }
       final kind = command.toLowerCase(), isNear = command == kind, fromX = isNear ? x : 0.0, fromY = isNear ? y : 0.0;
       if (before.isEmpty && kind != 'm') throw const FormatException();
+      final from = Offset(x, y);
       double nextX() => fromX + reader.next();
       double nextY() => fromY + reader.next();
       switch (kind) {
@@ -43,25 +48,30 @@ Path readPath(String drawing, {double across = 1, double down = 1, Offset at = O
           (x, y) = (nextX(), nextY());
           (startX, startY) = (x, y);
           path.moveTo(px(x), py(y));
+          corners?.move(Offset(x, y));
           isOpen = true;
         case 'l':
           open();
           (x, y) = (nextX(), nextY());
           path.lineTo(px(x), py(y));
+          corners?.line(from, Offset(x, y));
         case 'h':
           open();
           x = nextX();
           path.lineTo(px(x), py(y));
+          corners?.line(from, Offset(x, y));
         case 'v':
           open();
           y = nextY();
           path.lineTo(px(x), py(y));
+          corners?.line(from, Offset(x, y));
         case 'c' || 's':
           final isSmooth = kind == 's', isAfter = before == 'c' || before == 's';
           final oneX = !isSmooth ? nextX() : isAfter ? 2 * x - bendX : x, oneY = !isSmooth ? nextY() : isAfter ? 2 * y - bendY : y;
           final twoX = nextX(), twoY = nextY(), toX = nextX(), toY = nextY();
           open();
           path.cubicTo(px(oneX), py(oneY), px(twoX), py(twoY), px(toX), py(toY));
+          corners?.curve([from, Offset(oneX, oneY), Offset(twoX, twoY), Offset(toX, toY)]);
           (bendX, bendY, x, y) = (twoX, twoY, toX, toY);
         case 'q' || 't':
           final isSmooth = kind == 't', isAfter = before == 'q' || before == 't';
@@ -69,6 +79,7 @@ Path readPath(String drawing, {double across = 1, double down = 1, Offset at = O
           final toX = nextX(), toY = nextY();
           open();
           path.quadraticBezierTo(px(oneX), py(oneY), px(toX), py(toY));
+          corners?.curve([from, Offset(oneX, oneY), Offset(toX, toY)]);
           (bendX, bendY, x, y) = (oneX, oneY, toX, toY);
         case 'a':
           final radius = Radius.elliptical(reader.next().abs() * across, reader.next().abs() * down);
@@ -76,9 +87,17 @@ Path readPath(String drawing, {double across = 1, double down = 1, Offset at = O
           open();
           (x, y) = (nextX(), nextY());
           path.arcToPoint(Offset(px(x), py(y)), radius: radius, rotation: turn, largeArc: isLarge, clockwise: isClockwise);
+          if (corners != null) {
+            final arc = Path()
+              ..moveTo(from.dx, from.dy)
+              ..arcToPoint(Offset(x, y), radius: radius, rotation: turn, largeArc: isLarge, clockwise: isClockwise);
+            final whole = arc.computeMetrics().firstOrNull, start = whole?.getTangentForOffset(0)?.vector, end = whole?.getTangentForOffset(whole.length)?.vector;
+            corners.add(Offset(x, y), start, end);
+          }
         case 'z':
           path.close();
           (x, y) = (startX, startY);
+          corners?.close(from, Offset(x, y));
           isOpen = false;
         default:
           throw const FormatException();
@@ -88,7 +107,45 @@ Path readPath(String drawing, {double across = 1, double down = 1, Offset at = O
   } on FormatException {
     onMistake?.call();
   }
+  corners?._all.forEach(onCorner!);
   return path;
+}
+
+/// A place where a line starts, ends or turns, with the directions of the line before and after it.
+typedef Corner = ({Offset at, Offset? before, Offset? after});
+
+class _Corners {
+  final _all = <Corner>[];
+
+  /// Where the line started that a `z` goes back to.
+  int _start = 0;
+
+  void move(Offset to) {
+    _start = _all.length;
+    _all.add((at: to, before: null, after: null));
+  }
+
+  void add(Offset to, Offset? start, Offset? end) {
+    if (_all.isNotEmpty) _all.last = (at: _all.last.at, before: _all.last.before, after: start);
+    _all.add((at: to, before: end, after: null));
+  }
+
+  void line(Offset from, Offset to) => add(to, _way(from, to), _way(from, to));
+
+  /// It starts and ends along the lines to the points that bend it, if they are somewhere else.
+  void curve(List<Offset> points) => add(
+    points.last, points.map((one) => _way(points.first, one)).nonNulls.firstOrNull, points.reversed.map((one) => _way(one, points.last)).nonNulls.firstOrNull,
+  );
+
+  void close(Offset from, Offset to) {
+    line(from, to);
+    // Both turn from the last line to the first.
+    final way = _all.last.before, first = _all[_start].after;
+    _all[_start] = (at: to, before: way, after: first);
+    _all.last = (at: to, before: way, after: first);
+  }
+
+  static Offset? _way(Offset from, Offset to) => from == to ? null : to - from;
 }
 
 /// The numbers and letters of a drawing, one after the other. `1.5.5-3` are three numbers.

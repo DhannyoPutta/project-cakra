@@ -49,7 +49,7 @@ void main() {
     // How far the colours are apart, from 0 to 255 over the whole picture. The edges of letters and
     // lines are never quite the same. Those of R are without their words, whose letters are not here.
     const apart = {
-      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'matplotlib-triangles': 1.0, 'r-cairo': 1.0, 'r-svglite': 0.5, 'r-svglite-mask': 0.5,
+      'graphviz': 1.5, 'illustrator': 0.5, 'inkscape': 1.0, 'many-kinds': 1.5, 'matplotlib-four': 0.5, 'matplotlib-pie': 0.5, 'matplotlib-polar': 1.0, 'matplotlib-words': 1.5, 'matplotlib-triangles': 1.0, 'r-cairo': 1.0, 'r-svglite': 0.5, 'r-svglite-mask': 0.5, 'signs-on-lines': 0.5,
     };
     for (final MapEntry(key: name, value: most) in apart.entries) {
       testWidgets(name, (tester) async {
@@ -232,7 +232,7 @@ void main() {
   testWidgets('what it does not show is said', (tester) async {
     await tester.runAsync(() async {
       expect(await missingIn(''), isEmpty);
-      expect(await missingIn('<filter id="f"><feTurbulence/></filter><g filter="url(#f)"><path d="M0 0h9" marker-end="url(#x)"/></g><g filter="blur(2px)"/>'), ['filters', 'signs at the ends of lines']);
+      expect(await missingIn('<filter id="f"><feTurbulence/></filter><g filter="url(#f)"><path d="M0 0h9" marker-end="url(#x)"/></g><g filter="blur(2px)"/>'), ['filters']);
       expect(await missingIn('<mask id="m" maskContentUnits="objectBoundingBox"/><g mask="url(#m)"/><g mask="linear-gradient(red, blue)"/>'), ['a mask by the size of a group', 'masks of another kind']);
       expect(await missingIn('<script>alert(1)</script><foreignObject><p>x</p></foreignObject>'), ['parts of a web page', 'scripts']);
       expect(await missingIn('<image href="https://example.org/a.png" width="9" height="9"/><image href="/etc/a.png"/><image href="file:///a.png"/>'), ['pictures from outside']);
@@ -259,6 +259,7 @@ void main() {
       }
 
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
+      final wild = 'M0 0${[for (var i = 0; i < 20000; i++) 'L${i * 7919 % 100} ${i * 6101 % 100}'].join()}';
       const many = 'it has too many parts', deep = 'it is too deep', inItself = 'a part of it is in itself';
       final laughs = [for (var i = 1; i < 10; i++) '<!ENTITY l$i "${'&l${i - 1};' * 10}">'].join();
       await ends('laughs', '<!DOCTYPE svg [<!ENTITY l0 "ha">$laughs]><svg xmlns="http://www.w3.org/2000/svg"><text>&l9;</text></svg>', 'it uses &l9; and does not say in plain words what that is');
@@ -281,6 +282,11 @@ void main() {
       await ends('laughs with filters', svg('<filter id="a"><feOffset result="r0"/>$steps</filter><rect filter="url(#a)" width="9" height="9"/>'), null);
       final shown = [for (var i = 1; i < 30; i++) '<filter id="f$i"><feImage href="#g${i - 1}" result="a"/><feMerge>${'<feMergeNode in="a"/>' * 10}</feMerge></filter><g id="g$i" filter="url(#f$i)"/>'].join();
       await ends('laughs with pictures', svg('<rect id="g0" width="9" height="9"/>$shown'), many);
+      // A sign with itself on a line of its own has none there, as in a browser.
+      await ends('signs', svg('<marker id="a"><path marker-start="url(#a)" d="M0 0h9" stroke="red"/></marker><path marker-start="url(#a)" d="M0 0h9" stroke="red"/>'), null);
+      await ends('many signs', svg('<marker id="a"><circle r="3"/></marker><path marker-mid="url(#a)" stroke="red" d="$wild"/>'), null);
+      await ends('many signs of many parts', svg('<marker id="a">${'<circle r="3"/>' * 100}</marker><path marker-mid="url(#a)" stroke="red" d="$wild"/>'), many);
+      await ends('large signs', svg('<marker id="a" markerWidth="100" markerHeight="100"><rect $full fill-opacity=".5"/></marker><path marker-mid="url(#a)" d="$wild" fill="none" stroke="red"/>'), over);
       final uses = [for (var i = 1; i < 12; i++) '<g id="u$i">${'<use href="#u${i - 1}"/>' * 10}</g>'].join();
       await ends('laughs with use', svg('<g id="u0"><rect width="1" height="1"/></g>$uses'), many);
       await ends('unclosed', '<svg xmlns="http://www.w3.org/2000/svg"><g>', 'it is not whole, or it is no SVG');
@@ -300,7 +306,6 @@ void main() {
       await ends('rules', svg('<style>${'.a{fill:red}' * 5000}</style>${'<rect class="a" width="9" height="9"/>' * 2000}'), many);
       await ends('rules in each other', svg('<style>${[for (var i = 0; i < 900; i++) 'g g g g g g g rect{x:y}'].join()}</style>${'<g>' * 150}${'<rect width="9" height="9"/>' * 2000}${'</g>' * 150}'), many);
       // Small files that would take minutes to paint.
-      final wild = 'M0 0${[for (var i = 0; i < 20000; i++) 'L${i * 7919 % 100} ${i * 6101 % 100}'].join()}';
       await ends('large layers', svg('<g opacity=".5"><rect $full/><rect width="50" height="50"/></g>' * 5000), over);
       await ends('large areas', svg('<rect $full fill-opacity=".5"/>' * 20000), over);
       await ends('large gradients', svg('<radialGradient id="a"><stop stop-color="red"/><stop offset="1"/></radialGradient>${'<rect $full fill="url(#a)"/>' * 9000}'), over);

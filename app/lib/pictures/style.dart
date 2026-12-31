@@ -108,10 +108,17 @@ class Wearing {
       isEvenOdd = other.isEvenOdd, isClipEvenOdd = other.isClipEvenOdd,
       families = other.families, letter = other.letter, weight = other.weight, isSlanted = other.isSlanted, anchor = other.anchor, isVisible = other.isVisible,
       keepsSpaces = other.keepsSpaces, between = other.between, betweenWords = other.betweenWords, line = other.line,
-      isSharp = other.isSharp, isSmooth = other.isSmooth, isUnderlined = other.isUnderlined;
+      markStart = other.markStart, markMiddle = other.markMiddle, markEnd = other.markEnd, contextFill = other.contextFill,
+      contextStroke = other.contextStroke, isSharp = other.isSharp, isSmooth = other.isSmooth, isUnderlined = other.isUnderlined;
 
   Ink fill = (colour: const Color(0xff000000), id: null), stroke = (colour: null, id: null);
   Color colour = const Color(0xff000000);
+
+  /// Of the line that a sign is on.
+  Ink? contextFill, contextStroke;
+
+  /// The names of the signs at the ends and corners of lines.
+  String? markStart, markMiddle, markEnd;
   double fillAlpha = 1, strokeAlpha = 1, miter = 4, letter = 16, between = 0, betweenWords = 0;
 
   /// These can be a part of the size of the drawing, so they stay text until it is known.
@@ -129,6 +136,8 @@ class Wearing {
   Ink _ink(String value, Ink before) {
     if (value == 'none') return (colour: null, id: null);
     if (value.toLowerCase() == 'currentcolor') return (colour: colour, id: null);
+    if (value == 'context-fill') return contextFill ?? (colour: null, id: null);
+    if (value == 'context-stroke') return contextStroke ?? (colour: null, id: null);
     if (_address.firstMatch(value) case final match?) {
       final other = match[2]!.trim();
       return (colour: other.isEmpty || other == 'none' ? null : readColour(other), id: match[1]!.trim());
@@ -184,6 +193,14 @@ class Wearing {
         betweenWords = lengthOf(value, letter: letter) ?? 0;
       case 'white-space':
         keepsSpaces = value.startsWith('pre') || value == 'break-spaces';
+      case 'marker':
+        markStart = markMiddle = markEnd = idIn(value);
+      case 'marker-start':
+        markStart = idIn(value);
+      case 'marker-mid':
+        markMiddle = idIn(value);
+      case 'marker-end':
+        markEnd = idIn(value);
       case 'image-rendering':
         isSharp = const {'pixelated', 'crisp-edges', 'optimizeSpeed', '-webkit-optimize-contrast'}.contains(value);
       case 'shape-rendering':
@@ -235,7 +252,7 @@ const outside = {
   'clip-rule', 'visibility', 'text-anchor', 'dominant-baseline', 'alignment-baseline', 'letter-spacing', 'word-spacing',
   'image-rendering', 'shape-rendering', 'text-decoration', 'font-family', 'font-size',
   'font-weight', 'font-style', 'opacity', 'clip-path', 'mask', 'filter', 'display', 'stop-color', 'stop-opacity', 'overflow', 'transform', 'vector-effect',
-  'marker', 'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
+  'marker-start', 'marker-mid', 'marker-end', 'mix-blend-mode', 'mask-type',
 };
 
 /// Which parts are meant: those of one kind, with a class or an id, or with all of that.
