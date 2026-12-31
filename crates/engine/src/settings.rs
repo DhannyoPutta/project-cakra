@@ -172,6 +172,17 @@ pub fn words(home: &Path, text: &str) -> Result<Words, String> {
 /// beside it. A text with a mistake is not touched.
 pub fn changed(home: &Path, text: &str, change: &Change) -> Result<String, String> {
     check(home, text)?;
+    let mut text = text.to_owned();
+    let limits = [
+        ("time", &change.time),
+        ("memory", &change.memory),
+        ("disk", &change.disk),
+    ];
+    for (name, limit) in limits {
+        if *limit == Some(None) {
+            text = without(&text, name);
+        }
+    }
     let mut document: DocumentMut = text
         .parse()
         .map_err(|error: toml_edit::TomlError| error.message().to_owned())?;
@@ -181,33 +192,54 @@ pub fn changed(home: &Path, text: &str, change: &Change) -> Result<String, Strin
     if let Some(is_on) = change.terminal {
         put(document.as_table_mut(), "terminal", is_on.into());
     }
-    let limits = [
-        ("time", &change.time),
-        ("memory", &change.memory),
-        ("disk", &change.disk),
-    ];
     for (name, limit) in limits {
-        let Some(limit) = limit else { continue };
-        if limit.is_some() && document.get("limits").is_none() {
+        let Some(Some(limit)) = limit else { continue };
+        if document.get("limits").is_none() {
             document["limits"] = Item::Value(Value::InlineTable(toml_edit::InlineTable::new()));
         }
-        let Some(all) = document.get_mut("limits").and_then(Item::as_table_like_mut) else {
-            continue;
-        };
-        match limit {
-            Some(limit) => put(all, name, limit.as_str().into()),
-            None => {
-                all.remove(name);
-            }
-        }
-        if all.is_empty() {
-            document.remove("limits");
+        if let Some(all) = document.get_mut("limits").and_then(Item::as_table_like_mut) {
+            put(all, name, limit.as_str().into());
         }
     }
     let new = document.to_string();
     // A wrong word would stop every run until somebody repairs the file.
     parse(&new).map_err(|(_, message)| message)?;
     Ok(new)
+}
+
+/// The text without this limit. What the user wrote above and beside it stays, which it would
+/// not if the entry itself were removed.
+fn without(text: &str, limit: &str) -> String {
+    let Ok(document) = Document::parse(text) else {
+        return text.to_owned();
+    };
+    let limits = document.get("limits");
+    let entry = limits.and_then(|limits| limits.get(limit));
+    let (Some(limits), Some(entry)) = (limits, entry) else {
+        return text.to_owned();
+    };
+    // Without a line of its own there are no notes beside it, only others that stay.
+    let item = match limits.as_inline_table() {
+        Some(all) if all.len() > 1 => {
+            let mut document = document.into_mut();
+            if let Some(all) = document["limits"].as_inline_table_mut() {
+                all.remove(limit);
+            }
+            return document.to_string();
+        }
+        Some(_) => limits,
+        None => entry,
+    };
+    let Some(place) = item.span() else {
+        return text.to_owned();
+    };
+    let start = text[..place.start].rfind('\n').map_or(0, |end| end + 1);
+    let rest = text[place.end..].trim_start_matches([' ', '\t']);
+    let rest = match rest.starts_with('#') {
+        true => rest,
+        false => rest.trim_start_matches('\r').trim_start_matches('\n'),
+    };
+    format!("{}{rest}", &text[..start])
 }
 
 /// What stands beside the old value stays.
@@ -414,6 +446,48 @@ mod tests {
         let text = "ask_from = \"light\"\nlimits = { time = \"1 h\", disk = \"5 GB\" }\n";
         assert_eq!(change(text, &less).as_deref(), Ok("ask_from = \"light\"\n"));
         assert_eq!(change("", &less).as_deref(), Ok(""));
+    }
+
+    /// The file is the user's, and only the app would know why a remark is gone.
+    #[test]
+    fn a_limit_that_goes_away_leaves_the_notes_around_it() {
+        let time = Change {
+            time: Some(None),
+            ..Change::default()
+        };
+        for (text, expected) in [
+            (
+                "# mine\n[limits]\n# at night\ntime = \"2 h\" # because of taxi\ndisk = \"5 GB\"\n",
+                "# mine\n[limits]\n# at night\n# because of taxi\ndisk = \"5 GB\"\n",
+            ),
+            (
+                "# mine\n[limits] # all\n# at night\n  time = \"2 h\"\n",
+                "# mine\n[limits] # all\n# at night\n",
+            ),
+            (
+                "# mine\nlimits = { time = \"2 h\" } # few\nterminal = true\n",
+                "# mine\n# few\nterminal = true\n",
+            ),
+            (
+                "limits = { time = \"2 h\", disk = \"5 GB\" } # few\n",
+                "limits = { disk = \"5 GB\" } # few\n",
+            ),
+            (
+                "# one\nlimits.time = \"2 h\" # two\nlimits.disk = \"5 GB\"",
+                "# one\n# two\nlimits.disk = \"5 GB\"\n",
+            ),
+            ("[limits]\r\ntime = '2 h'\r\n", "[limits]\n"),
+        ] {
+            let new = change(text, &time).expect(text);
+            assert_eq!(new, expected);
+            let again = Change {
+                time: limit("3 h"),
+                ..Change::default()
+            };
+            let again = change(&new, &again).expect(&new);
+            assert!(again.contains("3 h"), "{again}");
+            assert_eq!(again.matches('#').count(), text.matches('#').count());
+        }
     }
 
     #[test]
