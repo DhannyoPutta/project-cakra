@@ -74,6 +74,7 @@ void main() {
     expect(backWords(Back({...back, 'changed': ['a.sql'], 'fits': fits})), [
       '`a.sql` gets its old text. 3 saved results fit again, so nothing has to run.',
     ]);
+    expect(backWords(Back({...back, 'wires': 2})), ['The wires get the colours that they had.']);
     expect(backWords(Back({...back, 'changed': ['a', 'b', 'c'], 'new': ['d'], 'cards': 2, 'stays': ['e'], 'missing': ['f', 'g']})), [
       '`a`, `b` and `c` get their old texts. `d` is not there now and comes back. The cards go back to where they were.',
       '`e` is newer than this run and stays.',
