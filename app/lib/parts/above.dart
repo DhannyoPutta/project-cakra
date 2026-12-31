@@ -41,6 +41,11 @@ class Above extends StatefulWidget {
   final bool isOpenerPart;
   final Widget child;
 
+  static int _open = 0;
+
+  /// Whether one of them is open anywhere.
+  static bool get isAnyOpen => _open > 0;
+
   /// Whether what this node belongs to is still there.
   static bool isThere(FocusNode opener) => opener.context?.mounted ?? false;
 
@@ -84,6 +89,7 @@ class _AboveState extends State<Above> with WidgetsBindingObserver {
 
   void _open() {
     _hears = true;
+    Above._open++;
     // A new one, because one that is in use may not be told while widgets are built.
     _portal = OverlayPortalController()..show();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_hear);
@@ -100,6 +106,7 @@ class _AboveState extends State<Above> with WidgetsBindingObserver {
 
   void _stop() {
     _hears = false;
+    Above._open--;
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_hear);
     WidgetsBinding.instance.removeObserver(this);
     for (final one in _scrolls) {
