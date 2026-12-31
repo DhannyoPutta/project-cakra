@@ -89,7 +89,7 @@ class Whole extends Door {
   }
 
   @override
-  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) {
+  Future<dynamic> deliver(String path, Object body, {String? type, Signal? signal}) {
     sent.add((path, body));
     return _hear(path, body, signal);
   }

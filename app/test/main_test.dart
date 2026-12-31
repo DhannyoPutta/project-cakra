@@ -11,9 +11,11 @@ import 'package:cakrawala_app/core/launch.dart';
 import 'package:cakrawala_app/desk.dart';
 import 'package:cakrawala_app/history/history_tab.dart' show HistoryTab;
 import 'package:cakrawala_app/history/top.dart' show PastLine;
+import 'package:cakrawala_app/look/wear.dart' show readLooks;
 import 'package:cakrawala_app/main.dart';
 import 'package:cakrawala_app/panel/areas.dart' show Arrangement, usual;
 import 'package:cakrawala_app/parts/tabs.dart' show Tab;
+import 'package:cakrawala_app/projects.dart' show Projects;
 import 'package:cakrawala_app/tabs/closing.dart';
 import 'package:cakrawala_app/summary.dart';
 import 'package:flutter/rendering.dart';
@@ -246,6 +248,71 @@ void main() {
     expect(app.core.before, isNull);
     sent.complete();
     await settle(tester);
+    expect(await said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('a look that was just chosen arrives before the core ends, together with the areas', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    final areas = Completer<void>(), look = Completer<void>();
+    app.core.door.answer = (path, _) => path == '/api/areas' ? areas.future.then((_) => const {}) : path == '/api/look' ? look.future.then((_) => const {}) : null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    tester.widget<Projects>(find.byType(Projects)).wearing.looks = readLooks({'theme': 'light'});
+    await tester.pump();
+    final said = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(app.core.door.to('/api/look'), [{'theme': 'light'}]);
+    expect(app.core.door.to('/api/areas').length, 1, reason: 'not after the look');
+    areas.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(app.core.before, isNull);
+    look.complete();
+    await settle(tester);
+    expect(await said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('what was sent just now arrives before the core ends, also what waits for it', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    final waiting = <String, List<Completer<void>>>{};
+    app.core.door.answer = (path, _) => !path.endsWith('/places') && !path.endsWith('/cards') ? null
+        : ((waiting[path.split('/').last] ??= [])..add(Completer())).last.future.then((_) => const {'placed': 99});
+    final desk = app.deskOf(1);
+    desk.placing.put('daily', const Offset(50, 60));
+    desk.placing.put('daily', const Offset(80, 90));
+    desk.opened
+      ..turn('daily')
+      ..turn('forecast');
+    await tester.pump();
+    final said = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(milliseconds: 20));
+    for (final way in ['places', 'cards', 'places', 'cards']) {
+      expect(app.core.before, isNull);
+      waiting[way]!.lastWhere((one) => !one.isCompleted).complete();
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(app.core.door.to('/places').length, 2);
+    expect(app.core.door.to('/cards').last, {'open': ['daily', 'forecast']});
+    await settle(tester);
+    expect(await said, AppExitResponse.exit);
+    await app.close();
+  });
+
+  testWidgets('nobody waits longer than a second for that, whatever is on its way', (tester) async {
+    final app = _App(tester);
+    await app.open();
+    app.core.door.answer = (path, _) => const ['look', 'areas', 'places'].contains(path.split('/').last) ? Completer<Object>().future : null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    tester.widget<Projects>(find.byType(Projects)).wearing.looks = readLooks({'theme': 'light'});
+    app.deskOf(1).placing.put('daily', const Offset(50, 60));
+    await tester.pump();
+    final said = tester.binding.handleRequestAppExit();
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(app.core.before, isNull);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(app.core.before, isNotNull);
     expect(await said, AppExitResponse.exit);
     await app.close();
   });
