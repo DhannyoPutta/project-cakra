@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/door.dart';
 import '../parts/toast.dart';
-import '../state.dart' show sentence;
+import '../state.dart' show large, sentence;
 import '../system/system.dart';
 
 /// What to say in the end. Nothing if there is nothing to say yet.
@@ -36,7 +36,7 @@ class Giving extends ChangeNotifier {
     try {
       _say(await act());
     } on Object catch (error) {
-      _say([plain(sentence(wordsOf(error)))]);
+      _say([plain(large(sentence(wordsOf(error))))]);
     } finally {
       _isBusy = false;
     }
@@ -62,7 +62,7 @@ class Giving extends ChangeNotifier {
         said = [plain('Saved as '), (text: path.split(RegExp(r'[\\/]')).last, isName: true), plain('.')];
       }
     } on Object catch (error) {
-      said = [plain(signal.isOver ? 'Nothing was saved.' : sentence(wordsOf(error)))];
+      said = [plain(signal.isOver ? 'Nothing was saved.' : large(sentence(wordsOf(error))))];
     }
     _saving.remove(what);
     if (_isOver) return;

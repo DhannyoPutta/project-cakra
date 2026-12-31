@@ -40,10 +40,10 @@ String fileOf(Step step, String result, String ending) {
   return ending.isEmpty ? name : '$name.$ending';
 }
 
-/// Everything but a table. Nothing for a folder.
+/// Everything but a table. Nothing for a folder, and nothing for data: the core gives only files that a step made.
 Give? giveOf(Server server, Step step, Result result) {
   final Result(:name, :type, :shows) = result;
-  if (shows == 'nothing') return null;
+  if (shows == 'nothing' || step.kind == 'data') return null;
   final isValue = type == 'value' || type == 'choice';
   final kind = switch (shows) { 'picture' => 'the picture', 'page' => 'the page', 'text' => isValue ? 'the value' : 'the text', _ => 'the file' };
   return Give(

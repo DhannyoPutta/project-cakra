@@ -96,6 +96,14 @@ void main() {
     expect(screen.toasts.said, 'This picture is broken.');
   });
 
+  testWidgets('what the core says is a sentence with a capital letter', (tester) async {
+    useFakeSystem();
+    final screen = Screen(step: 'chart', answer: (asked) => asked.path.contains('/file') ? throw const Refusal('gone', 'the file is gone') : usualAnswer(asked));
+    await showScreen(tester, screen);
+    await use(tester, 'Copy the picture, picture of chart');
+    expect(screen.toasts.said, 'The file is gone.');
+  });
+
   testWidgets('a value and a text are copied whole, without what only a terminal obeys', (tester) async {
     useFakeSystem(choice: '/x.txt');
     final copied = hearClipboard(), long = '\x1b[31mred\x1b[0m \x07and\tthen\n' * 30000;
@@ -136,6 +144,18 @@ void main() {
     await use(tester, 'Download the file, model of daily');
     expect(system.asked.last, 'file daily-model.bin');
     expect(system.saved['/m.bin'], [7]);
+  });
+
+  testWidgets('data that is no table has no signs, because the core gives none of it', (tester) async {
+    final screen = Screen(
+      state: having('sales', {'kind': 'data', 'file': 'data/photo.png', 'results': [result('picture', 'png', name: 'output')]}), step: 'sales',
+      answer: (asked) => asked.path.contains('/file') ? throw const Refusal('no_result', 'this step has no result yet') : usualAnswer(asked),
+    );
+    await showScreen(tester, screen);
+    await letGo(tester);
+    expect(find.text('this step has no result yet.'), findsOne);
+    expect(press('Copy the picture, output of sales'), findsNothing);
+    expect(press('Download the picture, output of sales'), findsNothing);
   });
 
   testWidgets('a table is copied and saved with the order and the filters that show', (tester) async {
