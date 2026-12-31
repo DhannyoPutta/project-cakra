@@ -24,6 +24,7 @@ mod bytes;
 mod json;
 mod lines;
 mod picture;
+mod strip;
 mod tree;
 
 /// How one moves through it.
@@ -71,7 +72,16 @@ struct Reader {
 }
 
 /// The first one that is sure has it.
-const READERS: &[Reader] = &[picture::READER, tree::READER, lines::READER, bytes::READER];
+const READERS: &[Reader] = &[
+    picture::READER,
+    strip::WAV,
+    // Its start is words, and it is not text.
+    strip::EDF,
+    strip::SIGNAL_NUMBERS,
+    tree::READER,
+    lines::READER,
+    bytes::READER,
+];
 
 /// Why there is no answer.
 #[derive(Debug, PartialEq, Eq)]
