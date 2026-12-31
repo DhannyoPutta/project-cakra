@@ -150,7 +150,7 @@ class _BoardState extends State<Board> {
     SliverList.list(children: [for (final one in top) Padding(key: one.key, padding: const EdgeInsets.only(bottom: Gaps.m), child: one)]),
     if (hasCards)
       SliverLayoutBuilder(builder: (context, room) => ListenableBuilder(listenable: desk.arranging, builder: (context, _) {
-        final least = desk.isBare || desk.arranging.isHidden ? lowest : max(lowest, leastOf(desk.arranging.areas).height);
+        final least = desk.isBare ? lowest : max(lowest, leastOf(desk.arranging.shown).height);
         return SliverToBoxAdapter(child: SizedBox(height: max(least, room.viewportMainAxisExtent - room.precedingScrollExtent), child: _flow()));
       })),
   ];

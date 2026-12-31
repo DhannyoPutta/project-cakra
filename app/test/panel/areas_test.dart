@@ -17,18 +17,18 @@ Goal beside(String what, String side) => (at: what, side: side);
 
 void main() {
   test('a tab goes next to an area or into its row, and what is empty goes away', () {
-    final next = moved(usual(), ['Code'], beside('Result', 'left'));
+    final next = moved(together(), ['Code'], beside('Result', 'left'));
     expect(drawn(next), '[# / [Code | Result Setup Output Why Story Scratchpad Views History Proposals Terminal]]');
     // It joins the row at its usual place.
     final both = moved(next, ['Setup'], into('Code'));
     expect(drawn(both), '[# / [Code Setup | Result Output Why Story Scratchpad Views History Proposals Terminal]]');
-    expect(drawn(moved(both, ['Code', 'Setup'], into('Why'))), drawn(usual()));
+    expect(drawn(moved(both, ['Code', 'Setup'], into('Why'))), drawn(together()));
     // Of the same way as the split around it, so it is one split.
     final below = moved(both, ['Terminal'], beside('cards', 'top'));
     expect(drawn(below), '[Terminal / # / [Code Setup | Result Output Why Story Scratchpad Views History Proposals]]');
     expect(below.sizes, [closeTo(1.2, 1e-9), closeTo(1.8, 1e-9), 2]);
     // All of them at once, as when the whole row is dragged.
-    expect(drawn(moved(usual(), tabs, beside('cards', 'right'))), '[# | ${tabs.join(' ')}]');
+    expect(drawn(moved(together(), tabs, beside('cards', 'right'))), '[# | ${tabs.join(' ')}]');
     // Nothing got lost in any of them.
     for (final part in [next, both, below]) {
       expect(part.tabs, unorderedEquals(tabs));
@@ -42,19 +42,19 @@ void main() {
     });
     expect(drawn(whole(old)), '[Code | # | Result Setup Output Why Story Scratchpad Views History Proposals Terminal]');
     expect(drawn(whole(Part.cards())), drawn(usual()));
-    final now = usual();
+    final now = together();
     expect(identical(whole(now), now), isTrue);
   });
 
   test('everything fills the room and nothing is too small to use', () {
-    final part = moved(usual(), ['Code'], beside('Result', 'left'));
+    final part = moved(together(), ['Code'], beside('Result', 'left'));
     final (:leaves, :edges) = laid(part, room);
     expect([for (final leaf in leaves) leaf.box], const [
       Rect.fromLTWH(0, 0, 1400, 420), Rect.fromLTWH(0, 432, 694, 280), Rect.fromLTWH(706, 432, 694, 280),
     ]);
     expect([for (final edge in edges) edge.box], const [Rect.fromLTWH(0, 420, 1400, 12), Rect.fromLTWH(694, 432, 12, 280)]);
     // Where there is little room, the least comes first.
-    final small = laid(usual(), const Rect.fromLTWH(0, 0, 1400, 296));
+    final small = laid(together(), const Rect.fromLTWH(0, 0, 1400, 296));
     expect([for (final leaf in small.leaves) leaf.box.height], [172, 112]);
     final tiny = laid(part, const Rect.fromLTWH(0, 0, 300, 200));
     expect(tiny.leaves.every((leaf) => leaf.box.width > 100 && leaf.box.height > 60 && leaf.box.right <= 300), isTrue);
@@ -62,7 +62,7 @@ void main() {
   });
 
   test('a line moves only what is on both sides of it', () {
-    final part = moved(moved(usual(), ['Code'], beside('Result', 'left')), ['Terminal'], beside('Result', 'right'));
+    final part = moved(moved(together(), ['Code'], beside('Result', 'left')), ['Terminal'], beside('Result', 'right'));
     expect(drawn(part), '[# / [Code | Result Setup Output Why Story Scratchpad Views History Proposals | Terminal]]');
     List<double> widths(Part part) => [for (final leaf in laid(part, room).leaves.skip(1)) leaf.box.width];
     expect(widths(part), [688, 344, 344]);
@@ -72,14 +72,14 @@ void main() {
     expect(widths(resized(part, first, 5000, room)), [812, 220, 344]);
     // And back, the way it was at first.
     expect(widths(evened(other, laid(other, room).edges[1], room)), [516, 516, 344]);
-    final low = resized(usual(), laid(usual(), room).edges[0], 200, room);
+    final low = resized(together(), laid(together(), room).edges[0], 200, room);
     expect(laid(low, room).leaves[0].box.height, 200);
     final again = evened(low, laid(low, room).edges[0], room);
     expect(laid(again, room).leaves[0].box.height, 420);
   });
 
   test('where the pointer is decides where a tab goes', () {
-    final now = laid(moved(usual(), ['Code', 'Setup'], beside('Result', 'left')), room);
+    final now = laid(moved(together(), ['Code', 'Setup'], beside('Result', 'left')), room);
     ({Goal goal, Rect box})? goal(double x, double y, [List<String> tabs = const ['Code']]) => goalAt(now, tabs, Offset(x, y));
     // Into the row, and into the middle of an area.
     expect(goal(720, 440)!.goal, into('Result'));
@@ -142,19 +142,98 @@ void main() {
   });
 
   test('a hidden room has only the row, and a question stands in the largest area', () {
-    final hidden = laidHidden(room);
-    expect([for (final leaf in hidden.leaves) leaf.box], const [Rect.fromLTWH(0, 0, 1400, 662), Rect.fromLTWH(0, 674, 1400, 38)]);
-    expect((hidden.leaves[0].tabs, hidden.leaves[1].tabs), (null, tabs));
-    final part = moved(usual(), ['Code'], beside('Result', 'left')), first = laid(part, room);
+    final hidden = laid(folding(together(), (_) => true), room);
+    expect([for (final leaf in hidden.leaves) (leaf.box, leaf.fold)], const [(Rect.fromLTWH(0, 0, 1400, 662), null), (Rect.fromLTWH(0, 674, 1400, 38), 'row')]);
+    expect(hidden.leaves[1].tabs, tabs);
+    expect((hidden.leaves[0].tabs, largestOf(hidden)), (null, null));
+    final part = moved(together(), ['Code'], beside('Result', 'left')), first = laid(part, room);
     expect(largestOf(first)!.tabs, ['Code']);
     expect(largestOf(laid(resized(part, first.edges[1], 300, room), room))!.tabs, isNot(['Code']));
   });
 
   test('everything can be put back unless only the sizes are other ones', () {
-    expect(isUsual(resized(usual(), laid(usual(), room).edges[0], 200, room)), isTrue);
+    final wider = resized(usual(), laid(usual(), room).edges[0], 400, room);
+    expect((isUsual(wider), laid(wider, room).leaves[0].box.width), (true, 400.0));
     expect(isUsual(moved(usual(), ['Code'], beside('Result', 'left'))), isFalse);
-    expect(isUsual(moved(usual(), tabs, beside('cards', 'right'))), isFalse);
+    expect(isUsual(together()), isFalse);
+    // A line goes back to where it is in this one, not only to a share.
+    final back = laid(evened(wider, laid(wider, room).edges[0], room), room), first = laid(usual(), room);
+    expect(back.leaves[0].box.width, closeTo(first.leaves[0].box.width, 1));
     expect([goalWords(into('Why')), goalWords(beside('Why', 'top'))], ['Together with Why', 'Above']);
+  });
+
+  test('what is folded is only a strip, and opens as large as it was', () {
+    Part fold(Part part, String tab, {bool isFolded = true}) => folding(part, (leaf) => leaf.tabs.contains(tab) ? isFolded : leaf.isFolded);
+    List<(String?, String, double)> across(Part part) => [for (final leaf in laid(part, room).leaves) (leaf.fold, leaf.side, leaf.box.width)];
+    final open = usual(), wide = [for (final leaf in laid(open, room).leaves) leaf.box.width];
+    expect(across(open), [(null, 'left', wide[0]), (null, 'top', wide[1]), ('row', 'bottom', wide[1]), (null, 'right', wide[3])]);
+    final folded = fold(open, 'History');
+    expect(across(folded).first, ('rail', 'left', 38.0));
+    // The other two share what is free as before, and only the line between them can be moved.
+    expect(laid(folded, room).edges.map((edge) => (edge.path.length, edge.after)), [(0, 1)]);
+    final other = resized(folded, laid(folded, room).edges.single, 700, room);
+    expect(across(other)[1].$3, 700);
+    final again = laid(fold(other, 'History', isFolded: false), room).leaves;
+    expect(again[0].box.width, closeTo(wide[0], 12), reason: 'it is as wide as it was');
+    expect([for (final leaf in again) leaf.box.right].last, room.right);
+    // All of them, also those that share one place beside the cards.
+    final both = folding(moved(together(), ['Code'], beside('Result', 'left')), (_) => true), strips = laid(both, room).leaves;
+    expect([for (final leaf in strips) leaf.fold], [null, 'row', 'row']);
+    expect([for (final leaf in strips.skip(1)) leaf.box.height], [38, 38]);
+    expect((both.isAllFolded, tabsFolded(both).length, leastOf(both).height), (true, tabs.length, 172 + gap + 38));
+    // What moves into it opens it, and what moves away does not.
+    expect(tabsFolded(moved(folded, ['Code'], into('Views'))), ['Scratchpad', 'Terminal']);
+    expect(tabsFolded(moved(folded, ['Views'], into('Code'))), ['History', 'Proposals', 'Scratchpad', 'Terminal']);
+    expect(Part(folded.json).isFolded, isFalse);
+  });
+
+  test('the tabs on a side are those beside the cards, however they stand there', () {
+    expect([for (final side in sides) tabsAt(usual(), side).length], [3, 6, 0, 2]);
+    final part = moved(together(), ['Code'], beside('Result', 'left'));
+    expect([for (final side in sides) tabsAt(part, side).length], [0, 0, 0, 11]);
+  });
+
+  test('with little room, the left side folds first, and what was opened last stays', () {
+    List<String> folded(double wide, [String? last]) => tabsFolded(fitting(usual(), Rect.fromLTWH(0, 0, wide, 700), last));
+    const below = ['Scratchpad', 'Terminal'], left = ['Views', 'History', 'Proposals'];
+    expect(folded(1400), below);
+    expect(folded(900), [...left, ...below]);
+    expect(folded(700), [...left, ...below, ...ofStep]);
+    expect(folded(700, 'Result'), [...left, ...below]);
+    expect(folded(700, 'Views'), [...below, ...ofStep]);
+  });
+
+  test('whoever never moved anything gets the new places, and nobody else', () {
+    Part of(Part areas, {bool isHidden = false}) => Arranging(madeUp((_) => null).$2, Arrangement.of(areas, isHidden: isHidden)).areas;
+    expect(drawn(of(together())), drawn(usual()));
+    expect(drawn(of(together(), isHidden: true)), drawn(together()));
+    final own = resized(together(), laid(together(), room).edges.single, 300, room);
+    expect(drawn(of(own)), drawn(together()));
+  });
+
+  test('one that opens comes alone, and the key brings all of them back', () {
+    final arranging = Arranging(madeUp((_) => null).$2, Arrangement.of(usual(), isHidden: false));
+    addTearDown(arranging.dispose);
+    List<String> open() => [for (final leaf in arranging.shown.leaves) if (!leaf.isCards && !leaf.isFolded) leaf.tabs.first];
+    expect(open(), ['Views', 'Result']);
+    arranging.turnAll();
+    expect(open(), isEmpty);
+    arranging.turnAll();
+    expect(open(), ['Views', 'Result']);
+    arranging
+      ..turnAll()
+      ..show('Terminal');
+    expect(open(), ['Scratchpad']);
+    expect(arranging.isHidden, isFalse);
+    arranging.turnSide('right', arranging.shown);
+    expect(open(), ['Scratchpad', 'Result']);
+    arranging.turnSide('right', arranging.shown);
+    arranging.fold('Terminal', isFolded: true);
+    expect(open(), isEmpty);
+    // Each of them was folded by itself, so there is nothing to bring back but all.
+    arranging.turnAll();
+    expect(open(), ['Views', 'Scratchpad', 'Result']);
+    expect(arranging.turnSide('top', arranging.shown), isFalse);
   });
 
   testWidgets('the areas are kept once nobody moves them any more', (tester) async {
@@ -165,7 +244,7 @@ void main() {
     expect((door.asked.length, drawn(arranging.areas)), (0, drawn(usual())));
     arranging.isHidden = true;
     await tester.pump(const Duration(milliseconds: 200));
-    arranging.areas = moved(usual(), ['Code'], beside('Result', 'left'));
+    arranging.areas = moved(together(), ['Code'], beside('Result', 'left'));
     await tester.pump(const Duration(milliseconds: 200));
     expect((door.asked.length, ear.times), (0, 2));
     await tester.pump(const Duration(milliseconds: 200));

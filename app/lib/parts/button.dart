@@ -103,13 +103,16 @@ class Button extends StatelessWidget {
 class SignButton extends StatelessWidget {
   const SignButton({
     super.key, required this.words, required this.sign, required this.onPress, this.about, this.isLow = false, this.isOff = false, this.isOpen, this.isOn,
-    this.isFirst = false, this.focus, this.isBare = false, this.ring = Shapes.focus,
+    this.isFirst = false, this.focus, this.isBare = false, this.ring = Shapes.focus, this.solid,
   });
 
   /// How far the ring of the keyboard is from its edge.
   final double ring;
 
   final String words, sign;
+
+  /// The part of the sign that is filled.
+  final String? solid;
   final VoidCallback? onPress;
 
   /// For screen readers, where the words do not say what it is about.
@@ -134,7 +137,10 @@ class SignButton extends StatelessWidget {
           color: isOff ? (isBare ? null : colours.off) : isPressed ? colours.target : isActive ? colours.hover : null,
           borderRadius: BorderRadius.circular(Shapes.roundButton),
         ),
-        child: Shape(sign, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
+        child: Stack(children: [
+          for (final (part, isSolid) in [(sign, false), if (solid case final solid?) (solid, true)])
+            Shape(part, isSolid: isSolid, colour: isOff ? colours.onOff : isPressed ? colours.medium : isActive ? colours.text : colours.soft),
+        ]),
       );
     },
   );

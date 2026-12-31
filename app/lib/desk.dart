@@ -316,11 +316,9 @@ class Desk extends Teller {
     tell();
   }
 
-  void _unhide() => arranging.isHidden = false;
-
   /// Opens a tab of the project, also if the panel is hidden.
   void showOfProject(String tab) {
-    _unhide();
+    arranging.show(tab);
     pick(tab, tabsWith(arranging.areas, tab));
   }
 
@@ -332,7 +330,7 @@ class Desk extends Teller {
   }
 
   void showTab(String name, String tab) {
-    _unhide();
+    arranging.show(tab);
     open(name, tab);
   }
 
