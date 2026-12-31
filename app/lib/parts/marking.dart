@@ -6,6 +6,7 @@ import 'dart:math';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
@@ -117,6 +118,22 @@ class _InLinesState extends State<InLines> {
 /// Flutter copies all texts without anything between them. Here what stands below begins a new line, and what
 /// stands beside is a word of its own.
 class _Lines extends StaticSelectionContainerDelegate {
+  _Lines() {
+    addListener(_askForFrame);
+  }
+
+  /// Words tell what is around them that they are there, and that waits for the next frame. Flutter does not ask for
+  /// one, so on a screen that stands still nothing could be marked at first.
+  static void _askForFrame() {
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void add(Selectable selectable) {
+    super.add(selectable);
+    _askForFrame();
+  }
+
   @override
   SelectedContent? getSelectedContent() {
     final all = StringBuffer();
@@ -124,7 +141,8 @@ class _Lines extends StaticSelectionContainerDelegate {
     for (final one in selectables) {
       final text = one.getSelectedContent()?.plainText;
       if (text == null || text.isEmpty) continue;
-      final boxes = one.boundingBoxes, at = MatrixUtils.transformRect(one.getTransformTo(null), boxes.isEmpty ? Rect.zero : boxes.reduce((a, b) => a.expandToInclude(b)));
+      final boxes = one.boundingBoxes, box = boxes.isEmpty ? Rect.zero : boxes.reduce((a, b) => a.expandToInclude(b));
+      final at = MatrixUtils.transformRect(one.getTransformTo(null), box);
       if (before != null) all.write(at.center.dy > before.bottom || at.top > before.center.dy ? '\n' : ' ');
       all.write(text.replaceAll(_apart, ''));
       before = at;

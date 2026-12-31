@@ -69,6 +69,8 @@ void main() {
 
   testWidgets('the right button has a menu to copy what is marked', (tester) async {
     await show(tester, Scrolled.one(isText: true, const Text('one two')), size: const Size(500, 400));
+    // As in the app, which draws until nothing more is asked for.
+    await tester.pumpAndSettle();
     await tester.tapAt(tester.getCenter(find.text('one two')), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
     await tester.pump();
     expect(find.text('Select all'), findsOneWidget);

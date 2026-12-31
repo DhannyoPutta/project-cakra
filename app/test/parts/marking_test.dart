@@ -42,6 +42,25 @@ void main() {
     expect(copied(), 'run');
   }, variant: TargetPlatformVariant.desktop());
 
+  for (final (within, depth) in [('alone', 0), ('in one more', 1), ('in two more', 2), ('in three more', 3)]) {
+    testWidgets('on a screen that stands still they can be marked at once, $within', (tester) async {
+      Widget words = const Text('one two');
+      for (var i = 0; i < depth; i++) {
+        words = InLines(child: words);
+      }
+      await show(tester, const SizedBox());
+      await tester.pumpAndSettle();
+      await show(tester, Marking(child: words));
+      // Only what somebody asked for is drawn, as in the app.
+      while (tester.binding.hasScheduledFrame) {
+        await tester.pump();
+      }
+      await tester.tapAt(tester.getTopLeft(find.text('one two')) + const Offset(5, 5), kind: PointerDeviceKind.mouse, buttons: kSecondaryButton);
+      await tester.pump();
+      expect(find.text('Select all'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
   testWidgets('a button among them is pressed also if the hand moves a bit, and its words are not copied', (tester) async {
     final copied = clipboard(tester);
     var pressed = 0;
