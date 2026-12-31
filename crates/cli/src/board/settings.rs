@@ -7,6 +7,9 @@
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::Path;
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
 
 use cakrawala_engine::settings::{self, Change};
 use serde::{Deserialize, Deserializer};
@@ -51,22 +54,35 @@ fn also_null<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>
     Option::deserialize(from).map(Some)
 }
 
-/// Answers each line until the input ends.
-pub fn answer(mut input: impl BufRead, tabs: &Tabs) {
-    let mut line = Vec::new();
+/// How long what was asked last may take when the input ends.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Answers each line until the input ends. The answers have a thread of their own, because
+/// a disk that does not answer must not hide that nobody is there any more.
+pub fn answer(mut input: impl BufRead, tabs: &Arc<Tabs>) {
+    let (send, lines) = mpsc::channel::<Vec<u8>>();
+    let (done, is_done) = mpsc::channel::<()>();
+    let tabs = Arc::clone(tabs);
+    thread::spawn(move || {
+        let _done = done;
+        for line in lines {
+            show::say(&said(&line, &tabs).to_string());
+        }
+    });
     loop {
-        line.clear();
+        let mut line = Vec::new();
         match input.by_ref().take(LONGEST).read_until(b'\n', &mut line) {
-            Ok(0) => return,
+            Ok(0) => break,
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
+            Err(_) => break,
         }
-        if line.trim_ascii().is_empty() {
-            continue;
+        if !line.trim_ascii().is_empty() && send.send(line).is_err() {
+            break;
         }
-        show::say(&said(&line, tabs).to_string());
     }
+    drop(send);
+    let _ = is_done.recv_timeout(PATIENCE);
 }
 
 fn said(line: &[u8], tabs: &Tabs) -> Value {
@@ -120,6 +136,13 @@ fn write(home: &Path, text: &str) -> Result<(), String> {
     let problem = |error: io::Error| format!("could not write {}: {error}", file.display());
     fs::create_dir_all(home).map_err(problem)?;
     // Some keep such files elsewhere, with a link to them. The link stays.
-    let real = file.canonicalize().unwrap_or_else(|_| file.clone());
+    let real = match file.canonicalize() {
+        Ok(real) => real,
+        Err(_) if file.is_symlink() => {
+            let file = file.display();
+            return Err(format!("{file} is a link to a file that is not there"));
+        }
+        Err(_) => file.clone(),
+    };
     replace(real.parent().unwrap_or(home), &real, text).map_err(problem)
 }

@@ -3133,6 +3133,75 @@ fn an_app_reads_and_changes_the_settings() {
     );
 }
 
+/// Some keep such files in a folder that is not always there. Their limits come back with it.
+#[cfg(unix)]
+#[test]
+fn a_link_to_settings_that_are_not_there_stays() {
+    let demo = small();
+    let file = demo.home.path().join("settings.toml");
+    std::os::unix::fs::symlink(demo.home.path().join("away/settings.toml"), &file).expect("link");
+    let (_child, mut ask, _) = app(&demo);
+    let said = ask(json!({ "id": 1, "settings": { "time": "2 h" } }));
+    let why = said["problem"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("settings.toml") && why.contains("link"),
+        "{said}"
+    );
+    assert!(file.is_symlink());
+}
+
+/// Whoever closes the input is gone, also when an answer about the settings takes long.
+#[cfg(unix)]
+#[test]
+fn the_end_of_the_input_is_heard_while_the_settings_cannot_be_read() {
+    let demo = small();
+    let (mut child, _) = {
+        let folder = demo.folder.path().to_str().expect("text").to_owned();
+        let mut command = command(&demo, &["board", "--launcher", &folder], false);
+        let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
+        let mut said = std::io::BufReader::new(child.stdout.take().expect("output"));
+        said.read_line(&mut String::new()).expect("a line");
+        let file = demo.home.path().join("settings.toml");
+        // Whoever reads that waits until somebody writes there.
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.expect("start").success());
+        let mut input = child.stdin.take().expect("input");
+        writeln!(input, "{}", json!({ "id": 1, "settings": {} })).expect("ask");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        (child, said)
+    };
+    let since = std::time::Instant::now();
+    while child.try_wait().expect("look").is_none() {
+        if since.elapsed() > LONG {
+            child.kill().expect("end");
+            panic!("it goes on without anybody");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// An app can close as soon as it said what to change.
+#[test]
+fn what_was_asked_last_still_counts_when_the_input_ends() {
+    let demo = small();
+    let folder = demo.folder.path().to_str().expect("text").to_owned();
+    let mut command = command(&demo, &["board", "--launcher", &folder], false);
+    let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
+    let mut said = std::io::BufReader::new(child.stdout.take().expect("output"));
+    said.read_line(&mut String::new()).expect("a line");
+    let mut input = child.stdin.take().expect("input");
+    writeln!(
+        input,
+        "{}",
+        json!({ "id": 1, "settings": { "time": "2 h" } })
+    )
+    .expect("ask");
+    drop(input);
+    child.wait().expect("an end");
+    let text = std::fs::read_to_string(demo.home.path().join("settings.toml"));
+    assert!(text.expect("the file").contains("2 h"));
+}
+
 /// Asks the core of an app, and gives the whole answer.
 fn call(said: &Value, line: &str, body: &Value) -> String {
     let host = said["address"].as_str().expect("an address");
