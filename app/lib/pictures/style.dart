@@ -36,6 +36,15 @@ class Turn {
   bool get isFlat => !size.isFinite || size < 1e-12 || ![a, b, c, d, e, f].every((one) => one.isFinite);
   Float64List get matrix => Float64List.fromList([a, b, 0, 0, c, d, 0, 0, 0, 0, 1, 0, e, f, 0, 1]);
 
+  /// The upright place around `rect` after it.
+  Rect around(Rect rect) {
+    final center = rect.center, wide = rect.width / 2, high = rect.height / 2;
+    return Rect.fromCenter(
+      center: Offset(a * center.dx + c * center.dy + e, b * center.dx + d * center.dy + f),
+      width: 2 * (a.abs() * wide + c.abs() * high), height: 2 * (b.abs() * wide + d.abs() * high),
+    );
+  }
+
   static final _one = RegExp(r'(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)');
 
   static Turn read(String? text) {
