@@ -78,6 +78,11 @@ const PIECE: usize = 64 * 1024;
 /// So many pieces of a table that is saved can wait.
 const WAITING: usize = 16;
 
+/// So often the engine looks whether there is room for another one, before it gives up on whoever
+/// takes none. That is at least two minutes.
+const TRIES: usize = 60_000;
+const BETWEEN: Duration = Duration::from_millis(2);
+
 /// The page of `crates/cli/page`, built with `just page`, and the fingerprints of its script
 /// and styles. A browser runs nothing else, also if a text could ever get in as HTML.
 const PAGE: &str = include_str!("../../page/dist/page.html");
@@ -1002,7 +1007,11 @@ async fn csv(
     let wanted = body(given)?;
     let past = wanted.past;
     here.first_look().await;
-    let place = Arc::clone(&here.board.saving).acquire_owned().await;
+    // One that was just given up can need a moment to end.
+    let place = Arc::clone(&here.board.saving).acquire_owned();
+    let place = tokio::time::timeout(LOOK_AGAIN * 5, place).await;
+    let busy = "Two tables are being saved already. Try again when one of them is there.";
+    let place = place.map_err(|_| conflict("busy", busy))?;
     let gone = |_| conflict("trouble", "Cakrawala is closing");
     let asked = Asked(Arc::default());
     let stop = Arc::clone(&asked.0);
@@ -1055,25 +1064,25 @@ async fn csv(
     Ok(answer)
 }
 
-/// Waits until there is room for it, but not for somebody who is gone.
+/// Waits until there is room for it, but not for somebody who is gone or takes nothing any more.
 fn hand_over(
     send: &mpsc::Sender<Result<parts::Piece, No>>,
     mut piece: Result<parts::Piece, No>,
     session: &Session,
     stop: &AtomicBool,
 ) {
-    while let Err(error) = send.try_send(piece) {
-        let TrySendError::Full(again) = error else {
-            stop.store(true, Ordering::SeqCst);
-            return;
+    for _ in 0..TRIES {
+        piece = match send.try_send(piece) {
+            Ok(()) => return,
+            Err(TrySendError::Full(again)) => again,
+            Err(TrySendError::Closed(_)) => break,
         };
         if stop.load(Ordering::SeqCst) || session.is_over.load(Ordering::SeqCst) {
-            stop.store(true, Ordering::SeqCst);
-            return;
+            break;
         }
-        piece = again;
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::sleep(BETWEEN);
     }
+    stop.store(true, Ordering::SeqCst);
 }
 
 async fn values(

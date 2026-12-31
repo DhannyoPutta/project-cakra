@@ -29,6 +29,11 @@ fn limits_of(memory: Option<u64>, room: Option<u64>) -> Limits {
     }
 }
 
+/// What can be written there until only what runs leave free is left.
+pub(crate) fn to_spare(place: &Path) -> Option<u64> {
+    room(place).map(|room| room - ROOM.min(room / 2))
+}
+
 /// The bytes that the user can still write to the disk with this file or folder.
 #[cfg(unix)]
 pub(crate) fn room(place: &Path) -> Option<u64> {
