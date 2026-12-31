@@ -16,6 +16,9 @@ use crate::run::{Failure, Source};
 /// So many bytes go out at once. The last row of a part can make it longer.
 const PART: usize = 64 * 1024;
 
+/// No piece is longer, also if one row is. Whoever waits for them counts them and not their length.
+const LONGEST_PART: usize = 1024 * 1024;
+
 /// So many threads read at most.
 const THREADS: usize = 4;
 
@@ -139,14 +142,22 @@ fn write_all(wanted: &Writing, part: &mut dyn FnMut(String)) -> Result<Written, 
             written.rows += 1;
             if text.len() >= PART {
                 sent += text.len();
-                part(std::mem::take(&mut text));
+                pass_on(std::mem::take(&mut text), part);
             }
         }
     }
     if !text.is_empty() {
-        part(text);
+        pass_on(text, part);
     }
     Ok(written)
+}
+
+fn pass_on(mut text: String, part: &mut dyn FnMut(String)) {
+    while text.len() > LONGEST_PART {
+        let rest = text.split_off(text.floor_char_boundary(LONGEST_PART));
+        part(std::mem::replace(&mut text, rest));
+    }
+    part(text);
 }
 
 impl Form {
@@ -190,6 +201,19 @@ impl Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only so many pieces wait on their way, and this says how much that is.
+    #[test]
+    fn a_row_with_a_very_long_text_goes_on_in_pieces() {
+        let text = format!("a{}", "é".repeat(LONGEST_PART));
+        let mut all = Vec::new();
+        pass_on(text.clone(), &mut |piece| all.push(piece));
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|piece| piece.len() <= LONGEST_PART));
+        assert_eq!(all.concat(), text);
+        pass_on("short".to_owned(), &mut |piece| all = vec![piece]);
+        assert_eq!(all, ["short"]);
+    }
 
     #[test]
     fn what_does_not_fit_is_said_plainly() {
