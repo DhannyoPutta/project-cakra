@@ -444,3 +444,52 @@ fn a_third_table_at_once_is_refused_and_not_kept_waiting() {
         assert!(Instant::now() < until, "nobody gave the place back");
     }
 }
+
+/// The core ends what it does first. Otherwise as much as the whole table would stay on the disk.
+#[cfg(unix)]
+#[test]
+fn a_table_that_is_sorted_leaves_nothing_when_the_board_ends() {
+    use nix::sys::signal::{Signal, kill};
+    let demo = shops();
+    let mut board = Board::start(&demo, true);
+    board.run(&json!({ "step": "large" }));
+    let drafts = demo.folder.path().join(".cakrawala/drafts");
+    let left = || std::fs::read_dir(&drafts).map_or(0, Iterator::count);
+    assert_eq!(left(), 0);
+    let sift = json!({ "sort": { "column": "c", "down": true } });
+    let body = json!({ "sift": sift, "knows": true });
+    std::thread::scope(|scope| {
+        let board = &board;
+        scope.spawn(|| {
+            board.post_and_leave("/api/at/1/steps/large/csv", &body, Duration::from_secs(2));
+        });
+        let since = Instant::now();
+        while left() == 0 {
+            assert!(since.elapsed() < Duration::from_secs(20), "it never began");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let core = nix::unistd::Pid::from_raw(board.child.id().cast_signed());
+        kill(core, Signal::SIGINT).expect("end");
+    });
+    board.child.wait().expect("an end");
+    assert_eq!(left(), 0, "it is still there");
+}
+
+/// The engine is through with it, so it is in nobody's way. How much the system itself holds for
+/// somebody who does not read differs, and these sizes are for Linux.
+#[cfg(target_os = "linux")]
+#[test]
+fn who_takes_nothing_of_a_ready_table_holds_no_place() {
+    let demo = shops();
+    let board = Board::start(&demo, true);
+    board.run(&json!({ "step": "large" }));
+    let path = "/api/at/1/steps/large/csv";
+    let few = json!({ "sift": { "filters": [{ "column": "c", "to": "0" }] }, "knows": true });
+    for to in [440_000, 470_000] {
+        let sift = json!({ "filters": [{ "column": "c", "to": to.to_string() }] });
+        let body = json!({ "sift": sift, "knows": true });
+        let _held = [(); 2].map(|()| board.post_and_hold(path, &body));
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(board.post(path, &few).status, 200, "{to}");
+    }
+}

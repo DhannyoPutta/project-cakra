@@ -27,8 +27,8 @@ use cakrawala_engine::views;
 use futures_util::{Stream, StreamExt, stream};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::areas::Arrangement;
 use super::door::{self, Door, OF_A_RESULT, OF_THE_BOARD, RESULTS};
@@ -968,6 +968,7 @@ async fn copied(
     let past = wanted.past;
     let read = move |session: &Session, stop: &AtomicBool| {
         past::scene(session, past, |scene| {
+            let _gives = session.gives()?;
             parts::copied(scene, &step, wanted, stop)
         })
     };
@@ -979,8 +980,6 @@ struct Saving {
     pieces: mpsc::Receiver<Result<parts::Piece, No>>,
     session: Arc<Session>,
     asked: Asked,
-    /// The next one can begin when this one is through.
-    _place: OwnedSemaphorePermit,
 }
 
 impl Saving {
@@ -1012,7 +1011,7 @@ async fn csv(
     let place = tokio::time::timeout(LOOK_AGAIN * 5, place).await;
     let busy = "Two tables are being saved already. Try again when one of them is there.";
     let place = place.map_err(|_| conflict("busy", busy))?;
-    let gone = |_| conflict("trouble", "Cakrawala is closing");
+    let place = place.map_err(|_| conflict("trouble", "Cakrawala is closing"))?;
     let asked = Asked(Arc::default());
     let stop = Arc::clone(&asked.0);
     let (send, pieces) = mpsc::channel(WAITING);
@@ -1020,12 +1019,15 @@ async fn csv(
         pieces,
         session: Arc::clone(&here.session),
         asked,
-        _place: place.map_err(gone)?,
     };
     let session = Arc::clone(&here.session);
     tokio::task::spawn_blocking(move || {
+        // The next one can begin when the engine is through with this one, also if somebody
+        // still holds the last pieces.
+        let _place = place;
         let mut tell = |piece| hand_over(&send, Ok(piece), &session, &stop);
         let done = past::scene(&session, past, |scene| {
+            let _gives = session.gives()?;
             parts::csv(scene, &step, wanted, &stop, &mut tell)
         });
         // Nothing after the last piece is the good end, as an empty text.

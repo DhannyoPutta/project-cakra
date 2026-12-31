@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -55,12 +55,22 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// When light SQL that could not start is tried again.
 const LATER: Duration = Duration::from_secs(5);
 
+struct Gives<'a>(&'a AtomicUsize);
+
+impl Drop for Gives<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct Session {
     pub folder: PathBuf,
     pub engine: Duck,
     pub terminal: Arc<Terminal>,
     pub tries: Tries,
     now: Mutex<Now>,
+    /// How many tables are saved or copied now.
+    giving: AtomicUsize,
     /// Says that something changed, but not what.
     news: watch::Sender<()>,
     /// Whether its tab is closed. Then nothing starts by itself.
@@ -354,6 +364,7 @@ impl Session {
             tries: Tries::default(),
             now: Mutex::new(now),
             news,
+            giving: AtomicUsize::new(0),
             is_quiet: AtomicBool::new(false),
             looking: Mutex::default(),
             reading: Mutex::default(),
@@ -985,6 +996,17 @@ impl Session {
         })
     }
 
+    /// Whoever saves or copies a table holds this until the engine is through with it.
+    pub fn gives(&self) -> Result<impl Drop + use<'_>, No> {
+        self.giving.fetch_add(1, Ordering::SeqCst);
+        let gives = Gives(&self.giving);
+        // `leave` first says that it is over, and then looks how many there are.
+        match self.is_over.load(Ordering::SeqCst) {
+            true => Err(conflict("trouble", "Cakrawala is closing")),
+            false => Ok(gives),
+        }
+    }
+
     /// Ends everything, and lets nothing start any more.
     pub fn leave(&self) {
         self.is_over.store(true, Ordering::SeqCst);
@@ -992,7 +1014,9 @@ impl Session {
         self.tries.stop();
         self.terminal.end();
         let until = Instant::now() + PATIENCE;
-        let works = || lock(&self.now).run.is_some() || self.tries.is_working();
+        // One that is sorted has files of its own on the disk, and deletes them at its end.
+        let gives = || self.giving.load(Ordering::SeqCst) > 0;
+        let works = || lock(&self.now).run.is_some() || self.tries.is_working() || gives();
         while works() && Instant::now() < until {
             thread::sleep(Duration::from_millis(20));
         }
@@ -1080,6 +1104,7 @@ impl Session {
             && now.last.asks.is_null()
             && !now.last.is_untold
             && !self.tries.is_running()
+            && self.giving.load(Ordering::SeqCst) == 0
             && self.terminal.end_if_idle();
         if is_idle {
             self.is_over.store(true, Ordering::SeqCst);
