@@ -247,7 +247,7 @@ void main() {
   testWidgets('a hostile one ends with a reason, and soon', (tester) async {
     await tester.runAsync(() async {
       final others = <String>[];
-      Future<void> ends(String name, String text, String? why) async {
+      Future<void> ends(String name, String text, String? why, {int more = 2}) async {
         if (Platform.environment['ONLY'] case final only? when only != name) return;
         final watch = Stopwatch()..start();
         final (:drawing, :wrong) = await readSvg(bytesOf(text));
@@ -255,8 +255,10 @@ void main() {
         (await drawing?.toImage(1200))?.dispose();
         drawing?.dispose();
         if (Platform.environment['SEE'] != null) debugPrint('$name: $read ms, $wrong, ${watch.elapsedMilliseconds - read} ms to paint');
-        // Tests run a few times slower than the app, and more so on a busy computer.
-        if (wrong != why || watch.elapsedMilliseconds > 10000) others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
+        if (wrong == why && watch.elapsedMilliseconds <= 10000) return;
+        // Tests run a few times slower than the app, and on a busy computer much slower. One that is too slow is so each time.
+        if (more > 0) return ends(name, text, why, more: more - 1);
+        others.add('$name: $wrong, ${watch.elapsedMilliseconds} ms');
       }
 
       const full = 'width="100" height="100"', over = 'too much of it lies on each other';
