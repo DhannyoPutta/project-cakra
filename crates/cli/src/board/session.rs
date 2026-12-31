@@ -596,6 +596,19 @@ impl Session {
         wires::forget(&self.folder, |wire| wire.is_at(card))
     }
 
+    /// The colours of wires that do not lead to this chart any more.
+    fn forget_gone(&self, chart: &str) {
+        let seen = self.seen();
+        let Some(project) = seen.as_ref().and_then(|seen| seen.project.as_ref()) else {
+            return;
+        };
+        let all = all_wires::all(project);
+        let gone = |wire: &Wire| wire.to == chart && !all.contains(wire);
+        if let Err(message) = wires::forget(&self.folder, gone) {
+            warn(&plain(&message));
+        }
+    }
+
     /// Does something with the files while nobody else changes them through the board.
     pub fn alone<T>(&self, change: impl FnOnce() -> T) -> T {
         let _alone = lock(&self.editing);
@@ -765,7 +778,10 @@ impl Session {
                 // Without one of its own, it must not get the one of an earlier chart.
                 charts::Change::Add { .. } => place.clone(),
                 charts::Change::Delete { .. } => None,
-                charts::Change::Set { .. } => return Ok(chart),
+                charts::Change::Set { .. } => {
+                    self.forget_gone(&charts::card_of(&chart));
+                    return Ok(chart);
+                }
             };
             let card = charts::card_of(&chart);
             let colours = self.forget_colours(&card);
@@ -894,18 +910,17 @@ impl Session {
     /// Gives a wire a colour, or lets it look as usual again. Gives what `placed` is in every state
     /// that has it.
     pub fn colour_wire(&self, wire: &Wire, colour: Option<Colour>) -> Result<u64, No> {
-        let seen = self.seen();
-        let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
-        let (seen, project) = seen
-            .as_ref()
-            .zip(project)
-            .ok_or_else(|| conflict("mistakes", "the project has mistakes"))?;
-        if !all_wires::all(project).contains(wire) {
+        let _alone = lock(&self.placing);
+        // What was seen last can be from before a change. A colour for a wire that just went would
+        // be in the way when it comes back.
+        let project = project::load_without_data(&self.folder);
+        let project = project.map_err(|_| conflict("mistakes", "the project has mistakes"))?;
+        let all = all_wires::all(&project);
+        if !all.contains(wire) {
             return Err(conflict("no_wire", "This wire is not there any more."));
         }
-        let _alone = lock(&self.placing);
         let written = wires::colour(&self.folder, wire, colour);
-        let colours = self.colours(seen);
+        let colours = wires::read(&self.folder, all);
         let mut placed = 0;
         self.change(true, |now| {
             now.colours = colours;

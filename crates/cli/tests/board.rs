@@ -1413,6 +1413,52 @@ fn colours_follow_what_somebody_changes_on_the_board() {
     assert_eq!(coloured(&state), ["best chart-sum pink", "one best teal"]);
 }
 
+/// The board looks at the project only now and then, but a click can come right after a change.
+#[test]
+fn a_colour_for_a_wire_that_just_went_is_refused_and_everything_can_come_back() {
+    let demo = ways();
+    let board = Board::start(&demo, false);
+    until_seen(&board, "the chart", |state| {
+        state["charts"].as_array().map(Vec::len) == Some(1) && state["steps"].is_array()
+    });
+    let gone = into("two", "b", Some("rows"));
+    assert_eq!(colour(&board, &gone, Some("teal")).status, 200);
+    let from = json!({ "step": "two", "result": "output" });
+    let cut = json!({ "do": "disconnect", "step": "b", "input": "rows", "from": from });
+    let deleted = board.post("/api/at/1/change", &json!({ "change": cut }));
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    let answer = colour(&board, &gone, Some("pink"));
+    assert_eq!(answer.json()["error"], "no_wire", "{}", answer.text());
+    assert_eq!(colour_files(&demo), Vec::<String>::new());
+    let id = deleted.json()["undo"].clone();
+    let back = board.post("/api/at/1/undo", &json!({ "id": id }));
+    assert_eq!(back.status, 200, "{}", back.text());
+    until_seen(&board, "it again", |state| {
+        coloured(state) == ["two b teal"]
+    });
+}
+
+/// Later it can show the first one again, and that is a new wire.
+#[test]
+fn a_chart_that_shows_something_else_keeps_no_colour_of_a_wire_that_went() {
+    let demo = ways();
+    let board = Board::start(&demo, false);
+    let state = until_seen(&board, "the chart", |state| {
+        state["charts"].as_array().map(Vec::len) == Some(1) && state["steps"].is_array()
+    });
+    let version = state["charts"][0]["version"].clone();
+    assert_eq!(
+        colour(&board, &into("b", "chart-sum", None), Some("teal")).status,
+        200
+    );
+    let shows = json!({ "table": "a" });
+    let set =
+        json!({ "change": { "do": "set", "chart": "sum", "version": version, "shows": shows } });
+    let answer = board.post("/api/at/1/charts", &set);
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    assert_eq!(colour_files(&demo), Vec::<String>::new());
+}
+
 /// A yes that cannot be looked up is no yes. Then nobody knows what the project wants, so
 /// nothing that it points at is shown.
 #[test]

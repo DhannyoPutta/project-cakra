@@ -191,7 +191,15 @@ fn with_file(project: &Path) -> Vec<Wire> {
 pub fn going(project: &Path, is_gone: impl Fn(&Wire) -> bool) -> Option<Vec<Kept>> {
     let wires = with_file(project).into_iter().filter(is_gone);
     let files = wires.filter_map(|wire| wire.file());
-    let files = files.filter_map(|file| Kept::going(project, &file).transpose());
+    let files = files.filter_map(|file| {
+        // Not all of one that is far too long.
+        let is_right = small_text(&project.join(&file));
+        let kept = is_right.and_then(|_| {
+            let kept = Kept::going(project, &file);
+            kept.map_err(|error| error.to_string())
+        });
+        kept.transpose()
+    });
     files.collect::<Result<_, _>>().ok()
 }
 
@@ -212,6 +220,8 @@ pub fn follow(
         let Some(new) = change(&wire) else {
             continue;
         };
+        // One whose names are too long now has no file, and looks as usual again.
+        let new = new.filter(|new| new.file().is_some());
         if let (Some(new), Some(file)) = (new, wire.file()) {
             // What nobody can read goes, as with the places.
             let colour = colour_of(project, &wire, &file).ok().flatten();
@@ -291,7 +301,10 @@ fn of_input(project: &Path, step: &str, names: [&str; 2], from: &WireStart) -> R
 /// The file of a wire with the new name of a step, for one that is gone and can come back.
 pub fn renamed(file: &str, text: &str, old: &str, new: &str) -> Option<(String, String)> {
     let wire = Wire::of_file(file).filter(|wire| wire.is_at(old))?;
-    let (_, colour) = read_text(text).ok()?;
+    let (from, colour) = read_text(text).ok()?;
+    if from != wire.start() {
+        return None;
+    }
     let wire = wire.renamed(old, new);
     Some((wire.file()?, text_of(&wire, colour)))
 }
@@ -452,6 +465,42 @@ mod tests {
         assert_eq!(change(json(start)), [chart]);
         let code = r#"{"do": "rename", "step": "a", "name": "a"}"#;
         assert_eq!(change(json(code)), [chart]);
+    }
+
+    #[test]
+    fn a_name_that_is_too_long_takes_only_its_own_colour() {
+        let long = "x".repeat(200);
+        let file = format!("layout/wire-{long}-a-a-output.toml");
+        let teal = "from = \"a.output\"\ncolour = \"teal\"\n";
+        let project = with(&[(ONE, teal), (&file, teal)]);
+        let new = "y".repeat(40);
+        let rename = format!(r#"{{"do": "rename", "step": "a", "name": "{new}"}}"#);
+        let change = serde_json::from_str(&rename).expect("a change");
+        follow_change(project.path(), &change).expect("followed");
+        assert_eq!(
+            with_file(project.path()),
+            [wire(&format!("layout/wire-b-a-{new}-output.toml"))]
+        );
+    }
+
+    /// A project of somebody else can have thousands of large files with such names.
+    #[test]
+    fn a_large_file_is_not_kept_for_later() {
+        let project = with(&[(ONE, &"#".repeat(5000))]);
+        assert!(going(project.path(), |_| true).is_none());
+        let project = with(&[(ONE, "colour = \"teal\"\n")]);
+        assert_eq!(
+            going(project.path(), |_| true).map(|all| all.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn what_counts_for_no_wire_does_not_count_after_a_new_name() {
+        let odd = "from = \"z\"\ncolour = \"teal\"\n";
+        assert_eq!(renamed(ONE, odd, "a", "new"), None);
+        let good = "from = \"a.output\"\ncolour = \"teal\"\n";
+        assert!(renamed(ONE, good, "a", "new").is_some());
     }
 
     #[test]
