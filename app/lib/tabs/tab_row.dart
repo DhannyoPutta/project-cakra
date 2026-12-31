@@ -15,15 +15,16 @@ import '../parts/line.dart';
 import '../parts/menu.dart';
 import '../parts/popup.dart';
 import '../parts/tabs.dart';
-import 'look_menu.dart';
+import '../system/own_frame.dart';
 import 'row.dart';
+import 'window_row.dart';
 
 /// What the row needs to open and to close projects.
 typedef Opening = ({Door door, Say say, Wearing wearing, Future<void> Function()? chooseFolder});
 
 class TabRow extends StatelessWidget {
   const TabRow({
-    super.key, required this.tabs, required this.ends, required this.at, required this.isLast, required this.opening, required this.onChoose, required this.onClose,
+    super.key, required this.tabs, required this.ends, required this.at, required this.isFirst, required this.isLast, required this.opening, required this.onChoose, required this.onClose,
     required this.onTake, required this.onMenu, required this.focusOf,
   });
 
@@ -33,8 +34,8 @@ class TabRow extends StatelessWidget {
   final Map<int, String> ends;
   final int at;
 
-  /// Whether it is the one at the right end.
-  final bool isLast;
+  /// Whether it has the logo at its left end, and the buttons of the window above its right one.
+  final bool isFirst, isLast;
   final Opening opening;
   final ValueChanged<int> onChoose;
   final ValueChanged<ProjectTab> onClose;
@@ -71,10 +72,38 @@ class TabRow extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     container: true, explicitChildNodes: true, label: 'Open projects',
     child: SizedBox(height: height, child: Row(children: [
-      Expanded(child: Row(spacing: Gaps.xs, children: [if (tabs.isNotEmpty) Flexible(child: LayoutBuilder(builder: _tabs)), _Adder(opening)])),
-      if (isLast) LookMenu(opening.wearing),
+      if (isFirst) const WindowBegin(),
+      Expanded(child: CustomMultiChildLayout(delegate: _InRow(), children: [
+        if (tabs.isNotEmpty) LayoutId(id: #tabs, child: LayoutBuilder(builder: _tabs)),
+        LayoutId(id: #adder, child: _Adder(opening)),
+        LayoutId(id: #free, child: const Grip()),
+      ])),
+      if (isLast) SizedBox(width: WindowButtons.room),
     ])),
   );
+}
+
+/// The tabs, the + beside them, and the rest is free. Some of it always is, so that somebody can take the window.
+class _InRow extends MultiChildLayoutDelegate {
+  static const _free = 48.0;
+
+  @override
+  void performLayout(Size size) {
+    final adder = layoutChild(#adder, BoxConstraints.loose(size));
+    var x = 0.0;
+    if (hasChild(#tabs)) {
+      final most = (size.width - adder.width - Gaps.xs - _free).clamp(0.0, double.infinity);
+      x = layoutChild(#tabs, BoxConstraints(maxWidth: most, minHeight: size.height, maxHeight: size.height)).width + Gaps.xs;
+      positionChild(#tabs, Offset.zero);
+    }
+    positionChild(#adder, Offset(x, (size.height - adder.height) / 2));
+    x += adder.width;
+    layoutChild(#free, BoxConstraints.tight(Size((size.width - x).clamp(0.0, double.infinity), size.height)));
+    positionChild(#free, Offset(x, 0));
+  }
+
+  @override
+  bool shouldRelayout(_InRow old) => false;
 }
 
 class _OneTab extends StatefulWidget {

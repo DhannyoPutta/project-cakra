@@ -24,7 +24,7 @@ class Press extends StatefulWidget {
     super.key, required this.builder, required this.onPress, this.about, this.hint, this.isOff = false, this.isOpen, this.isOn, this.isFirst = false,
     this.focus, this.round = Shapes.roundButton, this.ring = Shapes.focus, this.aside = 0, this.isLink = false, this.onOver, this.onKey, this.kind = 'button',
     this.isSome = false,
-    this.value,
+    this.value, this.takesKeys = true,
   });
 
   final Widget Function(BuildContext context, Pressed now) builder;
@@ -67,6 +67,9 @@ class Press extends StatefulWidget {
 
   /// What stands there now, if it is more than on or off.
   final String? value;
+
+  /// Whether a click brings the keyboard to it. Not for what is about the window, so that somebody can go on typing.
+  final bool takesKeys;
   final ValueChanged<bool>? onOver;
   final FocusOnKeyEventCallback? onKey;
 
@@ -147,7 +150,7 @@ class _PressState extends State<Press> {
             onTapDown: (_) {
               // Once it is on, Enter would do what nobody pressed. The same goes for a press that began before.
               if (_wasOff) return;
-              _focus.requestFocus();
+              if (widget.takesKeys) _focus.requestFocus();
               _hold(true);
             },
             onTapUp: (_) => _hold(false), onTapCancel: () => _hold(false), onTap: () => _wasOff ? null : _press(),

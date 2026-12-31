@@ -19,7 +19,9 @@ import 'system/aloud.dart';
 import 'system/larger.dart';
 import 'system/licences.dart';
 import 'system/system.dart';
+import 'tabs/look_menu.dart' show LookMenu;
 import 'tabs/row.dart' show Wearing;
+import 'tabs/window_row.dart' show WindowRow;
 import 'terminal/ears.dart';
 import 'viewer/viewer.dart';
 
@@ -157,10 +159,10 @@ class _MainState extends State<Main> {
   @override
   Widget build(BuildContext context) {
     final following = _following, wearing = _wearing, problem = _problem;
-    return App(looks: wearing?.looks, child: problem != null
-        ? _Problem(problem, onAgain: _start)
+    return App.window(looks: wearing?.looks, menu: wearing == null ? null : LookMenu(wearing), child: problem != null
+        ? _Alone(child: _Problem(problem, onAgain: _start))
         : following == null || wearing == null
-        ? Builder(builder: (context) => Text('Starting…', style: Look.of(context).words(colour: Look.of(context).colours.soft)))
+        ? _Alone(child: Builder(builder: (context) => Text('Starting…', style: Look.of(context).words(colour: Look.of(context).colours.soft))))
         : Projects(
             key: _projects, following: following, wearing: wearing, leaving: _leaving, chooseFolder: _chooseFolder,
             build: (at, state, {required isUnderTab, required isShown}) => Board(
@@ -169,6 +171,15 @@ class _MainState extends State<Main> {
             ),
           ));
   }
+}
+
+/// Under a row without tabs.
+class _Alone extends StatelessWidget {
+  const _Alone({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.s, children: [const WindowRow(), Expanded(child: child)]);
 }
 
 /// Why there is nothing to see. That another window has the project is no mistake.

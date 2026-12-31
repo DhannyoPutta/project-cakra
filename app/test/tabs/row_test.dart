@@ -80,7 +80,7 @@ void main() {
     addTearDown(focus.dispose);
     addTearDown(wearing.dispose);
     await show(tester, TabRow(
-      tabs: [tab(1, name: 'a')], ends: const {}, at: 1, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
+      tabs: [tab(1, name: 'a')], ends: const {}, at: 1, isFirst: true, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
       onChoose: (_) {}, onClose: (_) {}, onTake: (_, _) {}, onMenu: (_, _, _) {}, focusOf: (_) => focus,
     ), size: const Size(600, 60));
     final whole = tester.getRect(find.byKey(const ValueKey(1))), cross = tester.getRect(find.descendant(of: find.byKey(const ValueKey(1)), matching: find.byType(SignButton)));
@@ -93,7 +93,7 @@ void main() {
     addTearDown(focus.dispose);
     addTearDown(wearing.dispose);
     await show(tester, TabRow(
-      tabs: [tab(1, is_: 'running')], ends: const {1: 'work'}, at: 1, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
+      tabs: [tab(1, is_: 'running')], ends: const {1: 'work'}, at: 1, isFirst: true, isLast: true, opening: (door: door, say: (_) {}, wearing: wearing, chooseFolder: null),
       onChoose: (_) {}, onClose: (_) {}, onTake: (_, _) {}, onMenu: (_, _, _) {}, focusOf: (_) => focus,
     ), size: const Size(600, 60));
     final boxes = [for (final words in ['cafe', 'work', 'running']) tester.getRect(find.text(words))];

@@ -20,6 +20,7 @@ import 'tabs/leaving.dart';
 import 'tabs/row.dart';
 import 'tabs/sides.dart';
 import 'tabs/tab_row.dart';
+import 'tabs/window_row.dart' show WindowRow;
 
 /// Saves what was typed in a project, and asks about what needs an answer after `show`. Gives
 /// whether its tab can close.
@@ -262,16 +263,18 @@ class ProjectsState extends State<Projects> {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context), row = _following.row, lost = _following.lost, sides = _following.sides;
-    final waiting = Text('Looking at the project…', style: look.words(colour: look.colours.soft));
+    final waiting = Text('Looking at the project…', style: look.words(colour: look.colours.soft)), hasTop = _leaving != null || lost != null || row == null;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Gaps.m, children: [
+      if (hasTop) const WindowRow(),
       if (_leaving != null)
         LeavingRun(running: _running, busy: _busy, onClose: () => _answer(isLeft: true), onStay: () => _answer(isLeft: false)),
       if (lost != null) Message(kind: 'note', isSaid: true, child: Text(lost)),
-      if (row != null) Expanded(child: _all(row, sides, waiting)) else if (lost == null) waiting,
+      if (row != null) Expanded(child: _all(row, sides, waiting, isTop: !hasTop)) else if (lost == null) waiting,
     ]);
   }
 
-  Widget _all(TabsRow row, Sides sides, Widget waiting) {
+  /// `isTop` if nothing stands above the tabs.
+  Widget _all(TabsRow row, Sides sides, Widget waiting, {required bool isTop}) {
     final tabs = row.tabs, ends = endsOf(tabs);
     // Without any project, the + is still there.
     final all = sides.all.isEmpty ? const <Side>[(tabs: [], on: 0)] : sides.all;
@@ -285,7 +288,8 @@ class ProjectsState extends State<Projects> {
           canRequestFocus: false, skipTraversal: true, onFocusChange: (hasFocus) => hasFocus ? use(index) : null,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             TabRow(
-              tabs: [for (final tab in tabs) if (own.contains(tab.at)) tab], ends: ends, at: on, isLast: index == all.length - 1, opening: opening, focusOf: _focusOf,
+              tabs: [for (final tab in tabs) if (own.contains(tab.at)) tab], ends: ends, at: on, isFirst: isTop && index == 0, isLast: isTop && index == all.length - 1,
+              opening: opening, focusOf: _focusOf,
               onChoose: (at) => _change((sides) => showing(sides, at)), onClose: (tab) => unawaited(_close(tab)), onTake: _take,
               onMenu: (opener, at, tab) => waysOf(sides, tab.at).isEmpty ? null : setState(() => _menu = (tab: tab, opener: opener, at: at)),
             ),

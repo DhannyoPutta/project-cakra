@@ -128,6 +128,12 @@ abstract final class Signs {
   static const toBottom = 'm3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 7h13';
   static const close = 'm4.5 4.5l7 7m0-7l-7 7';
   static const add = 'm8 3v10m-5-5h10';
+  /// For the window.
+  static const minimize = 'm3.5 8.5h9';
+  static const maximize = 'm4.5 3.5h7q1 0 1 1v7q0 1-1 1h-7q-1 0-1-1v-7q0-1 1-1z';
+  /// Two of them, because it goes back to its place among others.
+  static const unmaximize = 'm4.5 5.5h5q1 0 1 1v5q0 1-1 1h-5q-1 0-1-1v-5q0-1 1-1zm1.5-2h5.5q1 0 1 1v5.5';
+  static const closeWindow = 'm4 4l8 8m0-8l-8 8';
   /// Light and dark, for how the board looks.
   static const looks = 'm2 8a6 6 0 1 0 12 0a6 6 0 1 0-12 0zm6-6v12m2-11.6v11.2m2-9.7v8.2';
   /// For what is kept for good.
