@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show protected;
+
 typedef Json = Map<String, dynamic>;
 
 /// An answer that is a no, with a sentence for the user.
@@ -94,8 +96,30 @@ class Door {
 
   Future<dynamic> get(String path, {Signal? signal}) async => jsonDecode(await utf8.decodeStream(await _ask(path, signal: signal)));
 
-  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) async =>
+  /// What has a `signal` is only a question.
+  Future<dynamic> post(String path, Object body, {String? type, Signal? signal}) {
+    final answer = deliver(path, body, type: type, signal: signal);
+    if (signal == null) {
+      late final Future<void> one;
+      _sent.add(one = answer.then<void>((_) {}, onError: (_) {}).whenComplete(() => _sent.remove(one)));
+    }
+    return answer;
+  }
+
+  @protected
+  Future<dynamic> deliver(String path, Object body, {String? type, Signal? signal}) async =>
       jsonDecode(await utf8.decodeStream(await _ask(path, body: body, type: type, signal: signal)));
+
+  final _sent = <Future<void>>{};
+
+  /// Until nothing that was sent is on its way any more.
+  Future<void> arrived() async {
+    while (_sent.isNotEmpty) {
+      await Future.wait([..._sent]);
+      // Some things wait for the one before them, and go only now.
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
 
   Future<Uint8List> bytes(String path, {Signal? signal}) async {
     final all = BytesBuilder(copy: false);

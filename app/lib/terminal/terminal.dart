@@ -34,7 +34,7 @@ class Terminal extends StatelessWidget {
       child: shell != null ? _Seen(key: ObjectKey(shell), shell: shell, onLeave: onLeave) : Align(alignment: Alignment.topLeft, child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 432),
         child: DefaultTextStyle(style: look.words(colour: look.colours.soft), child: const Named(
-          'The terminal is switched off, because it can do anything on this computer that you can. To have it here, end the board and start it with `cakrawala board --terminal`.',
+          'The terminal is switched off, because it can do anything on this computer that you can. To have it here, close the app and start it with `cakrawala-app --terminal`.',
         )),
       )),
     );

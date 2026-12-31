@@ -4,6 +4,7 @@ import 'package:cakrawala_app/core/door.dart';
 import 'package:cakrawala_app/frame.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:cakrawala_app/system/address.dart';
+import 'package:cakrawala_app/system/larger.dart';
 import 'package:cakrawala_app/system/system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,6 +140,10 @@ void main() {
     expect(drops.first.at, const Offset(12.5, 30));
     expect(await drops.first.pictures(), [[1]]);
     await expectLater(drops.last.pictures(), refuses('no_picture'));
+    larger.value = 1.25;
+    addTearDown(() => larger.value = 1);
+    await drop([at('a.png')]);
+    expect(drops.last.at, const Offset(10, 24));
   });
 
   test('away from the screen, no dialog and no browser comes up', () async {
