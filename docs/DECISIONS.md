@@ -1184,3 +1184,12 @@ Agreed to by the owner from a drawing, because the top took too much room (170 p
 - **Mistakes and warnings have lines of their own below**, only while there are any, and are never cut.
 - **In a narrow window** the words about the last run go first. That a run failed is always shown.
 - **Tried and dropped:** the same buttons on the canvas took no room at all, but they covered cards.
+
+### D66. The window asks before it closes while something still runs (31 December 2026)
+Agreed to by the owner from a picture of it. Only for the app, but the core tells any launcher what it needs for the same question.
+
+- **It asks for a run or a try of any open project,** also if its tab is closed, because they end with the core. What runs in another terminal goes on, so nobody is asked about that.
+- **It also asks for a program in a terminal of the app,** also in the background. A shell that only waits for the next line is no reason.
+- **The main button keeps the window open.** The other one stops everything and closes.
+- **If the core does not answer, the window closes** after two seconds at most. Nobody is held by a core that is broken.
+- **Known limits:** a loop of the shell itself, without a program, is not noticed. A shell with a helper of its own beside it, as some prompts have, can lead to a question too many.
