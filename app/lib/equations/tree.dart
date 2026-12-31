@@ -23,13 +23,15 @@ class Scripts extends Node {
   final Node? base, above, below;
 }
 
-/// Also `\binom`, without a line and with brackets. `level` is the style it asks for, see `Styled`.
+/// Also `\binom`, without a line and with brackets. `level` is the style it asks for, see `Styled`, and
+/// `line` how thick its line is, if not as usual.
 class Fraction extends Node {
-  const Fraction(this.above, this.below, {this.hasLine = true, this.left = '', this.right = '', this.level, this.isContinued = false});
+  const Fraction(this.above, this.below, {this.hasLine = true, this.left = '', this.right = '', this.level, this.line, this.isContinued = false});
   final Node above, below;
   final bool hasLine, isContinued;
   final String left, right;
   final int? level;
+  final Space? line;
 }
 
 class Root extends Node {

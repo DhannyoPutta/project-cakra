@@ -168,6 +168,9 @@ const _sizes = [
 ];
 const _xHeight = 0.431, _axis = 0.25, _op1 = 0.111, _op2 = 0.166, _op3 = 0.2, _pointsInOne = 10.0, _script = 0.05, _noBracket = 0.12;
 
+/// A line of a fraction is no thicker, because the space around it grows with it.
+const _thickest = 3.0;
+
 typedef _Metrics = ({double depth, double height, double italic, double skew, double width});
 
 final Map<String, Map<int, _Metrics>> _known = {};
@@ -543,7 +546,7 @@ class _Setter {
         ..height = max(above.height, 0.85 * scale)
         ..depth = max(above.depth, 0.35 * scale);
     }
-    final rule = sizes.rule * scale, axis = _axis * scale;
+    final rule = switch (fraction.line) { Space(:final size, :final unit) when hasLine => min(_space(size, unit, way).width, _thickest), _ => sizes.rule * scale }, axis = _axis * scale;
     var up = (way.isBlock ? sizes.num1 : hasLine ? sizes.num2 : sizes.num3) * scale, down = (way.isBlock ? sizes.denom1 : sizes.denom2) * scale;
     final clear = rule * (hasLine ? (way.isBlock ? 3 : 1) : (way.isBlock ? 7 : 3));
     if (hasLine) {

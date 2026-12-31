@@ -63,6 +63,9 @@ const List<Sized> blocks = [
   (r'''{\scriptsize \begin{pmatrix} a & b \\ c & d \end{pmatrix}} \footnotesize \int_0^1 f \LARGE \big( \text{ab }''', 7.305, 1.2, 0.7498),
   (r'''\text{a {\small b c} \Large d} \normalsize \huge x^{2^2}_1''', 5.5319, 2.1526, 0.5123),
   (r'''\sixptsize \sqrt{\begin{matrix} 1 \\ 2 \\ 3 \\ 4 \end{matrix}} \dfrac{a}{b} \boxed{x}''', 2.1936, 1.7348, 1.2927),
+  (r'''{n \choose k} + {a \atop b} + {a \brace b} + {a \brack b} + {a+b \above{2pt} c}''', 13.7649, 1.7277, 0.95),
+  (r'''\genfrac{(}{]}{0pt}{}{n}{k} \genfrac{}{}{}{1}{a}{b} \genfrac{[}{\}}{1.5pt}{0}{a}{b} \genfrac{\langle}{.}{.1em}{2}{a}{b} \genfrac..{0pt}3ab''', 5.641, 1.45, 0.9694),
+  (r'''x^{n \choose k} \genfrac{\{}{\rangle}{4pt}{3}{a}{b}''', 3.157, 1.3078, 0.8222),
 ];
 
 const List<Sized> inLines = [

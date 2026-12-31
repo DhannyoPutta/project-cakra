@@ -55,6 +55,8 @@ void main() {
     expect(read(r'\sqrt[3]{x}'), 'root({x}, {3})');
     expect(read(r'\sqrt x y'), 'root(x) y');
     expect(read(r'{a \over b} c'), '{({a} / {b})} c');
+    expect(read(r'n \choose k'), '({n} / {k})');
+    expect(read(r'\genfrac(]{0pt}{}ab c'), '(a / b) c');
   });
 
   test('brackets, fonts and words', () {
@@ -74,6 +76,7 @@ void main() {
     expect(wrong(r'\newcommand{\a}{b}'), r'\newcommand cannot be used here');
     expect(wrong(r'\begin{nothing} \end{nothing}'), r'\begin{nothing} is not known');
     expect(wrong(r'\left a'), 'a is not a bracket');
+    expect(wrong(r'\genfrac(){thick}{}ab'), 'thick is not a length');
     expect(wrong('x^2^3'), 'it has two scripts above the same sign');
     expect(wrong("x^2'"), 'it has two scripts above the same sign');
     expect(wrong(r'\kern2parsec'), 'a length is missing');
@@ -99,6 +102,7 @@ void main() {
     expect(wrong(r'\tiny' * 150 + 'x'), 'it is too deep');
     expect(wrong('\\text{${r'\tiny' * 150}x}'), 'it is too deep');
     expect(joined(setEquation(readEquation(r'\Huge{\Huge{\Huge x}}'), isBlock: true).single).height, lessThan(1.1), reason: 'they do not add up');
+    expect(joined(setEquation(readEquation(r'\genfrac(){9999em}0ab'), isBlock: true).single).height, lessThan(60));
     expect(setEquation(readEquation(r'\kern9999999em'), isBlock: true).single.single.width, 30);
   });
 
@@ -119,7 +123,7 @@ void main() {
       r'\text', r'\sum', r'\limits', r'\int', r'\hat', r'\color{red}', r'\displaystyle', ' ', r'$', r'\mathbf', '😀', 'é', r'\', '%', '\n', r'\substack',
       r'\overbrace', r'\xrightarrow', r'\big', r'\hline', r'\dots', ',',
       r'\phantom', r'\mathrlap', r'\boxed', r'\operatorname*', r'\not', r'\begin{array}{c|c}', r'\end{array}', r'\pmod', r'\stackrel', r'\binom', r'\over',
-      r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\vdots', r'\bmod', r'\iff', '~',
+      r'\rm', r'\widehat', r'\Huge', r'\tiny', r'\choose', r'\atop', r'\above{1pt}', r'\genfrac(]{0pt}0', r'\genfrac{}{}', r'\vdots', r'\bmod', r'\iff', '~',
     ];
     for (var i = 0; i < 20000; i++) {
       final text = [for (var n = random.nextInt(14); n >= 0; n--) pieces[random.nextInt(pieces.length)]].join(random.nextBool() ? ' ' : '');

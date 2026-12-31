@@ -44,6 +44,12 @@ const _sizes = {
   r'\tiny': 1, r'\sixptsize': 2, r'\scriptsize': 3, r'\footnotesize': 4, r'\small': 5, r'\normalsize': 6, r'\large': 7, r'\Large': 8, r'\LARGE': 9,
   r'\huge': 10, r'\Huge': 11,
 };
+/// Between the two parts of a fraction, and the brackets around it.
+const _between = {
+  r'\over': (left: '', right: '', hasLine: true), r'\above': (left: '', right: '', hasLine: true), r'\atop': (left: '', right: '', hasLine: false),
+  r'\choose': (left: '(', right: ')', hasLine: false), r'\brace': (left: '{', right: '}', hasLine: false),
+  r'\brack': (left: '[', right: ']', hasLine: false),
+};
 const _kinds = {
   r'\mathord': 'ord', r'\mathbin': 'bin', r'\mathrel': 'rel', r'\mathopen': 'open', r'\mathclose': 'close', r'\mathpunct': 'punct', r'\mathinner': 'inner',
 };
@@ -122,11 +128,14 @@ class _Reader {
         parts.add(const Break());
         continue;
       }
-      if (next == r'\over') {
+      if (_between[next] case (:final left, :final right, :final hasLine)?) {
         _take();
-        final above = Group([...parts]);
-        parts.clear();
-        parts.add(Fraction(above, Group(_list(isCell: isCell, isOption: isOption))));
+        final line = next == r'\above' ? _spaceHere() : null, above = Group([...parts]);
+        parts
+          ..clear()
+          ..add(Fraction(
+            above, Group(_list(isCell: isCell, isOption: isOption)), left: left, right: right, line: line, hasLine: hasLine && (line == null || line.size > 0),
+          ));
         break;
       }
       // What holds until the end of the group.
@@ -290,6 +299,15 @@ class _Reader {
     return delimiters[piece] ?? (throw Mistake('$piece is not a bracket'));
   }
 
+  /// A bracket of this kind in braces or not. Without one, or with another sign, there is none.
+  String _side(String kind) {
+    final isIn = _skip('{');
+    if (isIn && _skip('}')) return '';
+    final piece = _take();
+    if (isIn && !_skip('}')) throw _notDone;
+    return signs[piece]?.kind == kind ? delimiters[piece] ?? '' : '';
+  }
+
   // ---- One part: a sign, a group or a command with what it is given.
 
   List<Node> _one() {
@@ -330,6 +348,13 @@ class _Reader {
         return [Fraction(
           above, below, hasLine: !isBinom, left: isBinom ? '(' : '', right: isBinom ? ')' : '', isContinued: command == r'\cfrac',
           level: command.startsWith(r'\d') || command == r'\cfrac' ? 0 : command.startsWith(r'\t') ? 1 : null,
+        )];
+      case r'\genfrac':
+        final left = _side('open'), right = _side('close'), thick = _peek() == '{' ? _raw() : _take(), level = _peek() == '{' ? _raw() : _take();
+        final line = thick.isEmpty ? null : _space(_length.matchAsPrefix('$thick ')) ?? (throw Mistake('$thick is not a length'));
+        return [Fraction(
+          _argument(), _argument(), left: left, right: right, line: line, hasLine: line == null || line.size > 0,
+          level: const {'0': 0, '1': 1, '2': 2, '3': 3}[level],
         )];
       case r'\sqrt':
         final index = _option();
@@ -539,7 +564,7 @@ class _Reader {
     final Node node;
     final plain = name.replaceFirst('*', '');
     if (_brackets[plain] case (final left, final right)?) {
-      final side = name.endsWith('*') && _peek() == '[' ? _side() : 'c';
+      final side = name.endsWith('*') && _peek() == '[' ? _placeOf() : 'c';
       final grid = _rows((rows, gaps, lines) => Grid(
         rows: rows, gaps: gaps, lines: lines, level: 1,
         columns: [for (var i = 0; i < _width(rows); i++) (side: side, before: i == 0 ? 0 : null, after: i == _width(rows) - 1 ? 0 : null)],
@@ -600,7 +625,7 @@ class _Reader {
 
   static int _width(List<List<List<Node>>> rows) => rows.fold(0, (most, row) => row.length > most ? row.length : most);
 
-  String _side() {
+  String _placeOf() {
     final match = RegExp(r'\s*\[\s*([lcr])\s*\]').matchAsPrefix(text, at);
     if (match == null) throw const Mistake('a column can only be l, c or r');
     at = match.end;
