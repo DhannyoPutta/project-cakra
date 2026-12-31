@@ -1,6 +1,7 @@
 // When things happen, and what the frames say about it (`FrameTiming`).
 
 import 'dart:async';
+import 'dart:math' show max;
 import 'dart:ui';
 
 import 'package:cakrawala_app/core/door.dart' show Json;
@@ -127,6 +128,20 @@ class Speed extends WidgetsFlutterBinding {
     }
     return {'build': said(build), 'raster': said(raster), 'between': said(between), if (still > 0) 'nothing_new': still};
   }
+
+  /// How long one frame stands on the screen, or nothing if the system does not say.
+  double get _interval => 1000 / platformDispatcher.views.first.display.refreshRate;
+
+  double? _of95(Range range) => (frames([range])['between'] as Json)['of95'];
+
+  /// Whether an empty window ran as it should: 95 of 100 frames came at most 2 ms after their time. If not, somebody else was busy.
+  bool isQuiet(Range empty) => switch (_of95(empty)) { final of95? => _interval.isFinite && of95 <= _interval + 2, _ => false };
+
+  /// How much later than in the slower one of both empty windows the frames came, for 95 of 100 (mark 8).
+  double? laterThanEmpty(Range before, Range part, Range after) => switch ((_of95(before), _of95(part), _of95(after))) {
+    (final before?, final part?, final after?) => hundredth(part - max(before, after)),
+    _ => null,
+  };
 
   /// Draws every frame of the screen for so long, and does something at the start of each.
   Future<Range> play(Duration time, [void Function(Duration at)? step]) async {

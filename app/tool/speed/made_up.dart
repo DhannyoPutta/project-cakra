@@ -99,10 +99,15 @@ class MadeUp extends Door {
   int _said = 0;
   bool get hasShell => _shell != null;
 
-  void print(String text) {
+  void print(String text) => _shell!.add(pack(text));
+
+  /// What the core sends when the shell prints this. All of it has to be sent, in this order.
+  Event pack(String text) {
     final bytes = latin1.decode(utf8.encode(text));
-    _shell!.add((name: 'said', data: jsonEncode({'shell': 1, 'from': _said += bytes.length, 'text': bytes, 'is_start': _said == bytes.length, 'is_past': false, 'is_over': false})));
+    return (name: 'said', data: jsonEncode({'shell': 1, 'from': _said += bytes.length, 'text': bytes, 'is_start': _said == bytes.length, 'is_past': false, 'is_over': false}));
   }
+
+  void send(Event event) => _shell!.add(event);
 
   @override
   Future<dynamic> get(String path, {Signal? signal}) async => switch (path.split('?').first.split('/').last) {

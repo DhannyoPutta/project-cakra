@@ -1,7 +1,6 @@
 // The system that types into the app. It stands where the engine would, and says the same: it keeps the text of the
 // field, changes it for each key, and tells the app over the channel for text. The real one hears of nothing.
 
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:cakrawala_app/core/door.dart' show Json;
@@ -27,8 +26,11 @@ class System extends BinaryMessenger {
   Future<ByteData?>? send(String channel, ByteData? message) {
     if (channel != _channel) return _real.send(channel, message);
     final MethodCall(:method, :arguments) = _codec.decodeMethodCall(message);
-    unawaited(Future.delayed(late, () => _hear(method, arguments)));
-    return Future.value(_codec.encodeSuccessEnvelope(null));
+    // The answer says that it has heard.
+    return Future.delayed(late, () {
+      _hear(method, arguments);
+      return _codec.encodeSuccessEnvelope(null);
+    });
   }
 
   void _hear(String method, dynamic about) {
