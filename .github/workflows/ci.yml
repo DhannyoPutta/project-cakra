@@ -32,3 +32,46 @@ jobs:
       # Finds code that only a Mac compiles.
       - run: cargo clippy --workspace --all-targets -- -D warnings
         if: ${{ !cancelled() }}
+
+  app:
+    if: github.event.repository.visibility == 'public'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clean -p libduckdb-sys
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      # From its makers, in the version that the app names.
+      - run: |
+          wanted=$(sed -n 's/^  flutter: \([0-9.]*\)$/\1/p' app/pubspec.yaml)
+          git clone --quiet --depth 1 --branch "$wanted" https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter/bin/flutter" --disable-analytics
+          "$RUNNER_TEMP/flutter/bin/flutter" precache --macos
+      - run: just app-check
+      - run: just app-build
+        if: ${{ !cancelled() }}
+      # Nobody here has a Mac, so a picture has to show how it looks there.
+      - name: Open the cafe
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir seen
+          cp -R examples/cafe "$RUNNER_TEMP/cafe"
+          app/build/macos/Build/Products/Release/cakrawala-app.app/Contents/MacOS/cakrawala-app "$RUNNER_TEMP/cafe" > seen/said.txt 2>&1 &
+          app=$!
+          sleep 30
+          screencapture -x seen/window.png
+          cat seen/said.txt
+          pgrep -fl 'cakrawala board'
+          kill "$app"
+          sleep 5
+          if pgrep -fl 'cakrawala board'; then echo "the core is still there" >&2; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: seen
+          path: seen
+          retention-days: 7
