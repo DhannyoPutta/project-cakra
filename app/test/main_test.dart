@@ -9,6 +9,7 @@ import 'package:cakrawala_app/core/launch.dart';
 import 'package:cakrawala_app/history/history_tab.dart' show HistoryTab;
 import 'package:cakrawala_app/history/top.dart' show PastLine;
 import 'package:cakrawala_app/look/wear.dart' show readLooks;
+import 'package:cakrawala_app/main.dart' show Broken;
 import 'package:cakrawala_app/parts/tabs.dart' show Tab;
 import 'package:cakrawala_app/projects.dart' show Projects;
 import 'package:cakrawala_app/tabs/closing.dart';
