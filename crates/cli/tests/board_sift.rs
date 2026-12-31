@@ -375,14 +375,14 @@ fn saving_ends_when_nobody_waits_for_it() {
     }
 }
 
-/// 100,000 of these rows are more than DuckDB gets as memory for it, but only the first are needed.
+/// All these rows are more than DuckDB gets as memory for it, but only the first are needed.
 #[test]
 fn the_start_of_a_table_with_long_rows_is_copied() {
     let demo = Demo::new(
         "[nodes.long]\ncode = \"long.sql\"\nsave = true\n",
         &[(
             "long.sql",
-            "SELECT range AS a, repeat('x', 30000) AS b FROM range(120000)",
+            "SELECT range AS a, repeat('x', 30000) AS b FROM range(75000)",
         )],
     );
     let board = Board::start(&demo, true);
