@@ -31,6 +31,9 @@ mod picture;
 mod sam;
 mod strip;
 mod tree;
+mod nifti;
+mod npy;
+mod plane;
 
 /// How one moves through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -90,6 +93,8 @@ const READERS: &[Reader] = &[
     marks::VCF,
     marks::GFF,
     marks::BED,
+    npy::READER,
+    nifti::READER,
     lines::READER,
     bytes::READER,
 ];
