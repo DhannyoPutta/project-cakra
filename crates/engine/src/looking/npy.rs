@@ -780,6 +780,28 @@ pub(super) mod tests {
         assert_eq!(sum["middle"], json!([1000., 98_999.]));
     }
 
+    #[test]
+    fn the_place_of_a_very_long_number_is_the_right_one() {
+        let large = 1i64 << 53;
+        let all = [large, large + 1, -large, -large - 1, 0, 1];
+        let file = npy("<i8", false, "(2, 3)", &bytes(&all, i64::to_le_bytes));
+        let sum = ask("a", &file, json!({ "is": "sum", "of": of(&[0, 0]) })).expect("a sum");
+        assert_eq!(
+            (&sum["high_at"], &sum["low_at"]),
+            (&json!([0, 1]), &json!([1, 0]))
+        );
+        let down = json!({ "down": 1, "across": 0, "at": [0, 0] });
+        let sum = ask("a", &file, json!({ "is": "sum", "of": down })).expect("a sum");
+        assert_eq!(
+            (&sum["high_at"], &sum["low_at"]),
+            (&json!([1, 0]), &json!([0, 1]))
+        );
+        let all = [u64::MAX - 1, u64::MAX, 0, 1];
+        let file = npy(">u8", false, "(2, 2)", &bytes(&all, u64::to_be_bytes));
+        let sum = ask("a", &file, json!({ "is": "sum", "of": of(&[0, 0]) })).expect("a sum");
+        assert_eq!(sum["high_at"], json!([0, 1]));
+    }
+
     /// Measures it: `cargo nextest run --release --run-ignored all -E 'test(a_large_plane_is_quick)' --no-capture`.
     #[test]
     #[ignore = "it writes 900 MB and measures"]

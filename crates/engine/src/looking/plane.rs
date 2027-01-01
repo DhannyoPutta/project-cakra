@@ -282,6 +282,98 @@ struct Run<'a> {
     column: u64,
     is_down: bool,
     values: &'a [f64],
+    /// The same ones as they are in the file, and how many bytes it is from one to the next.
+    field: &'a Field,
+    bytes: &'a [u8],
+    step: usize,
+}
+
+impl Run<'_> {
+    /// Whether two whole numbers of this size can look the same here, because they have more digits
+    /// than a `f64` keeps.
+    fn is_long(&self, value: f64) -> bool {
+        const LONGEST: f64 = (1u64 << 53) as f64;
+        matches!(self.field.kind, Kind::I64 | Kind::U64)
+            && self.field.scale.is_none()
+            && value.abs() >= LONGEST
+    }
+
+    /// Of a long one, all of its digits.
+    fn digits(&self, at: usize) -> i128 {
+        let bytes = self.bytes.get(at * self.step..).unwrap_or_default();
+        let Some(bytes) = bytes.first_chunk().copied() else {
+            return 0;
+        };
+        let bits = match self.field.is_big {
+            true => u64::from_be_bytes(bytes),
+            false => u64::from_le_bytes(bytes),
+        };
+        match self.field.kind {
+            Kind::I64 => i128::from(bits as i64),
+            _ => i128::from(bits),
+        }
+    }
+
+    fn place(&self, at: usize) -> [u64; 2] {
+        match self.is_down {
+            true => [self.row + at as u64, self.column],
+            false => [self.row, self.column + at as u64],
+        }
+    }
+}
+
+/// The highest or the lowest number so far.
+#[derive(Clone, Copy)]
+struct End {
+    value: f64,
+    at: Option<[u64; 2]>,
+    /// All of its digits, if it is a long one.
+    digits: i128,
+    is_high: bool,
+}
+
+impl End {
+    fn of(is_high: bool) -> Self {
+        Self {
+            value: if is_high {
+                f64::NEG_INFINITY
+            } else {
+                f64::INFINITY
+            },
+            at: None,
+            digits: 0,
+            is_high,
+        }
+    }
+
+    /// `value` is the highest or the lowest one of this run.
+    fn add(&mut self, run: &Run<'_>, value: f64) {
+        let is_same = self.value == value;
+        let is_further = match self.is_high {
+            true => value > self.value,
+            false => value < self.value,
+        };
+        if !is_further && !(is_same && run.is_long(value)) {
+            return;
+        }
+        let same = run.values.iter().enumerate();
+        let mut same = same.filter(|(_, one)| **one == value).map(|(at, _)| at);
+        if !run.is_long(value) {
+            let at = same.next().map(|at| run.place(at));
+            (self.value, self.at) = (value, at);
+            return;
+        }
+        for at in same {
+            let digits = run.digits(at);
+            let is_further = match self.is_high {
+                true => digits > self.digits,
+                false => digits < self.digits,
+            };
+            if self.value != value || is_further {
+                (self.value, self.digits, self.at) = (value, digits, Some(run.place(at)));
+            }
+        }
+    }
 }
 
 /// If numbers are farther apart than that, in bytes, each is read by itself.
@@ -415,6 +507,9 @@ impl Field {
                     column,
                     is_down: way.is_down,
                     values: &values,
+                    field: self,
+                    bytes,
+                    step: step as usize,
                 });
                 from = to;
             }
@@ -1009,8 +1104,8 @@ struct Unusual {
 const MOST_LINES: u64 = 1_000_000;
 
 struct Summing {
-    low: (f64, Option<[u64; 2]>),
-    high: (f64, Option<[u64; 2]>),
+    low: End,
+    high: End,
     sum: f64,
     numbers: u64,
     nan: u64,
@@ -1035,8 +1130,8 @@ impl Summing {
             false => Vec::new(),
         };
         Self {
-            low: (f64::INFINITY, None),
-            high: (f64::NEG_INFINITY, None),
+            low: End::of(false),
+            high: End::of(true),
             sum: 0.0,
             numbers: 0,
             nan: 0,
@@ -1057,25 +1152,18 @@ impl Summing {
     }
 
     fn add(&mut self, run: &Run<'_>) {
-        let at = |i: usize| match run.is_down {
-            true => [run.row + i as u64, run.column],
-            false => [run.row, run.column + i as u64],
-        };
         let mut own = Line::EMPTY;
         for value in run.values {
             own.add(*value);
         }
-        let place = |wanted: f64| run.values.iter().position(|one| *one == wanted).map(at);
-        if own.low < self.low.0 {
-            self.low = (own.low, place(own.low));
-        }
-        if own.high > self.high.0 {
-            self.high = (own.high, place(own.high));
+        if own.known > 0 {
+            self.low.add(run, own.low);
+            self.high.add(run, own.high);
         }
         self.sum += own.sum;
         self.numbers += own.known;
         if own.known < run.values.len() as u64 {
-            self.add_odd(run.values, at);
+            self.add_odd(run);
         }
         let long = run.values.len() as u64;
         while self.until < long {
@@ -1089,15 +1177,15 @@ impl Summing {
         self.add_lines(run, own);
     }
 
-    fn add_odd(&mut self, values: &[f64], at: impl Fn(usize) -> [u64; 2]) {
-        for (i, value) in values.iter().enumerate() {
+    fn add_odd(&mut self, run: &Run<'_>) {
+        for (i, value) in run.values.iter().enumerate() {
             *match value {
                 _ if value.is_finite() => continue,
                 _ if value.is_nan() => &mut self.nan,
                 _ if *value > 0.0 => &mut self.above,
                 _ => &mut self.below,
             } += 1;
-            self.odd_at.get_or_insert_with(|| at(i));
+            self.odd_at.get_or_insert_with(|| run.place(i));
         }
     }
 
@@ -1131,7 +1219,7 @@ impl Summing {
 
     fn done(mut self, plane: &Plane) -> Sum {
         let has = self.numbers > 0;
-        let (low, high) = (self.low.0, self.high.0);
+        let (low, high) = (self.low.value, self.high.value);
         let some = &mut self.some;
         some.sort_unstable_by(f64::total_cmp);
         let at = |share: f64| {
@@ -1148,8 +1236,8 @@ impl Summing {
             mean: has
                 .then_some(self.sum / self.numbers as f64)
                 .filter(|one| one.is_finite()),
-            low_at: self.low.1,
-            high_at: self.high.1,
+            low_at: self.low.at,
+            high_at: self.high.at,
             middle,
             spread: spread(some, low, high),
             spread_middle: middle.map_or(Vec::new(), |[from, to]| spread(some, from, to)),
