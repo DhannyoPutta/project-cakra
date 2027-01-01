@@ -99,7 +99,7 @@ class _StartScreenState extends State<StartScreen> {
       const SizedBox(height: Gaps.xs),
       _Way(
         'Begin with a file', about: making.what == ofFile ? 'The file is copied into a new project…' : 'A table, pictures, sound, a log: pick it and look at it at once',
-        sign: Signs.data, isMain: true, isOff: isBusy, isWorking: making.what == ofFile, onPress: () => unawaited(making.beginWithFile()),
+        sign: Signs.data, isMain: true, isOff: isBusy, onCancel: making.what == ofFile ? making.cancel : null, onPress: () => unawaited(making.beginWithFile()),
       ),
       _Way('New project', about: 'An empty canvas in a folder of its own', sign: Signs.add, isOff: isBusy, onPress: widget.onNew),
       _Way('Open a project', about: 'A folder that has a cakrawala.toml', sign: Signs.folder, isOff: isBusy, onPress: () => unawaited(_try(widget.chooseFolder))),
@@ -142,32 +142,36 @@ class _StartScreenState extends State<StartScreen> {
 
 /// One way to begin: a large button with a sentence.
 class _Way extends StatelessWidget {
-  const _Way(this.words, {required this.about, required this.sign, required this.onPress, this.isMain = false, this.isOff = false, this.isWorking = false});
+  const _Way(this.words, {required this.about, required this.sign, required this.onPress, this.isMain = false, this.isOff = false, this.onCancel});
   final String words, about, sign;
   final VoidCallback onPress;
-  final bool isMain, isOff, isWorking;
+  final bool isMain, isOff;
+
+  /// It is at work, and this ends that.
+  final VoidCallback? onCancel;
 
   @override
-  Widget build(BuildContext context) => Press(
-    about: '$words. $about', onPress: onPress, isOff: isOff, isFirst: isMain,
-    builder: (context, now) {
-      final look = Look.of(context), colours = look.colours, isStill = isOff && !isWorking;
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.s),
-        decoration: BoxDecoration(
-          color: now.isOver && !isOff ? colours.hover : colours.card, borderRadius: BorderRadius.circular(Shapes.roundButton),
-          border: Border.all(color: isMain && !isStill ? colours.main : colours.edge, width: Shapes.line),
-        ),
-        child: Row(spacing: Gaps.l, children: [
-          if (isWorking) Working(colour: colours.main, size: 18) else Shape(sign, size: 18, colour: isStill ? colours.onOff : colours.main),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(words, style: look.words(line: Fonts.line, weight: Fonts.strong, colour: isStill ? colours.onOff : null)),
-            Text(about, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: isStill ? colours.onOff : colours.soft)),
-          ])),
-        ]),
-      );
-    },
-  );
+  Widget build(BuildContext context) => onCancel != null ? _inside(context, isOver: false)
+      : Press(about: '$words. $about', onPress: onPress, isOff: isOff, isFirst: isMain, builder: (context, now) => _inside(context, isOver: now.isOver));
+
+  Widget _inside(BuildContext context, {required bool isOver}) {
+    final look = Look.of(context), colours = look.colours, isWorking = onCancel != null, isStill = isOff && !isWorking;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Gaps.l, vertical: Gaps.s),
+      decoration: BoxDecoration(
+        color: isOver && !isOff ? colours.hover : colours.card, borderRadius: BorderRadius.circular(Shapes.roundButton),
+        border: Border.all(color: isMain && !isStill ? colours.main : colours.edge, width: Shapes.line),
+      ),
+      child: Row(spacing: Gaps.l, children: [
+        if (isWorking) Working(colour: colours.main, size: 18) else Shape(sign, size: 18, colour: isStill ? colours.onOff : colours.main),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(words, style: look.words(line: Fonts.line, weight: Fonts.strong, colour: isStill ? colours.onOff : null)),
+          Text(about, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: isStill ? colours.onOff : colours.soft)),
+        ])),
+        if (onCancel case final onCancel?) Button('Cancel', isFirst: true, onPress: onCancel),
+      ]),
+    );
+  }
 }
 
 class _Earlier extends StatelessWidget {

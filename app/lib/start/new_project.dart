@@ -35,13 +35,14 @@ class _NewProjectState extends State<NewProject> {
   String? _folder;
   String? _problem;
 
-  /// Only the last question counts.
+  /// Only the last question counts, and `_create` waits for its answer.
   int _asked = 0;
+  Future<void>? _answer;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_place());
+    _answer = _place();
   }
 
   Future<void> _place() async {
@@ -54,7 +55,10 @@ class _NewProjectState extends State<NewProject> {
         if (_typed == null) _name = name;
       });
     } on Object catch (error) {
-      if (mounted && asked == _asked) setState(() => _problem = wordsOf(error));
+      if (mounted && asked == _asked) setState(() {
+        _folder = null;
+        _problem = wordsOf(error);
+      });
     }
   }
 
@@ -64,7 +68,7 @@ class _NewProjectState extends State<NewProject> {
       _problem = null;
     });
     widget.making.forget();
-    unawaited(_place());
+    _answer = _place();
   }
 
   Future<void> _choose(Future<String?> Function() ask, void Function(String path) use) async {
@@ -78,7 +82,8 @@ class _NewProjectState extends State<NewProject> {
 
   Future<void> _create() async {
     if (_name.trim().isEmpty) return setState(() => _problem = 'The project needs a name');
-    if (_folder case final folder? when !widget.making.isSending) {
+    await _answer;
+    if (_folder case final folder? when mounted && !widget.making.isSending) {
       final isThere = await widget.making.make(name: _name, folder: folder, data: _data);
       if (isThere && mounted) widget.onClose();
     }
@@ -117,7 +122,7 @@ class _NewProjectState extends State<NewProject> {
       ].join('\n'), style: soft),
       if (problem != null) Message(kind: 'wrong', isSaid: true, child: Text(problem)),
       Row(mainAxisAlignment: MainAxisAlignment.end, spacing: Gaps.s, children: [
-        Button('Cancel', onPress: widget.onClose),
+        Button('Cancel', about: isBusy ? 'Cancel, and make no project' : null, onPress: widget.onClose),
         Button('Create', kind: 'main', isOff: _folder == null, isWorking: isBusy, onPress: () => unawaited(_create())),
       ]),
     ]));

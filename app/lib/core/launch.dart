@@ -61,9 +61,19 @@ class Core {
     return (name: said['name'] as String, folder: said['folder'] as String);
   }
 
-  /// Makes a project and opens it. Much data takes a while to copy.
-  Future<Made> make({required String name, required String folder, String? data}) async =>
-      _madeOf(await _ask('new', {'name': name, 'folder': folder, 'data': ?data}));
+  /// Makes a project and opens it. Much data takes a while to copy, and `cancel` ends that.
+  Future<Made> make({required String name, required String folder, String? data}) {
+    final said = _ask('new', {'name': name, 'folder': folder, 'data': ?data});
+    _newest = _count;
+    return said.then(_madeOf);
+  }
+
+  /// The project that `make` was asked for last does not get made, and what is there of it goes away.
+  void cancel() {
+    if (_asked.containsKey(_newest)) _process.stdin.writeln(jsonEncode({'id': ++_count, 'cancel': _newest}));
+  }
+
+  int _newest = 0;
 
   /// Opens a copy of an example.
   Future<Made> example(String name) async => _madeOf(await _ask('example', {'name': name}));

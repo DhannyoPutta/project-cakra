@@ -40,6 +40,13 @@ class MadeCore implements Core {
   Object? wrongMade;
   Completer<void>? slow;
 
+  @override
+  void cancel() {
+    asked.add('cancel');
+    wrongMade = const Refusal('trouble', 'It was cancelled');
+    slow?.complete();
+  }
+
   Future<Made> _make(String what) async {
     asked.add(what);
     await slow?.future;
@@ -47,8 +54,11 @@ class MadeCore implements Core {
     return gives;
   }
 
+  Completer<void>? slowPlace;
+
   @override
   Future<Place> place({String? name, String? data, String? around}) async {
+    await slowPlace?.future;
     final own = name ?? data?.split('/').last.split('.').first ?? '';
     return (name: own, folder: '${around ?? '/home/you/Cakrawala'}/${own.isEmpty ? 'project' : own.replaceAll(' ', '-')}');
   }

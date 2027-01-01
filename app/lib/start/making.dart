@@ -19,8 +19,8 @@ class Making extends Teller {
   /// It is a tab now.
   final void Function(Made made) onMade;
 
-  /// Whether the start screen or the small window shows, where `problem` stands. Else `say` says it.
-  final bool Function() isSeen;
+  /// Whether the screen shows that `what` began on, and with it `problem`. Else `say` says it.
+  final bool Function(String what) isSeen;
   final Say say;
 
   /// What is on its way: `ofFile`, `ofWindow` or the name of an example.
@@ -35,9 +35,14 @@ class Making extends Teller {
 
   /// Lets the user choose a file, and makes a project around it at once. The project is called as the file.
   Future<void> beginWithFile() => _make(ofFile, () async {
+    // Nothing is on its way while somebody still looks for it.
+    _what = null;
     final file = await system.chooseData('Begin with a file');
     if (file == null) return null;
+    _what = ofFile;
+    tell();
     final (:name, :folder) = await _core.place(data: file);
+    if (_isCancelled) return null;
     return await _core.make(name: name, folder: folder, data: file);
   });
 
@@ -50,15 +55,25 @@ class Making extends Teller {
     if (isSending) return false;
     _what = what;
     _problem = null;
+    _isCancelled = false;
     var isThere = false;
     await act(() async {
       final made = await work();
       if (made == null || isGone) return;
       isThere = true;
       onMade(made);
-    }, (why) => isSeen() ? _problem = (what: what, why: why) : say(why));
+    }, (why) => _isCancelled ? null : isSeen(what) ? _problem = (what: what, why: why) : say(why));
     return isThere;
   }
+
+  /// Nobody wants any more what is on its way.
+  void cancel() {
+    if (!isSending) return;
+    _isCancelled = true;
+    _core.cancel();
+  }
+
+  bool _isCancelled = false;
 
   void forget() {
     _problem = null;

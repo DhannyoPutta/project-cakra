@@ -198,7 +198,37 @@ void main() {
     await app.close();
   });
 
-  testWidgets('data can be taken away again, and a window that closed does not hide what went wrong', (tester) async {
+  testWidgets('copying a file can be cancelled', (tester) async {
+    final app = await tester.begin();
+    app.fake.choice = '/home/you/Sales 2027.csv';
+    app.core.slow = Completer();
+    await tester.tap(find.text('Begin with a file'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await see(tester, 'start copying');
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(app.core.asked.last, 'cancel');
+    expect(allWords(tester), isNot(contains('cancelled')));
+    expect(find.text('Cancel'), findsNothing);
+    await app.close();
+  });
+
+  testWidgets('Enter waits until it is known where the project goes', (tester) async {
+    final app = await tester.begin();
+    await tester.hitWords('New project');
+    await tester.type('Sales 202');
+    app.core.slowPlace = Completer();
+    await tester.type('Sales 2027');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(app.core.asked, isEmpty);
+    app.core.slowPlace!.complete();
+    await settle(tester);
+    expect(app.core.asked, ['Sales 2027 in /home/you/Cakrawala/Sales-2027 with null']);
+    await app.close();
+  });
+
+  testWidgets('data can be taken away again, and who cancels hears no more of it', (tester) async {
     final app = Running(tester);
     await app.open();
     await tester.hit(_act('Open another project'));
@@ -208,17 +238,14 @@ void main() {
     await tester.hit(_act('Without data'));
     expect(find.text('None'), findsOne);
     await tester.type('b');
-    app.core
-      ..slow = Completer()
-      ..wrongMade = const Refusal('trouble', 'The disk is full');
+    app.core.slow = Completer();
     await tester.tap(find.text('Create'));
     await tester.pump(const Duration(milliseconds: 100));
     await tester.tap(find.text('Cancel'));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(_window, findsNothing);
-    app.core.slow!.complete();
     await settle(tester);
-    expect(find.text('The disk is full'), findsOne);
+    expect(_window, findsNothing);
+    expect(app.core.asked, ['b in /home/you/Cakrawala/b with null', 'cancel']);
+    expect(allWords(tester), isNot(contains('cancelled')));
     await app.close();
   });
 }

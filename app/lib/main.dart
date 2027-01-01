@@ -99,7 +99,7 @@ class _MainState extends State<Main> {
       _core = core;
       larger.percent = looks.size;
       _choosing = Choosing(core.settings);
-      _making = Making(core, onMade: _onMade, isSeen: () => _isNew || (_following?.row?.tabs.isEmpty ?? true), say: (words) => _projects.currentState?.toasts.say(words));
+      _making = Making(core, onMade: _onMade, isSeen: (what) => what == ofWindow ? _isNew : _following?.row?.tabs.isEmpty ?? true, say: (words) => _projects.currentState?.toasts.say(words));
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
@@ -138,21 +138,25 @@ class _MainState extends State<Main> {
   }
 
   /// Only one of them is above the rest.
-  void _open(String? page) => setState(() {
-    _settings = page;
-    _isNew = false;
-  });
+  void _open(String? page) {
+    _openNew(isNew: false);
+    setState(() => _settings = page);
+  }
 
-  void _openNew({bool isNew = true}) => setState(() {
-    _settings = null;
-    _isNew = isNew;
-    _making?.forget();
-  });
+  /// Without its window, nobody wants the project any more that it was about to make.
+  void _openNew({bool isNew = true}) {
+    if (!isNew && _making?.what == ofWindow) _making!.cancel();
+    setState(() {
+      _settings = null;
+      _isNew = isNew;
+      _making?.forget();
+    });
+  }
 
   void _onMade(Made made) {
     if (made.step case final step?) setState(() => _begins[made.at] = step);
     final Made(:leftOut) = made;
-    if (leftOut > 0) _projects.currentState?.toasts.say('${leftOut == 1 ? '1 file was' : '$leftOut files were'} not copied: hidden ones, links, and names that not every system knows');
+    if (leftOut > 0) _projects.currentState?.toasts.say('${leftOut == 1 ? '1 file was' : '$leftOut files were'} not copied: hidden ones, links, and names that do not work on every system');
   }
 
   /// What the window is called: as the project that shows.
