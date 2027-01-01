@@ -19,6 +19,9 @@ import 'parts/message.dart';
 import 'projects.dart';
 import 'settings/settings.dart';
 import 'settings/settings_window.dart';
+import 'start/making.dart';
+import 'start/new_project.dart';
+import 'start/start_screen.dart';
 import 'story/on_board.dart';
 import 'system/aloud.dart';
 import 'system/larger.dart';
@@ -60,9 +63,16 @@ class _MainState extends State<Main> {
   Ears? _ears;
   Arranging? _arranging;
   Choosing? _choosing;
+  Making? _making;
 
   /// The page of the settings that shows, or nothing.
   String? _settings;
+
+  /// The small window for a new project shows.
+  bool _isNew = false;
+
+  /// The data that a new project was made around, by its tab.
+  final _begins = <int, String>{};
   Object? _problem;
   bool _isOver = false, _isLeaving = false;
 
@@ -89,6 +99,7 @@ class _MainState extends State<Main> {
       _core = core;
       larger.percent = looks.size;
       _choosing = Choosing(core.settings);
+      _making = Making(core, onMade: _onMade, isSeen: () => _isNew || (_following?.row?.tabs.isEmpty ?? true), say: (words) => _projects.currentState?.toasts.say(words));
       _wearing = Wearing(core.door, looks, say: (words) => _projects.currentState?.toasts.say(words))..addListener(_again);
       _ears = Ears.of(core.door);
       _following = Following(core.door)..addListener(_name);
@@ -118,7 +129,7 @@ class _MainState extends State<Main> {
 
   /// Ctrl and a comma, as in many programs. And Ctrl-F where nothing with words has the keyboard.
   KeyEventResult _onKey(KeyEvent event) {
-    if (_settings == null && Finding.onKey(event)) return KeyEventResult.handled;
+    if (_settings == null && !_isNew && Finding.onKey(event)) return KeyEventResult.handled;
     final keys = HardwareKeyboard.instance, isMac = defaultTargetPlatform == TargetPlatform.macOS;
     final hasOwn = isMac ? keys.isMetaPressed && !keys.isControlPressed : keys.isControlPressed && !keys.isMetaPressed;
     if (event is! KeyDownEvent || !hasOwn || keys.isAltPressed || event.logicalKey != LogicalKeyboardKey.comma || _wearing == null) return KeyEventResult.ignored;
@@ -126,7 +137,23 @@ class _MainState extends State<Main> {
     return KeyEventResult.handled;
   }
 
-  void _open(String? page) => setState(() => _settings = page);
+  /// Only one of them is above the rest.
+  void _open(String? page) => setState(() {
+    _settings = page;
+    _isNew = false;
+  });
+
+  void _openNew({bool isNew = true}) => setState(() {
+    _settings = null;
+    _isNew = isNew;
+    _making?.forget();
+  });
+
+  void _onMade(Made made) {
+    if (made.step case final step?) setState(() => _begins[made.at] = step);
+    final Made(:leftOut) = made;
+    if (leftOut > 0) _projects.currentState?.toasts.say('${leftOut == 1 ? '1 file was' : '$leftOut files were'} not copied: hidden ones, links, and names that not every system knows');
+  }
 
   /// What the window is called: as the project that shows.
   void _name() {
@@ -186,6 +213,7 @@ class _MainState extends State<Main> {
     _wearing?.dispose();
     _arranging?.dispose();
     _choosing?.dispose();
+    _making?.dispose();
     _isTelling.dispose();
     super.dispose();
   }
@@ -193,12 +221,12 @@ class _MainState extends State<Main> {
   @override
   Widget build(BuildContext context) {
     final following = _following, wearing = _wearing, problem = _problem;
-    final settings = _settings;
+    final settings = _settings, making = _making;
     return App.window(looks: wearing?.looks, menu: wearing == null ? null : LookMenu(wearing),
       settings: wearing == null ? null : WindowButton(
         words: 'Settings', sign: Signs.settings, isOpen: settings != null, onPress: () => _open(settings == null ? 'Look' : null),
       ),
-      above: settings == null || wearing == null ? null : SettingsWindow(
+      above: _isNew && making != null ? NewProject(making: making, onClose: () => _openNew(isNew: false)) : settings == null || wearing == null ? null : SettingsWindow(
         choosing: _choosing!, wearing: wearing, page: settings, onClose: () => _open(null), onPutBack: () => _arranging?.putBack(),
         onTerminal: () => _arranging?.show('Terminal'), busy: () async => _projects.currentState?.busyNow(),
       ),
@@ -207,10 +235,13 @@ class _MainState extends State<Main> {
         : following == null || wearing == null
         ? _Alone(child: Builder(builder: (context) => Text('Starting…', style: Look.of(context).words(colour: Look.of(context).colours.soft))))
         : Projects(
-            key: _projects, following: following, wearing: wearing, leaving: _leaving, chooseFolder: _chooseFolder,
+            key: _projects, following: following, wearing: wearing, leaving: _leaving, chooseFolder: _chooseFolder, onNew: _openNew,
+            start: (_) => StartScreen(
+              door: following.door, making: making!, say: (words) => _projects.currentState?.toasts.say(words), onNew: _openNew, chooseFolder: _chooseFolder,
+            ),
             build: (at, state, {required isUnderTab, required isShown}) => Board(
               at: at, state: state, server: _serverOf(at), arranging: _arranging!, hasTerminal: following.row!.hasTerminal, isTelling: _isTelling, leaving: _leaving,
-              isUnderTab: isUnderTab, onSettings: () => _open('Terminal'),
+              isUnderTab: isUnderTab, onSettings: () => _open('Terminal'), begin: _begins[at],
             ),
           ));
   }

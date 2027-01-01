@@ -26,6 +26,7 @@ Future<Object?> _do(Core? core, String line) async {
   final about = rest.join(' ');
   switch (what) {
     case 'folder': return system.chooseFolder(about);
+    case 'data': return system.chooseData(about);
     case 'save': return system.saveFile('Save as', name: about, bytes: () => File(Platform.resolvedExecutable).readAsBytes().then((all) => all.sublist(0, 1000)));
     case 'address': await system.openAddress(about);
     case 'picture': return (await system.copiedPicture())?.take(8).toList();

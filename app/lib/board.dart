@@ -63,7 +63,7 @@ import 'views/views_tab.dart';
 class Board extends StatefulWidget {
   const Board({
     super.key, required this.at, required this.state, required this.server, required this.arranging, required this.hasTerminal, required this.isTelling, required this.leaving,
-    required this.isUnderTab, this.onSettings,
+    required this.isUnderTab, this.onSettings, this.begin,
   });
 
   /// The number of its tab.
@@ -82,6 +82,9 @@ class Board extends StatefulWidget {
 
   /// Opens the settings at the page for the terminal.
   final VoidCallback? onSettings;
+
+  /// The step that fills the middle at first: the data of a project that was made around it.
+  final String? begin;
 
   @override
   State<Board> createState() => _BoardState();
@@ -106,6 +109,11 @@ class _BoardState extends State<Board> {
     super.initState();
     FocusManager.instance.addLateKeyEventHandler(_onKey);
     widget.leaving[widget.at] = (show) async => await desk.leave(show) && await _giving.leave(show);
+    _begin();
+  }
+
+  void _begin() {
+    if (widget.begin case final step?) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? desk.lookCloser(step) : null);
   }
 
   @override
@@ -113,6 +121,7 @@ class _BoardState extends State<Board> {
     super.didUpdateWidget(old);
     if (!identical(old.state, widget.state)) desk.state = widget.state;
     desk.hasTerminal = widget.hasTerminal;
+    if (old.begin != widget.begin) _begin();
   }
 
   @override

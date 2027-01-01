@@ -26,6 +26,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
 | `lib/system/`, `linux/`, `windows/`, `macos/` | Dialogs, the browser, the clipboard, windows. No system draws a bar above ours (`own_frame.dart`, and `frame` in each runner). |
 | `lib/settings/` | The settings of the user, for all projects. They go through the input of the core and not through the door. |
+| `lib/start/` | What shows while no project is open, and the small window for a new one. |
 | `lib/tabs/` | The row on top: the tabs, the logo, and the buttons of the window (`window_row.dart`). |
 | `tool/` | Checks the licences, and measures how smoothly a chart with very many points moves. |
 | `viewer/` | The closed viewer, which shows pages that a step made on Windows. |
@@ -47,6 +48,7 @@ What knows nothing of widgets stays that way: figures and words in one file, wid
 | `lib/canvas/grid.dart`, `cards.dart` | The grid and the sizes of cards. |
 | `lib/places.dart`, `colouring.dart` | Where the cards are, and which wires have a colour. Both show at once and tell the core afterwards. |
 | `lib/parts/` | All controls: `Popup`, `Menu`, `Tabs`, `Bar`, `Message`, `Question`, `Toasts`, fields, `Tag`, `Section`, `Swatches`. `Panel` (`panel.dart`) is only the ground with round corners. |
+| `lib/parts/window.dart` | `WindowAbove`: a window above everything else, such as the settings. |
 | `lib/core/teller.dart` | `Teller`: state that several widgets share, and that tells them when it changed. |
 | `lib/giving/` | `Give`: how something is copied and saved. `GiveButtons` shows it, `giveOf` knows it for each kind of result, `giveCard` for a chart, `givePicture` for any other picture. `GiveMenu` around a picture is its menu. |
 | `lib/parts/finding.dart` | `Finding`: the search with Ctrl and F, around everything that belongs together. Whatever has words in it and is not `Printed`, `CodeEditor`, a story or the terminal becomes `Searched`, and is found too. |

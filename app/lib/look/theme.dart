@@ -129,6 +129,9 @@ abstract final class Signs {
   static const toBottom = 'm3 2.5h10q1.5 0 1.5 1.5v8q0 1.5-1.5 1.5h-10q-1.5 0-1.5-1.5v-8q0-1.5 1.5-1.5zm-1.5 7h13';
   static const close = 'm4.5 4.5l7 7m0-7l-7 7';
   static const add = 'm8 3v10m-5-5h10';
+  static const folder = 'M2.5 4.5q0-1 1-1h3l1.5 1.8h4.5q1 0 1 1v5.2q0 1-1 1h-9q-1 0-1-1z';
+  /// A table, for data of any kind.
+  static const data = 'M3 3.5h10v9h-10zM3 6.5h10M7 6.5v6';
   /// For the window.
   static const minimize = 'm3.5 8.5h9';
   static const maximize = 'm4.5 3.5h7q1 0 1 1v7q0 1-1 1h-7q-1 0-1-1v-7q0-1 1-1z';

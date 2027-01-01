@@ -181,6 +181,8 @@ void OnCall(FlMethodChannel*, FlMethodCall* call, gpointer) {
     Choose(call, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, Words(with, 0), "_Open", Words(with, 1), nullptr);
   } else if (strcmp(name, "file") == 0) {
     Choose(call, GTK_FILE_CHOOSER_ACTION_SAVE, Words(with, 0), "_Save", nullptr, Words(with, 1));
+  } else if (strcmp(name, "data") == 0) {
+    Choose(call, GTK_FILE_CHOOSER_ACTION_OPEN, Words(with, 0), "_Open", nullptr, nullptr);
   } else if (strcmp(name, "pictures") == 0) {
     Choose(call, GTK_FILE_CHOOSER_ACTION_OPEN, Words(with, 0), "_Open", nullptr, nullptr, fl_value_get_list_value(with, 1));
   } else if (strcmp(name, "browser") == 0) {

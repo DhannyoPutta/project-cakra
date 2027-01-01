@@ -20,7 +20,7 @@ import 'row.dart';
 import 'window_row.dart';
 
 /// What the row needs to open and to close projects.
-typedef Opening = ({Door door, Say say, Wearing wearing, Future<void> Function()? chooseFolder});
+typedef Opening = ({Door door, Say say, Wearing wearing, Future<void> Function()? chooseFolder, VoidCallback? onNew});
 
 class TabRow extends StatelessWidget {
   const TabRow({
@@ -231,13 +231,14 @@ class _AdderState extends State<_Adder> {
 
   @override
   Widget build(BuildContext context) {
-    final known = _known, look = Look.of(context), choose = widget.opening.chooseFolder;
+    final known = _known, look = Look.of(context), choose = widget.opening.chooseFolder, onNew = widget.opening.onNew;
     return Popup(
       title: 'Projects you opened before', opener: _opener, isOpen: known != null, onClose: _close,
       children: [
         for (final (:id, :name, :folder) in known ?? const <_Known>[]) Item(name, below: folder, onPress: () => _then(() => openKnown(widget.opening.door, id))),
         if (known?.isEmpty ?? false) const PopupWords(child: Text('None besides those that are open.')),
-        if (choose != null) Item('Choose a folder…', isApart: true, onPress: () => _then(choose)),
+        if (onNew != null) Item('New project…', isApart: true, onPress: () => _then(() async => onNew())),
+        if (choose != null) Item('Choose a folder…', isApart: onNew == null, onPress: () => _then(choose)),
         PopupWords(child: Text.rich(TextSpan(children: [
           TextSpan(text: choose == null ? 'For any other folder, type ' : 'Or type '),
           TextSpan(text: 'cakrawala board FOLDER', style: look.words(size: Fonts.small, isCode: true, colour: look.colours.soft)),

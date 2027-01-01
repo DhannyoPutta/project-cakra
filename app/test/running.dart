@@ -34,6 +34,31 @@ class MadeCore implements Core {
     return {...kept..addAll(changed)};
   }
 
+  /// What was asked for new projects, and what the next one gives. `slow` holds it back.
+  final asked = <String>[];
+  Made gives = (at: 1, name: 'cafe', folder: '/home/you/Cakrawala/cafe', step: null, leftOut: 0);
+  Object? wrongMade;
+  Completer<void>? slow;
+
+  Future<Made> _make(String what) async {
+    asked.add(what);
+    await slow?.future;
+    if (wrongMade case final wrong?) throw wrong;
+    return gives;
+  }
+
+  @override
+  Future<Place> place({String? name, String? data, String? around}) async {
+    final own = name ?? data?.split('/').last.split('.').first ?? '';
+    return (name: own, folder: '${around ?? '/home/you/Cakrawala'}/${own.isEmpty ? 'project' : own.replaceAll(' ', '-')}');
+  }
+
+  @override
+  Future<Made> make({required String name, required String folder, String? data}) => _make('$name in $folder with $data');
+
+  @override
+  Future<Made> example(String name) => _make('example $name');
+
   Object? wrongAtEnd;
 
   /// What was sent before it was stopped.

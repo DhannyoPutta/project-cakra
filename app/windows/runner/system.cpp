@@ -37,7 +37,7 @@ std::vector<Frame::Area> Areas(const EncodableValue& said) {
   return all;
 }
 
-enum class What { kFolder, kFile, kPictures };
+enum class What { kFolder, kFile, kData, kPictures };
 
 // `paths` stays empty if the user cancels. `start` is where it begins, the name of the file or the
 // endings of the pictures.
@@ -47,7 +47,7 @@ HRESULT Choose(HWND window, What what, const std::wstring& title, const std::opt
   if (FAILED(how)) return how;
   DWORD options = 0;
   dialog->GetOptions(&options);
-  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (what == What::kFolder ? FOS_PICKFOLDERS : what == What::kFile ? FOS_OVERWRITEPROMPT : FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST));
+  dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | (what == What::kFolder ? FOS_PICKFOLDERS : what == What::kFile ? FOS_OVERWRITEPROMPT : what == What::kData ? FOS_FILEMUSTEXIST : FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST));
   dialog->SetTitle(title.c_str());
   std::wstring ending, pattern;
   if (what == What::kFolder && start) {
@@ -206,12 +206,12 @@ void System::Answer(const std::string& name, const EncodableList& with, Result& 
   } else if (name == "close") {
     PostMessageW(window_, WM_CLOSE, 0, 0);
     result.Success();
-  } else if (name == "folder" || name == "file" || name == "pictures") {
-    const What what = name == "folder" ? What::kFolder : name == "file" ? What::kFile : What::kPictures;
+  } else if (name == "folder" || name == "file" || name == "data" || name == "pictures") {
+    const What what = name == "folder" ? What::kFolder : name == "file" ? What::kFile : name == "data" ? What::kData : What::kPictures;
     std::optional<std::wstring> start;
-    if (what != What::kPictures) {
+    if (what == What::kFolder || what == What::kFile) {
       start = Words(with, 1);
-    } else {
+    } else if (what == What::kPictures) {
       start = L"";
       for (const EncodableValue& ending : std::get<EncodableList>(with.at(1))) *start += L"*." + Wide(std::get<std::string>(ending)) + L";";
     }

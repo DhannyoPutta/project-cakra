@@ -102,6 +102,10 @@ class MainFlutterWindow: NSWindow {
       panel.message = with[0] as? String
       panel.nameFieldStringValue = with[1] as? String ?? ""
       ask(panel, result)
+    case "data":
+      let panel = NSOpenPanel()
+      panel.message = with[0] as? String
+      ask(panel, result)
     case "pictures":
       let panel = NSOpenPanel()
       panel.allowsMultipleSelection = true

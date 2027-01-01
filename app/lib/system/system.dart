@@ -30,6 +30,9 @@ abstract interface class System {
   /// Asks where a file goes. The dialog itself asks before it takes the name of one that is there.
   Future<String?> chooseFile(String title, {required String name});
 
+  /// Lets the user choose one file of any kind, and gives where it is. It is not read here.
+  Future<String?> chooseData(String title);
+
   /// Writes it there, all of it or nothing (`saving.dart`).
   Future<void> writeFile(String path, Stream<List<int>> bytes);
 
@@ -144,6 +147,9 @@ class NativeSystem implements System {
 
   @override
   Future<String?> chooseFile(String title, {required String name}) async => _isAway ? _said['APP_CHOICE'] : await _ask<String>('file', [title, fileName(name)]);
+
+  @override
+  Future<String?> chooseData(String title) async => _isAway ? _said['APP_CHOICE'] : await _ask('data', [title]);
 
   @override
   Future<void> writeFile(String path, Stream<List<int>> bytes) => writeWhole(path, bytes);

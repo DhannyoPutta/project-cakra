@@ -110,7 +110,7 @@ class Following extends ChangeNotifier {
 typedef BuildProject = Widget Function(int at, Project state, {required bool isUnderTab, required bool isShown});
 
 class Projects extends StatefulWidget {
-  const Projects({super.key, required this.following, required this.wearing, required this.leaving, required this.build, this.chooseFolder});
+  const Projects({super.key, required this.following, required this.wearing, required this.leaving, required this.build, this.chooseFolder, this.onNew, this.start});
 
   final Following following;
   final Wearing wearing;
@@ -121,6 +121,12 @@ class Projects extends StatefulWidget {
 
   /// Lets the user choose a folder with the window that the system has for that, and opens it.
   final Future<void> Function()? chooseFolder;
+
+  /// Opens the small window for a new project.
+  final VoidCallback? onNew;
+
+  /// What shows while no project is open.
+  final WidgetBuilder? start;
 
   @override
   State<Projects> createState() => ProjectsState();
@@ -279,7 +285,7 @@ class ProjectsState extends State<Projects> {
     final tabs = row.tabs, ends = endsOf(tabs);
     // Without any project, the + is still there.
     final all = sides.all.isEmpty ? const <Side>[(tabs: [], on: 0)] : sides.all;
-    final opening = (door: _following.door, say: toasts.say, wearing: widget.wearing, chooseFolder: widget.chooseFolder);
+    final opening = (door: _following.door, say: toasts.say, wearing: widget.wearing, chooseFolder: widget.chooseFolder, onNew: widget.onNew);
     void use(int index) => _change((sides) => using(sides, index));
     Widget side(int index) {
       final (tabs: own, :on) = all[index];
@@ -294,8 +300,8 @@ class ProjectsState extends State<Projects> {
               onChoose: (at) => _change((sides) => showing(sides, at)), onClose: (tab) => unawaited(_close(tab)), onTake: _take,
               onMenu: (opener, at, tab) => waysOf(sides, tab.at).isEmpty ? null : setState(() => _menu = (tab: tab, opener: opener, at: at)),
             ),
-            Expanded(child: tabs.isEmpty
-                ? Align(alignment: Alignment.topCenter, child: Panel(child: SizedBox(width: double.infinity, child: Text('No project is open. Press + to open one.', style: _soft(context)))))
+            Expanded(child: tabs.isEmpty ? widget.start?.call(context)
+                ?? Align(alignment: Alignment.topCenter, child: Panel(child: SizedBox(width: double.infinity, child: Text('No project is open. Press + to open one.', style: _soft(context)))))
                 : Stack(fit: StackFit.expand, children: [
                     // The others are there too, as they were left. With a key of its own, none begins anew on the other side.
                     for (final tab in tabs)

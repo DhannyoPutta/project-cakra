@@ -159,6 +159,12 @@ void main() {
     expect(asked, [isMethodCall('mark', arguments: ['one']), isMethodCall('marked', arguments: [])]);
   });
 
+  test('data is one file of any kind, and nobody reads it here', () async {
+    final asked = answer((_) => '/a/big.bam');
+    expect(await native.chooseData('Begin with a file'), '/a/big.bam');
+    expect(asked.single, isMethodCall('data', arguments: ['Begin with a file']));
+  });
+
   test('several pictures are chosen at once, and only pictures', () async {
     List<Object?>? choice;
     final asked = answer((_) => choice);

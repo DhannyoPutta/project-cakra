@@ -27,6 +27,13 @@ class Elsewhere implements Exception {
   String toString() => words;
 }
 
+/// What a new project would be called, and the folder that it would be in.
+typedef Place = ({String name, String folder});
+
+/// A project that is there now, as the tab `at`. `step` is its data, and `leftOut` says how many files of a folder
+/// were not copied.
+typedef Made = ({int at, String name, String folder, String? step, int leftOut});
+
 class Core {
   Core._(this._process, this.door, Stream<String> lines) {
     lines.listen(_hear, onDone: _onEnd);
@@ -45,13 +52,30 @@ class Core {
 
   /// Changes these settings of the user, and gives all of them. Only we can do that, because it does not go through
   /// the door (`docs/DOOR.md`).
-  Future<Json> settings(Json changed) async {
+  // Programs in a terminal that is switched off get a moment to end.
+  Future<Json> settings(Json changed) => _ask('settings', changed, within: const Duration(seconds: 15));
+
+  /// Where a new project with this name or around this data would be. Makes nothing.
+  Future<Place> place({String? name, String? data, String? around}) async {
+    final said = await _ask('place', {'name': ?name, 'data': ?data, 'around': ?around}, within: const Duration(seconds: 15));
+    return (name: said['name'] as String, folder: said['folder'] as String);
+  }
+
+  /// Makes a project and opens it. Much data takes a while to copy.
+  Future<Made> make({required String name, required String folder, String? data}) async =>
+      _madeOf(await _ask('new', {'name': name, 'folder': folder, 'data': ?data}));
+
+  /// Opens a copy of an example.
+  Future<Made> example(String name) async => _madeOf(await _ask('example', {'name': name}));
+
+  static Made _madeOf(Json said) => (at: said['at'], name: said['name'], folder: said['folder'], step: said['step'], leftOut: said['left_out']);
+
+  Future<Json> _ask(String what, Json about, {Duration? within}) async {
     if (_isOver) throw _gone;
     final id = ++_count, answer = _asked[id] = Completer<Json>();
-    _process.stdin.writeln(jsonEncode({'id': id, 'settings': changed}));
-    // Programs in a terminal that is switched off get a moment to end.
+    _process.stdin.writeln(jsonEncode({'id': id, what: about}));
     try {
-      return await answer.future.timeout(const Duration(seconds: 15));
+      return await (within == null ? answer.future : answer.future.timeout(within));
     } on TimeoutException {
       throw _gone;
     } finally {
@@ -64,7 +88,7 @@ class Core {
   void _hear(String line) {
     try {
       final said = jsonDecode(line) as Json, asked = _asked.remove(said['id']);
-      if (said case {'settings': final Json settings}) asked?.complete(settings);
+      if (said case {'settings': final Json it} || {'place': final Json it} || {'project': final Json it}) asked?.complete(it);
       if (said case {'problem': final String words}) asked?.completeError(Refusal('trouble', words));
     } on Object {
       // It says nothing else that we know.

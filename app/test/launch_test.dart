@@ -38,6 +38,23 @@ read three; exit 3'''));
     await expectLater(core.settings(const {}), throwsA(isA<Refusal>()));
   });
 
+  test('new projects go through its input too', () async {
+    final core = await Core.start(from: fake(r'''echo '{"door":1,"address":"http://127.0.0.1:1","key":"abc"}'
+read one; read two; read three; read four
+[ "$one" = '{"id":1,"place":{"data":"/a/Sales 2027.csv"}}' ] && echo '{"id":1,"place":{"name":"Sales 2027","folder":"/you/Sales-2027"}}'
+[ "$two" = '{"id":2,"place":{"name":"b","around":"/c"}}' ] && echo '{"id":2,"problem":"no"}'
+[ "$three" = '{"id":3,"new":{"name":"b","folder":"/b","data":"/a/c.csv"}}' ] && echo '{"id":3,"project":{"at":4,"name":"b","folder":"/b","step":"c","left_out":2}}'
+[ "$four" = '{"id":4,"example":{"name":"cafe"}}' ] && echo '{"id":4,"project":{"at":5,"name":"cafe","folder":"/cafe","step":null,"left_out":0}}'
+cat'''));
+    final place = core.place(data: '/a/Sales 2027.csv'), wrong = core.place(name: 'b', around: '/c');
+    final made = core.make(name: 'b', folder: '/b', data: '/a/c.csv'), example = core.example('cafe');
+    await expectLater(wrong, throwsA(isA<Refusal>().having((no) => no.message, 'message', 'no')));
+    expect(await place, (name: 'Sales 2027', folder: '/you/Sales-2027'));
+    expect(await made, (at: 4, name: 'b', folder: '/b', step: 'c', leftOut: 2));
+    expect(await example, (at: 5, name: 'cafe', folder: '/cafe', step: null, leftOut: 0));
+    await core.stop();
+  });
+
   test('without a core next to the app, nothing else is started', () {
     expect(program, throwsA(isA<Refusal>().having((no) => no.error, 'error', 'no_core')));
   });

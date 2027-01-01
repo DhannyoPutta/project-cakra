@@ -55,6 +55,12 @@ class FakeSystem implements System {
   }
 
   @override
+  Future<String?> chooseData(String title) async {
+    _ask('data $title');
+    return choice;
+  }
+
+  @override
   Future<void> writeFile(String path, Stream<List<int>> bytes) async {
     final all = BytesBuilder();
     await bytes.forEach(all.add);
