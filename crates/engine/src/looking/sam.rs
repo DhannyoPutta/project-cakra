@@ -994,10 +994,6 @@ impl Laid {
             }
             _ => {}
         });
-        let cut = |step: Option<&(u8, u32)>| {
-            step.filter(|(sign, _)| *sign == b'S')
-                .map_or(0, |(_, many)| *many)
-        };
         let marks = flag::WORDS.iter().filter(|(flag, _)| self.flag & flag != 0);
         let mut told = json!({
             "at": self.at, "row": row, "from": self.covers.start, "to": self.covers.end,
@@ -1016,10 +1012,7 @@ impl Laid {
         add("in", json!(put_in), !put_in.is_empty());
         add("differs", json!(differs), !differs.is_empty());
         add("unknown", json!(true), !is_known);
-        let cut = [
-            cut(self.steps.first()),
-            cut(self.steps.last().filter(|_| self.steps.len() > 1)),
-        ];
+        let cut = [cut_off(self.steps.iter()), cut_off(self.steps.iter().rev())];
         add("cut", json!(cut), cut != [0, 0]);
         if has_letters {
             told["letters"] = json!(shown_with_spaces(&letters));
@@ -1027,6 +1020,13 @@ impl Laid {
         }
         told
     }
+}
+
+/// How many letters at an end of a read do not lie there. Beside them can be some that are not even
+/// in the file.
+fn cut_off<'a>(mut steps: impl Iterator<Item = &'a (u8, u32)>) -> u32 {
+    let step = steps.find(|(sign, _)| *sign != b'H');
+    step.map_or(0, |(sign, many)| if *sign == b'S' { *many } else { 0 })
 }
 
 fn ascii(letter: u8) -> u8 {
@@ -1338,6 +1338,27 @@ mod tests {
             (&other["depth"][12], &other["depth"][15]),
             (&json!(1), &json!(0))
         );
+    }
+
+    #[test]
+    fn letters_that_were_cut_off_are_told_also_beside_ones_that_the_file_left_out() {
+        let read = |steps: &str| {
+            format!("@SQ\tSN:c\tLN:100\na\t0\tc\t3\t60\t{steps}\t*\t0\t0\tGTACGTA\t*\tMD:Z:4\n")
+        };
+        for (steps, cut) in [
+            ("5H2S4M1S2H", json!([2, 1])),
+            ("2S4M1S", json!([2, 1])),
+            ("3H4M3S", json!([0, 3])),
+            ("3S4M", json!([3, 0])),
+        ] {
+            assert_eq!(
+                near(&read(steps), 0, 0, 20, 9)["reads"][0]["cut"],
+                cut,
+                "{steps}"
+            );
+        }
+        let small = near(SMALL, 0, 0, 20, 9);
+        assert_eq!(small["reads"][0]["cut"], Value::Null);
     }
 
     #[test]
