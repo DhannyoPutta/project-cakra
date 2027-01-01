@@ -105,10 +105,10 @@ class TreeOverview extends StatelessWidget {
 
   Widget _words(Look look, String name, int bytes, int all) => LayoutBuilder(builder: (context, room) => room.maxWidth < 44 ? const SizedBox.expand() : Padding(
     padding: const EdgeInsets.symmetric(horizontal: Gaps.s, vertical: Gaps.xs),
-    child: Text.rich(TextSpan(children: [
-      TextSpan(text: name, style: look.words(size: Fonts.small, isCode: true)),
-      TextSpan(text: '  ${percentWords(bytes / all * 100)}', style: look.words(size: Fonts.small, colour: look.colours.soft)),
-    ]), maxLines: 2, overflow: TextOverflow.ellipsis),
+    child: Wrap(spacing: Gaps.s, clipBehavior: Clip.hardEdge, children: [
+      Text(name, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, isCode: true)),
+      Text(percentWords(bytes / all * 100), maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, colour: look.colours.soft)),
+    ]),
   ));
 }
 
