@@ -103,7 +103,11 @@ pub(super) fn read(
         let many = sums.many.max(1) as f64;
         let (far, squares) = (sums.sum / many, sums.squares / many);
         let mean = sums.first + far;
-        let spread = (squares - far * far).max(0.0);
+        // Rounding can bring it a little below 0. With an infinite value, nobody knows it.
+        let spread = match squares - far * far {
+            spread if spread.is_nan() => spread,
+            spread => spread.max(0.0),
+        };
         let known = |value: f64| (sums.many > 0).then(|| tidy(value));
         json!({
             "channel": one,

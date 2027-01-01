@@ -686,6 +686,21 @@ fn a_stretch_says_what_is_in_it() {
 }
 
 #[test]
+fn values_without_an_end_have_no_known_spread() {
+    let file = npy(
+        "<f4",
+        false,
+        "(4,)",
+        &floats(&[1.0, 5.0, f32::INFINITY, 2.0]),
+    );
+    let ask_for = json!({ "is": "stretch", "channels": [0], "from": 0, "to": 4 });
+    let got = ask("a.npy", &file, ask_for).expect("a stretch");
+    let one = &got["channels"][0];
+    assert_eq!((&one["spread"], &one["mean"]), (&Value::Null, &Value::Null));
+    assert_eq!(one["low"], 1.0);
+}
+
+#[test]
 fn a_pitch_shows_where_it_belongs() {
     let rate = 8000;
     let wave =
