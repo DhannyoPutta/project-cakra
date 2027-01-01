@@ -50,6 +50,9 @@ extension type Column(Json json) {
   /// How many are NaN or infinite.
   int get odd => json['odd'];
   List<int> get bins => (json['bins'] as List).cast();
+
+  /// How wide the part of one of them is.
+  double get bin => (json['bin'] as num?)?.toDouble() ?? 0;
   List<({String text, int count})> get values => [for (final one in json['values'] as List) (text: (one as List)[0] as String, count: one[1] as int)];
 
   /// How many are missing in each part of the table, from its start to its end.
@@ -173,7 +176,7 @@ class TableLens extends Lens {
       Text(one.name, style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong, isCode: true)),
       const SizedBox(height: Gaps.s),
       if (one.bins.isNotEmpty) ...[
-        Semantics(label: 'How many values are in each part from $low to $high', image: true, child: CustomPaint(size: const Size(double.infinity, 120), painter: _Bins(one.bins, look, isLarge: true, quarters: one.quarters, low: one.low, high: one.high))),
+        Semantics(label: 'How many values are in each part from $low to $high', image: true, child: CustomPaint(size: const Size(double.infinity, 120), painter: _Bins(one.bins, look, isLarge: true, quarters: one.quarters, low: one.low, bin: one.bin))),
         Padding(padding: const EdgeInsets.only(top: 2, bottom: Gaps.s), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(low!, style: soft), Text(high!, style: soft)])),
         if (one.quarters != null) const Padding(padding: EdgeInsets.only(bottom: Gaps.s), child: Note('The bar below: half of the values lie in it, and the line is the middle one.')),
       ],
@@ -203,11 +206,12 @@ class TableLens extends Lens {
 
 /// How many values are in each part between the lowest and the highest. Even one of them shows.
 class _Bins extends CustomPainter {
-  _Bins(this.bins, this.look, {this.isLarge = false, this.quarters, this.low, this.high});
+  _Bins(this.bins, this.look, {this.isLarge = false, this.quarters, this.low, this.bin = 0});
   final List<int> bins;
   final bool isLarge;
   final List<double>? quarters;
-  final double? low, high;
+  final double? low;
+  final double bin;
   final Look look;
 
   @override
@@ -219,8 +223,8 @@ class _Bins extends CustomPainter {
       final tall = max(1.5, many / most * high);
       canvas.drawRect(Rect.fromLTWH(i * wide, high - tall, max(1, wide - 1), tall), bar);
     }
-    if (box == 0 || low == null || this.high == null) return;
-    double x(double value) => (value - low!) / (this.high! - low!) * size.width;
+    if (box == 0 || low == null || bin <= 0) return;
+    double x(double value) => ((value - low!) / (bin * bins.length)).clamp(0, 1) * size.width;
     final from = x(quarters![0]), to = x(quarters![2]), middle = x(quarters![1]);
     canvas
       ..drawRect(Rect.fromLTRB(0, size.height - 5, size.width, size.height - 4), Paint()..color = look.colours.soft)

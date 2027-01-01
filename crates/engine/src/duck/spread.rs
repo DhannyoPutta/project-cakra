@@ -42,8 +42,10 @@ pub struct Of {
     pub high_day: Option<String>,
     /// How many are NaN or infinite. They stand in none of the bins.
     pub odd: u64,
-    /// How many values are in each of `BINS` parts of the way from `low` to `high`.
+    /// How many values are in each part of the way from `low` on, and how wide one part is. There are
+    /// not more than `BINS`.
     pub bins: Vec<u64>,
+    pub bin: Option<f64>,
     /// The most frequent values, and how many of each there are.
     pub values: Vec<(String, u64)>,
     /// The table cut into `PLACES` parts, and how many are missing in each of them. Nothing if none
@@ -63,6 +65,12 @@ pub enum Is {
 }
 
 const BINS: usize = 40;
+/// Values often have only some places on the line, such as whole numbers, prices or days. These are
+/// looked for, the widest first. Days are in seconds.
+const NUMBER_GRAINS: [f64; 3] = [1.0, 0.1, 0.01];
+const DAY_GRAINS: [f64; 3] = [86_400.0, 3600.0, 60.0];
+/// With more places than that, it does not matter any more.
+const MOST_PLACES: f64 = 4000.0;
 pub const PLACES: usize = 200;
 /// With more different values than that, none is frequent enough to be shown.
 const MOST_DIFFERENT: u64 = 1000;
@@ -134,13 +142,14 @@ pub(super) fn spread(wanted: &Spreading) -> Result<Spread, Failure> {
             high_day: None,
             odd: 0,
             bins: Vec::new(),
+            bin: None,
             values: Vec::new(),
             gaps: Vec::new(),
         })
         .collect();
-    let rows = first(&duckdb, &from, &mut found)?;
+    let (rows, grains) = first(&duckdb, &from, &mut found)?;
     if rows > 0 {
-        second(&duckdb, &from, rows, &mut found)?;
+        second(&duckdb, &from, rows, &grains, &mut found)?;
     }
     Ok(Spread {
         rows,
@@ -149,8 +158,12 @@ pub(super) fn spread(wanted: &Spreading) -> Result<Spread, Failure> {
     })
 }
 
-/// How far the values go.
-fn first(duckdb: &Connection, from: &str, found: &mut [Of]) -> Result<u64, Failure> {
+/// How far the values go. Gives how many rows there are, and the grain of each column that has one.
+fn first(
+    duckdb: &Connection,
+    from: &str,
+    found: &mut [Of],
+) -> Result<(u64, Vec<Option<f64>>), Failure> {
     let mut asked = vec!["count(*)".to_owned()];
     for one in found.iter() {
         let column = name(&one.name);
@@ -177,6 +190,14 @@ fn first(duckdb: &Connection, from: &str, found: &mut [Of]) -> Result<u64, Failu
                     _ => ("NULL".to_owned(), "NULL".to_owned()),
                 };
                 asked.extend([low, high]);
+                asked.extend((0..3).map(|at| match one.is {
+                    Is::Day => format!("bool_and({number} % {} = 0)", DAY_GRAINS[at]),
+                    // 0.1 + 0.2 is not quite 0.3 in a computer.
+                    _ => format!(
+                        "bool_and(abs({number} - round({number}, {at})) <= {:e})",
+                        NUMBER_GRAINS[at] / 10_000.0
+                    ),
+                }));
             }
             Is::Value | Is::Other => {}
         }
@@ -189,7 +210,8 @@ fn first(duckdb: &Connection, from: &str, found: &mut [Of]) -> Result<u64, Failu
     let mut said = said.into_iter();
     let mut next = || said.next().unwrap_or(Value::Null);
     let rows = whole(&next()).unwrap_or(0);
-    for one in found {
+    let mut grains = vec![None; found.len()];
+    for (at, one) in found.iter_mut().enumerate() {
         let there = whole(&next()).unwrap_or(0);
         one.missing = rows.saturating_sub(there);
         one.different = whole(&next());
@@ -201,13 +223,26 @@ fn first(duckdb: &Connection, from: &str, found: &mut [Of]) -> Result<u64, Failu
                 one.quarters = Some([low, middle, high]);
             }
             (one.low_day, one.high_day) = (words(next()), words(next()));
+            let all = match one.is {
+                Is::Day => DAY_GRAINS,
+                _ => NUMBER_GRAINS,
+            };
+            let fits = [next(), next(), next()].map(|value| value == Value::Boolean(true));
+            grains[at] = all.into_iter().zip(fits).find(|(_, fits)| *fits);
         }
     }
-    Ok(rows)
+    let grains = grains.into_iter();
+    Ok((rows, grains.map(|found| Some(found?.0)).collect()))
 }
 
 /// How they are spread, once it is known how far they go.
-fn second(duckdb: &Connection, from: &str, rows: u64, found: &mut [Of]) -> Result<(), Failure> {
+fn second(
+    duckdb: &Connection,
+    from: &str,
+    rows: u64,
+    grains: &[Option<f64>],
+    found: &mut [Of],
+) -> Result<(), Failure> {
     enum What {
         Bins,
         Values,
@@ -220,7 +255,7 @@ fn second(duckdb: &Connection, from: &str, rows: u64, found: &mut [Of]) -> Resul
         row.push('_');
     }
     let row = name(&row);
-    for (at, one) in found.iter().enumerate() {
+    for (at, one) in found.iter_mut().enumerate() {
         let column = name(&one.name);
         let is_few = one.different.is_some_and(|many| many <= MOST_DIFFERENT);
         if let (Some(low), Some(high)) = (one.low, one.high)
@@ -228,12 +263,28 @@ fn second(duckdb: &Connection, from: &str, rows: u64, found: &mut [Of]) -> Resul
             && (high - low).is_finite()
         {
             let number = number_of(&one.name, one.is);
-            let last = BINS - 1;
+            // Each bin has as many of the places as the others. Else some look empty that are not.
+            let places = |grain: f64| ((high - low) / grain).round() + 1.0;
+            let grain = grains[at].filter(|grain| places(*grain) <= MOST_PLACES);
+            let (far, wide, many) = match grain {
+                Some(grain) => {
+                    let each = (places(grain) / BINS as f64).ceil();
+                    one.bin = Some(each * grain);
+                    let far = format!("round(({number} - ({low:e})) / {grain:e})");
+                    (far, each, (places(grain) / each).ceil() as usize)
+                }
+                None => {
+                    let wide = (high - low) / BINS as f64;
+                    one.bin = Some(wide);
+                    (format!("({number} - ({low:e}))"), wide, BINS)
+                }
+            };
+            one.bins = vec![0; many];
+            let last = many - 1;
             // `least` leaves out what is missing, and would count it in the last one.
             asked.push(format!(
-                "histogram(least({last}, floor(({number} - ({low:e})) / ({:e}) * {BINS}))::INTEGER)
-                 FILTER (WHERE {number} IS NOT NULL)",
-                high - low
+                "histogram(least({last}, floor({far} / {wide:e}))::INTEGER)
+                 FILTER (WHERE {number} IS NOT NULL)"
             ));
             what.push((at, What::Bins));
         }
@@ -277,7 +328,7 @@ fn second(duckdb: &Connection, from: &str, rows: u64, found: &mut [Of]) -> Resul
             all
         };
         match what {
-            What::Bins => one.bins = fill(BINS),
+            What::Bins => one.bins = fill(one.bins.len()),
             What::Gaps => one.gaps = fill(PLACES),
             What::Values => {
                 let mut all: Vec<(String, u64)> = pairs
@@ -348,8 +399,8 @@ mod tests {
         };
         assert_eq!((n.is, n.low, n.high), (Is::Number, Some(0.0), Some(79.0)));
         assert_eq!((n.mean, n.missing), (Some(39.5), 0));
-        assert_eq!((n.bins.len(), n.bins.iter().sum::<u64>()), (BINS, 80));
-        assert!(n.bins.iter().all(|many| *many > 0), "{:?}", n.bins);
+        assert_eq!((n.bins.len(), n.bin), (BINS, Some(2.0)));
+        assert!(n.bins.iter().all(|many| *many == 2), "{:?}", n.bins);
         assert!((n.quarters.expect("quarters")[1] - 39.5).abs() < 2.0);
         assert_eq!(day.is, Is::Day);
         assert_eq!(day.low_day.as_deref(), Some("2026-01-01"));
@@ -358,6 +409,30 @@ mod tests {
         assert_eq!((part.is, part.high), (Is::Number, Some(19.75)));
         let both = [("false".to_owned(), 40), ("true".to_owned(), 40)];
         assert_eq!((even.is, &even.values[..]), (Is::Value, &both[..]));
+    }
+
+    /// Prices from 2 to 6 in steps of 0.1 have 41 places. In 40 bins of the same width, one would
+    /// look twice as high as the others, and with 60 places every other one.
+    #[test]
+    fn values_with_few_places_are_spread_evenly() {
+        let all = see(
+            "SELECT 2 + (i % 40) / 10 AS price, TIMESTAMP '2026-01-01' + INTERVAL 1 DAY * (i % 60) AS day,
+             (i % 50)::DOUBLE / 3 AS part, (i % 55) / 100 - 0.3 AS cents FROM range(66000) AS t(i)",
+        );
+        for one in &all.columns {
+            assert_eq!(one.bins.iter().sum::<u64>(), 66000, "{}", one.name);
+        }
+        let [price, day, part, cents] = &all.columns[..] else {
+            panic!("four columns")
+        };
+        assert!(price.bins.iter().all(|many| *many == 1650), "{price:?}");
+        assert_eq!((day.bins.len(), day.bin), (30, Some(2.0 * 86_400.0)));
+        assert!(day.bins.iter().all(|many| *many == 2200), "{day:?}");
+        assert_eq!((part.bins.len(), cents.bins.len()), (BINS, 28));
+        assert!(
+            cents.bins[..27].iter().all(|many| *many == 2400),
+            "{cents:?}"
+        );
     }
 
     #[test]
