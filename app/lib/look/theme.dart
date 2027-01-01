@@ -157,6 +157,9 @@ abstract final class Signs {
   static const greater = 'm4 2.5v11l9-5.5z';
   /// Two arrows that pull a corner open.
   static const closer = 'M9.5 2.5h4v4m0-4l-5 5M6.5 13.5h-4v-4m0 4l5-5';
+  /// Two arrows away from a line, and towards it: higher and lower waves.
+  static const taller = 'M8 7v-5m-2.5 2.5l2.5-2.5l2.5 2.5M8 9v5m-2.5-2.5l2.5 2.5l2.5-2.5';
+  static const flatter = 'M8 1.5v4.5m-2.5-2.5l2.5 2.5l2.5-2.5M8 14.5v-4.5m-2.5 2.5l2.5-2.5l2.5 2.5M3 8h10';
   static const search = 'm2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0zm8 3.5l3.5 3.5';
   static const tick = 'm3 8.5l3.4 3.4l6.6-7.6';
   /// Some of several are ticked.

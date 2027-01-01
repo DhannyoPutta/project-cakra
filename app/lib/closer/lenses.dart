@@ -4,10 +4,12 @@ import 'bytes_lens.dart';
 import 'lens.dart';
 import 'lines/lines_lens.dart';
 import 'picture_lens.dart';
+import 'strip/strip_lens.dart';
 import 'tree/tree_lens.dart';
 
 Lens lensOf(OneThing thing) => switch (thing.about.shape) {
   'picture' => PictureLens(thing),
+  'strip' => StripLens(thing),
   'lines' => LinesLens(thing),
   'tree' => TreeLens(thing),
   // The core can know a shape that this app does not show yet. Bytes can always be shown.

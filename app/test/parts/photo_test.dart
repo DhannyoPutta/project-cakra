@@ -85,9 +85,10 @@ void main() {
   });
 
   test('nothing else in the app decodes a picture', () {
-    final other = RegExp(r'Image\.(memory|file|network|asset)|MemoryImage|FileImage|NetworkImage|instantiate\w*Codec|decodeImageFrom');
-    final found = [for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) if (other.hasMatch(file.readAsStringSync())) file.path];
-    expect(found..sort(), ['lib/parts/photo.dart', 'lib/pictures/svg.dart']);
+    List<String> having(RegExp words) => [for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) if (words.hasMatch(file.readAsStringSync())) file.path]..sort();
+    expect(having(RegExp(r'Image\.(memory|file|network|asset)|MemoryImage|FileImage|NetworkImage|instantiate\w*Codec|decodeImageFrom(?!Pixels)')), ['lib/parts/photo.dart', 'lib/pictures/svg.dart']);
+    // Dots that the app coloured itself, in a size that it asked for. No file can say how large they are.
+    expect(having(RegExp('decodeImageFromPixels')), ['lib/closer/strip/paints.dart']);
   });
 
   test('the words name both sides', () {
