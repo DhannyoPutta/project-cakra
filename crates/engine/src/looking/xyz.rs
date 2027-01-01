@@ -69,9 +69,7 @@ fn way_of(thing: &Thing) -> Option<Way> {
         return match lines().nth(2) {
             Some(third) if atom(third).is_some() && !is_place(third) => Some(Way::Atoms),
             // An atom can be written as its number, and then it stands before three others.
-            Some(third) if atom(third).is_some() && words(lines().nth(1)?).count() < 3 => {
-                Some(Way::Atoms)
-            }
+            Some(third) if atom(third).is_some() && !is_place(lines().nth(1)?) => Some(Way::Atoms),
             _ if is_place(lines().nth(1)?) => Some(Way::Points { before: 1 }),
             _ => None,
         };
@@ -375,5 +373,16 @@ mod tests {
             (&part["all"], &part["colours"]),
             (&json!(2), &json!("ChQeKDI8"))
         );
+    }
+
+    #[test]
+    fn elements_as_numbers_can_have_many_words_on_top() {
+        let file = WATER
+            .replace("O ", "8 ")
+            .replace("H ", "1 ")
+            .replace("water", "energy -76.4 after 12 steps");
+        assert_eq!(seen("a.txt", file.as_bytes())["kind"], "xyz");
+        let sum = ask("a.xyz", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!((&sum["what"], &sum["points"]), (&json!("atoms"), &json!(3)));
     }
 }
