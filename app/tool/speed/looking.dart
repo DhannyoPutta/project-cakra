@@ -3,7 +3,7 @@
 //   flutter build linux --release -t tool/speed/looking.dart     the core has to lie beside it, as for the app
 //   cakrawala-app PROJECT OUT.json [STEP…]                        all steps, or only these
 //
-// It looks closer at one step after the other, scrolls, and drags, and ends. For each it writes how long it took until
+// It looks closer at one step after the other, says yes to reading all of it, scrolls, and drags, and ends. For each it writes how long it took until
 // something showed, and how long a frame took to build and to draw, in milliseconds.
 
 import 'dart:async';
@@ -12,6 +12,7 @@ import 'dart:io';
 import 'dart:ui' show FrameTiming;
 
 import 'package:cakrawala_app/board.dart' show Board;
+import 'package:cakrawala_app/closer/around.dart' show MayRead;
 import 'package:cakrawala_app/closer/closer.dart' show lookable;
 import 'package:cakrawala_app/closer/stage.dart' show Stage;
 import 'package:cakrawala_app/core/door.dart' show Json;
@@ -104,6 +105,11 @@ Future<void> main(List<String> words) async {
     await _until(() => desk.closer.lens != null || desk.closer.trouble != null);
     final showed = clock.elapsedMilliseconds;
     if (desk.closer.trouble case final trouble?) problems.add('${step.name}: $trouble');
+    // All of a large file is wanted, and the questions about that can come one after the other.
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      (_find((one) => one.widget is MayRead)?.widget as MayRead?)?.onYes();
+    }
     found[step.name] = {'showed_after': showed, 'scrolled': await _during(_scroll), 'dragged': await _during(_drag)};
   }
   File(words[1]).writeAsStringSync(const JsonEncoder.withIndent(' ').convert({'problems': problems, 'steps': found}));
