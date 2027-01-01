@@ -94,7 +94,7 @@ class Canvas extends StatefulWidget {
   const Canvas({
     super.key, required this.cards, required this.wires, required this.places, required this.chosen, required this.onChoose, required this.isSnapping,
     required this.onSnap, required this.tidyWords, required this.onTidy, this.onPlace, this.telling, this.editing, this.turning, this.onFold, this.face,
-    this.pictures = const {}, this.colours = const {}, this.isOld = false, this.onUnchoose,
+    this.pictures = const {}, this.colours = const {}, this.isOld = false, this.onUnchoose, this.onCloser,
   });
 
   final List<Card> cards;
@@ -116,6 +116,9 @@ class Canvas extends StatefulWidget {
 
   /// Then none is chosen any more.
   final VoidCallback? onUnchoose;
+
+  /// Two clicks on a card: somebody wants to look closer at its result.
+  final ValueChanged<String>? onCloser;
 
   /// Whether cards land on the lines of the grid.
   final bool isSnapping;
@@ -255,6 +258,7 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_hearAll);
     _turnedLater?.cancel();
+    _secondClick?.cancel();
     _ticks?.cancel();
     _edge.dispose();
     for (final node in [..._nodes.values, _corner, _menu, _bar, _board]) {
@@ -419,6 +423,10 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
     if (event.pointer == _press?.pointer) _drop(event.localPosition);
   }
 
+  /// The card of the last click, and how long another one counts as its second.
+  String? _clicked;
+  Timer? _secondClick;
+
   /// Where the pointer is now. What was painted last can be a moment older.
   void _drop(Offset at) {
     final press = _press;
@@ -440,7 +448,15 @@ class CanvasState extends State<Canvas> with SingleTickerProviderStateMixin {
       _rest(start);
     } else if (name != null) {
       scene.picked = null;
+      final isSecond = name == _clicked && (_secondClick?.isActive ?? false);
+      _secondClick?.cancel();
       _pick(name);
+      if (isSecond) {
+        widget.onCloser?.call(name);
+      } else {
+        _clicked = name;
+        _secondClick = Timer(kDoubleTapTimeout, () {});
+      }
     } else if (!isOnlyDrag) {
       _pressEmpty(start);
     }

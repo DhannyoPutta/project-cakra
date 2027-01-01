@@ -9,6 +9,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../canvas/bed.dart' as bed;
 import '../see.dart';
 import '../whole.dart';
 import 'photos.dart';
@@ -199,6 +200,23 @@ void main() {
     await tester.clickCard('sales');
     await tester.hitWords('Look closer');
     expect(allWords(tester), contains('The folder is gone.'));
+    await board.close();
+  });
+
+  testWidgets('two clicks on a card look closer, and two slow ones do not', (tester) async {
+    final board = OneBoard(tester)..core.answer = answers;
+    await board.open(withPhotos());
+    await tester.clickCard('sales');
+    await tester.pump(const Duration(seconds: 1));
+    await tester.clickCard('sales');
+    expect(find.byType(Stage), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    final at = bed.Board(tester).gripOf('sales');
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+    await settle(tester);
+    expect(find.byType(Stage), findsOne);
     await board.close();
   });
 }
