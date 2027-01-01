@@ -72,4 +72,15 @@ void main() {
     expect(all.firstWhere((one) => one.of.contains('Selawik')).text, contains('SIL OPEN FONT LICENSE'));
     expect(all.expand((one) => one.of), containsAll(['CascadiaMono', 'KaTeX', 'xterm']));
   });
+
+  test('it also has those of the core, from the file beside it', () async {
+    final folder = Directory.systemTemp.createTempSync('licences');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final line = '~' * 80, file = File('${folder.path}/LICENCES.txt');
+    expect(await ofCore([file]), isEmpty, reason: 'while we work on it, there is none');
+    file.writeAsStringSync('$line\nDuckDB, re2\n$line\n\nFirst\n=====\n\nline\n\n$line\nserde 1.0.2\n$line\n\nSecond\n');
+    final all = await ofCore([File('${folder.path}/nowhere.txt'), file]);
+    expect([for (final one in all) one.of.join('+')], ['DuckDB+re2', 'serde 1.0.2']);
+    expect([for (final one in all) one.text], ['First\n=====\n\nline', 'Second']);
+  });
 }
