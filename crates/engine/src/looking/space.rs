@@ -519,9 +519,14 @@ struct Hide {
     groups: Vec<u16>,
 }
 
-pub(super) fn read(look: &Look<'_>, make: fn(&Look<'_>) -> Result<Body, No>) -> Result<Value, No> {
+/// `kind` is what the file is read as, because one file can be read as several things.
+pub(super) fn read(
+    look: &Look<'_>,
+    kind: &'static str,
+    make: fn(&Look<'_>) -> Result<Body, No>,
+) -> Result<Value, No> {
     let ask = look.asked()?;
-    let body: Arc<Body> = look.kept("space", Body::size, || {
+    let body: Arc<Body> = look.kept(kind, Body::size, || {
         look.may_read(look.thing.bytes)?;
         make(look)
     })?;
@@ -1083,6 +1088,25 @@ pub(super) mod tests {
                     .expect("say it");
             }
         }
+    }
+
+    #[test]
+    fn what_was_read_as_one_thing_is_not_shown_as_another() {
+        use std::sync::atomic::AtomicBool;
+
+        use crate::things::tests::folder;
+        use crate::things::{Place, Thing};
+
+        let atom = pdb::tests::line(1, "CA", "GLY", 'A', 1, [1.0, 2.0, 3.0], 50.0);
+        let folder = folder(&[("a.pdb", atom.as_bytes())]);
+        let place = Place::Folder(folder.path().to_owned());
+        let thing = Thing::open(&place, Some("a.pdb"), "all").expect("a file");
+        let read = |kind| {
+            let sum = json!({ "is": "sum" });
+            super::super::read(&thing, Some(kind), sum, false, &AtomicBool::new(false))
+        };
+        assert_eq!(read("pdb").expect("an atom")["what"], "atoms");
+        read("obj").expect_err("no corners in it");
     }
 
     /// The next of numbers that look like chance, but are the same each time.

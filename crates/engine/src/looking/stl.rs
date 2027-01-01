@@ -22,7 +22,7 @@ pub(super) const READER: Reader = Reader {
         _ => Is::No,
     },
     about: |_| Ok(json!({})),
-    read: |look| space::read(look, body),
+    read: |look| space::read(look, "stl", body),
 };
 
 /// Before the first face: words that mean nothing, and how many faces there are.

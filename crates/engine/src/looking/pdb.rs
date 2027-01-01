@@ -29,7 +29,7 @@ pub(super) const READER: Reader = Reader {
         }
     },
     about: |_| Ok(json!({})),
-    read: |look| space::read(look, body),
+    read: |look| space::read(look, "pdb", body),
 };
 
 /// What the first line of such a file can begin with.

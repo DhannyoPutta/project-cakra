@@ -29,7 +29,7 @@ pub(super) const READER: Reader = Reader {
         }
     },
     about: |_| Ok(json!({})),
-    read: |look| space::read(look, body),
+    read: |look| space::read(look, "xyz", body),
 };
 
 /// What its lines are.

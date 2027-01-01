@@ -18,7 +18,7 @@ pub(super) const READER: Reader = Reader {
         false => Is::No,
     },
     about: |_| Ok(json!({})),
-    read: |look| space::read(look, body),
+    read: |look| space::read(look, "ply", body),
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

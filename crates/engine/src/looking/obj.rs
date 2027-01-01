@@ -17,7 +17,7 @@ pub(super) const READER: Reader = Reader {
         false => Is::No,
     },
     about: |_| Ok(json!({})),
-    read: |look| space::read(look, body),
+    read: |look| space::read(look, "obj", body),
 };
 
 /// Whether most of its first lines begin with a word of this format.
