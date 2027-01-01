@@ -232,4 +232,22 @@ mod tests {
         let part = ask("a.obj", file, json!({ "is": "part", "most": 9 })).expect("a part");
         assert_eq!(part["shown"], 1);
     }
+
+    #[test]
+    fn a_seam_with_its_corners_twice_is_no_hole() {
+        // Four faces, and the last one has corners of its own.
+        let file = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 1 0 -1e-9\nv 0 1 0\nv -1e-12 0 1\n\
+            f 1 3 2\nf 1 2 4\nf 1 4 3\nf 5 6 7\n";
+        let sum = ask("a.obj", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["shape"]["open"], &sum["points"]),
+            (&json!(0), &json!(7))
+        );
+        let hole = ask(
+            "a.obj",
+            file.replace("f 5 6 7\n", "").as_bytes(),
+            json!({ "is": "sum" }),
+        );
+        assert_eq!(hole.expect("a sum")["shape"]["open"], 3);
+    }
 }

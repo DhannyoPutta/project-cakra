@@ -7,7 +7,7 @@
 //! and every point has one that shows close to it. Faces go the same way: all corners in one box
 //! become one corner, and a face stays as long as its corners lie in three boxes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -394,6 +394,84 @@ pub(super) fn ends(points: impl Iterator<Item = [f32; 3]>) -> ([f32; 3], [f32; 3
     }
 }
 
+/// For each of some corners, the first of them that is the same one.
+///
+/// Two corners are the same if they differ by less than a millionth of how large all of it is, in
+/// each direction. Programs calculate the end of a circle as `sin(2π)`, which is not quite the 0 that
+/// it began with, and nobody can print or see such a gap. Any larger gap is a real hole.
+fn same_corners(points: &[[f32; 3]], some: &[u32]) -> Vec<u32> {
+    const SHARE: f64 = 1e-6;
+    let (low, high) = ends(points.iter().copied());
+    let long = (0..3).map(|way| f64::from(high[way]) - f64::from(low[way]));
+    let near = long.fold(0.0, f64::max) * SHARE;
+    if near <= 0.0 {
+        return some.to_vec();
+    }
+    // Space is cut into boxes, and a corner at the side of one is looked for in the next one too.
+    let each = near * 8.0;
+    let mut boxes: HashMap<[u32; 3], usize> = HashMap::new();
+    // Of two corners in one box, the later one knows the earlier one.
+    let mut before: Vec<Option<usize>> = Vec::with_capacity(some.len());
+    let mut same = Vec::with_capacity(some.len());
+    for (count, one) in some.iter().enumerate() {
+        let at = points[*one as usize];
+        let box_at = |way: usize, more: f64| {
+            ((f64::from(at[way]) - f64::from(low[way]) + near + more) / each) as u32
+        };
+        let is_same = |other: &usize| {
+            let other = points[some[*other] as usize];
+            (0..3).all(|way| (f64::from(at[way]) - f64::from(other[way])).abs() < near)
+        };
+        let next = |way: usize| box_at(way, -near)..=box_at(way, near);
+        let found = next(0)
+            .flat_map(|x| next(1).flat_map(move |y| next(2).map(move |z| [x, y, z])))
+            .find_map(|own| {
+                let first = boxes.get(&own).copied();
+                std::iter::successors(first, |one| before[*one]).find(is_same)
+            });
+        same.push(found.map_or(*one, |found| some[found]));
+        before.push(match found {
+            Some(_) => None,
+            None => boxes.insert([0, 1, 2].map(|way| box_at(way, 0.0)), count),
+        });
+    }
+    same
+}
+
+/// For each point the one that it is the same as, if it is a corner of one of these edges. Any other
+/// point stays itself.
+fn same_ends(points: &[[f32; 3]], edges: &[[u32; 2]]) -> Vec<u32> {
+    let mut is_end = vec![false; points.len()];
+    for end in edges.iter().flatten() {
+        is_end[*end as usize] = true;
+    }
+    let mut same: Vec<u32> = (0..points.len() as u32).collect();
+    let ends: Vec<u32> = same
+        .iter()
+        .copied()
+        .filter(|one| is_end[*one as usize])
+        .collect();
+    for (end, first) in ends.iter().zip(same_corners(points, &ends)) {
+        same[*end as usize] = first;
+    }
+    same
+}
+
+/// An edge as one number, whichever of its ends comes first.
+fn as_edge(one: u32, other: u32) -> u64 {
+    u64::from(one.min(other)) << 32 | u64::from(one.max(other))
+}
+
+/// Those that are there only once.
+fn alone(mut edges: Vec<u64>) -> Vec<[u32; 2]> {
+    edges.sort_unstable();
+    let same = edges.chunk_by(|one, other| one == other);
+    let alone = same.filter(|same| same.len() == 1);
+    alone
+        .map(|same| [(same[0] >> 32) as u32, same[0] as u32])
+        .collect()
+}
+
 /// At most so many of these points, so that each of the others has one of them near, and those at
 /// the ends in each direction are there. In the order in which they stand in the file.
 fn thinned(points: &[[f32; 3]], some: &[u32], most: usize) -> Vec<u32> {
@@ -599,6 +677,34 @@ impl Body {
             .retain(|_| numbers.next().is_some_and(|one| !blank.contains(&one)));
     }
 
+    /// Makes corners one that are the same one, for a format that does not say which of them are. `of`
+    /// has the group of each face.
+    pub fn join_corners(&mut self, of: &mut Vec<u16>) {
+        // Wherever two corners should be one, the edges between them and the next ones are open.
+        let same = same_ends(&self.points, &self.open_edges());
+        // Each one goes to a place at or before its own.
+        let (mut to, mut many) = (same, 0);
+        for one in 0..to.len() {
+            let first = to[one] as usize;
+            if first == one {
+                self.points[many as usize] = self.points[one];
+                to[one] = many;
+                many += 1;
+            } else {
+                to[one] = to[first];
+            }
+        }
+        self.points.truncate(many as usize);
+        self.all = u64::from(many);
+        let is_face = |[a, b, c]: [u32; 3]| a != b && b != c && a != c;
+        for face in &mut self.faces {
+            *face = face.map(|one| to[one as usize]);
+        }
+        let mut faces = self.faces.iter();
+        of.retain(|_| faces.next().is_some_and(|face| is_face(*face)));
+        self.faces.retain(|face| is_face(*face));
+    }
+
     fn size(&self) -> usize {
         let of: usize = self.by.iter().map(|one| one.of.len() * 2).sum();
         let chains = self.chains.iter().map(|one| one.numbers.len() * 13 + 100);
@@ -743,19 +849,30 @@ impl Body {
         if self.is_coarse {
             return Some(json!({ "area": all, "open": null, "inside": null }));
         }
-        let mut edges: Vec<u64> = Vec::with_capacity(self.faces.len() * 3);
-        for [a, b, c] in &self.faces {
-            for (one, other) in [(a, b), (b, c), (c, a)] {
-                edges.push(u64::from(*one.min(other)) << 32 | u64::from(*one.max(other)));
-            }
-        }
-        edges.sort_unstable();
-        // An edge in the middle of a closed shape belongs to two faces.
-        let open = edges.chunk_by(|one, other| one == other);
-        let open = open.filter(|same| same.len() == 1).count();
+        let open = self.holes().len();
         let inside: f64 = faces().map(|[a, b, c]| hold(a, b, c)).sum();
         let inside = (open == 0).then_some(inside.abs());
         Some(json!({ "area": all, "open": open, "inside": inside }))
+    }
+
+    /// The edges that have a face at only one side. In the middle of a closed shape, each belongs to
+    /// two.
+    fn open_edges(&self) -> Vec<[u32; 2]> {
+        let mut edges: Vec<u64> = Vec::with_capacity(self.faces.len() * 3);
+        for [a, b, c] in &self.faces {
+            edges.extend([(a, b), (b, c), (c, a)].map(|(one, other)| as_edge(*one, *other)));
+        }
+        alone(edges)
+    }
+
+    /// The same, if two corners in the same place are one. Many programs write the corners of a
+    /// seam twice, with a number for each side of it.
+    fn holes(&self) -> Vec<[u32; 2]> {
+        let edges = self.open_edges();
+        let same = same_ends(&self.points, &edges);
+        let edges = edges.iter().map(|edge| edge.map(|one| same[one as usize]));
+        let edges = edges.filter(|[one, other]| one != other);
+        alone(edges.map(|[one, other]| as_edge(one, other)).collect())
     }
 
     fn part(

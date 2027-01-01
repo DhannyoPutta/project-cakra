@@ -183,6 +183,10 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         Ok(true)
     })?;
     let mut body = gather.done();
+    if !is_many {
+        look.go_on()?;
+        body.join_corners(&mut parts.of);
+    }
     if body.faces.is_empty() {
         return Err(look.wrong("has no faces in it"));
     }
@@ -359,5 +363,49 @@ pub(super) mod tests {
             text("a", &block([1.0, 1.0, 1.0])).replacen("vertex 0e0 0e0 0e0", "vertex 0e0 nan", 1);
         assert_eq!(sum(text.as_bytes())["trouble"]["lost"], 1);
         ask("a.stl", &[0; 90], json!({ "is": "sum" })).expect_err("nothing in it");
+    }
+
+    /// A ring, whose last corners are where the first ones are, as far as a computer can tell.
+    fn ring() -> Vec<[[f32; 3]; 3]> {
+        let at = |one: u32, other: u32| {
+            let turn = |one: u32, all: u32| f64::from(one) * std::f64::consts::TAU / f64::from(all);
+            let (round, over) = (turn(one, 24), turn(other, 12));
+            let wide = 20.0 + 6.0 * over.cos();
+            [wide * round.cos(), wide * round.sin(), 6.0 * over.sin()].map(|one| one as f32)
+        };
+        let squares = (0..24).flat_map(|one| (0..12).map(move |other| (one, other)));
+        let two = squares.flat_map(|(one, other)| {
+            let [a, b] = [at(one, other), at(one + 1, other)];
+            let [c, d] = [at(one + 1, other + 1), at(one, other + 1)];
+            [[a, b, c], [a, c, d]]
+        });
+        two.collect()
+    }
+
+    #[test]
+    fn corners_that_nearly_meet_are_one_and_a_hole_is_still_found() {
+        let ring = ring();
+        let said = sum(&plain(&ring, ""));
+        assert_eq!(
+            (&said["shape"]["open"], &said["points"]),
+            (&json!(0), &json!(24 * 12))
+        );
+        let inside = said["shape"]["inside"].as_f64().expect("closed");
+        assert!((inside - 13_200.0).abs() < 1000.0, "{inside}");
+        assert_eq!(sum(&plain(&ring[1..], ""))["shape"]["open"], 3);
+        // A slit that is a ten-thousandth of it wide.
+        let mut slit = ring.clone();
+        slit[0][0][2] += 0.005;
+        assert_eq!(sum(&plain(&slit, ""))["shape"]["open"], 4);
+        let below = block([1.0, 1.0, 1.0]);
+        let below = below.iter().enumerate().map(|(at, face)| {
+            let is_odd = at % 2 == 1;
+            face.map(|one| one.map(|one| if one == 0.0 && is_odd { -0.0 } else { one }))
+        });
+        let said = sum(&plain(&below.collect::<Vec<_>>(), ""));
+        assert_eq!(
+            (&said["shape"]["open"], &said["points"]),
+            (&json!(0), &json!(8))
+        );
     }
 }
