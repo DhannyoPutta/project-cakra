@@ -87,8 +87,8 @@ check-mac branch="main":
 
 # Make the download for the Mac on a Mac of GitHub, from a branch that is there, and try it there.
 download-mac branch="main":
-    gh workflow run download.yml --ref "{{ branch }}"
-    @echo "Look at it with: gh run list --workflow download.yml"
+    gh workflow run ci.yml --ref "{{ branch }}" --field what=download
+    @echo "Look at it with: gh run list --workflow ci.yml"
 
 # Build the app and start it, with the core of this folder: `just app examples/cafe`.
 [positional-arguments]
