@@ -1499,13 +1499,9 @@ fn find(look: &Look<'_>, wanted: &str, from: u64) -> Result<Value, No> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
-    use super::super::letters::testing::survives;
+    use super::super::letters::testing::{survives, with_look};
     use super::super::testing::{ask, seen};
     use super::*;
-    use crate::things::Place;
-    use crate::things::tests::folder;
 
     /// The reference is `ACGTACGTACGTACGTACGT`. Places in the file count from 1.
     /// `b` has a C where the reference has a G at place 7, and `c` has no 8 and 9, and one more
@@ -1816,26 +1812,19 @@ mod tests {
     #[test]
     fn what_is_read_again_or_only_claimed_counts_as_read() {
         let read = "r\t0\tc\t1\t60\t20000X\t*\t0\t0\t*\t*\n";
-        let folder = folder(&[("a", read.as_bytes())]);
-        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
-        let (thing, stop) = (thing.expect("a file"), AtomicBool::new(false));
-        let look = Look {
-            thing: &thing,
-            ask: Value::Null,
-            knows: false,
-            stop: &stop,
-        };
-        let all = All::of(&look).expect("reads");
-        let read = |before: u64| {
-            let mut reading = Reading::of(&look).expect("a file");
-            reading.read = before;
-            all.each_laid(&mut reading, &all.runs[0], &(0..20_000), &mut |_| {})
-        };
-        let most = (1..).map(|i| i * 100_000_000);
-        let most = { most }.find(|bytes| look.may_read(*bytes).is_err());
-        let most = most.expect("something is too much");
-        assert!(read(most - 100_000_000).is_ok());
-        assert!(matches!(read(most - 10_000), Err(No::Heavy(_))));
+        with_look(read.as_bytes(), |look| {
+            let all = All::of(look).expect("reads");
+            let read = |before: u64| {
+                let mut reading = Reading::of(look).expect("a file");
+                reading.read = before;
+                all.each_laid(&mut reading, &all.runs[0], &(0..20_000), &mut |_| {})
+            };
+            let mut most = (1..).map(|i| i * 100_000_000);
+            let most = most.find(|bytes| look.may_read(*bytes).is_err());
+            let most = most.expect("something is too much");
+            assert!(read(most - 100_000_000).is_ok());
+            assert!(matches!(read(most - 10_000), Err(No::Heavy(_))));
+        });
     }
 
     #[test]

@@ -320,7 +320,7 @@ pub(super) mod testing {
 
     use serde_json::Value;
 
-    use super::super::{READERS, read};
+    use super::super::{Look, READERS, read};
     use crate::things::tests::folder;
     use crate::things::{Place, Thing};
 
@@ -336,6 +336,18 @@ pub(super) mod testing {
         (0..many)
             .map(|_| letters[(next() >> 33) as usize % letters.len()])
             .collect()
+    }
+
+    /// Looks at a file with this content.
+    pub(crate) fn with_look<T>(content: &[u8], tell: impl FnOnce(&Look<'_>) -> T) -> T {
+        let folder = folder(&[("a", content)]);
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
+        tell(&Look {
+            thing: &thing.expect("a file"),
+            ask: Value::Null,
+            knows: false,
+            stop: &AtomicBool::new(false),
+        })
     }
 
     /// Asks all of this about the file, cut at every place, with bytes that are wrong, and about
@@ -393,28 +405,15 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
-    use serde_json::Value;
-
     use super::*;
-    use crate::things::tests::folder;
-    use crate::things::{Place, Thing};
 
     fn lines_of(content: &[u8], most: usize) -> Vec<(u64, String, u64, bool)> {
-        let folder = folder(&[("a", content)]);
-        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
-        let (thing, stop) = (thing.expect("a file"), AtomicBool::new(false));
-        let look = Look {
-            thing: &thing,
-            ask: Value::Null,
-            knows: false,
-            stop: &stop,
-        };
         let mut all = Vec::new();
-        each_line(&look, 0, most, &mut |row| {
-            all.push((row.at, words(row.text, 99), row.bytes, row.is_cut));
-            Ok(true)
+        testing::with_look(content, |look| {
+            each_line(look, 0, most, &mut |row| {
+                all.push((row.at, words(row.text, 99), row.bytes, row.is_cut));
+                Ok(true)
+            })
         })
         .expect("lines");
         all

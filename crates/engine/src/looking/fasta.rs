@@ -718,6 +718,24 @@ impl All {
         }))
     }
 
+    /// So much of the file a search reads at most, from a place on or back from there.
+    fn reads(&self, look: &Look<'_>, of: usize, from: u64, back: bool) -> u64 {
+        let one = self.all[of];
+        let next = self.all.get(of + 1);
+        let end = next.map_or(look.thing.bytes, |next| next.at);
+        let at = match from < one.long {
+            true => usize::try_from(from / BLOCK)
+                .ok()
+                .and_then(|block| self.blocks.get(one.first_block + block))
+                .map_or(end, |block| block.at),
+            false => end,
+        };
+        match back {
+            true => at,
+            false => look.thing.bytes.saturating_sub(at),
+        }
+    }
+
     fn find(
         &self,
         look: &Look<'_>,
@@ -731,12 +749,7 @@ impl All {
         if letters.is_empty() {
             return Ok(Value::Null);
         }
-        let start = self.all[of].at;
-        look.may_read(if back {
-            start
-        } else {
-            look.thing.bytes - start.min(look.thing.bytes)
-        })?;
+        look.may_read(self.reads(look, of, from, back))?;
         let across: Vec<u8> = letters
             .iter()
             .rev()
@@ -916,7 +929,7 @@ impl Columns {
 
 #[cfg(test)]
 mod tests {
-    use super::super::letters::testing::{made, survives};
+    use super::super::letters::testing::{made, survives, with_look};
     use super::super::testing::{ask, seen};
     use super::*;
 
@@ -1148,6 +1161,24 @@ mod tests {
             let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", back).expect("an answer");
             assert_eq!(found["hit"], right, "before {from}");
         }
+    }
+
+    #[test]
+    fn what_has_to_be_read_for_a_search_is_what_lies_in_its_way() {
+        let long = "A".repeat(100_000);
+        let content = format!(">a\n{long}\n>b\n{long}\n");
+        with_look(content.as_bytes(), |look| {
+            let all = All::of(look).expect("letters");
+            let close = |many: u64, right: u64| many.abs_diff(right) <= 2 * BLOCK;
+            let reads = |of, from, back| all.reads(look, of, from, back);
+            assert!(close(reads(0, 0, false), 200_000));
+            assert!(close(reads(0, 60_000, false), 140_000));
+            assert!(close(reads(1, 90_000, false), 10_000));
+            assert!(close(reads(0, 60_000, true), 60_000));
+            assert!(close(reads(1, 90_000, true), 190_000));
+            assert!(close(reads(1, u64::MAX, true), 200_000));
+            assert!(close(reads(1, u64::MAX, false), 0));
+        });
     }
 
     #[test]
