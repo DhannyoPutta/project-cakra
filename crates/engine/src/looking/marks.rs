@@ -1168,7 +1168,10 @@ mod tests {
         );
         let first = ask("a", VCF_FILE, json!({ "is": "next", "of": 0, "from": 0 })).expect("one");
         assert_eq!(first["hit"]["was"], find("RS1")["was"]);
-        assert!(first["hit"]["kind"].is_u64(), "a hit says all that a mark says");
+        assert!(
+            first["hit"]["kind"].is_u64(),
+            "a hit says all that a mark says"
+        );
     }
 
     #[test]
