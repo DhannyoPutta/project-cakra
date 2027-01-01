@@ -82,6 +82,7 @@ class SpaceGroups extends StatelessWidget {
       if (sum.unit == null) Note(
         lens.thing.about.kind == 'stl' ? 'An STL file does not say in which unit. Most printers take it as millimetres.' : 'The file does not say in which unit.'),
       if ((sum.open ?? 0) > 0) const Note('To print it, its surface has to be closed all around.'),
+      if (sum.open == 0 && sum.inside == null) const Note('Some of its faces look inside and others outside, so nobody can say how much fits into it.'),
     ]);
   }
 
@@ -95,6 +96,7 @@ class SpaceGroups extends StatelessWidget {
       if (trouble['promised'] case final int promised) Note('The file ends early: it says that it has ${inGroups(promised)}, and not all of them are there.'),
       if (trouble['is_cut'] == true) Note('There are more $what in the file than fit here. These are the first ${inGroups(sum.kept)}.'),
       if (trouble['has_no_faces'] == true) const Note('There are too many faces to show them, so only their corners show.'),
+      if (trouble['behind'] case final int behind when behind > 0) Note('Behind its last face, the file has ${inGroups(behind)} more bytes that belong to nothing.'),
       if (again > 0) Note('${again == 1 ? 'One atom has' : '${inGroups(again)} atoms have'} a second place, and only the first one shows.'),
     ];
   }

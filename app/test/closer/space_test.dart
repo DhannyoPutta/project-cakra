@@ -232,6 +232,12 @@ void main() {
     final (board, _) = await looking(tester, ring(open: 14));
     expect(allWords(tester), contains('no, 14 open edges'));
     await board.close();
+    final (turned, _) = await looking(tester, ring(open: 0));
+    expect(allWords(tester), contains('Some of its faces look inside and others outside, so nobody can say how much fits into it.'));
+    await turned.close();
+    final (long, _) = await looking(tester, Made('stl', block().points, what: 'corners', faces: block().faces, inside: 8000, trouble: const {'behind': 1200}));
+    expect(allWords(tester), contains('the file has 1,200 more bytes that belong to nothing.'));
+    await long.close();
     final made = Made('pdb', protein().points, what: 'atoms', unit: 'Å', asksFirst: true, trouble: const {'lost': 3, 'first': 12, 'again': 1});
     final (next, _) = await looking(tester, made);
     expect(allWords(tester), contains('That reads all of it: Medium, 3.1 GB.'));

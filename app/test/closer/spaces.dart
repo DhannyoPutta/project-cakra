@@ -58,7 +58,7 @@ class Made {
     'by': [for (final MapEntry(:key, :value) in by.entries) {'name': key, 'groups': [for (final (i, name) in value.$1.indexed) {'name': name, 'many': value.$2.where((one) => one == i).length}]}],
     'heights': [for (final (i, axis) in _axes.indexed) _spread(axis, low[i], high[i])],
     'shape': faces.isEmpty ? null : {'area': 1234.5, 'open': open ?? 0, 'inside': inside},
-    'trouble': {'lost': 0, 'first': null, 'promised': null, 'is_cut': false, 'has_no_faces': false, 'again': 0, ...trouble},
+    'trouble': {'lost': 0, 'first': null, 'promised': null, 'is_cut': false, 'has_no_faces': false, 'again': 0, 'behind': 0, ...trouble},
   };
 
   static List<num> _spread(List<double> all, double low, double high) {
