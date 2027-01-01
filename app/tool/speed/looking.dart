@@ -96,7 +96,7 @@ Future<void> main(List<String> words) async {
   runApp(Main(folder: words.first));
   await _until(() => _desk()?.cards.steps.isNotEmpty ?? false);
   final desk = _desk();
-  if (desk == null) problems.add('no board, but: ${_find((one) => one.widget is Text)?.widget}');
+  if (desk == null) problems.add('no board, but: ${(_find((one) => one.widget is Text)?.widget as Text?)?.data}');
   for (final step in [...?desk?.cards.steps]) {
     if ((words.length > 2 && !words.skip(2).contains(step.name)) || lookable(step) == null) continue;
     final clock = Stopwatch()..start();
