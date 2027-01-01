@@ -2,7 +2,8 @@
 //! variants. BED counts places from 0 and the others from 1. Here all of them count from 0, and the
 //! end is the first place after it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
 use serde::Deserialize;
@@ -217,7 +218,8 @@ struct Found<'a> {
     kind: &'a [u8],
     strand: Option<bool>,
     passed: Option<bool>,
-    is_part: bool,
+    /// What GFF and GTF say about its names.
+    said: Option<Said>,
 }
 
 /// How the kinds of variants are called. The app has words for them.
@@ -247,7 +249,7 @@ impl<'a> Found<'a> {
                 kind: b"mark",
                 strand: strand(5),
                 passed: None,
-                is_part: false,
+                said: None,
             },
             Format::Gff if columns.len() < 8 => return None,
             Format::Gff => Self {
@@ -257,7 +259,7 @@ impl<'a> Found<'a> {
                 kind: column(2)?,
                 strand: strand(6),
                 passed: None,
-                is_part: Said::of(column(8).unwrap_or_default()).parent.is_some(),
+                said: Some(Said::of(column(8).unwrap_or_default())),
             },
             Format::Vcf => {
                 let (reference, other) = (column(3)?, column(4)?);
@@ -277,7 +279,7 @@ impl<'a> Found<'a> {
                         b"." => None,
                         filter => Some(filter == b"PASS"),
                     },
-                    is_part: false,
+                    said: None,
                 }
             }
         };
@@ -330,7 +332,8 @@ fn values_in(column: &[u8]) -> impl Iterator<Item = &[u8]> {
             at.map(|at| from + at)
         };
         let mut end = ends(0, b';');
-        let quote = ends(0, b'"').filter(|at| end.is_some_and(|end| *at < end));
+        let first = &now[..end.unwrap_or(0)];
+        let quote = first.iter().position(|byte| *byte == b'"');
         if let Some(quote) = quote
             && now[..quote].ends_with(b" ")
             && !now[..quote].contains(&b'=')
@@ -353,26 +356,35 @@ struct Said {
     id: Option<String>,
     parent: Option<String>,
     name: Option<String>,
+    /// All that it belongs to.
+    parents: Vec<String>,
+    /// In GTF, every line has the names of its gene and of its transcript, also if it is a part of
+    /// them. Here it has only the name of its gene.
+    is_gtf: bool,
 }
+
+/// Nothing belongs to more than a few others.
+const MOST_PARENTS: usize = 4;
 
 impl Said {
     /// GFF has `ID=a;Parent=b`, and GTF has `gene_id "a"; transcript_id "b";`.
     fn of(column: &[u8]) -> Self {
-        let (mut said, mut gene, mut transcript, mut is_gtf) = (Self::default(), None, None, false);
+        let (mut said, mut gene, mut transcript) = (Self::default(), None, None);
         for one in values_in(column) {
             let cut = one.iter().position(|byte| matches!(byte, b'=' | b' '));
             let Some(cut) = cut else {
                 continue;
             };
             let (name, value) = (&one[..cut], one[cut + 1..].trim_ascii());
-            is_gtf |= one[cut] == b' ' && value.starts_with(b"\"");
+            said.is_gtf |= one[cut] == b' ' && value.starts_with(b"\"");
             let value = value.strip_prefix(b"\"").unwrap_or(value);
             let value = value.strip_suffix(b"\"").unwrap_or(value);
-            // A part can belong to several. The first one is enough to know where it is.
-            let first = value.split(|byte| *byte == b',').next().unwrap_or(value);
             match name {
                 b"ID" => said.id = Some(decoded(value)),
-                b"Parent" => said.parent = Some(decoded(first)),
+                b"Parent" => {
+                    let all = value.split(|byte| *byte == b',').take(MOST_PARENTS);
+                    said.parents = all.map(decoded).collect();
+                }
                 b"Name" | b"gene_name" => said.name = Some(decoded(value)),
                 b"gene" | b"gene_symbol" if said.name.is_none() => said.name = Some(decoded(value)),
                 b"gene_id" => gene = Some(decoded(value)),
@@ -380,12 +392,28 @@ impl Said {
                 _ => {}
             }
         }
-        if is_gtf {
+        if said.is_gtf {
             // There, a gene names only itself, and a part names its transcript and its gene.
             said.id = transcript.clone().or(gene.clone());
-            said.parent = transcript.and(gene);
+            said.parents = transcript.and(gene).into_iter().collect();
         }
+        // The first one is enough to know where it is.
+        said.parent = said.parents.first().cloned();
         said
+    }
+
+    /// The names of what it is part of, if that is in the file, and its own name, if others can be
+    /// part of it.
+    fn family(mut self, kind: &[u8]) -> (Vec<String>, Option<String>) {
+        let has_parts = !self.is_gtf
+            || self.parent.is_none()
+            || kind.ends_with(b"transcript")
+            || kind.ends_with(b"RNA");
+        if !has_parts {
+            self.parents.extend(self.id.take());
+        }
+        self.parents.retain(|one| Some(one) != self.id.as_ref());
+        (self.parents, self.id)
     }
 }
 
@@ -477,6 +505,9 @@ impl All {
             left_out: 0,
         };
         let mut kinds: HashMap<Vec<u8>, u16> = HashMap::new();
+        // The names that are in the file, and which mark belongs to which name. Only a number that
+        // stands for a name is kept.
+        let (names, mut has, mut belongs) = (RandomState::new(), HashSet::new(), Vec::new());
         each_line(look, 0, LONGEST, &mut |row| {
             if row.text.is_empty() {
                 return Ok(true);
@@ -530,8 +561,14 @@ impl All {
                 kind,
                 strand: found.strand,
                 passed: found.passed,
-                is_part: found.is_part,
+                is_part: false,
             };
+            if let Some(said) = found.said {
+                let (parents, own) = said.family(found.kind);
+                has.extend(own.map(|own| names.hash_one(own)));
+                let parents = parents.iter().map(|one| names.hash_one(one));
+                belongs.extend(parents.map(|parent| (all.marks.len(), parent)));
+            }
             let one = &mut all.all[of as usize];
             one.long = one.long.max(mark.end().into());
             one.failed += u64::from(found.passed == Some(false));
@@ -540,6 +577,9 @@ impl All {
         })?;
         if all.marks.is_empty() && all.broken > 0 {
             return Err(look.wrong("has no line that says where something is"));
+        }
+        for (at, _) in belongs.iter().filter(|(_, parent)| has.contains(parent)) {
+            all.marks[*at].is_part = true;
         }
         if !all.marks.is_sorted_by_key(|mark| (mark.of, mark.from)) {
             all.marks.sort_by_key(|mark| (mark.of, mark.from));
@@ -1178,6 +1218,38 @@ mod tests {
             let found = ask("a", GFF_FILE, find).expect("an answer");
             assert_eq!(found["hit"]["name"], "my gene", "{words}");
         }
+    }
+
+    #[test]
+    fn a_part_is_one_only_if_what_it_belongs_to_is_there() {
+        let wholes = |name: &str, content: &str| -> Vec<bool> {
+            let marks = all_on(name, content.as_bytes(), 0, 0, 1000);
+            marks.iter().map(|mark| mark["is_part"].is_null()).collect()
+        };
+        let row = |what: &str, said: &str| format!("c\tS\t{what}\t1\t90\t.\t+\t.\t{said}\n");
+        let gene = row("gene", "gene_id \"G\";");
+        let transcript = row("transcript", "gene_id \"G\"; transcript_id \"T\";");
+        let exon = row("exon", "gene_id \"G\"; transcript_id \"T\";");
+        assert_eq!(
+            wholes("a.gtf", &format!("{gene}{transcript}{exon}")),
+            [true, false, false]
+        );
+        assert_eq!(
+            wholes("a.gtf", &format!("{transcript}{exon}")),
+            [true, false]
+        );
+        assert_eq!(wholes("a.gtf", &exon), [true]);
+        let (one, two) = (row("mRNA", "ID=t;Parent=g"), row("exon", "Parent=s,t"));
+        assert_eq!(wholes("a.gff", &format!("{two}{one}")), [false, true]);
+        assert_eq!(wholes("a.gff", &two), [true]);
+        assert_eq!(wholes("a.gff", &row("gene", "ID=g;Parent=g")), [true]);
+        let next = json!({ "is": "next", "of": 0, "from": 0 });
+        let next = ask("a.gtf", format!("{exon}{transcript}").as_bytes(), next).expect("an answer");
+        assert_eq!(
+            next["hit"]["at"],
+            exon.len(),
+            "from transcript to transcript"
+        );
     }
 
     #[test]
