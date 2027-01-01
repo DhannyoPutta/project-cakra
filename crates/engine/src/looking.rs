@@ -29,6 +29,7 @@ mod json;
 mod letters;
 mod lines;
 mod marks;
+mod mmcif;
 mod molecule;
 mod nifti;
 mod npy;
@@ -105,6 +106,7 @@ const READERS: &[Reader] = &[
     npy::READER,
     nifti::READER,
     pdb::READER,
+    mmcif::READER,
     ply::READER,
     stl::READER,
     obj::READER,

@@ -1293,7 +1293,7 @@ fn hold(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> f64 {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::{pdb, stl, testing};
+    use super::super::{mmcif, pdb, stl, testing};
     use super::*;
 
     #[test]
@@ -1505,7 +1505,9 @@ pub(super) mod tests {
         let mut small = format!("ply\nformat binary_little_endian 1.0\n{head}").into_bytes();
         small.extend([0; 36]);
         small.extend([3, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
-        let files: [(&str, &[u8]); 7] = [
+        let table = mmcif::tests::small();
+        let files: [(&str, &[u8]); 8] = [
+            ("a.cif", table.as_bytes()),
             ("a.stl", &plain),
             ("a.stl", b"solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n"),
             ("a.pdb", atoms.as_bytes()),
