@@ -49,6 +49,25 @@ A line changes what it names. What it does not name stays, and so do the notes o
 
 The weight and the limits count from the next run on. If something is wrong, the line has `problem`, a sentence for the user, and nothing changed. That is also so if the file has a mistake that somebody wrote by hand. An `id` of `null` means that your line could not be read.
 
+## New projects
+
+They come on the input too, because only the launcher may name a folder. One line asks for one thing:
+
+```
+{"id": 2, "place": {"data": "/home/you/Sales 2027.csv"}}
+{"id": 2, "place": {"name": "Sales 2027", "folder": "/home/you/Cakrawala/Sales-2027"}}
+{"id": 3, "new": {"name": "Sales 2027", "folder": "/home/you/Cakrawala/Sales-2027", "data": "/home/you/Sales 2027.csv"}}
+{"id": 3, "project": {"at": 1, "name": "Sales 2027", "folder": "/home/you/Cakrawala/Sales-2027", "step": "sales_2027", "left_out": 0}}
+```
+
+| Line | What it does |
+|---|---|
+| `place` | Says what a project would be called and where it would be, and makes nothing. Takes a `name`, `data`, or both. The folder is not there yet. |
+| `new` | Makes the project and opens it as a tab. `data` is a file or a folder, and is copied. Without it the project is empty. `step` is the name of that data, and `left_out` says how many files of a folder stayed away: hidden ones, links, and names that not every system knows. |
+| `example` | `{name, folder?}` opens a copy of `cafe`, `restock` or `taxi`. |
+
+A folder has to be a complete path, and not be there yet or be empty. If something goes wrong, nothing stays behind. To copy much data takes a while, and other lines are answered in the meantime, so go by the `id`.
+
 ## Ask it
 
 Everything is HTTP on this computer, with JSON in both directions.

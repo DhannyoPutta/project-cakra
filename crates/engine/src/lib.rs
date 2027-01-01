@@ -95,4 +95,5 @@ pub mod views;
 pub mod wallet;
 pub mod wires;
 
+pub use files::inside;
 pub use problem::Problem;

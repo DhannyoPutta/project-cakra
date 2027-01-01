@@ -14,6 +14,7 @@ mod known;
 mod light;
 mod look;
 mod mailbox;
+mod making;
 mod mistake;
 mod opened;
 pub mod parts;

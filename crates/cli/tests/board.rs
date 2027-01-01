@@ -1,6 +1,7 @@
 //! `cakrawala board`: the server behind the board, and what it says and does.
 
 use std::io::{BufRead, Read, Write};
+use std::path::Path;
 use std::process::Stdio;
 
 use serde_json::{Value, json};
@@ -3558,6 +3559,145 @@ fn an_app_reads_and_changes_the_settings() {
         std::fs::read_to_string(&file).expect("the file"),
         "ask = 1\n"
     );
+}
+
+/// Who starts Cakrawala for the first time has no project.
+#[test]
+fn an_app_makes_a_project_around_a_file() {
+    let demo = small();
+    let (_child, mut ask, _) = app(&demo);
+    let around = tempfile::tempdir().expect("folder");
+    let at = |path: &str| around.path().join(path);
+    std::fs::write(at("Sales 2027.csv"), "day,cups\n1,90\n2,80\n").expect("write");
+
+    // First it says what it would be called, and makes nothing.
+    let place = ask(json!({ "id": 1, "place": { "data": at("Sales 2027.csv") } }));
+    assert_eq!(
+        (&place["id"], &place["place"]["name"]),
+        (&json!(1), &json!("Sales 2027"))
+    );
+    let folder = place["place"]["folder"].as_str().expect("a folder");
+    assert!(
+        folder.ends_with("Sales-2027") && folder.contains("Cakrawala"),
+        "{folder}"
+    );
+
+    let new =
+        json!({ "name": "Sales 2027", "folder": at("made/sales"), "data": at("Sales 2027.csv") });
+    let made = ask(json!({ "id": 2, "new": new }));
+    assert_eq!(made["project"]["step"], "sales_2027", "{made}");
+    // It is a tab already, beside the one of the start.
+    assert_eq!(made["project"]["at"], 2);
+    let project = at("made/sales");
+    let text = std::fs::read_to_string(project.join("cakrawala.toml")).expect("the project");
+    assert_eq!(
+        text,
+        "[project]\nname = \"Sales 2027\"\nformat = 1\n\n[nodes.sales_2027]\ndata = \"data/Sales 2027.csv\"\n"
+    );
+    assert!(at("Sales 2027.csv").exists(), "the original stays");
+    let copied = std::fs::read(project.join("data/Sales 2027.csv")).expect("the copy");
+    assert_eq!(
+        copied,
+        std::fs::read(at("Sales 2027.csv")).expect("the original")
+    );
+
+    // Nothing that is there already is touched.
+    let again = ask(json!({ "id": 3, "new": { "name": "other", "folder": project } }));
+    let why = again["problem"].as_str().unwrap_or_default();
+    assert!(why.contains("something in it already"), "{again}");
+    assert_eq!(
+        std::fs::read_to_string(at("made/sales/cakrawala.toml")).expect("the project"),
+        text
+    );
+
+    // What does not work leaves nothing behind.
+    for (data, says) in [
+        (at("nowhere.csv"), "nowhere.csv"),
+        (around.path().to_owned(), "inside"),
+    ] {
+        let new = json!({ "name": "other", "folder": at("other"), "data": data });
+        let said = ask(json!({ "id": 4, "new": new }));
+        assert!(
+            said["problem"]
+                .as_str()
+                .is_some_and(|why| why.contains(says)),
+            "{said}"
+        );
+        assert!(!at("other").exists());
+    }
+    for (name, folder) in [("", at("other")), ("x", "other".into())] {
+        let said = ask(json!({ "id": 5, "new": { "name": name, "folder": folder } }));
+        assert!(said["problem"].is_string(), "{said}");
+    }
+}
+
+#[test]
+fn an_app_makes_a_project_around_a_folder_and_an_empty_one() {
+    let demo = small();
+    let (_child, mut ask, _) = app(&demo);
+    let around = tempfile::tempdir().expect("folder");
+    let at = |path: &str| around.path().join(path);
+    std::fs::create_dir_all(at("select/deep")).expect("create");
+    for (name, text) in [("a.txt", "one"), ("deep/b.txt", "two"), (".hidden", "no")] {
+        std::fs::write(at("select").join(name), text).expect("write");
+    }
+    // SQL has this word for itself, so the step gets another name.
+    let new = json!({ "name": "pictures", "folder": at("made"), "data": at("select") });
+    let made = ask(json!({ "id": 1, "new": new }));
+    assert_eq!(made["project"]["step"], "select_data", "{made}");
+    assert_eq!(made["project"]["left_out"], 1);
+    let text = std::fs::read_to_string(at("made/cakrawala.toml")).expect("the project");
+    assert!(text.contains("data = \"data/select/\""), "{text}");
+    assert!(at("made/data/select/deep/b.txt").exists() && !at("made/data/select/.hidden").exists());
+
+    // A folder that is there and empty is as good as none.
+    std::fs::create_dir(at("empty")).expect("create");
+    let made = ask(json!({ "id": 2, "new": { "name": "empty", "folder": at("empty") } }));
+    assert!(
+        made["project"]["step"].is_null() && made["project"]["at"].is_u64(),
+        "{made}"
+    );
+}
+
+#[test]
+fn an_app_opens_a_copy_of_an_example() {
+    let demo = small();
+    let (_child, mut ask, _) = app(&demo);
+    let around = tempfile::tempdir().expect("folder");
+    for (number, name) in ["cafe", "restock", "taxi"].into_iter().enumerate() {
+        let folder = around.path().join(name);
+        let made = ask(json!({ "id": 1, "example": { "name": name, "folder": folder } }));
+        assert_eq!(made["project"]["at"], number + 2, "{made}");
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name);
+        for file in files_below(&ours) {
+            let same =
+                std::fs::read(ours.join(&file)).ok() == std::fs::read(folder.join(&file)).ok();
+            assert!(same, "{name}: {}", file.display());
+        }
+    }
+    let said = ask(json!({ "id": 2, "example": { "name": "../cafe" } }));
+    assert!(said["problem"].is_string(), "{said}");
+}
+
+/// All that belong to an example, and not what a run left there.
+fn files_below(folder: &Path) -> Vec<std::path::PathBuf> {
+    let mut all = Vec::new();
+    let mut waiting = vec![std::path::PathBuf::new()];
+    while let Some(part) = waiting.pop() {
+        for entry in std::fs::read_dir(folder.join(&part)).expect("read") {
+            let entry = entry.expect("entry");
+            let path = part.join(entry.file_name());
+            match entry.file_type().expect("type").is_dir() {
+                _ if entry.file_name().to_string_lossy().starts_with(['.', '_']) => {}
+                true => waiting.push(path),
+                false => all.push(path),
+            }
+        }
+    }
+    assert!(all.len() > 3);
+    all
 }
 
 /// Some keep such files in a folder that is not always there. Their limits come back with it.

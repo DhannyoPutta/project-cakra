@@ -1,6 +1,7 @@
-//! The settings that an app shows and changes: `settings.toml` in the user's own folder.
+//! What only an app may ask: the settings in `settings.toml` in the user's own folder, and new
+//! projects (`making.rs`).
 //!
-//! They come on the input of the core and not as a call. Only the program that started it can
+//! It comes on the input of the core and not as a call. Only the program that started it can
 //! write there. So whoever gets hold of the address of the board still cannot switch the
 //! terminal on or take a limit away.
 
@@ -15,6 +16,7 @@ use cakrawala_engine::settings::{self, Change};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
+use super::making;
 use super::places::replace;
 use super::tabs::Tabs;
 use crate::ask;
@@ -29,7 +31,10 @@ const LONGEST: u64 = 64 * 1024;
 struct Asked {
     id: u32,
     /// What to change. Without anything in it, it only asks what the settings are.
-    settings: New,
+    settings: Option<New>,
+    place: Option<making::Place>,
+    new: Option<making::New>,
+    example: Option<making::Example>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -65,9 +70,18 @@ pub fn answer(mut input: impl BufRead, tabs: &Arc<Tabs>) {
     let tabs = Arc::clone(tabs);
     thread::spawn(move || {
         let _done = done;
-        for line in lines {
-            show::say(&said(&line, &tabs).to_string());
-        }
+        // To copy data can take long, and the settings do not wait for it.
+        thread::scope(|all| {
+            for line in lines {
+                let tabs = &tabs;
+                let is_long = is_long(&line);
+                let answer = move || show::say(&said(&line, tabs).to_string());
+                match is_long {
+                    true => drop(all.spawn(answer)),
+                    false => answer(),
+                }
+            }
+        });
     });
     loop {
         let mut line = Vec::new();
@@ -85,13 +99,51 @@ pub fn answer(mut input: impl BufRead, tabs: &Arc<Tabs>) {
     let _ = is_done.recv_timeout(PATIENCE);
 }
 
+fn is_long(line: &[u8]) -> bool {
+    serde_json::from_slice::<Asked>(line).is_ok_and(|asked| asked.new.is_some())
+}
+
 fn said(line: &[u8], tabs: &Tabs) -> Value {
-    let Ok(Asked { id, settings }) = serde_json::from_slice(line) else {
-        return json!({ "id": null, "problem": "this is no question about the settings" });
+    let Ok(asked) = serde_json::from_slice::<Asked>(line) else {
+        return json!({ "id": null, "problem": "this is nothing that an app can ask" });
     };
-    match ask::home().and_then(|home| keep(&home, settings, tabs)) {
-        Ok(settings) => json!({ "id": id, "settings": settings }),
-        Err(problem) => json!({ "id": id, "problem": plain(&problem) }),
+    let (what, answer) = match asked {
+        Asked {
+            settings: Some(new),
+            place: None,
+            new: None,
+            example: None,
+            ..
+        } => (
+            "settings",
+            ask::home().and_then(|home| keep(&home, new, tabs)),
+        ),
+        Asked {
+            settings: None,
+            place: Some(place),
+            new: None,
+            example: None,
+            ..
+        } => ("place", making::place(place)),
+        Asked {
+            settings: None,
+            place: None,
+            new: Some(new),
+            example: None,
+            ..
+        } => ("project", making::new(new, tabs)),
+        Asked {
+            settings: None,
+            place: None,
+            new: None,
+            example: Some(example),
+            ..
+        } => ("project", making::example(example, tabs)),
+        _ => ("", Err("one thing can be asked at a time".to_owned())),
+    };
+    match answer {
+        Ok(answer) => json!({ "id": asked.id, what: answer }),
+        Err(problem) => json!({ "id": asked.id, "problem": plain(&problem) }),
     }
 }
 
