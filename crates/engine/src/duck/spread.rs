@@ -40,7 +40,7 @@ pub struct Of {
     pub quarters: Option<[f64; 3]>,
     pub low_day: Option<String>,
     pub high_day: Option<String>,
-    /// How many are NaN or infinite. They stand in none of the bins.
+    /// How many are NaN, infinite, or a day so far away that it is no moment. They stand in none of the bins.
     pub odd: u64,
     /// How many values are in each part of the way from `low` on, and how wide one part is. There are
     /// not more than `BINS`.
@@ -113,7 +113,7 @@ fn number_of(column: &str, is: Is) -> String {
     let column = name(column);
     match is {
         Is::Day => {
-            format!("CASE WHEN isfinite({column}) THEN epoch(CAST({column} AS TIMESTAMP)) END")
+            format!("CASE WHEN isfinite({column}) THEN epoch(TRY_CAST({column} AS TIMESTAMP)) END")
         }
         _ => format!(
             "CASE WHEN isfinite(CAST({column} AS DOUBLE)) THEN CAST({column} AS DOUBLE) END"
@@ -184,8 +184,12 @@ fn first(
                 }
                 let (low, high) = match one.is {
                     Is::Day => (
-                        format!("CAST(min({column}) AS VARCHAR)"),
-                        format!("CAST(max({column}) AS VARCHAR)"),
+                        format!(
+                            "CAST(min({column}) FILTER (WHERE {number} IS NOT NULL) AS VARCHAR)"
+                        ),
+                        format!(
+                            "CAST(max({column}) FILTER (WHERE {number} IS NOT NULL) AS VARCHAR)"
+                        ),
                     ),
                     _ => ("NULL".to_owned(), "NULL".to_owned()),
                 };
@@ -265,7 +269,8 @@ fn second(
             let number = number_of(&one.name, one.is);
             // Each bin has as many of the places as the others. Else some look empty that are not.
             let places = |grain: f64| ((high - low) / grain).round() + 1.0;
-            let grain = grains[at].filter(|grain| places(*grain) <= MOST_PLACES);
+            // Very small numbers are all close to the same whole one.
+            let grain = grains[at].filter(|grain| (2.0..=MOST_PLACES).contains(&places(*grain)));
             let (far, wide, many) = match grain {
                 Some(grain) => {
                     let each = (places(grain) / BINS as f64).ceil();
@@ -335,8 +340,10 @@ fn second(
                     .iter()
                     .filter_map(|(key, count)| Some((words(key.clone())?, whole(count)?)))
                     .collect();
-                // Now it is known and no guess.
-                one.different = Some(all.len() as u64);
+                // Now it is known and no guess, unless several long ones begin in the same way.
+                if all.iter().all(|(text, _)| text.chars().count() < LONGEST) {
+                    one.different = Some(all.len() as u64);
+                }
                 all.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 all.truncate(SHOWN);
                 one.values = all;
@@ -469,5 +476,38 @@ mod tests {
         );
         assert_eq!((nothing.missing, nothing.low), (4, None));
         assert_eq!(see("SELECT 1 AS a WHERE false").rows, 0);
+    }
+
+    #[test]
+    fn very_small_numbers_are_still_spread() {
+        let all = see(
+            "SELECT (1 + i % 9) / 100000 AS a, 5 + (i % 9) / 100000 AS b FROM range(900) AS t(i)",
+        );
+        for one in &all.columns {
+            assert_eq!(one.bins.len(), BINS, "{one:?}");
+            let filled = one.bins.iter().filter(|many| **many > 0).count();
+            assert_eq!((filled, one.bins.iter().sum::<u64>()), (9, 900));
+        }
+    }
+
+    #[test]
+    fn a_day_that_is_very_far_away_does_no_harm() {
+        let all = see(
+            "SELECT * FROM (VALUES (DATE '2026-01-01', TIMESTAMP 'infinity'), (DATE '400000-01-01', TIMESTAMP '2026-01-01'),
+             (DATE '2026-01-03', TIMESTAMP '2026-01-05')) AS t(day, moment)",
+        );
+        let [day, moment] = &all.columns[..] else {
+            panic!("two columns")
+        };
+        assert_eq!((day.odd, moment.odd), (1, 1));
+        assert_eq!(day.high_day.as_deref(), Some("2026-01-03"));
+        assert_eq!(moment.high_day.as_deref(), Some("2026-01-05 00:00:00"));
+    }
+
+    #[test]
+    fn long_texts_that_begin_alike_are_still_different() {
+        let all = see("SELECT repeat('x', 120) || i AS a FROM range(500) AS t(i)");
+        let many = all.columns[0].different.expect("a number");
+        assert!((400..600).contains(&many), "{many}");
     }
 }
