@@ -841,6 +841,10 @@ fn python_step(step: &mut Step, access: Option<Walls>, code: &str) -> (bool, Str
         job.clone(),
     ];
     step.access.list = vec![step.folder.path().join("nodes")];
+    // Newer ones of uv go to Python through a folder that is a link, without its last number.
+    let named = std::fs::read_link(&python).unwrap_or_default();
+    let links = named.ancestors().filter(|way| way.is_symlink());
+    step.access.ways = links.map(Into::into).collect();
 
     let (python, runner, job) = (python.to_str(), runner.to_str(), job.to_str());
     let arguments = ["-s", "-B", runner.expect("text"), job.expect("text")];
