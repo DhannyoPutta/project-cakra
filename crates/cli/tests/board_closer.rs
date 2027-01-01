@@ -163,3 +163,35 @@ fn a_table_says_something_about_each_file() {
     let status = board.post("/api/at/1/steps/photos/told", &gone).status;
     assert_eq!(status, 409);
 }
+
+/// Nobody has to connect the labels with the pictures first. And the other way round, a table of
+/// some of them can show as pictures.
+#[test]
+fn a_table_and_a_folder_find_each_other() {
+    let files = [
+        ("photos/a.gif", PICTURE),
+        ("photos/b.gif", PICTURE),
+        ("other/1.gif", PICTURE),
+        ("notes.csv", "day,words\n1,nothing\n"),
+        ("labels.csv", "file,label\na.gif,cat\nb.gif,dog\n"),
+        ("dogs.sql", "SELECT * FROM labels WHERE label = 'dog'\n"),
+    ];
+    let demo = Demo::new(
+        "[nodes.photos]\ndata = \"photos\"\n\
+         [nodes.other]\ndata = \"other\"\n\
+         [nodes.notes]\ndata = \"notes.csv\"\n\
+         [nodes.labels]\ndata = \"labels.csv\"\n\
+         [nodes.dogs]\ncode = \"dogs.sql\"\ninputs = [\"labels\"]\n",
+        &files,
+    );
+    let board = Board::start(&demo, true);
+    let tables = ask(&board, "photos/told");
+    assert_eq!(tables[0]["step"], "labels", "{tables}");
+    let photos = json!([{ "step": "photos", "result": "output", "file": "file" }]);
+    assert_eq!(ask(&board, "labels/named"), photos);
+    let all = ask(&board, "photos/things?result=output");
+    assert_eq!(all["names"], json!(["a.gif", "b.gif"]));
+    assert_eq!(ask(&board, "notes/named"), json!([]));
+    let status = board.get("/api/at/1/steps/photos/named").status;
+    assert_eq!(status, 404, "it is no table");
+}

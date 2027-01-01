@@ -28,7 +28,7 @@ final _pictures = RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false);
 bool isPicture(String name) => _pictures.hasMatch(name);
 
 class WallLens extends Lens {
-  WallLens({required this.server, required this.step, required this.result, required this.things, required this.onOpen, String? picked, WallLens? before}) : _tile = before?.tile ?? 96, _before = before == null ? null : (told: before.told?.from, order: before.order) {
+  WallLens({required this.server, required this.step, required this.result, required this.things, required this.onOpen, this.ofTable, String? picked, WallLens? before}) : _tile = before?.tile ?? 96, _before = before == null ? null : (told: before.told?.from, order: before.order) {
     _folders = Told.folders(things.names);
     _order = Order(group: _folders == null ? null : Told.folder);
     _picked = picked == null ? null : things.names.indexOf(picked);
@@ -42,6 +42,9 @@ class WallLens extends Lens {
   final String step;
   final String? result;
   final Things things;
+
+  /// The table that this wall shows as pictures. Then only the files in it stand here at first.
+  final ({String step, String? result})? ofTable;
 
   /// Shows one file by itself.
   final ValueChanged<String> onOpen;
@@ -74,7 +77,8 @@ class WallLens extends Lens {
       final all = await server.tellersOf(step, result, signal: _signal);
       if (isGone) return;
       _tellings = all;
-      if (all.isNotEmpty) await readTold(all.where((one) => one.step == _before?.told?.step && one.result == _before?.told?.result).firstOrNull ?? _best(all));
+      final wanted = _before?.told == null ? ofTable : (step: _before!.told!.step, result: _before.told!.result);
+      if (all.isNotEmpty) await readTold(all.where((one) => one.step == wanted?.step && one.result == wanted?.result).firstOrNull ?? _best(all));
     } on Object catch (error) {
       if (isGone || _signal.isOver) return;
       _tellings ??= const [];
@@ -105,7 +109,7 @@ class WallLens extends Lens {
       final pair = pairIn(columns), group = columns.where((one) => !one.isNumber && one.words!.length <= _mostGroups).firstOrNull;
       final before = _before;
       final isAsBefore = before != null && before.told?.step == from.step && before.told?.result == from.result;
-      _order = isAsBefore ? before.order : Order(group: pair != null ? pair.truth.name : group?.name, by: pair != null ? Order.byMistake : Order.byName);
+      _order = isAsBefore ? before.order : Order(group: pair != null ? pair.truth.name : group?.name, by: pair != null ? Order.byMistake : Order.byName, isOnlyTold: from.step == ofTable?.step && from.result == ofTable?.result);
       _plan();
     } on Object catch (error) {
       if (!isGone && !_signal.isOver) _trouble = wordsOf(error);
@@ -138,7 +142,7 @@ class WallLens extends Lens {
   final toTop = ValueNotifier(0);
 
   void _plan() {
-    all = Plan(things.names, columns, _order);
+    all = Plan(things.names, columns, _order, told: _told);
     if (_order.only != null && !all.groups.any((one) => one.name == _order.only)) _order = _order.copy(only: () => null);
     plan = _order.only == null ? all : all.only(_order.only);
     _placeOf = _known = null;

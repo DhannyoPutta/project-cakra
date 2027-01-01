@@ -8,7 +8,7 @@ import 'told.dart';
 
 /// What somebody chose.
 class Order {
-  const Order({this.group, this.by = byName, this.isDown = false, this.only, this.isOnlyWrong = false, this.find = ''});
+  const Order({this.group, this.by = byName, this.isDown = false, this.only, this.isOnlyWrong = false, this.isOnlyTold = false, this.find = ''});
 
   /// The column that makes the groups, `pairs` for what it is and what the guess is, or nothing for one group.
   final String? group;
@@ -23,12 +23,15 @@ class Order {
   final String? only;
   final bool isOnlyWrong;
 
+  /// Only files that have a row in the table.
+  final bool isOnlyTold;
+
   /// Only files with these words in their name, or in what is said about them.
   final String find;
 
-  Order copy({String? Function()? group, String? by, bool? isDown, String? Function()? only, bool? isOnlyWrong, String? find}) => Order(
+  Order copy({String? Function()? group, String? by, bool? isDown, String? Function()? only, bool? isOnlyWrong, bool? isOnlyTold, String? find}) => Order(
     group: group == null ? this.group : group(), by: by ?? this.by, isDown: isDown ?? this.isDown, only: only == null ? this.only : only(),
-    isOnlyWrong: isOnlyWrong ?? this.isOnlyWrong, find: find ?? this.find,
+    isOnlyWrong: isOnlyWrong ?? this.isOnlyWrong, isOnlyTold: isOnlyTold ?? this.isOnlyTold, find: find ?? this.find,
   );
 }
 
@@ -55,7 +58,7 @@ class Plan {
   }
 
   /// All groups are counted, also those that do not show because of `only`.
-  factory Plan(List<String> names, List<Column> columns, Order order) {
+  factory Plan(List<String> names, List<Column> columns, Order order, {Told? told}) {
     final byName = {for (final one in columns) one.name: one}, pair = pairIn(columns), numbers = byName[order.by]?.numbers;
     final sure = numbers ?? (pair == null ? null : sureIn(columns)?.numbers), find = order.find.trim().toLowerCase();
     bool has(int thing) => names[thing].toLowerCase().contains(find) || columns.any((one) => !one.isNumber && (one.wordOf(thing)?.toLowerCase().contains(find) ?? false));
@@ -65,6 +68,7 @@ class Plan {
     for (var thing = 0; thing < names.length; thing++) {
       final isIt = pair == null ? null : isWrong(pair, thing);
       if (order.isOnlyWrong && isIt != true) continue;
+      if (order.isOnlyTold && told != null && !told.has(thing)) continue;
       if (find.isNotEmpty && !has(thing)) continue;
       final name = isPairs ? _pairName(pair, thing) : group?.shownOf(thing);
       (all[name] ??= []).add(thing);

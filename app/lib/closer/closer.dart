@@ -57,6 +57,40 @@ class Closer extends Teller {
 
   static String _versionOf(Step step, Result result) => '${step.standing.ranAt} ${result.name} ${result.type} ${result.isThere}';
 
+  /// The folders with the files that the table on the stage names, and whether it shows as these.
+  List<Named> get named => _named;
+  List<Named> _named = const [];
+  Named? get ofNamed => _ofNamed;
+  Named? _ofNamed;
+
+  /// A table as its rows, or as the files that it names.
+  Future<void> showNamed(Named? named) async {
+    if (named == _ofNamed || _of == null) return;
+    final (:step, :result) = _of!;
+    final all = _named, picked = named == null ? null : _wall?.name;
+    _drop();
+    _named = all;
+    _ofNamed = named;
+    if (named == null) {
+      _lens = TableLens(_server(), step.name, result.name);
+      return tell();
+    }
+    tell();
+    await _load(picked);
+  }
+
+  Future<void> _findNamed() async {
+    final signal = _signal;
+    try {
+      final all = await _server().namedBy(_of!.step.name, _name, signal: signal);
+      if (signal.isOver || isGone || all.isEmpty) return;
+      _named = all;
+      tell();
+    } on Object catch (_) {
+      // Then it is a table like any other.
+    }
+  }
+
   /// Shows a result. What is picked stays picked if there is a file with the same name.
   Future<void> open(Step step, {String? result, String? name}) async {
     final it = lookable(step, result);
@@ -67,7 +101,8 @@ class Closer extends Teller {
     _version = _versionOf(step, it);
     if (it.shows == 'rows') {
       _lens = TableLens(_server(), step.name, it.name);
-      return tell();
+      tell();
+      return await _findNamed();
     }
     tell();
     await _load(picked, isOpened: name != null);
@@ -76,14 +111,22 @@ class Closer extends Teller {
   /// A result has a name in the calls only if the step says one.
   String? get _name => _of!.step.kind == 'data' ? null : _of!.result.name;
 
+  /// The step and the result with the files.
+  ({String step, String? result}) get _from => _ofNamed == null ? (step: _of!.step.name, result: _name) : (step: _ofNamed!.step, result: _ofNamed!.result);
+
   Future<void> _load(String? picked, {bool isOpened = false, WallLens? before}) async {
-    final signal = _signal, step = _of!.step.name, server = _server();
+    final signal = _signal, server = _server();
+    final (:step, :result) = _from;
     try {
-      final things = await server.things(step, _name, signal: signal);
+      final things = await server.things(step, result, signal: signal);
       if (signal.isOver || isGone) return;
       if (things.isAlone) return await _show(null);
       _wall?.dispose();
-      _wall = WallLens(server: server, step: step, result: _name, things: things, onOpen: (name) => unawaited(show(name)), picked: picked, before: before);
+      _wall = WallLens(
+        server: server, step: step, result: result, things: things, onOpen: (name) => unawaited(show(name)), picked: picked, before: before,
+        // Data has no name for its result, but here it is a table like any other.
+        ofTable: _ofNamed == null ? null : (step: _of!.step.name, result: _of!.result.name),
+      );
       if (isOpened && picked != null && things.names.contains(picked)) return await _show(picked);
       tell();
     } on Object catch (error) {
@@ -109,7 +152,8 @@ class Closer extends Teller {
 
   Future<void> _show(String? name, {String? readAs}) async {
     final signal = _signal, server = _server();
-    final ThingOf thing = (step: _of!.step.name, result: _name, name: name, readAs: readAs);
+    final (:step, :result) = _from;
+    final ThingOf thing = (step: step, result: result, name: name, readAs: readAs);
     final about = await server.aboutThing(thing, signal: signal);
     if (signal.isOver || isGone) return;
     _trouble = null;
@@ -145,7 +189,7 @@ class Closer extends Teller {
     _of = (step: step, result: it);
     if (version == _version || !it.isThere) return;
     _version = version;
-    if (it.shows == 'rows') return;
+    if (it.shows == 'rows' && _ofNamed == null) return;
     _signal.abort();
     _signal = Signal();
     final opened = _thing?.thing.name;
@@ -158,7 +202,8 @@ class Closer extends Teller {
     _signal = Signal();
     _lens?.dispose();
     _wall?.dispose();
-    _lens = _wall = _thing = _trouble = null;
+    _lens = _wall = _thing = _trouble = _ofNamed = null;
+    _named = const [];
   }
 
   @override

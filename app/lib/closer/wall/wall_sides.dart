@@ -9,6 +9,7 @@ import '../../core/things.dart' show Telling;
 import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../../parts/chart/words.dart' show numberWords, percentWords;
+import '../../parts/choice.dart' show Tick;
 import '../../parts/list.dart';
 import '../../parts/scrolled.dart';
 import '../../state.dart' show inGroups, large, sentence;
@@ -37,6 +38,8 @@ class WallGroups extends StatelessWidget {
           all: [for (final one in tellings) Choice(_nameOf(one))], onPick: (name) => lens.readTold(tellings.firstWhere((one) => _nameOf(one) == name)),
         ),
         const SizedBox(height: Gaps.xs),
+        if (told != null && told.many < lens.things.names.length)
+          Tick('Only files in ${_nameOf(told.from)}', isOn: order.isOnlyTold, onTurn: (isOn) => lens.order = order.copy(isOnlyTold: isOn, only: () => null)),
       ],
       if (asks != null) MayRead(asks: asks, does: 'Read it', onYes: lens.sayYes),
       if (trouble != null) Note(sentence(large(trouble))),
@@ -108,7 +111,9 @@ class WallOverview extends StatelessWidget {
     // Not more columns than files, so that each file of a small folder has a width of its own.
     final columns = min(size.width ~/ 3, many), wide = size.width / columns, pair = plan.pair, sure = plan.sure, highest = sure == null ? 0.0 : _highest(sure);
     final back = Paint()..color = colours.seriesCalm, wrongIn = Paint()..color = colours.seriesOrange, edge = Paint()..color = colours.panel;
-    final line = Path();
+    final line = Path(), isNamed = plan.groups.length > 1 && plan.groups.length < size.width / 4;
+    // The names of the groups stand above, or nobody could read them on the orange.
+    final top = isNamed ? Fonts.lineSmall : 0.0, high = size.height - top;
     var isBegun = false;
     for (var i = 0; i < columns; i++) {
       final from = i * many ~/ columns, to = max(from + 1, (i + 1) * many ~/ columns), left = i * wide;
@@ -121,13 +126,13 @@ class WallOverview extends StatelessWidget {
           known++;
         }
       }
-      canvas.drawRect(Rect.fromLTWH(left, 0, wide - (wide > 4 ? 1 : 0), size.height), back);
+      canvas.drawRect(Rect.fromLTWH(left, top, wide - (wide > 4 ? 1 : 0), high), back);
       if (wrong > 0) {
-        final high = max(2.0, wrong / (to - from) * size.height);
-        canvas.drawRect(Rect.fromLTWH(left, size.height - high, wide - (wide > 4 ? 1 : 0), high), wrongIn);
+        final tall = max(2.0, wrong / (to - from) * high);
+        canvas.drawRect(Rect.fromLTWH(left, size.height - tall, wide - (wide > 4 ? 1 : 0), tall), wrongIn);
       }
       if (known > 0 && highest > 0) {
-        final y = (size.height - 2) * (1 - sum / known / highest) + 1;
+        final y = top + (high - 2) * (1 - sum / known / highest) + 1;
         isBegun ? line.lineTo(left + wide / 2, y) : line.moveTo(left + wide / 2, y);
         isBegun = true;
       }
@@ -138,9 +143,19 @@ class WallOverview extends StatelessWidget {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2);
     }
-    if (plan.groups.length > 1 && plan.groups.length < size.width / 4) {
+    if (isNamed) {
       for (var i = 1; i < plan.groups.length; i++) {
         canvas.drawRect(Rect.fromLTWH(plan.beforeOf(i) / many * size.width - 1, 0, 2, size.height), edge);
+      }
+      for (final (i, group) in plan.groups.indexed) {
+        final left = plan.beforeOf(i) / many * size.width + Gaps.xs, room = group.members.length / many * size.width - 2 * Gaps.xs;
+        if (group.name == null || room < 24) continue;
+        final name = TextPainter(
+          text: TextSpan(text: group.name, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: colours.soft)),
+          textDirection: TextDirection.ltr, maxLines: 1, ellipsis: '…',
+        )..layout(maxWidth: room);
+        name.paint(canvas, Offset(left, 0));
+        name.dispose();
       }
     }
   }

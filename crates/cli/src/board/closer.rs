@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::atomic::AtomicBool;
 
+use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Amount;
-use cakrawala_engine::duck::Wanted;
+use cakrawala_engine::duck::{Start, Wanted};
 use cakrawala_engine::looking;
 use cakrawala_engine::project::Project;
 use cakrawala_engine::run::Source;
@@ -143,7 +144,9 @@ pub fn tables_about(
         return Ok(json!([]));
     };
     let mut tables = Vec::new();
-    for (step, result) in near(project, step).into_iter().take(MOST_TABLES) {
+    let near = near(project, step, Type::is_table);
+    for one in near.into_iter().take(MOST_TABLES) {
+        let Near { step, result, .. } = one;
         in_use!(scene, step);
         let Ok(source) = table_of(scene, step, result) else {
             continue;
@@ -152,18 +155,7 @@ pub fn tables_about(
         let Ok(start) = scene.engine.peek(some(source, Vec::new(), SAMPLE), stop) else {
             continue;
         };
-        let share = |column: usize| {
-            let values = start.rows.iter().filter_map(|row| row[column].as_deref());
-            let (mut all, mut found) = (0, 0);
-            for value in values {
-                all += 1;
-                found += usize::from(known.find(value).is_some());
-            }
-            (found * 2 >= all && found > 0).then_some(found)
-        };
-        let best = (0..start.columns.len()).filter_map(|column| Some((share(column)?, column)));
-        // Of two that are as good, the first one.
-        let Some((_, file)) = best.rev().max_by_key(|(found, _)| *found) else {
+        let Some(file) = known.column_in(&start, one.is_connected) else {
             continue;
         };
         let columns = start.columns.iter().enumerate();
@@ -179,9 +171,60 @@ pub fn tables_about(
     Ok(json!(tables))
 }
 
+/// So many folders are looked into. Each of them can have half a million files.
+const MOST_FOLDERS: usize = 10;
+
+/// The other way round: the folders near a table with the files that one of its columns names. So a
+/// table of the worst guesses can show as the pictures that they are about.
+pub fn files_named(
+    scene: Scene<'_>,
+    step: &str,
+    result: Option<&str>,
+    stop: &AtomicBool,
+) -> Result<Value, No> {
+    in_use!(scene, step);
+    let source = table_of(scene, step, result)?;
+    let start = scene
+        .engine
+        .peek(some(source, Vec::new(), SAMPLE), stop)
+        .map_err(failed)?;
+    let seen = scene.seen();
+    let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
+    let Some(project) = project else {
+        return Ok(json!([]));
+    };
+    let mut folders = Vec::new();
+    let near = near(project, step, |kind| !kind.is_table()).into_iter();
+    let near = near.filter_map(|one| match files_of(scene, one.step, one.result) {
+        Ok(Place::Folder(folder)) => Some((one, folder)),
+        _ => None,
+    });
+    for (one, folder) in near.take(MOST_FOLDERS) {
+        let Near { step, result, .. } = one;
+        in_use!(scene, step);
+        // One that is gone by now says so where it is shown.
+        let Ok(all) = things::list(&folder) else {
+            continue;
+        };
+        if let Some(file) = Known::new(&all.names).column_in(&start, one.is_connected) {
+            let file = &start.columns[file].0;
+            folders.push(json!({ "step": step, "result": result, "file": file }));
+        }
+    }
+    Ok(json!(folders))
+}
+
+struct Near<'a> {
+    step: &'a str,
+    result: Option<&'a str>,
+    /// Steps lead from one to the other.
+    is_connected: bool,
+}
+
 /// The results of the steps around one, the nearest ones first: those that use it, what else these
-/// use, those that use them, and what it is made from. Data has no name for its result.
-fn near<'a>(project: &'a Project, step: &'a str) -> Vec<(&'a str, Option<&'a str>)> {
+/// use, those that use them, what it is made from, and then all others. Data has no name for its
+/// result. Only results of some kinds are wanted.
+fn near<'a>(project: &'a Project, step: &'a str, wants: impl Fn(&Type) -> bool) -> Vec<Near<'a>> {
     let inputs = |name: &str| {
         let node = project.nodes.iter().find(move |node| node.name == name);
         let inputs = node.into_iter().flat_map(|node| &node.inputs);
@@ -204,20 +247,25 @@ fn near<'a>(project: &'a Project, step: &'a str) -> Vec<(&'a str, Option<&'a str
     let first = add(users(step).collect());
     let beside = add(first[1..].iter().flat_map(|name| inputs(name)).collect());
     add(beside[1..].iter().flat_map(|name| users(name)).collect());
-    let names = add(inputs(step).collect());
-    let results = names.into_iter().flat_map(|name| {
+    let connected = add(inputs(step).collect()).len();
+    // A table with labels often lies beside the pictures, and no step uses both yet.
+    let names = add(project.nodes.iter().map(|node| &node.name[..]).collect());
+    let results = names.into_iter().enumerate().flat_map(|(at, name)| {
+        let near = |result| Near {
+            step: name,
+            result,
+            is_connected: at < connected,
+        };
         let gives = project.outputs.get(name).into_iter().flatten();
-        let tables = gives.filter(|(_, kind)| kind.is_table());
-        let mut tables: Vec<_> = tables
-            .map(|(result, _)| (name, Some(&result[..])))
-            .collect();
+        let tables = gives.filter(|(_, kind)| wants(kind));
+        let mut tables: Vec<_> = tables.map(|(result, _)| near(Some(&result[..]))).collect();
         if tables.is_empty()
             && project
                 .outputs
                 .get(name)
                 .is_none_or(|gives| gives.is_empty())
         {
-            tables.push((name, None));
+            tables.push(near(None));
         }
         tables
     });
@@ -272,6 +320,25 @@ impl<'a> Known<'a> {
         let named = ways(&path).find_map(|way| self.names.get(way).copied());
         // Only a name by itself can mean one without its ending.
         named.or_else(|| *self.short.get(&path[..])?)
+    }
+
+    /// The column of a table that names most of the files, if at least half of its values do. Of two
+    /// that are as good, the first one. In many tables, the rows have numbers. Without a step that
+    /// connects both, it is a coincidence that files are called like these.
+    fn column_in(&self, start: &Start, is_connected: bool) -> Option<usize> {
+        let share = |column: usize| {
+            let values = start.rows.iter().filter_map(|row| row[column].as_deref());
+            let (mut all, mut found) = (0, 0);
+            for value in values {
+                all += 1;
+                let is_number = value.bytes().all(|byte| byte.is_ascii_digit());
+                found += usize::from((is_connected || !is_number) && self.find(value).is_some());
+            }
+            (found * 2 >= all && found > 0).then_some(found)
+        };
+        let all = (0..start.columns.len()).filter_map(|column| Some((share(column)?, column)));
+        let best = all.rev().max_by_key(|(found, _)| *found);
+        best.map(|(_, column)| column)
     }
 }
 

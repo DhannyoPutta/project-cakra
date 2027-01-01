@@ -35,6 +35,11 @@ void main() {
     expect(membersOf(plan.only('dog')), [[3, 4]]);
   });
 
+  test('only the files of the table can stand there', () {
+    expect(membersOf(Plan(names, columns, const Order(isOnlyTold: true), told: told)), [[0, 1, 2, 3, 4]]);
+    expect(Plan(names, columns, const Order(), told: told).many, 6);
+  });
+
   test('the surest mistakes come first, and then the least sure ones that are right', () {
     expect(membersOf(Plan(names, columns, const Order(by: Order.byMistake))), [[1, 3, 2, 0, 4, 5]]);
   });

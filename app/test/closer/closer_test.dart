@@ -4,6 +4,7 @@ import 'package:cakrawala_app/closer/stage.dart';
 import 'package:cakrawala_app/closer/wall/wall_lens.dart';
 import 'package:cakrawala_app/closer/wall/wall_view.dart';
 import 'package:cakrawala_app/core/door.dart';
+import 'package:cakrawala_app/proposals/proposals_tab.dart' show ProposalsLine;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,7 +24,7 @@ Future<Object?> answers(String path, Object? body) async => switch (path.split('
     'bytes': [for (var i = 0; i < _many; i++) 5000 + i, 99], 'left_out': 2, 'is_alone': false,
   },
   'told' when body == null => [
-    {'step': 'forecast', 'result': 'days', 'file': 'file', 'columns': [{'name': 'guess', 'type': 'VARCHAR', 'is_number': false}, {'name': 'sure', 'type': 'DOUBLE', 'is_number': true}]},
+    {'step': 'forecast', 'result': 'cups', 'file': 'file', 'columns': [{'name': 'guess', 'type': 'VARCHAR', 'is_number': false}, {'name': 'sure', 'type': 'DOUBLE', 'is_number': true}]},
   ],
   'told' => {
     'things': [for (var i = 0; i < _many; i++) i], 'rows': _many + 1, 'lost': 1, 'again': 0, 'has_more': false,
@@ -36,6 +37,8 @@ Future<Object?> answers(String path, Object? body) async => switch (path.split('
     'kind': 'picture', 'words': 'a picture', 'shape': 'picture', 'why': 'it begins like one', 'bytes': 5000, 'about': {'kind': 'png'},
     'can': [{'kind': 'picture', 'words': 'a picture'}, {'kind': 'bytes', 'words': 'bytes'}],
   },
+  'named' => [if (path.contains('/forecast/')) {'step': 'sales', 'result': 'output', 'file': 'file'}],
+  'spread' => {'rows': 400, 'more_columns': 0, 'columns': <Object>[]},
   'thing' => {'from': 0, 'base64': 'iVBORw0KGgo='},
   _ => null,
 };
@@ -106,6 +109,16 @@ void main() {
     await board.close();
   });
 
+  testWidgets('Escape closes an open list first, and then goes back', (tester) async {
+    final board = await looking(tester);
+    await tester.hitWords('folder');
+    await tester.keyOf(LogicalKeyboardKey.escape);
+    expect(find.byType(Stage), findsOne);
+    await tester.keyOf(LogicalKeyboardKey.escape);
+    expect(find.byType(Stage), findsNothing);
+    await board.close();
+  });
+
   testWidgets('the keyboard walks over the wall, and N finds the next mistake', (tester) async {
     final board = await looking(tester);
     final lens = lensOf(tester);
@@ -140,6 +153,42 @@ void main() {
     expect(find.text('Cards'), findsOne);
     await tester.hitWords('Cards');
     expect(find.byType(Stage), findsNothing);
+    await board.close();
+  });
+
+  testWidgets('a table that names files shows as these', (tester) async {
+    final board = await looking(tester);
+    await tester.hitWords('Cards');
+    await tester.clickCard('forecast');
+    await tester.keyOf(LogicalKeyboardKey.keyL);
+    await settle(tester);
+    expect(find.byType(WallView), findsNothing);
+    await tester.hitWords('Files');
+    await settle(tester);
+    final lens = lensOf(tester);
+    expect((lens.step, lens.told!.from.step, lens.order.isOnlyTold), ('sales', 'forecast', true));
+    expect((lens.plan.many, lens.things.names.length), (400, 401), reason: 'the one without a row does not stand there');
+    expect(allWords(tester), allOf(contains('400 of 401 files'), contains('Only files in forecast.cups')));
+    await see(tester, 'table-as-files');
+    lens.onOpen('cup/0.png');
+    await pictured(tester);
+    expect(board.core.looked.last, allOf(contains('/steps/sales/'), contains('output')));
+    await tester.hitWords('Rows');
+    await settle(tester);
+    expect(find.byType(WallView), findsNothing);
+    await board.close();
+  });
+
+  testWidgets('a tab that is not there brings the cards back', (tester) async {
+    final board = await looking(tester);
+    final proposal = {'at': 1798659262, 'id': 'a1', 'is_damaged': false, 'name': 'louder', 'steps': ['daily']};
+    board.core.answer = (path, body) => path.contains('/proposals/') ? throw const Refusal('gone', 'it is gone') : answers(path, body);
+    final state = withPhotos()..['proposals'] = {'all': [proposal], 'halves': <Object>[], 'trouble': null};
+    await board.say(state);
+    tester.widget<ProposalsLine>(find.byType(ProposalsLine)).onLook();
+    await settle(tester);
+    expect(find.byType(Stage), findsNothing);
+    expect(tab('Proposals').hitTestable(), findsOne);
     await board.close();
   });
 

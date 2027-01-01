@@ -51,6 +51,12 @@ extension type Telling(Json json) {
   List<({String name, bool isNumber})> get columns => [for (final one in listOf(json['columns'], (Json one) => one)) (name: one['name'], isNumber: one['is_number'])];
 }
 
+/// A folder with the files that a table names.
+extension type Named(Json json) {
+  String get step => json['step'];
+  String? get result => json['result'];
+}
+
 /// One file of a result.
 typedef ThingOf = ({String step, String? result, String? name, String? readAs});
 
@@ -72,6 +78,10 @@ extension Looking on Server {
   /// Which tables say something about the files.
   Future<List<Telling>> tellersOf(String step, String? result, {Signal? signal}) async =>
       [for (final one in await get(_of(step, 'told'), about: {'result': result, 'past': past}, signal: signal) as List) Telling(one)];
+
+  /// Which folders have the files that a column of this table names.
+  Future<List<Named>> namedBy(String step, String? result, {Signal? signal}) async =>
+      [for (final one in await get(_of(step, 'named'), about: {'result': result, 'past': past}, signal: signal) as List) Named(one)];
 
   /// What one of them says, or `{asks}`.
   Future<Json> told(String step, String? result, Telling from, List<String> columns, {bool knows = false, Signal? signal}) async => await post(

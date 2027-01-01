@@ -6,7 +6,9 @@ import 'package:flutter/widgets.dart';
 
 import '../look/theme.dart';
 import '../look/wear.dart';
+import '../core/things.dart' show Named;
 import '../parts/button.dart';
+import '../parts/choice.dart' show OneOf;
 import '../parts/hint.dart';
 import '../parts/list.dart';
 import '../parts/panel.dart';
@@ -95,7 +97,12 @@ class _StageState extends State<Stage> {
     return Semantics(container: true, explicitChildNodes: true, label: 'Looking closer at ${closer.step}', child: Panel(padding: EdgeInsets.zero, child: ClipRRect(
       borderRadius: BorderRadius.circular(Shapes.roundPanel),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Bar(isSignFirst: true, children: _pipe(context)),
+        Bar(isSignFirst: true, children: _pipe(context), end: [
+          if (closer.named.isNotEmpty) Padding(padding: const EdgeInsets.only(right: Gaps.xs), child: OneOf<Named?>(
+            words: 'How the table shows', isLow: true, value: closer.ofNamed, onPick: closer.showNamed,
+            all: [(null, 'Rows'), for (final one in closer.named.take(2)) (one, closer.named.length == 1 ? 'Files' : 'Files in ${one.step}')],
+          )),
+        ]),
         if (closer.trouble case final trouble?) Padding(padding: const EdgeInsets.all(Gaps.l), child: Note(sentence(large(trouble))))
         else if (lens == null) const Padding(padding: EdgeInsets.all(Gaps.l), child: _Soon())
         else ...[

@@ -26,7 +26,7 @@ class Column {
 
 /// All that one table says.
 class Told {
-  const Told({required this.from, required this.columns, required this.lost, required this.again, required this.hasMore});
+  Told({required this.from, required this.columns, required this.lost, required this.again, required this.hasMore, Set<int> things = const {}}) : _things = things;
 
   /// The folders in which the files are say something too.
   static Column? folders(List<String> names) {
@@ -57,7 +57,7 @@ class Told {
     }
 
     return Told(
-      from: from, lost: said['lost'], again: said['again'], hasMore: said['has_more'],
+      things: things.toSet(), from: from, lost: said['lost'], again: said['again'], hasMore: said['has_more'],
       columns: [
         for (final one in (said['columns'] as List).cast<Json>())
           one['numbers'] != null
@@ -69,6 +69,11 @@ class Told {
 
   final Telling from;
   final List<Column> columns;
+
+  /// The files that have a row in it.
+  final Set<int> _things;
+  bool has(int thing) => _things.contains(thing);
+  int get many => _things.length;
 
   /// Rows that name no file, and those that name one for the second time.
   final int lost, again;

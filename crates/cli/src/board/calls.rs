@@ -193,6 +193,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/things", get(things))
         .route("/steps/{step}/thing", get(thing).post(part_of_thing))
         .route("/steps/{step}/told", get(tables_about).post(told))
+        .route("/steps/{step}/named", get(files_named))
         .route(
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
@@ -1404,6 +1405,21 @@ async fn tables_about(
     let look = move |session: &Session, stop: &AtomicBool| {
         past::scene(session, past, |scene| {
             closer::tables_about(scene, &step, result.as_deref(), stop)
+        })
+    };
+    here.read_or_stop(look).await.map(Json)
+}
+
+/// Which folders have the files that a table names.
+async fn files_named(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<Which>, QueryRejection>,
+) -> Answer {
+    let Which { result, past } = query(given)?;
+    let look = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, past, |scene| {
+            closer::files_named(scene, &step, result.as_deref(), stop)
         })
     };
     here.read_or_stop(look).await.map(Json)
