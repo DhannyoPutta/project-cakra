@@ -3,6 +3,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' hide Column;
+import 'package:flutter/widgets.dart' as widgets show Column;
 
 import '../../core/here.dart';
 import '../../look/theme.dart';
@@ -27,12 +28,21 @@ class WallPicked extends StatelessWidget {
     final name = things.names[pickedThing], pair = plan.pair, wrong = pair == null ? null : isWrong(pair, pickedThing), isSeen = lens.pickedPlace != null;
     return sideOf(about: 'Picked: $name', [
       if (isPicture(name))
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 340),
-          child: Load<Uint8List>(
-            what: (lens, pickedThing), load: (server, signal) => server.fetchImage(lens.step, lens.result, name, signal: signal),
-            builder: (context, bytes, problem) => problem != null ? Note(sentence(large(problem))) : bytes == null ? const SizedBox(height: 160) : ClipRRect(
-              borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(bytes, words: name)),
+        Load<({Uint8List bytes, String? sides})>(
+          what: (lens, pickedThing),
+          load: (server, signal) async {
+            final bytes = await server.fetchImage(lens.step, lens.result, name, signal: signal);
+            // One that is broken says so in its place.
+            return (bytes: bytes, sides: await sidesOf(bytes).then<String?>((sides) => sides, onError: (_) => null));
+          },
+          builder: (context, got, problem) => problem != null ? Note(sentence(large(problem))) : got == null ? const SizedBox(height: 160) : widgets.Column(
+            crossAxisAlignment: CrossAxisAlignment.start, spacing: Gaps.xs, children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 340),
+                child: ClipRRect(borderRadius: BorderRadius.circular(Shapes.roundWell), child: Photo(got.bytes, words: name)),
+              ),
+              if (got.sides != null) Text(got.sides!, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: look.colours.soft)),
+            ],
           ),
         ),
       Padding(padding: const EdgeInsets.symmetric(vertical: Gaps.s), child: Text(lastOf(name), style: look.words(size: Fonts.calm, line: Fonts.line, weight: Fonts.strong, isCode: true))),

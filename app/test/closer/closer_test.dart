@@ -80,8 +80,9 @@ void main() {
       }
       final lens = lensOf(tester);
       lens.pickPlace(0);
+      await pictured(tester);
       await settle(tester);
-      expect(allWords(tester), contains('✕ Wrong: '));
+      expect(allWords(tester), allOf(contains('✕ Wrong: '), contains('320 × 240')));
       await see(tester, 'wall-picked-$theme');
       await board.close();
     });

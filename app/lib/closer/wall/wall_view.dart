@@ -313,7 +313,7 @@ class _WallPainter extends CustomPainter {
   void _drawHead(Canvas canvas, Size size, int index, double top) {
     final group = wall.plan.groups[index], from = wall.topOf(index), end = from + Wall.head + wall.rowsOf(group) * (wall.size + Wall.gap);
     final y = min(max(from, top), end - Wall.head), colours = look.colours;
-    canvas.drawRect(Rect.fromLTWH(-left, y, size.width, Wall.head), Paint()..color = colours.page.withValues(alpha: 0.92));
+    canvas.drawRect(Rect.fromLTWH(-left, y, size.width, Wall.head), Paint()..color = colours.page);
     final many = group.members.length, wrong = group.wrong;
     final name = _words(group.name ?? 'without a group', size.width * 0.6, colours.text, Fonts.calm, weight: Fonts.strong);
     final said = _words(

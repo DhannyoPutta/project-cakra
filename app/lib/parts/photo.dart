@@ -45,6 +45,19 @@ Future<({ui.Image image, Size size})> readPhoto(Uint8List file, {required int lo
   }
 }
 
+/// Which size the file says it has, such as `480 × 360`. Nothing of it is decoded.
+Future<String> sidesOf(Uint8List file) async {
+  final buffer = await ui.ImmutableBuffer.fromUint8List(file);
+  try {
+    final about = await ui.ImageDescriptor.encoded(buffer);
+    final sides = '${inGroups(about.width)} × ${inGroups(about.height)}';
+    about.dispose();
+    return sides;
+  } finally {
+    buffer.dispose();
+  }
+}
+
 /// A picture in its own size as long as there is room, or why it does not show.
 class Photo extends StatelessWidget {
   const Photo(this.bytes, {super.key, required this.words});
