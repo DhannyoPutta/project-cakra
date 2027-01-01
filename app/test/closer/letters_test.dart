@@ -31,12 +31,13 @@ import 'letters_made.dart' as made;
 
 /// A lens with its four places around it, as the board has them.
 class Around {
-  Around(this.tester, this.name, {this.files = made.names, this.refuse, FutureOr<Object?> Function(Json? ask)? instead}) {
+  Around(this.tester, this.name, {this.files = made.names, this.beside = const [], this.refuse, FutureOr<Object?> Function(Json? ask)? instead}) {
     core = MadeUp((path, body) async {
       if (path.contains('/things')) return {'names': files, 'bytes': List.filled(files.length, 5000), 'left_out': 0, 'is_alone': false};
+      if (path.contains('/beside')) return [for (final one in beside) {'step': one, 'result': null, 'name': null, 'kind': one.split('.').last, 'bytes': 5000}];
       final ask = (body as Json?)?['ask'] as Json?;
       if (body != null) asked.add(body);
-      final own = body == null ? Uri.parse(path).queryParameters['name'] : body['name'];
+      final step = Uri.parse(path).pathSegments.reversed.elementAt(1), own = step != 'a' ? step : body == null ? Uri.parse(path).queryParameters['name'] : body['name'];
       return await instead?.call(body) ?? made.answer('$own', ask);
     });
     final ThingOf thing = (step: 'a', result: null, name: name, readAs: null);
@@ -45,7 +46,7 @@ class Around {
 
   final WidgetTester tester;
   final String name;
-  final List<String> files;
+  final List<String> files, beside;
   final String? refuse;
   late final MadeUp core;
   late final Lens lens;
@@ -333,11 +334,33 @@ void main() {
     await around.close();
   });
 
+  testWidgets('genes and reads of other steps lie on a genome', (tester) async {
+    final around = Around(tester, 'genome.fa', files: const ['genome.fa'], beside: const ['genes.gff', 'reads.sam', 'other.sam']);
+    await around.open();
+    expect([for (final one in around.genome.layers) one.thing.called], ['genome.fa', 'genes.gff', 'reads.sam']);
+    expect(allWords(tester), contains('Also show'));
+    expect(around.genome.others.map((one) => one.thing.step), ['genes.gff', 'reads.sam', 'other.sam']);
+    await around.close();
+  });
+
+  testWidgets('a chromosome of another animal does not lie on this one by itself', (tester) async {
+    final around = Around(tester, 'genome.fa', files: const ['genome.fa'], beside: const ['reads.sam'], instead: (body) {
+      final said = body == null || (body['ask'] as Json)['is'] != 'sum' || body['name'] == 'genome.fa' ? null : made.answer('reads.sam', body['ask']);
+      return said == null ? null : {...said, 'sequences': [for (final one in said['sequences'] as List) {...(one as Json), 'long': (one['long'] as int) + 1}]};
+    });
+    await around.open();
+    expect(around.genome.layers, hasLength(1));
+    await around.genome.add(around.genome.others.single.thing);
+    await settle(tester);
+    expect(around.genome.layers, hasLength(2));
+    await around.close();
+  });
+
   testWidgets('the whole board shows a folder with a genome', (tester) async {
     final board = OneBoard(tester);
     board.core.answer = (path, body) => switch (path.split('/').last) {
       'things' => {'names': made.names, 'bytes': [1, 2, 3, 4], 'left_out': 0, 'is_alone': false},
-      'told' => const <Object>[],
+      'told' || 'beside' => const <Object>[],
       'thing' => made.answer(body == null ? Uri.parse(board.core.looked.last).queryParameters['name']! : (body as Json)['name'], (body as Json?)?['ask']),
       _ => null,
     };

@@ -93,55 +93,73 @@ class GenomeLens extends Lens with Searching {
 
   // Files beside this one.
 
-  /// Files of the same result that could lie on it, and how large they are.
-  final others = <({String name, int bytes})>[];
+  /// Files that could lie on it, and how large they are: those of the same result, and then those of
+  /// other steps.
+  final others = <({ThingOf thing, int bytes})>[];
 
   /// Up to so many bytes are read without a question.
   static const _light = 300000000;
   static final _known = RegExp(r'\.(fa|fasta|fna|sam|gff|gff3|gtf|bed|vcf)$', caseSensitive: false);
 
   Future<void> _findOthers() async {
-    final (:step, :result, :name, readAs: _) = main.thing.thing;
-    if (name == null) return;
-    try {
-      final all = await main.thing.server.things(step, result);
-      if (isGone) return;
-      others.addAll([
-        for (final (i, one) in all.names.indexed) if (one != name && _known.hasMatch(one)) (name: one, bytes: all.bytes[i]),
-      ].take(20));
-      tell();
-      for (final one in [...others]) {
-        // One of each kind comes by itself, if it knows the same sequences.
-        if (one.bytes <= _light && layers.length < 5) await add(one.name, isAsked: false);
+    final OneThing(:server, :thing) = main.thing;
+    final (:step, :result, :name, readAs: _) = thing;
+    Future<void> take(Future<List<({ThingOf thing, int bytes})>> Function() find) async {
+      try {
+        final all = await find();
+        if (isGone) return;
+        others.addAll(all);
+        tell();
+        for (final one in all) {
+          // One of each kind comes by itself, if it knows the same sequences.
+          if (one.bytes <= _light && layers.length < 5) await add(one.thing, isAsked: false);
+        }
+      } on Object {
+        // Without them, the file itself still shows.
       }
-    } on Object {
-      // Without them, the file itself still shows.
     }
+    if (name != null) {
+      await take(() async {
+        final all = await server.things(step, result);
+        return [
+          for (final (i, one) in all.names.indexed) if (one != name && _known.hasMatch(one))
+            (thing: (step: step, result: result, name: one, readAs: null), bytes: all.bytes[i]),
+        ].take(20).toList();
+      });
+    }
+    await take(() async => [for (final one in await server.besideOf(thing)) (thing: one.thing, bytes: one.bytes)].take(20).toList());
+  }
+
+  /// Whether both can be the same sequence. Many kinds of animals have a `chr1`, and only its length
+  /// tells them apart.
+  bool _agrees(Layer layer, Sequence its, Sequence own) {
+    bool isKnown(Layer layer, Sequence one) => layer.isLetters || one.json['is_long_known'] == true;
+    return switch ((isKnown(layer, its), isKnown(main, own))) {
+      (true, true) => its.long == own.long, (true, false) => its.long >= own.long, (false, true) => its.long <= own.long, _ => true,
+    };
   }
 
   String? _trouble;
   String? get trouble => _trouble ?? layers.map((one) => one.trouble).nonNulls.firstOrNull;
 
   /// Lays another file on top, or takes it away again.
-  Future<void> add(String name, {bool isAsked = true}) async {
-    final known = layers.where((one) => one != main && one.thing.thing.name == name).firstOrNull;
+  Future<void> add(ThingOf thing, {bool isAsked = true}) async {
+    final known = layers.where((one) => one != main && one.thing.thing == thing).firstOrNull;
     if (known != null) {
       known.isOn = !known.isOn;
       _want();
       return tell();
     }
     try {
-      final (:step, :result, name: _, readAs: _) = main.thing.thing;
-      final server = main.thing.server;
-      final ThingOf thing = (step: step, result: result, name: name, readAs: null);
-      final about = await server.aboutThing(thing);
+      final server = main.thing.server, about = await server.aboutThing(thing);
       if (isGone || about.shape != 'letters' || about.kind == 'fastq' || !isAsked && layers.any((one) => one.kind == about.kind)) return;
       final one = OneThing(server, thing, about), sum = await one.ask({'is': 'sum'}, knows: isAsked);
       if (isGone || sum['asks'] != null) return;
       final layer = Layer(one, sum, tell);
-      if (sequence == null || await layer.find(sequence!.name) == null) {
+      final its = sequence == null ? null : await layer.find(sequence!.name);
+      if (its == null || !isAsked && !_agrees(layer, its, sequence!)) {
         layer.dispose();
-        if (isAsked) _trouble = '`$name` has no ${sequence?.name ?? 'sequence like this'}';
+        if (isAsked) _trouble = '`${thing.name ?? thing.step}` has no ${sequence?.name ?? 'sequence like this'}';
         return tell();
       }
       if (isGone) return layer.dispose();

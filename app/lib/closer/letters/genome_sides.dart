@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/door.dart';
 import '../../core/here.dart';
+import '../../core/things.dart' show ThingOf;
 import '../../look/theme.dart';
 import '../../look/wear.dart';
 import '../../parts/button.dart';
@@ -67,15 +68,18 @@ class _GenomeGroupsState extends State<GenomeGroups> {
       for (final layer in marks) ..._marks(layer),
       if (lens.reads case final reads?) ..._reads(reads),
       if (lens.others.isNotEmpty) ...[
-        const SideTitle('Also show, from this result'),
-        for (final (:name, :bytes) in lens.others) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Tick(
-          name, isWide: true, isOn: lens.layers.any((one) => one.isOn && one.thing.thing.name == name), onTurn: (_) => unawaited(lens.add(name)),
-          child: Row(spacing: Gaps.s, children: [Expanded(child: _Calm(name)), _Calm(sizeWords(bytes), isSoft: true)]),
+        const SideTitle('Also show'),
+        for (final (:thing, :bytes) in lens.others) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Tick(
+          _nameOf(thing), isWide: true, isOn: lens.layers.any((one) => one.isOn && one.thing.thing == thing), onTurn: (_) => unawaited(lens.add(thing)),
+          child: Row(spacing: Gaps.s, children: [Expanded(child: _Calm(_nameOf(thing))), _Calm(sizeWords(bytes), isSoft: true)]),
         )),
       ],
       if (lens.letters case final letters?) ..._legend(context, letters),
     ]);
   }
+
+  /// With its step, if that is another one.
+  String _nameOf(ThingOf thing) => thing.name == null ? thing.step : thing.step == widget.lens.main.thing.thing.step ? thing.name! : '${thing.step}: ${thing.name}';
 
   List<Widget> _sequences(List<Sequence> all, int many) {
     final lens = widget.lens, longest = all.fold(1, (most, one) => max(most, lens.main.isLetters ? one.long : one.many!)),
