@@ -39,6 +39,28 @@ pub(crate) fn worked_in_all(child: &mut Child) -> Option<Duration> {
     worked_by(child)
 }
 
+/// Whether one process of ours has ended. Leaves it as it is, so what it worked can still be
+/// asked.
+pub(crate) fn has_ended(child: &mut Child) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+        let id = Id::Pid(nix::unistd::Pid::from_raw(child.id().cast_signed()));
+        let how = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+        // An error means that somebody has asked how it ended.
+        waitid(id, how) != Ok(WaitStatus::StillAlive)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        family::has_ended(child.id()).unwrap_or(true)
+    }
+    // Windows still knows what it worked after that.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        !matches!(child.try_wait(), Ok(None))
+    }
+}
+
 /// How often to look. Between two looks, a step can go further than its limit.
 pub(crate) const LOOK_AT_DISK: Duration = Duration::from_millis(250);
 pub(crate) const LOOK_AT_MEMORY: Duration = Duration::from_millis(50);
@@ -641,19 +663,13 @@ mod family {
             }
         }
 
-        #[expect(unsafe_code, reason = "Rust has no way to ask without forgetting")]
         #[expect(clippy::unused_self, reason = "other systems need it")]
         pub fn ended(&self, program: u32) -> Option<Option<Duration>> {
-            // SAFETY: it is only numbers, for which 0 is fine.
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
-            // SAFETY: macOS fills in `info`, which lives longer than the call.
-            // `WNOWAIT` leaves the program as it is, so Rust can still ask.
-            let result = unsafe { libc::waitid(libc::P_PID, program, &raw mut info, how) };
-            if result != 0 {
-                return Some(None);
+            match has_ended(program) {
+                Some(true) => Some(worked(program.cast_signed())),
+                Some(false) => None,
+                None => Some(None),
             }
-            (info.si_pid != 0).then(|| worked(program.cast_signed()))
         }
 
         /// What all of it worked so far, except this one. What the system does not
@@ -753,6 +769,18 @@ mod family {
         // SAFETY: macOS fills in `unit`, which lives longer than the call.
         let result = unsafe { libc::mach_timebase_info(&raw mut unit) };
         (result == 0 && unit.denom != 0).then(|| (unit.numer.into(), unit.denom.into()))
+    }
+
+    /// `None` if somebody has already asked how it ended.
+    #[expect(unsafe_code, reason = "Rust has no way to ask without forgetting")]
+    pub fn has_ended(program: u32) -> Option<bool> {
+        // SAFETY: it is only numbers, for which 0 is fine.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let how = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        // SAFETY: macOS fills in `info`, which lives longer than the call.
+        // `WNOWAIT` leaves the program as it is, so Rust can still ask.
+        let result = unsafe { libc::waitid(libc::P_PID, program, &raw mut info, how) };
+        (result == 0).then_some(info.si_pid != 0)
     }
 
     /// What one process of ours worked so far.

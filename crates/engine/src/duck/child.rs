@@ -3,10 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,7 +27,7 @@ use crate::limits::{Limit, Over};
 use crate::minder;
 use crate::parts::{Figure, Said};
 use crate::run::{Counting, Engine, Failure, Job, Step, Why, Worked};
-use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, closing, worked_by, worked_in_all};
+use crate::usage::{LOOK_AT_DISK, LOOK_AT_WORK, closing, has_ended, worked_by, worked_in_all};
 
 /// The only environment variables a worker gets, so passwords and tokens that
 /// happen to be set stay out of it.
@@ -67,6 +69,10 @@ const WAITING: usize = 64;
 /// How much longer than its limit a job may take to end by itself. While DuckDB
 /// plans or waits for a server, it does not react.
 const GRACE: Duration = Duration::from_millis(700);
+
+/// How long the last words of a worker that has ended may take to reach us. Usually its output
+/// closes together with it. But something else can have got hold of that, and keep it open.
+const LATE: Duration = Duration::from_secs(3);
 
 /// How often to start again when something goes wrong while weighing.
 const MOST_ATTEMPTS: usize = 4;
@@ -627,15 +633,21 @@ fn talk(
     // the engine is gone, and ends itself.
     let mut input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
-    let errors = read_all(child.stderr.take());
+    let errors = Errors::read(child.stderr.take());
     let (send, answers) = mpsc::sync_channel(WAITING);
+    let waits = Arc::new(AtomicBool::new(true));
+    let is_waiting = Arc::clone(&waits);
     thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
+        let mut lines = BufReader::new(output).lines();
+        while let Some(Ok(line)) = lines.next() {
+            // Reading a long answer as JSON can take a while on a busy computer.
+            waits.store(false, Ordering::Relaxed);
             // One that is cut off counts as no answer.
             let answer = serde_json::from_str::<Line>(&line);
             if answer.is_ok_and(|answer| send.send(answer).is_err()) {
                 break;
             }
+            waits.store(true, Ordering::Relaxed);
         }
     });
 
@@ -651,9 +663,12 @@ fn talk(
         next: Instant::now(),
         last: Vec::new(),
     });
+    let mut is_gone = false;
+    let mut quiet_since: Option<Instant> = None;
     loop {
         match answers.recv_timeout(PAUSE) {
             Ok(line) => {
+                quiet_since = None;
                 // Both before others begin and before this one is forgotten.
                 if let Some(clock) = &mut clock {
                     clock.look(child, &running);
@@ -671,6 +686,17 @@ fn talk(
                 if let Some(clock) = &mut clock {
                     clock.look_in_time(child, &running);
                 }
+                // Not asked again, because its number can soon belong to another program.
+                is_gone = is_gone || has_ended(child);
+                if is_gone {
+                    if !is_waiting.load(Ordering::Relaxed) {
+                        quiet_since = None;
+                    } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= LATE {
+                        break;
+                    }
+                    // No limit is for one that does nothing any more.
+                    continue;
+                }
                 // First, because looking at the disk can take a while.
                 if stop.load(Ordering::Relaxed) {
                     child.kill()?;
@@ -684,6 +710,7 @@ fn talk(
                         clock.end(child);
                     }
                     child.wait()?;
+                    is_gone = true;
                 }
                 for (job, over) in over {
                     running.set(job, None);
@@ -699,18 +726,49 @@ fn talk(
         clock.end(child);
     }
     let status = child.wait()?;
-    Ok((status, errors.join().unwrap_or_default()))
+    let end = quiet_since.unwrap_or_else(Instant::now) + LATE;
+    Ok((status, errors.until(end)))
 }
 
-/// Reads on another thread, because a full pipe would block the worker.
-fn read_all(stream: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut stream) = stream {
-            let _ = stream.read_to_end(&mut bytes);
-        }
-        bytes
-    })
+/// What a worker writes as errors.
+struct Errors {
+    so_far: Arc<Mutex<Vec<u8>>>,
+    /// Closes when there are no more.
+    more: Receiver<()>,
+}
+
+impl Errors {
+    /// Reads on another thread, because a full pipe would block the worker.
+    fn read(stream: Option<impl Read + Send + 'static>) -> Self {
+        let so_far = Arc::new(Mutex::default());
+        let all: Arc<Mutex<Vec<u8>>> = Arc::clone(&so_far);
+        let (open, more) = mpsc::channel();
+        thread::spawn(move || {
+            let _open = open;
+            let Some(mut stream) = stream else { return };
+            let mut piece = [0; 4096];
+            loop {
+                match stream.read(&mut piece) {
+                    Ok(0) => break,
+                    Ok(size) => lock(&all).extend_from_slice(&piece[..size]),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        Self { so_far, more }
+    }
+
+    /// All of it, or what has come until then.
+    fn until(self, end: Instant) -> Vec<u8> {
+        let left = end.saturating_duration_since(Instant::now());
+        let _ = self.more.recv_timeout(left);
+        mem::take(&mut *lock(&self.so_far))
+    }
+}
+
+fn lock(bytes: &Mutex<Vec<u8>>) -> MutexGuard<'_, Vec<u8>> {
+    bytes.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Why a worker gives no more answers.
@@ -832,6 +890,58 @@ mod tests {
         let all = stand_in(folder.path(), &script).weigh(&steps, &AtomicBool::new(false));
         let known: Vec<bool> = all.iter().map(Result::is_ok).collect();
         assert_eq!(known, [true, false, true], "{all:?}");
+    }
+
+    /// On macOS, something that starts at the same moment as a worker can get its output too, and
+    /// keep it open for as long as we live. Here, that is something that the worker starts.
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_has_ended_also_if_somebody_else_keeps_its_output() {
+        let folder = tempfile::tempdir().expect("folder");
+        let work = serde_json::to_string(&nothing()).expect("text");
+        let reply = Ok(Some(work));
+        let script = format!(
+            "echo '{}'\nsleep 30 &\n",
+            text(&Line::Ended(Answer { job: 0, reply }))
+        );
+        let began = Instant::now();
+        let keep_going = AtomicBool::new(false);
+        let all = stand_in(folder.path(), &script).weigh(&["one"].map(named), &keep_going);
+        assert!(all[0].is_ok(), "{all:?}");
+        assert!(began.elapsed() < Duration::from_secs(15), "it waited");
+
+        let duck = stand_in(folder.path(), "sleep 30 &\nwait\n");
+        let stop = AtomicBool::new(false);
+        let began = Instant::now();
+        let all = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(500));
+                stop.store(true, Ordering::Relaxed);
+            });
+            duck.weigh(&["one"].map(named), &stop)
+        });
+        assert!(all[0].is_err(), "{all:?}");
+        assert!(began.elapsed() < Duration::from_secs(15), "it waited");
+    }
+
+    /// While we wait for the last words of a worker that crashed, no time limit ends its job.
+    #[cfg(unix)]
+    #[test]
+    fn a_crash_does_not_become_a_limit() {
+        let folder = tempfile::tempdir().expect("folder");
+        let time = Limit {
+            most: Duration::from_secs(1),
+            set_by: SetBy::User,
+        };
+        let limits = Limits {
+            time: Some(time),
+            ..Limits::default()
+        };
+        let duck = stand_in(folder.path(), "sleep 30 &\nexit 3\n");
+        let job = job(folder.path(), "SELECT 1", limits);
+        let failure = duck.run(&job, &AtomicBool::new(false)).expect_err("crash");
+        assert!(!matches!(failure.why, Why::Over(_)), "{failure:?}");
+        assert!(failure.message.contains("unexpectedly"), "{failure:?}");
     }
 
     /// The system kills a worker that fills the memory. Asking for the same again would fill
