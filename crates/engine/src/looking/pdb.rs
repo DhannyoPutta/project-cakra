@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::json;
 
 use super::space::{self, Atom, Body, By, Chain, Gather, Spot, away};
-use super::{Is, Look, No, Reader, Shape, is_text};
+use super::{Is, Look, No, Reader, Shape, is_text, xyz};
 
 pub(super) const READER: Reader = Reader {
     kind: "pdb",
@@ -256,7 +256,7 @@ impl Reading {
             return false;
         }
         let measure = space::number(field(line, 61, 66)).unwrap_or(0.0) as f32;
-        let element = element_of(field(line, 77, 78), line);
+        let element = element_of(field(line, 77, 78), line, &residue);
         let atom = Atom {
             name,
             element,
@@ -369,23 +369,28 @@ fn kind_of(atoms: &[Atom], is_loose: bool) -> Option<&'static str> {
 }
 
 /// As it stands in its own field, or else from the name of the atom, which begins with it.
-fn element_of(own: &[u8], line: &[u8]) -> [u8; 2] {
-    let is_word = !own.is_empty() && own.iter().all(u8::is_ascii_alphabetic);
-    let name = line.get(12..14).unwrap_or_default();
-    let found: Vec<u8> = match is_word {
-        true => own.to_vec(),
-        // With two letters, an element begins one place earlier, and so does an `H` with a number.
-        false if name.iter().all(u8::is_ascii_alphabetic) && !name.starts_with(b"H") => {
-            name.to_vec()
-        }
-        false => field(line, 13, 16)
-            .iter()
-            .filter(|one| one.is_ascii_alphabetic())
-            .take(1)
-            .copied()
-            .collect(),
+fn element_of(own: &[u8], line: &[u8], residue: &[u8; 3]) -> [u8; 2] {
+    let is_real = |word: &[u8]| {
+        let own = as_element(word);
+        let is_it = |one: &&str| as_element(one.as_bytes()) == own;
+        word.len() == 2 && xyz::ELEMENTS.iter().any(is_it)
     };
-    as_element(&found)
+    let name = field(line, 13, 16);
+    // With two letters, an element begins one place earlier, and so does an `H` with a number.
+    let early = line.get(12..14).unwrap_or_default();
+    let found = match own {
+        _ if !own.is_empty() && own.iter().all(u8::is_ascii_alphabetic) => own,
+        // One atom alone, such as calcium, has the same name as its part.
+        _ if name == word(residue).as_bytes() && is_real(name) => name,
+        _ if matches!(residue, b"MSE" | b"SEC") && name.starts_with(b"SE") => b"SE",
+        // In a protein, `NE2` and `CD1` say where in the part an atom is.
+        _ if letter_of(residue).is_none() && is_real(early) && !early.starts_with(b"H") => early,
+        _ => {
+            let letter = name.iter().position(u8::is_ascii_alphabetic);
+            letter.map_or(&name[..0], |at| &name[at..=at])
+        }
+    };
+    as_element(found)
 }
 
 /// With a large letter and a small one.
@@ -1105,5 +1110,26 @@ pub(super) mod tests {
             with_pieces.as_secs_f64() < alone.as_secs_f64() * 2.0 + 0.5,
             "{with_pieces:?}, and {alone:?} without them"
         );
+    }
+
+    #[test]
+    fn a_part_of_a_protein_has_no_neon_in_it() {
+        let of = |name: &str, part: &str| {
+            let said = sum(raw(name, ' ', part, "1", [0.0; 3], "").trim_end());
+            said["by"][2]["groups"][0]["name"].clone()
+        };
+        for (name, part, element) in [
+            ("NE2", "HIS", "N"),
+            ("CD1", "TRP", "C"),
+            ("CA", "GLY", "C"),
+            ("SE", "MSE", "Se"),
+            ("HG11", "VAL", "H"),
+            ("CA", "CA", "Ca"),
+            ("FE", "HEM", "Fe"),
+            ("OXT", "LIG", "O"),
+            (" CD1", "LIG", "C"),
+        ] {
+            assert_eq!(of(name, part), element, "{name} of {part}");
+        }
     }
 }
