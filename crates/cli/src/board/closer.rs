@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 use cakrawala_engine::command::Type;
 use cakrawala_engine::complexity::Amount;
@@ -212,6 +212,61 @@ pub fn files_named(
         }
     }
     Ok(json!(folders))
+}
+
+/// So many files are looked at to find those that belong together, and so many are told.
+const MOST_LOOKED_AT: usize = 400;
+const MOST_BESIDE: usize = 40;
+
+/// The files of other steps that one moves through like this one, the nearest steps first. So the
+/// genes and the reads can lie on the genome, whichever steps they come from.
+pub fn beside(scene: Scene<'_>, step: &str, which: &Which, stop: &AtomicBool) -> Result<Value, No> {
+    in_use!(scene, step);
+    let wrong = |_| trouble("nobody knows what this file is".to_owned());
+    let (_, shape) = looking::seems(&thing_of(scene, step, which)?).map_err(wrong)?;
+    let seen = scene.seen();
+    let project = seen.as_ref().and_then(|seen| seen.project.as_ref());
+    let Some(project) = project else {
+        return Ok(json!([]));
+    };
+    let (mut files, mut looked_at) = (Vec::new(), 0);
+    let its_own = step;
+    for one in near(project, step, |kind| !kind.is_table()) {
+        let Near { step, result, .. } = one;
+        // The files beside it in the same folder are in `things`.
+        if step == its_own {
+            continue;
+        }
+        in_use!(scene, step);
+        // One that is not there yet says so where it is shown.
+        let Ok(place) = files_of(scene, step, result) else {
+            continue;
+        };
+        let names = match &place {
+            Place::Alone(_) => vec![None],
+            Place::Folder(folder) => match things::list(folder) {
+                Ok(all) => all.names.into_iter().map(Some).collect(),
+                Err(_) => continue,
+            },
+        };
+        for name in names {
+            if files.len() >= MOST_BESIDE || looked_at >= MOST_LOOKED_AT || stop.load(SeqCst) {
+                return Ok(json!(files));
+            }
+            looked_at += 1;
+            let Ok(thing) = Thing::open(&place, name.as_deref(), step) else {
+                continue;
+            };
+            if let Ok((kind, its)) = looking::seems(&thing)
+                && its == shape
+            {
+                files.push(json!({
+                    "step": step, "result": result, "name": name, "kind": kind, "bytes": thing.bytes,
+                }));
+            }
+        }
+    }
+    Ok(json!(files))
 }
 
 struct Near<'a> {

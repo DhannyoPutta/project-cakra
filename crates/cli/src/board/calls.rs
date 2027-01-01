@@ -194,6 +194,7 @@ pub fn all(tabs: Arc<Tabs>, door: Door) -> Router {
         .route("/steps/{step}/thing", get(thing).post(part_of_thing))
         .route("/steps/{step}/told", get(tables_about).post(told))
         .route("/steps/{step}/named", get(files_named))
+        .route("/steps/{step}/beside", get(beside))
         .route(
             "/steps/{step}/code",
             get(code).post(write_code.layer(DefaultBodyLimit::max(LONGEST_CODE))),
@@ -1420,6 +1421,21 @@ async fn files_named(
     let look = move |session: &Session, stop: &AtomicBool| {
         past::scene(session, past, |scene| {
             closer::files_named(scene, &step, result.as_deref(), stop)
+        })
+    };
+    here.read_or_stop(look).await.map(Json)
+}
+
+/// Which files of other steps are like this one.
+async fn beside(
+    here: Here,
+    Path(OfStep { step }): Path<OfStep>,
+    given: Result<Query<closer::Which>, QueryRejection>,
+) -> Answer {
+    let which = query(given)?;
+    let look = move |session: &Session, stop: &AtomicBool| {
+        past::scene(session, which.past, |scene| {
+            closer::beside(scene, &step, &which, stop)
         })
     };
     here.read_or_stop(look).await.map(Json)

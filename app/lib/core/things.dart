@@ -57,6 +57,12 @@ extension type Named(Json json) {
   String? get result => json['result'];
 }
 
+/// A file of another step that can belong to this one, such as the genes for a genome.
+extension type Beside(Json json) {
+  ThingOf get thing => (step: json['step'], result: json['result'], name: json['name'], readAs: null);
+  int get bytes => json['bytes'];
+}
+
 /// One file of a result.
 typedef ThingOf = ({String step, String? result, String? name, String? readAs});
 
@@ -82,6 +88,11 @@ extension Looking on Server {
   /// Which folders have the files that a column of this table names.
   Future<List<Named>> namedBy(String step, String? result, {Signal? signal}) async =>
       [for (final one in await get(_of(step, 'named'), about: {'result': result, 'past': past}, signal: signal) as List) Named(one)];
+
+  /// The files of other steps that one moves through like this one, the nearest steps first.
+  Future<List<Beside>> besideOf(ThingOf thing, {Signal? signal}) async => [
+    for (final one in await get(_of(thing.step, 'beside'), about: {'result': thing.result, 'name': thing.name, 'past': past}, signal: signal) as List) Beside(one),
+  ];
 
   /// What one of them says, or `{asks}`.
   Future<Json> told(String step, String? result, Telling from, List<String> columns, {bool knows = false, Signal? signal}) async => await post(

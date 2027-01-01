@@ -234,3 +234,44 @@ fn a_sound_is_told_and_read_in_windows() {
     let status = board.post("/api/at/1/steps/sound/thing", &wrong).status;
     assert_eq!(status, 409);
 }
+
+#[test]
+fn files_that_belong_together_are_found_in_all_steps() {
+    let demo = Demo::new(
+        "[nodes.genes]\ndata = \"genes.gff\"\n\
+         [nodes.genome]\ndata = \"genome.fa\"\n\
+         [nodes.log]\ndata = \"run.log\"\n\
+         [nodes.more]\ndata = \"more\"\n",
+        &[
+            (
+                "genes.gff",
+                "##gff-version 3\nchr1\tx\tgene\t2\t4\t.\t+\t.\tID=a\n",
+            ),
+            ("genome.fa", ">chr1\nGATTACA\n"),
+            ("run.log", "INFO start\n"),
+            ("more/read me.txt", "first\n"),
+            ("more/small.fa", ">chr2\nGATT\n"),
+        ],
+    );
+    let board = Board::start(&demo, true);
+    let found = ask(&board, "genome/beside");
+    let found: Vec<_> = found.as_array().expect("files").iter().collect();
+    let said = |one: &Value| {
+        (
+            one["step"].clone(),
+            one["name"].clone(),
+            one["kind"].clone(),
+        )
+    };
+    assert_eq!(
+        found.iter().map(|one| said(one)).collect::<Vec<_>>(),
+        [
+            (json!("genes"), Value::Null, json!("gff")),
+            (json!("more"), json!("small.fa"), json!("fasta")),
+        ]
+    );
+    let small = ask(&board, "more/beside?name=small.fa");
+    assert_eq!(small.as_array().expect("files").len(), 2);
+    let log = ask(&board, "log/beside");
+    assert_eq!(log[0]["name"], "read me.txt");
+}

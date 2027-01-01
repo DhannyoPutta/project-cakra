@@ -279,6 +279,12 @@ pub fn about(
     }))
 }
 
+/// The kind of a file and how one moves through it, by its start alone.
+pub fn seems(thing: &Thing) -> Result<(&'static str, Shape), No> {
+    let (reader, _) = reader_of(thing, None)?;
+    Ok((reader.kind, reader.shape))
+}
+
 /// A part of a file, in the way of its format.
 pub fn read(
     thing: &Thing,
