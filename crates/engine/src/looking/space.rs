@@ -171,6 +171,69 @@ pub(super) struct Gather {
     /// Whether some may stand for others once there are too many. Not if something counts on
     /// their numbers.
     pub may_thin: bool,
+    pub hues: Hues,
+}
+
+/// Colours as numbers of which a file does not say how far they go. Only all of them together tell
+/// that, so they wait here until the last one is read.
+#[derive(Default)]
+pub(super) struct Hues {
+    /// None, or one for each point. A point without a colour has no numbers.
+    all: Vec<[f32; 3]>,
+    high: f32,
+    /// Whether the file writes them with digits behind the point, so that 1 can be all of a colour.
+    pub may_be_shares: bool,
+    /// Whether one of them is less than nothing, or more than any colour can be.
+    pub is_beyond: bool,
+    /// Whether one of those above 1 is no whole number.
+    pub is_measured: bool,
+    /// Whether one of them is not about as long as 1. What says where a surface looks always is.
+    pub is_no_look: bool,
+}
+
+impl Hues {
+    fn add(&mut self, points: usize, colour: Option<[f64; 3]>) {
+        let colour = colour.filter(|own| own.iter().all(|one| one.is_finite()));
+        if self.all.is_empty() && colour.is_none() {
+            return;
+        }
+        // Those before it had none.
+        self.all.resize(points, [f32::NAN; 3]);
+        let Some(colour) = colour else {
+            return;
+        };
+        for one in colour {
+            self.high = self.high.max(one as f32);
+            self.is_beyond |= !(0.0..=65535.0).contains(&one);
+            self.is_measured |= one > 1.0 && one.fract() != 0.0;
+        }
+        let long: f64 = colour.iter().map(|one| one * one).sum();
+        self.is_no_look |= (long.sqrt() - 1.0).abs() > 0.02;
+        if let Some(last) = self.all.last_mut() {
+            *last = colour.map(|one| one as f32);
+        }
+    }
+
+    pub fn goes_beyond(&self, most: f32) -> bool {
+        self.is_beyond || self.high > most
+    }
+
+    /// As bytes, in the one scale that fits all of them: up to 1, to 255, or to all that two bytes
+    /// can say. White stands for none.
+    fn done(self) -> Vec<[u8; 3]> {
+        let most = match self.high {
+            ..=1.0 if self.may_be_shares => 1.0,
+            ..=255.0 => 255.0,
+            _ => 65535.0,
+        };
+        let one = |own: &f32| match own.is_nan() {
+            true => 255,
+            false => (own / most * 255.0).round().clamp(0.0, 255.0) as u8,
+        };
+        let all = self.all.iter();
+        all.map(|own| [one(&own[0]), one(&own[1]), one(&own[2])])
+            .collect()
+    }
 }
 
 impl Gather {
@@ -203,8 +266,20 @@ impl Gather {
         Some(body.points.len() as u32 - 1)
     }
 
+    /// The same for a colour of which the file does not say how far it goes.
+    pub fn add_hue(&mut self, at: Spot, colour: Option<[f64; 3]>) -> Option<u32> {
+        let own = self.add(at, None)?;
+        self.hues.add(self.body.points.len(), colour);
+        Some(own)
+    }
+
     fn thin(&mut self) {
         let body = &mut self.body;
+        let hues = &mut self.hues.all;
+        // The last point can still have to get its own.
+        if !hues.is_empty() {
+            hues.resize(body.points.len(), [f32::NAN; 3]);
+        }
         let all: Vec<u32> = (0..body.points.len() as u32).collect();
         let kept = thinned(&body.points, &all, MOST_POINTS);
         // Each one goes to a place at or before its own.
@@ -213,7 +288,11 @@ impl Gather {
             if let Some(colour) = body.colours.get(*from as usize).copied() {
                 body.colours[to] = colour;
             }
+            if let Some(hue) = hues.get(*from as usize).copied() {
+                hues[to] = hue;
+            }
         }
+        hues.truncate(kept.len());
         body.points.truncate(kept.len());
         body.colours.truncate(kept.len());
     }
@@ -221,6 +300,11 @@ impl Gather {
     pub fn done(mut self) -> Body {
         if self.body.points.len() > MOST_POINTS {
             self.thin();
+        }
+        if !self.hues.all.is_empty() {
+            // Blank points at the end have none yet.
+            self.hues.all.resize(self.body.points.len(), [f32::NAN; 3]);
+            self.body.colours = self.hues.done();
         }
         self.body.points.shrink_to_fit();
         self.body
@@ -781,7 +865,7 @@ impl Body {
             "title": self.title,
             "points": self.all,
             "faces": self.all_faces,
-            "kept": self.points.len(),
+            "kept": self.points.len() - self.blank.len(),
             "origin": self.origin,
             "low": self.place(low, digits),
             "high": self.place(high, digits),
@@ -1424,6 +1508,13 @@ pub(super) mod tests {
             .iter()
             .map(|one| f32::from_le_bytes(*one).into())
             .collect()
+    }
+
+    pub(crate) fn colours(part: &Value) -> Vec<[u8; 3]> {
+        let raw = STANDARD
+            .decode(part["colours"].as_str().expect("colours"))
+            .expect("base64");
+        raw.as_chunks().0.to_vec()
     }
 
     pub(crate) fn whole(said: &Value) -> Vec<u32> {

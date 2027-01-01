@@ -29,8 +29,11 @@ fn is_shape(thing: &Thing) -> bool {
         return false;
     }
     let (mut all, mut own) = (0, 0);
-    let mut has_corner = false;
+    let (mut has_corner, mut goes_on) = (false, false);
     for line in thing.start.split(|byte| *byte == b'\n') {
+        if std::mem::replace(&mut goes_on, unfinished(line).is_some()) {
+            continue;
+        }
         let mut line = words(line);
         let Some(first) = line.next().filter(|word| !word.starts_with(b"#")) else {
             continue;
@@ -43,28 +46,76 @@ fn is_shape(thing: &Thing) -> bool {
     (has_corner || (thing.ending == "obj" && all == own)) && own * 10 >= all * 9
 }
 
+struct Reading {
+    gather: Gather,
+    parts: By,
+    materials: By,
+    /// The ones that the next faces belong to.
+    part: String,
+    material: String,
+    all_faces: u64,
+}
+
+/// What stands before the backslash, if the line goes on in the next one.
+fn unfinished(line: &[u8]) -> Option<&[u8]> {
+    line.trim_ascii_end().strip_suffix(b"\\")
+}
+
 fn body(look: &Look<'_>) -> Result<Body, No> {
-    let mut gather = Gather::default();
-    let mut parts = By::new("part");
-    let mut name = String::new();
-    let mut all_faces = 0u64;
-    // A face can name a corner that comes later, so they are checked at the end.
+    /// No honest line is longer, and no memory is taken for more.
+    const LONGEST: usize = 1024 * 1024;
+    let mut all = Reading {
+        gather: Gather::default(),
+        parts: By::new("part"),
+        materials: By::new("material"),
+        part: String::new(),
+        material: String::new(),
+        all_faces: 0,
+    };
+    // A line that goes on in the next ones, and where it began.
+    let (mut open, mut from) = (Vec::new(), None);
     space::lines(look, &mut |count, line| {
+        let begin = *from.get_or_insert(count);
+        if let Some(start) = unfinished(line) {
+            let room = LONGEST.saturating_sub(open.len());
+            open.extend(start.iter().chain(b" ").take(room));
+            return Ok(true);
+        }
+        from = None;
+        if open.is_empty() {
+            all.line(begin, line);
+        } else {
+            open.extend(line.iter().take(LONGEST));
+            all.line(begin, &open);
+            open.clear();
+        }
+        Ok(true)
+    })?;
+    if let Some(from) = from {
+        all.line(from, &open);
+    }
+    all.done(look)
+}
+
+impl Reading {
+    fn line(&mut self, count: u64, line: &[u8]) {
+        let gather = &mut self.gather;
         let mut own = words(line);
+        let name = |own: &mut dyn Iterator<Item = &[u8]>| {
+            let words: Vec<_> = own.map(String::from_utf8_lossy).collect();
+            words.join(" ").chars().take(80).collect::<String>()
+        };
         match own.next() {
             Some(b"v") => match spot(&mut own) {
                 Some(at) => {
                     let more: Vec<f64> = own.map_while(number).take(4).collect();
                     let colour = match more[..] {
-                        [red, green, blue] => Some(space::colour(
-                            [red, green, blue],
-                            more.iter().all(|one| *one <= 1.0),
-                        )),
+                        [red, green, blue] => Some([red, green, blue]),
                         _ => None,
                     };
-                    if gather.add(at, colour).is_none() {
+                    if gather.add_hue(at, colour).is_none() {
                         gather.without_faces();
-                        _ = gather.add(at, colour);
+                        _ = gather.add_hue(at, colour);
                         gather.body.trouble.is_cut = false;
                     }
                 }
@@ -75,60 +126,62 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
                 }
             },
             Some(b"f") => {
-                all_faces += 1;
+                self.all_faces += 1;
                 if gather.may_thin {
-                    return Ok(true);
+                    return;
                 }
-                if !face(&mut own, &mut gather) {
+                if !face(&mut own, gather) {
                     gather.body.trouble.lose(count);
                 }
-                let group = parts.group(&name);
-                parts.of.resize(gather.body.faces.len(), group);
+                for (by, name) in [
+                    (&mut self.parts, &self.part),
+                    (&mut self.materials, &self.material),
+                ] {
+                    let group = by.group(name);
+                    by.of.resize(gather.body.faces.len(), group);
+                }
                 if gather.body.faces.len() > MOST_FACES {
                     gather.without_faces();
                 }
             }
-            Some(b"o" | b"g" | b"usemtl") => {
-                let words: Vec<_> = own.map(String::from_utf8_lossy).collect();
-                name = words.join(" ").chars().take(80).collect();
-            }
+            Some(b"o" | b"g") => self.part = name(&mut own),
+            Some(b"usemtl") => self.material = name(&mut own),
             _ => {}
         }
-        Ok(true)
-    })?;
-    let mut body = gather.done();
-    body.all_faces = all_faces;
-    let many = body.points.len() as u32;
-    let is_good: Vec<bool> = body
-        .faces
-        .iter()
-        .map(|face| {
-            let is_there = |one: &u32| *one < many && !body.blank.contains(one);
-            face.iter().all(is_there)
-        })
-        .collect();
-    body.trouble.lost += is_good.iter().filter(|is_good| !**is_good).count() as u64;
-    if body.trouble.has_no_faces {
-        parts.of.clear();
-    } else {
+    }
+
+    fn done(mut self, look: &Look<'_>) -> Result<Body, No> {
+        self.gather.hues.may_be_shares = true;
+        let mut body = self.gather.done();
+        body.all_faces = self.all_faces;
+        // A face can name a corner that comes later, so they are checked now.
+        let many = body.points.len() as u32;
+        let is_there = |one: &u32| *one < many && !body.blank.contains(one);
+        let is_good = |face: &[u32; 3]| face.iter().all(is_there);
+        let is_good: Vec<bool> = body.faces.iter().map(is_good).collect();
+        body.trouble.lost += is_good.iter().filter(|is_good| !**is_good).count() as u64;
         let mut keep = is_good.iter();
-        body.faces.retain(|_| keep.next().is_some_and(|one| *one));
-        let mut keep = is_good.iter();
-        parts.of.retain(|_| keep.next().is_some_and(|one| *one));
+        body.faces
+            .retain(|_| keep.next().is_some_and(|is_good| *is_good));
+        body.drop_blank();
+        if body.points.is_empty() {
+            return Err(look.wrong("has no corners with a place"));
+        }
+        if body.faces.is_empty() {
+            body.what = "points";
+            return Ok(body);
+        }
+        body.what = "corners";
+        for mut by in [self.parts, self.materials] {
+            let mut keep = is_good.iter();
+            by.of
+                .retain(|_| keep.next().is_some_and(|is_good| *is_good));
+            if by.groups.len() > 1 {
+                body.by.push(by);
+            }
+        }
+        Ok(body)
     }
-    body.drop_blank();
-    if body.points.is_empty() {
-        return Err(look.wrong("has no corners with a place"));
-    }
-    body.what = if body.faces.is_empty() {
-        "points"
-    } else {
-        "corners"
-    };
-    if parts.groups.len() > 1 && !body.faces.is_empty() {
-        body.by = vec![parts];
-    }
-    Ok(body)
 }
 
 /// Gives whether all of its corners could be read. `-1` is the last corner so far, and behind a `/`
@@ -282,5 +335,52 @@ mod tests {
             shape(&(cube() + "f 1 1 2\nf 3 4 3\n")),
             (json!(0), Some(1.0))
         );
+    }
+
+    #[test]
+    fn a_line_goes_on_behind_a_backslash() {
+        let corners = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n";
+        let many = corners.to_owned() + &"f 1 2 \\\n3 4\n".repeat(50);
+        assert_eq!(seen("a.obj", many.as_bytes())["kind"], "obj");
+        let file = corners.to_owned()
+            + "v 5 \\\r\n6 \\\n7\nf 1 2 \\\n3 \\\n4\nf 1 2 oops \\\n3\nf 1 2 5\\";
+        let sum = ask("a.obj", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["points"], &sum["faces"], &sum["high"]),
+            (&json!(5), &json!(3), &json!([5.0, 6.0, 7.0]))
+        );
+        assert_eq!(
+            (&sum["trouble"]["lost"], &sum["trouble"]["first"]),
+            (&json!(1), &json!(11)),
+            "where the line begins"
+        );
+        let part = ask("a.obj", file.as_bytes(), json!({ "is": "part", "most": 9 }));
+        let faces = whole(&part.expect("a part")["faces"]);
+        assert_eq!(faces, [0, 1, 2, 0, 2, 3, 0, 1, 4]);
+    }
+
+    #[test]
+    fn parts_and_what_they_are_made_of_are_two_ways_to_group() {
+        let file = "o Left\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl Red\nf 1 2 3\no Right\nv 5 0 0\nv 6 0 0\nv 6 1 0\n\
+            f 4 5 6\nusemtl Blue\nf 4 5 6\nf 4 5 99\n";
+        let sum = ask("a.obj", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        let group = |name: &str, many: u32| json!({ "name": name, "many": many });
+        assert_eq!(
+            sum["by"],
+            json!([
+                { "name": "part", "groups": [group("Left", 1), group("Right", 2)] },
+                { "name": "material", "groups": [group("Red", 2), group("Blue", 1)] },
+            ])
+        );
+        let one = file.replace("usemtl Blue\n", "");
+        let sum = ask("a.obj", one.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(sum["by"].as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn a_corner_without_a_place_does_not_count_as_kept() {
+        let file = b"v 0 0 0\nv 1 0 0\nv x y z\nv 0 1 0\nf 1 2 4\n";
+        let sum = ask("a.obj", file, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!((&sum["points"], &sum["kept"]), (&json!(3), &json!(3)));
     }
 }
