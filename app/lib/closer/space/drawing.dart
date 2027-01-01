@@ -48,12 +48,15 @@ class Discs {
 
 class Drawing {
   /// `least` and `most` are how large a disc is on the screen, whatever the distance. `tones` has a
-  /// colour for each face, and `faces` the places of its three corners in `points`.
-  Drawing({required Discs discs, Float32List? points, Uint32List? faces, Int32List? tones, this.least = 0.8, this.most = double.infinity, this.keep = 110})
+  /// colour for each face, and `faces` the places of its three corners in `points`. With `looks`,
+  /// the surface is round: there, it says to where it looks at each of `points`. If it is closed,
+  /// nobody can see its inside.
+  Drawing({required Discs discs, Float32List? points, Uint32List? faces, Int32List? tones, this.looks, this.isClosed = false, this.least = 0.8, this.most = double.infinity, this.keep = 110})
     : at = Float32List.fromList(discs._at), wide = Float32List.fromList(discs._wide), tone = Int32List.fromList(discs._tone), of = Int32List.fromList(discs._of),
       kind = Uint8List.fromList(discs._kind), points = points ?? Float32List(0), corners = faces ?? Uint32List(0), tones = tones ?? Int32List(0) {
     final many = this.tones.length, all = this.points, corners = this.corners;
-    normals = Float32List(3 * many);
+    normals = Float32List(looks == null ? 3 * many : 0);
+    if (looks != null) return;
     for (var face = 0; face < many; face++) {
       final a = 3 * corners[3 * face], b = 3 * corners[3 * face + 1], c = 3 * corners[3 * face + 2];
       final ax = all[b] - all[a], ay = all[b + 1] - all[a + 1], az = all[b + 2] - all[a + 2];
@@ -71,6 +74,8 @@ class Drawing {
   final Int32List tone, of, tones;
   final Uint8List kind;
   final double least, most;
+  final Float32List? looks;
+  final bool isClosed;
 
   /// So much of its colour, of 256, is left of what is far away.
   final int keep;
@@ -86,18 +91,28 @@ class Drawing {
 
   // What is worked out again for each frame. The room for it stays.
 
-  late final _order = Uint32List(max(discs, faces)), _depths = Uint16List(max(discs, faces));
-  late final _x = Float32List(max(discs, points.length ~/ 3)), _y = Float32List(_x.length), _size = Float32List(discs), _near = Float32List(points.length ~/ 3);
+  // The faces come first, and then the discs.
+  late final _order = Uint32List(faces + discs), _depths = Uint16List(faces + discs);
+  late final _discX = Float32List(discs), _discY = Float32List(discs), _size = Float32List(discs);
+  late final _x = Float32List(points.length ~/ 3), _y = Float32List(_x.length), _near = Float32List(_x.length), _shine = Uint8List(looks == null ? 0 : _x.length);
   late final _transforms = Float32List(4 * discs), _rects = Float32List(4 * discs), _inks = Int32List(discs);
-  late final _sorted = Float32List(6 * faces), _light = Uint8List(faces), _vertexInks = Int32List(3 * faces);
+  late final _triangles = faces + (faces > 0 ? 2 * discs : 0), _sorted = Float32List(6 * _triangles), _vertexInks = Int32List(3 * _triangles), _light = Uint8List(faces);
+
+  /// Where each corner is in `_sprites`, which only discs need.
+  late final _cuts = Float32List(discs > 0 ? 6 * _triangles : 0);
   final _count = Uint32List(_steps + 1), _kept = Uint16List(_steps + 1);
   static const _steps = 16384;
 
   /// Draws it as one sees it from there. What is far away is closer to `back`, the colour of the
   /// ground.
   void draw(Canvas canvas, Turning turning, int back) {
-    if (faces > 0) _drawFaces(canvas, turning, back);
-    if (discs > 0) _drawDiscs(canvas, turning, back);
+    final plan = _plan(turning);
+    if (faces > 0) _seeFaces(turning, plan);
+    if (discs > 0) _seeDiscs(turning, plan);
+    final seen = _sort(faces + discs);
+    if (seen == 0) return;
+    // Both together lie before and behind each other, so they have to be drawn at once.
+    faces > 0 ? _drawTriangles(canvas, back, seen) : _drawDiscs(canvas, turning, back, seen);
   }
 
   /// Puts the first `many` into the order of `_depths`, the smallest first, and leaves out those
@@ -142,17 +157,17 @@ class Drawing {
     return 0xff000000 | (red * keep + (back >> 16 & 255) * away) >> 8 << 16 | (green * keep + (back >> 8 & 255) * away) >> 8 << 8 | (blue * keep + (back & 255) * away) >> 8;
   }
 
-  void _drawDiscs(Canvas canvas, Turning turning, int back) {
+  void _seeDiscs(Turning turning, ({double from, double by}) plan) {
     final (:x, :y, :z) = turning.middle;
-    final (:from, :by) = _plan(turning);
+    final (:from, :by) = plan;
     final turn = turning.turn, away = turning.away, scale = turning.scale * away, nearest = turning.nearest;
     final t0 = turn[0], t1 = turn[1], t2 = turn[2], t3 = turn[3], t4 = turn[4], t5 = turn[5], t6 = turn[6], t7 = turn[7], t8 = turn[8];
-    final width = turning.room.width, height = turning.room.height, halfWidth = width / 2, halfHeight = height / 2, many = discs, ball = Kind.ball.index, rim = Kind.rim.index;
+    final width = turning.room.width, height = turning.room.height, halfWidth = width / 2, halfHeight = height / 2, many = discs, rim = Kind.rim.index, first = faces;
     // As locals, they are read much faster.
-    final at = this.at, wide = this.wide, kind = this.kind, tone = this.tone, xs = _x, ys = _y, sizes = _size, depths = _depths, least = this.least, most = this.most;
+    final at = this.at, wide = this.wide, kind = this.kind, xs = _discX, ys = _discY, sizes = _size, depths = _depths, least = this.least, most = this.most;
     for (var i = 0, j = 0; i < many; i++, j += 3) {
       final px = at[j] - x, py = at[j + 1] - y, pz = at[j + 2] - z, near = t6 * px + t7 * py + t8 * pz;
-      depths[i] = 0;
+      depths[first + i] = 0;
       if (near > nearest) continue;
       final part = 1 / (away - near), here = scale * part, sx = halfWidth + (t0 * px + t1 * py + t2 * pz) * here, sy = halfHeight - (t3 * px + t4 * py + t5 * pz) * here;
       var size = wide[i] * here;
@@ -162,9 +177,14 @@ class Drawing {
       ys[i] = sy;
       sizes[i] = size;
       final step = (from + by * (kind[i] == rim ? 1 / (away - near + 1.3 * wide[i]) : part)).toInt();
-      depths[i] = step < 1 ? 1 : step > _steps ? _steps : step;
+      depths[first + i] = step < 1 ? 1 : step > _steps ? _steps : step;
     }
-    final seen = _sort(many), order = _order, kept = _kept, transforms = _transforms, rects = _rects, inks = _inks;
+  }
+
+  /// Only discs, in the order that is worked out.
+  void _drawDiscs(Canvas canvas, Turning turning, int back, int seen) {
+    final ball = Kind.ball.index, rim = Kind.rim.index, kind = this.kind, tone = this.tone, xs = _discX, ys = _discY, sizes = _size, depths = _depths;
+    final order = _order, kept = _kept, transforms = _transforms, rects = _rects, inks = _inks;
     for (var to = 0, j = 0; to < seen; to++, j += 4) {
       final i = order[to], size = sizes[i];
       // The picture of the next larger size, so that a small disc is still round.
@@ -185,19 +205,18 @@ class Drawing {
       rects[j + 3] = top + long;
       inks[to] = _blend(tone[i], back, kept[depths[i]], kind[i] == rim ? 90 : 256);
     }
-    if (seen == 0) return;
     canvas.drawRawAtlas(
       _sprites, Float32List.sublistView(transforms, 0, 4 * seen), Float32List.sublistView(rects, 0, 4 * seen), Int32List.sublistView(inks, 0, seen), BlendMode.modulate,
       Offset.zero & turning.room, Paint()..filterQuality = FilterQuality.low);
   }
 
-  void _drawFaces(Canvas canvas, Turning turning, int back) {
+  void _seeFaces(Turning turning, ({double from, double by}) plan) {
     final (:x, :y, :z) = turning.middle;
-    final (:from, :by) = _plan(turning);
+    final (:from, :by) = plan;
     final turn = turning.turn, away = turning.away, scale = turning.scale * away, nearest = turning.nearest;
     final t0 = turn[0], t1 = turn[1], t2 = turn[2], t3 = turn[3], t4 = turn[4], t5 = turn[5], t6 = turn[6], t7 = turn[7], t8 = turn[8];
     final width = turning.room.width, height = turning.room.height, halfWidth = width / 2, halfHeight = height / 2, many = faces;
-    final points = this.points, corners = this.corners, normals = this.normals, tones = this.tones, xs = _x, ys = _y, nears = _near, depths = _depths, lights = _light;
+    final points = this.points, corners = this.corners, normals = this.normals, looks = this.looks, isClosed = this.isClosed, xs = _x, ys = _y, nears = _near, depths = _depths, lights = _light;
     for (var i = 0, j = 0; i < nears.length; i++, j += 3) {
       final px = points[j] - x, py = points[j + 1] - y, pz = points[j + 2] - z, near = t6 * px + t7 * py + t8 * pz, here = scale / (away - near);
       nears[i] = near;
@@ -207,36 +226,90 @@ class Drawing {
     // From above and a little from the left, and the same on both sides of a face, because many
     // files turn some of them the wrong way.
     final lx = t0 * -0.3 + t3 * 0.42 + t6 * 0.86, ly = t1 * -0.3 + t4 * 0.42 + t7 * 0.86, lz = t2 * -0.3 + t5 * 0.42 + t8 * 0.86;
+    if (looks != null) {
+      final shine = _shine;
+      for (var i = 0, j = 0; i < shine.length; i++, j += 3) {
+        final light = looks[j] * lx + looks[j + 1] * ly + looks[j + 2] * lz;
+        shine[i] = 100 + (155 * (light < 0 ? -light * 0.5 : light)).toInt();
+      }
+    }
     for (var face = 0, j = 0; face < many; face++, j += 3) {
       final a = corners[j], b = corners[j + 1], c = corners[j + 2], na = nears[a], nb = nears[b], nc = nears[c];
       depths[face] = 0;
       if (na > nearest || nb > nearest || nc > nearest) continue;
       final ax = xs[a], bx = xs[b], cx = xs[c], ay = ys[a], by_ = ys[b], cy = ys[c];
       if (ax < 0 && bx < 0 && cx < 0 || ay < 0 && by_ < 0 && cy < 0 || ax > width && bx > width && cx > width || ay > height && by_ > height && cy > height) continue;
+      // The side that looks away.
+      if (isClosed && (bx - ax) * (cy - ay) - (by_ - ay) * (cx - ax) >= 0) continue;
       final step = (from + by / (away - (na + nb + nc) / 3)).toInt();
       depths[face] = step < 1 ? 1 : step > _steps ? _steps : step;
+      if (looks != null) continue;
       final light = normals[j] * lx + normals[j + 1] * ly + normals[j + 2] * lz;
       lights[face] = 100 + (155 * (light < 0 ? -light : light)).toInt();
     }
-    final seen = _sort(many), order = _order, kept = _kept, sorted = _sorted, inks = _vertexInks;
-    for (var to = 0, j = 0, k = 0; to < seen; to++, j += 6, k += 3) {
-      final face = order[to], a = corners[3 * face], b = corners[3 * face + 1], c = corners[3 * face + 2];
+  }
+
+  /// Faces, and discs as two faces each, in the order that is worked out.
+  void _drawTriangles(Canvas canvas, int back, int seen) {
+    final corners = this.corners, tones = this.tones, xs = _x, ys = _y, depths = _depths, lights = _light, shine = _shine, isRound = looks != null, many = faces;
+    final order = _order, kept = _kept, sorted = _sorted, inks = _vertexInks, cuts = _cuts, hasDiscs = discs > 0;
+    final ball = Kind.ball.index, rim = Kind.rim.index, white = _lefts[0] + _largest + 2;
+    var j = 0, k = 0;
+    for (var to = 0; to < seen; to++) {
+      final own = order[to];
+      if (own >= many) {
+        final i = own - many, size = _size[i], x = _discX[i], y = _discY[i];
+        var cell = 0, large = _largest;
+        while (cell < _sizes - 1 && large >= 2 * size) {
+          large *= 0.5;
+          cell++;
+        }
+        final top = kind[i] == ball && size > 2.5 ? 0.0 : _below, left = _lefts[cell], long = 2 * large + 4, half = size / large * long * 0.5;
+        final ink = _blend(tone[i], back, kept[depths[own]], kind[i] == rim ? 90 : 256);
+        for (var corner = 0; corner < 6; corner++, j += 2) {
+          // The two triangles of a square: 0 1 2 and 2 1 3.
+          final right = corner == 1 || corner == 4 || corner == 5 ? 1 : 0, down = corner == 2 || corner == 3 || corner == 5 ? 1 : 0;
+          sorted[j] = x + (2 * right - 1) * half;
+          sorted[j + 1] = y + (2 * down - 1) * half;
+          cuts[j] = left + right * long;
+          cuts[j + 1] = top + down * long;
+          inks[k++] = ink;
+        }
+        continue;
+      }
+      final a = corners[3 * own], b = corners[3 * own + 1], c = corners[3 * own + 2];
       sorted[j] = xs[a];
       sorted[j + 1] = ys[a];
       sorted[j + 2] = xs[b];
       sorted[j + 3] = ys[b];
       sorted[j + 4] = xs[c];
       sorted[j + 5] = ys[c];
-      final ink = _blend(tones[face], back, kept[depths[face]], lights[face]);
-      inks[k] = ink;
-      inks[k + 1] = ink;
-      inks[k + 2] = ink;
+      if (hasDiscs) {
+        for (var corner = 0; corner < 6; corner += 2) {
+          cuts[j + corner] = white;
+          cuts[j + corner + 1] = _below + _largest + 2;
+        }
+      }
+      j += 6;
+      final keep = kept[depths[own]];
+      if (isRound) {
+        inks[k++] = _blend(tones[own], back, keep, shine[a]);
+        inks[k++] = _blend(tones[own], back, keep, shine[b]);
+        inks[k++] = _blend(tones[own], back, keep, shine[c]);
+      } else {
+        final ink = _blend(tones[own], back, keep, lights[own]);
+        inks[k++] = ink;
+        inks[k++] = ink;
+        inks[k++] = ink;
+      }
     }
-    if (seen == 0) return;
-    final vertices = Vertices.raw(VertexMode.triangles, Float32List.sublistView(sorted, 0, 6 * seen), colors: Int32List.sublistView(inks, 0, 3 * seen));
-    canvas.drawVertices(vertices, BlendMode.dst, Paint());
+    final vertices = Vertices.raw(
+      VertexMode.triangles, Float32List.sublistView(sorted, 0, j), colors: Int32List.sublistView(inks, 0, k), textureCoordinates: hasDiscs ? Float32List.sublistView(cuts, 0, j) : null);
+    canvas.drawVertices(vertices, hasDiscs ? BlendMode.modulate : BlendMode.dst, hasDiscs ? _discPaint : Paint());
     vertices.dispose();
   }
+
+  static final _discPaint = Paint()..shader = ImageShader(_sprites, TileMode.clamp, TileMode.clamp, Float64List.fromList(const [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), filterQuality: FilterQuality.low);
 
   /// The disc that one sees there, or the nearest one beside it, as its place in `of`.
   int? discAt(Turning turning, Offset pointer, {double beside = 8}) {

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:cakrawala_app/closer/space/solid.dart' show countsIn;
 import 'package:cakrawala_app/core/door.dart';
 
 typedef At = (double x, double y, double z);
@@ -18,10 +19,10 @@ String _groups(Iterable<int> all) => base64Encode(Uint16List.fromList([...all]).
 class Made {
   Made(this.kind, this.points, {
     required this.what, this.unit, this.title, this.faces = const [], this.bonds = const [], this.by = const {}, this.chains = const [], this.isGuessed = false, this.colours = const [],
-    this.measures = const [], this.names = const [], this.models = 0, this.trouble = const {}, this.open, this.inside, this.asksFirst = false,
+    this.measures = const [], this.names = const [], this.models = 0, this.trouble = const {}, this.open, this.inside, this.asksFirst = false, this.folds,
   });
   final String kind, what;
-  final String? unit, title;
+  final String? unit, title, folds;
   final List<At> points;
   final List<(int, int, int)> faces, colours;
   final List<(int, int)> bonds;
@@ -48,13 +49,13 @@ class Made {
   Object? read(Json ask, bool knows) {
     asked.add(ask);
     if (asksFirst && !knows) return {'asks': {'words': 'medium', 'grade': 'medium', 'work': '3.1 GB'}};
-    return switch (ask['is']) { 'sum' => _sum, 'part' => _part(ask), _ => _one(ask['at'], (ask['near'] as num).toDouble()) };
+    return switch (ask['is']) { 'sum' => _sum, 'part' => _part(ask), 'chains' => _paths(ask['model']), 'around' => _around(ask['at'], (ask['near'] as num).toDouble()), _ => _one(ask['at'], (ask['near'] as num).toDouble()) };
   }
 
   late final Json _sum = {
     'what': what, 'unit': unit, 'title': title, 'points': points.length, 'faces': faces.length, 'kept': points.length, 'origin': [0.0, 0.0, 0.0], 'low': low, 'high': high,
     'middle': [for (final share in [0.01, 0.99]) [for (final axis in _axes) ([...axis]..sort())[((axis.length - 1) * share).round()]]],
-    'models': models, 'has_colours': colours.isNotEmpty, 'is_guessed': isGuessed, 'chains': chains,
+    'models': models, 'has_colours': colours.isNotEmpty, 'is_guessed': isGuessed, 'folds': folds, 'chains': chains,
     'by': [for (final MapEntry(:key, :value) in by.entries) {'name': key, 'groups': [for (final (i, name) in value.$1.indexed) {'name': name, 'many': value.$2.where((one) => one == i).length}]}],
     'heights': [for (final (i, axis) in _axes.indexed) _spread(axis, low[i], high[i])],
     'shape': faces.isEmpty ? null : {'area': 1234.5, 'open': open ?? 0, 'inside': inside},
@@ -69,6 +70,30 @@ class Made {
     return bars;
   }
 
+  /// Each part has 5 atoms, and the second one is its middle. It points from the third to the fourth.
+  Json _paths(int model) {
+    final from = models == 0 ? 0 : model * (points.length ~/ models);
+    return {'apart': 8.5, 'chains': [
+      for (final one in chains) () {
+        final first = [for (final id in countsIn(one['first'])) id + from];
+        List<double> out(int id) => id + 2 >= points.length ? [0, 0, 1] : [points[id + 2].$1 - points[id + 1].$1, points[id + 2].$2 - points[id + 1].$2, points[id + 2].$3 - points[id + 1].$3];
+        return {
+          'name': one['name'], 'ids': _counts(first), 'places': _floats(first.expand((id) => [points[id].$1, points[id].$2, points[id].$3])), 'sides': _floats(first.expand(out)),
+          'measures': one['measures'], 'by': [for (final (_, of) in by.values) _groups([for (final id in first) of[id]])],
+        };
+      }(),
+    ]};
+  }
+
+  bool _isBeside(int id) => !by.containsKey('part') || const ['ligand', 'water'].contains(by['part']!.$1[by['part']!.$2[id]]);
+
+  /// Whole parts of 5 atoms each.
+  Json _around(int at, double near) {
+    final each = models == 0 ? points.length : points.length ~/ models, from = at ~/ each * each;
+    final parts = {for (var i = from; i < from + each; i++) if (awayFrom(points[i], points[at]) <= near) (i - from) ~/ 5};
+    return _said([for (final part in parts) for (var i = from + 5 * part; i < min(from + each, from + 5 * part + 5); i++) i]..sort(), 1 << 30);
+  }
+
   Json _part(Json ask) {
     final int most = ask['most'], model = ask['model'];
     final hide = ask['hide'] as Json?, hidden = (hide?['groups'] as List?)?.cast<int>() ?? const <int>[], own = hide == null ? null : by.values.elementAt(hide['by']).$2;
@@ -76,8 +101,12 @@ class Made {
     bool isIn(At at) => within == null || [for (final (i, one) in [at.$1, at.$2, at.$3].indexed) one >= within[0][i] && one <= within[1][i]].every((one) => one);
     final each = models == 0 ? points.length : points.length ~/ models;
     final all = faces.isEmpty
-      ? [for (var i = each * model; i < each * (model + 1); i++) if (!hidden.contains(own?[i]) && isIn(points[i])) i]
+      ? [for (var i = each * model; i < each * (model + 1); i++) if ((ask['beside'] != true || _isBeside(i)) && !hidden.contains(own?[i]) && isIn(points[i])) i]
       : [for (final (i, (a, b, c)) in faces.indexed) if (!hidden.contains(own?[i]) && (isIn(points[a]) || isIn(points[b]) || isIn(points[c]))) i];
+    return _said(all, most);
+  }
+
+  Json _said(List<int> all, int most) {
     // The real one is cleverer about it.
     final step = max(1, (all.length / most).ceil()), some = [for (var i = 0; i < all.length; i += step) all[i]];
     final corners = [for (final face in faces.isEmpty ? const <int>[] : some) ...[faces[face].$1, faces[face].$2, faces[face].$3]];
@@ -104,7 +133,7 @@ class Made {
 }
 
 /// A protein of helices and sheets around a ligand, as a program guesses it: 5 atoms for each part.
-Made protein({bool isGuessed = true, int models = 0}) {
+Made protein({bool isGuessed = true, int models = 0, String folds = 'file'}) {
   final points = <At>[], names = <String>[], parts = <int>[], chains = <int>[], elements = <int>[], measures = <double>[], bonds = <(int, int)>[], all = <Json>[];
   final dice = Random(7);
   for (final (chain, name) in ['A', 'B'].indexed) {
@@ -165,7 +194,7 @@ Made protein({bool isGuessed = true, int models = 0}) {
   final each = points.length, times = max(1, models);
   At moved(At at, int model) => (at.$1 + sin(model + at.$3 / 9) * model * 0.5, at.$2, at.$3);
   return Made(
-    'pdb', [for (var model = 0; model < times; model++) for (final at in points) moved(at, model)], what: 'atoms', unit: 'Å', title: 'A MADE-UP FOLD WITH A LIGAND', isGuessed: isGuessed, chains: all, models: models,
+    'pdb', [for (var model = 0; model < times; model++) for (final at in points) moved(at, model)], what: 'atoms', unit: 'Å', title: 'A MADE-UP FOLD WITH A LIGAND', isGuessed: isGuessed, chains: all, models: models, folds: folds,
     names: [for (var i = 0; i < times; i++) ...names], measures: [for (var i = 0; i < times; i++) ...measures], bonds: [for (var i = 0; i < times; i++) for (final (a, b) in bonds) (a + i * each, b + i * each)],
     by: {
       'part': (const ['helix', 'sheet', 'loop', 'ligand'], [for (var i = 0; i < times; i++) ...parts]), 'chain': (const ['A', 'B'], [for (var i = 0; i < times; i++) ...chains]),

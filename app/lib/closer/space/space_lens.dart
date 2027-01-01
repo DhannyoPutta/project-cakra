@@ -17,6 +17,7 @@ import '../../state.dart' show inGroups;
 import '../lens.dart';
 import '../span.dart';
 import 'drawing.dart';
+import 'ribbons.dart';
 import 'solid.dart';
 import 'space_sides.dart';
 import 'space_view.dart';
@@ -48,10 +49,10 @@ class Point {
 typedef Near = ({int id, double away, String? words, Place place});
 
 /// How atoms show.
-enum As { filled, balls, chain }
+enum As { ribbon, filled, balls }
 
 class SpaceLens extends Lens {
-  SpaceLens(this.thing) : turning = Turning(up: switch (thing.about.kind) { 'pdb' || 'xyz' => null, 'obj' => 1, _ => 2 }) {
+  SpaceLens(this.thing) : turning = Turning(up: switch (thing.about.kind) { 'pdb' || 'mmcif' || 'xyz' => null, 'obj' => 1, _ => 2 }) {
     turning.addListener(_onTurn);
     unawaited(_load());
   }
@@ -87,7 +88,7 @@ class SpaceLens extends Lens {
   double _apart = 1;
 
   Json _part(int most, Place low, Place high) => {
-    'is': 'part', 'most': most, 'model': model, if (hidden.isNotEmpty) 'hide': {'by': _way, 'groups': hidden.toList()},
+    'is': 'part', 'most': most, 'model': model, if (isRibbon) 'beside': true, if (hidden.isNotEmpty) 'hide': {'by': _way, 'groups': hidden.toList()},
     if (isCut || low.x.isFinite) 'within': [[for (var axis = 0; axis < 3; axis++) _endOf(low, axis, true)], [for (var axis = 0; axis < 3; axis++) _endOf(high, axis, false)]],
   };
 
@@ -117,14 +118,21 @@ class SpaceLens extends Lens {
         }
         _begin(Sum(said));
       }
+      if (isRibbon && _pathsOf != model) {
+        final own = model, said = await thing.ask({'is': 'chains', 'model': own}, knows: _knows, signal: signal);
+        if (signal.isOver || isGone || said['asks'] != null || own != model) return;
+        _paths = Paths(said);
+        _pathsOf = own;
+      }
       if (_whole == null) {
         final version = _version, said = await part(_noLow, _noHigh);
         if (said == null || version != _version) return;
         _near = _nearBox = null;
         _whole = said;
-        if (!_hasBegun) turning.begin((_sum!.low - _sum!.origin + (_sum!.high - _sum!.origin)) * 0.5, said.points, rim: _rim);
+        if (!_hasBegun) turning.begin((_sum!.low - _sum!.origin + (_sum!.high - _sum!.origin)) * 0.5, _all, rim: _rim);
         _hasBegun = true;
         _putTogether();
+        _lookAround();
       }
       if (_wanted case final box?) {
         final version = _version, said = await part(box.$1, box.$2);
@@ -156,15 +164,50 @@ class SpaceLens extends Lens {
     // One colour for everything says nothing, as for a protein without any other part.
     final by = sum.by.where((one) => one.groups.length > 1).firstOrNull ?? sum.by.firstOrNull;
     _tonesBy = sum.hasColours ? 'colours' : by != null ? by.name : sum.isAtoms || sum.faces > 0 ? 'one' : 'height';
-    _as = sum.points > 600 ? As.filled : As.balls;
+    // A few parts in a row say more as atoms.
+    _as = sum.chains.any((one) => one.first.length >= 10) ? As.ribbon : sum.points > 600 ? As.filled : As.balls;
     cutAxis = turning.up ?? 2;
   }
 
+  /// Where the chains go in the model that shows, while they show as ribbons.
+  Paths? _paths;
+  int? _pathsOf;
+  bool get isRibbon => _sum != null && _as == As.ribbon;
+
+  /// All places that are drawn, as far as one sees them from far away.
+  Float32List get _all => isRibbon ? Float32List.fromList([..._paths!.places, ..._whole!.points]) : _whole!.points;
+
   void _putTogether() {
     _solid = _near == null ? _whole : _whole!.and(_near!, _nearBox!.$1, _nearBox!.$2);
+    if (_hasAround) _solid = _solid!.more(_around!.atoms);
     final some = _near ?? _whole!, size = _near == null ? turning.far : (_nearBox!.$2 - _nearBox!.$1).long / 2;
     _apart = size / sqrt(max(1, some.ids.length)) * 1.3;
     _drawing = null;
+  }
+
+  // A ribbon has no atoms, so those around the picked one come beside it.
+
+  ({Point to, Solid atoms})? _around;
+  final _looking = Newest();
+  bool get _hasAround => isRibbon && _around != null && identical(_around!.to, chosen) && chosen!.model == model;
+
+  void _lookAround() {
+    final to = chosen;
+    if (!isRibbon || to == null || to.model != model) return;
+    unawaited(_looking.ask((signal) async {
+      final version = _version;
+      try {
+        final said = await thing.ask({'is': 'around', 'at': to.id, 'near': near}, knows: _knows, signal: signal);
+        if (signal.isOver || isGone || version != _version || _whole == null || said['asks'] != null) return;
+        _around = (to: to, atoms: Solid(said));
+        _putTogether();
+        tell();
+      } on Object catch (error) {
+        if (signal.isOver || isGone) return;
+        _trouble = wordsOf(error);
+        tell();
+      }
+    }));
   }
 
   /// The box that has to be asked for, if somebody went so close that one sees that points are
@@ -191,7 +234,7 @@ class SpaceLens extends Lens {
   /// The stage has another size.
   void lay(Size room) {
     turning.room = room;
-    if (_whole case final whole?) turning.fit(whole.points, rim: _rim);
+    if (_whole != null) turning.fit(_all, rim: _rim);
   }
 
   void sayYes() {
@@ -247,9 +290,12 @@ class SpaceLens extends Lens {
   As get showsAs => _as;
   As _as = As.filled;
   set showsAs(As next) {
+    if (next == _as) return;
+    final wasRibbon = isRibbon;
     _as = next;
     _drawing = null;
-    tell();
+    // With ribbons, other atoms are there.
+    wasRibbon || isRibbon ? _again() : tell();
   }
 
   /// The atoms as they are in the last answer, with the colours of this look.
@@ -291,26 +337,13 @@ class SpaceLens extends Lens {
       }
       return Drawing(discs: discs, least: 1.1, most: 4, keep: keep);
     }
-    final places = {if (_as == As.chain) for (final (point, id) in solid.ids.indexed) id: point};
-    if (_as == As.chain && _drawChains(solid, discs, tones, places)) {
-      // What belongs to no chain, such as a ligand, shows as it is.
-      final isChain = tones.isOfChain;
-      for (var point = 0; point < many; point++) {
-        if (!isChain(point)) dot(point, tones.wide(point) * 0.45, isBall: true);
-      }
-      return Drawing(discs: discs, keep: keep);
-    }
+    if (isRibbon) return _drawRibbons(solid, discs, tones, keep);
     final isFilled = _as == As.filled;
     for (var point = 0; point < many; point++) {
       dot(point, tones.wide(point) * (isFilled ? 0.8 : 0.26), isBall: true);
     }
     if (!isFilled) {
-      // With very many, nobody sees the single parts of a line any more.
-      final parts = (_parts / max(1, solid.bonds.length)).ceil().clamp(2, 60);
-      for (var i = 0; i + 1 < solid.bonds.length; i += 2) {
-        final from = solid.bonds[i], to = solid.bonds[i + 1];
-        discs.line(solid.placeOf(from), solid.placeOf(to), 0.13, tones.ofPoint(from), tones.ofPoint(to), after: tones.wide(from) * 0.24, before: tones.wide(to) * 0.24, most: parts);
-      }
+      _bonds(solid, discs, tones, toneOf: tones.ofPoint);
     }
     return Drawing(discs: discs, keep: keep);
   }
@@ -318,35 +351,64 @@ class SpaceLens extends Lens {
   /// So many discs are in all lines together, about.
   static const _parts = 60000;
 
-  /// A smooth line through the middle of each part of a chain. Gives whether there is one.
-  bool _drawChains(Solid solid, Discs discs, Tones tones, Map<int, int> places) {
-    // The chains are told for the first model. In the others, the same atoms come in the same order.
-    final from = sum!.models > 1 ? model * (sum!.points ~/ sum!.models) : 0;
-    final most = (_parts / 2 / max(1, sum!.chains.fold(0, (all, one) => all + one.first.length))).ceil().clamp(3, 40);
-    for (final chain in sum!.chains) {
-      final line = [for (final first in chain.first) places[from + first]];
-      Place? at(int i) => i < 0 || i >= line.length || line[i] == null ? null : solid.placeOf(line[i]!);
-      // Further apart than this, some parts between them are missing.
-      const apart = 8.5;
-      bool isNext(Place? one, Place? other) => one != null && other != null && (one - other).long < apart;
-      for (var i = 0; i < line.length; i++) {
-        final here = at(i), next = at(i + 1);
-        if (here == null) continue;
-        final tone = tones.ofPoint(line[i]!), wide = tones.isWide(line[i]!) ? 0.95 : 0.45;
-        discs.bead(here, wide, tone, of: line[i]!);
-        if (!isNext(here, next)) continue;
-        final before = isNext(at(i - 1), here) ? at(i - 1)! : here, after = isNext(next, at(i + 2)) ? at(i + 2)! : next!;
-        final nextTone = tones.ofPoint(line[i + 1]!), nextWide = tones.isWide(line[i + 1]!) ? 0.95 : 0.45;
-        final steps = ((next! - here).long / 0.25).ceil().clamp(1, most);
-        for (var step = 1; step < steps; step++) {
-          final t = step / steps, t2 = t * t, t3 = t2 * t;
-          final place = (here * 2 + (next - before) * t + (before * 2 - here * 5 + next * 4 - after) * t2 + (here * 3 - before - next * 3 + after) * t3) * 0.5;
-          discs.bead(place, wide + (nextWide - wide) * t, t < 0.5 ? tone : nextTone);
-        }
-      }
+  /// Which part each face shows.
+  List<PartOf>? _partOfFace;
+
+  /// The chains as ribbons, and what lies beside them as small atoms with bonds.
+  Drawing _drawRibbons(Solid solid, Discs discs, Tones tones, int keep) {
+    final paths = _paths!, chains = paths.chains;
+    final ribbons = Ribbons(
+      paths, foldOf: (one) => tones.foldOf(chains[one.chain], one.part), toneOf: (one) => _isPartShown(one) ? tones.ofPart(chains[one.chain], one.part) : null);
+    for (final (one, tone) in ribbons.alone) {
+      final at = chains[one.chain].placeOf(one.part);
+      discs.add(at.x, at.y, at.z, 0.6, tone, kind: Kind.ball);
     }
-    return discs.many > 0;
+    final points = solid.points;
+    // On a ribbon, atoms have the colours of atoms.
+    int toneOf(int point) => tones.isOfChain(point) ? tones.ofElement(point) : tones.ofPoint(point);
+    for (var point = 0; point < solid.ids.length; point++) {
+      if (!_isAtomShown(solid, point)) continue;
+      // All the water around it would hide what one looks for.
+      discs.add(points[3 * point], points[3 * point + 1], points[3 * point + 2], tones.isWater(point) ? 0.3 : tones.wide(point) * 0.26, toneOf(point), of: point, kind: Kind.ball);
+    }
+    _bonds(solid, discs, tones, toneOf: toneOf);
+    _partOfFace = ribbons.of;
+    return Drawing(
+      discs: discs, points: Float32List.fromList(ribbons.points), looks: Float32List.fromList(ribbons.looks), faces: Uint32List.fromList(ribbons.faces), tones: Int32List.fromList(ribbons.tones),
+      isClosed: true, keep: keep);
   }
+
+  void _bonds(Solid solid, Discs discs, Tones tones, {required int Function(int) toneOf}) {
+    // With very many, nobody sees the single parts of a line any more.
+    final parts = (_parts / max(1, solid.bonds.length)).ceil().clamp(2, 60);
+    for (var i = 0; i + 1 < solid.bonds.length; i += 2) {
+      final from = solid.bonds[i], to = solid.bonds[i + 1];
+      if (isRibbon && !(_isAtomShown(solid, from) && _isAtomShown(solid, to))) continue;
+      discs.line(solid.placeOf(from), solid.placeOf(to), 0.13, toneOf(from), toneOf(to), after: tones.wide(from) * 0.24, before: tones.wide(to) * 0.24, most: parts);
+    }
+  }
+
+  /// The same for an atom beside the ribbons, because those around the picked one come from everywhere.
+  bool _isAtomShown(Solid solid, int point) {
+    if (hidden.isNotEmpty && hidden.contains(solid.by[_way][point])) return false;
+    if (!isCut) return true;
+    final own = solid.points[3 * point + cutAxis];
+    return own >= _placeAt(cut!.from) && own <= _placeAt(cut!.to);
+  }
+
+  /// Whether a part of a chain is in no hidden group, and not cut away.
+  bool _isPartShown(PartOf one) {
+    final path = _paths!.chains[one.chain];
+    if (hidden.isNotEmpty && hidden.contains(path.by[_way][one.part])) return false;
+    if (!isCut) return true;
+    final own = path.placeOf(one.part).on(cutAxis);
+    return own >= _placeAt(cut!.from) && own <= _placeAt(cut!.to);
+  }
+
+  int get partsShown => [for (final (chain, one) in _paths!.chains.indexed) for (var part = 0; part < one.ids.length; part++) if (_isPartShown((chain: chain, part: part))) part].length;
+
+  /// Whether nothing of it is left.
+  bool get isEmpty => _drawing != null && _drawing!.faces == 0 && _drawing!.discs == 0;
 
   // Several models, such as moments of a movement.
 
@@ -398,6 +460,7 @@ class SpaceLens extends Lens {
   set near(double next) {
     _nearBy = next;
     if (chosen != null) _know(chosen!);
+    _lookAround();
     tell();
   }
 
@@ -408,6 +471,11 @@ class SpaceLens extends Lens {
   bool isShown(Point point) => point.model == model && !isHidden(point) && turning.shows(point.at);
 
   bool isHidden(Point point) {
+    if (isRibbon) {
+      if (_paths?.partOf[point.id] case final one?) return !_isPartShown(one);
+      final own = this.solid, here = own?.ids.indexOf(point.id) ?? -1;
+      return here >= 0 && !_isAtomShown(own!, here);
+    }
     if (isCut) {
       final own = point.at.on(cutAxis);
       if (own < _placeAt(cut!.from) || own > _placeAt(cut!.to)) return true;
@@ -423,6 +491,7 @@ class SpaceLens extends Lens {
     } else {
       chosen = point;
       second = null;
+      _lookAround();
     }
     tell();
     _know(point);
@@ -430,6 +499,7 @@ class SpaceLens extends Lens {
 
   void pickNothing() {
     chosen = second = null;
+    if (isRibbon && _whole != null) _putTogether();
     tell();
   }
 
@@ -460,6 +530,16 @@ class SpaceLens extends Lens {
     final drawing = _drawing, solid = this.solid;
     if (drawing == null || solid == null) return;
     final face = drawing.faceAt(turning, pointer), disc = drawing.discAt(turning, pointer);
+    if (_partOfFace case final parts? when isRibbon) {
+      // Whatever is nearer to the eye.
+      final own = disc == null ? null : turning.see(solid.placeOf(drawing.of[disc]))?.depth;
+      if (face != null && (own == null || face.depth > own)) {
+        final part = parts[face.face], path = _paths!.chains[part.chain];
+        return pick(path.ids[part.part], path.placeOf(part.part), isSecond: isSecond);
+      }
+      if (disc != null) pick(solid.ids[drawing.of[disc]], solid.placeOf(drawing.of[disc]), isSecond: isSecond);
+      return;
+    }
     int? point = disc == null ? null : drawing.of[disc];
     if (face != null) {
       // Large faces were cut, so the real corner can be further away than any on the screen.
@@ -511,6 +591,9 @@ class SpaceLens extends Lens {
     final id = chain.first[part], solid = this.solid, here = solid?.ids.indexOf(id) ?? -1;
     if (model != 0) model = 0;
     if (here >= 0) return pick(id, solid!.placeOf(here));
+    if (isRibbon && _pathsOf == 0) {
+      if (_paths!.partOf[id] case final one?) return pick(id, _paths!.chains[one.chain].placeOf(one.part));
+    }
     // It is hidden, or one of the many that are left out.
     try {
       final said = await thing.ask({'is': 'one', 'at': id, 'near': 0}, knows: _knows);
@@ -530,7 +613,7 @@ class SpaceLens extends Lens {
     if (sum == null) return thing.about.words;
     return [
       if (sum.models > 1) '${inGroups(sum.models)} models', if (sum.faces > 0) '${inGroups(sum.faces)} faces' else '${inGroups(sum.points)} ${sum.isAtoms ? 'atoms' : 'points'}${sum.models > 1 ? ' in all' : ''}',
-      thing.about.kind.toUpperCase(),
+      thing.about.kind == 'mmcif' ? 'mmCIF' : thing.about.kind.toUpperCase(),
     ].join(', ');
   }
 
@@ -547,7 +630,7 @@ class SpaceLens extends Lens {
   List<Widget> tools(BuildContext context) => [
     if (sum != null && sum!.isAtoms) PickList(
       words: 'How the atoms show', isLow: true, value: _as.name, all: [
-        const Choice('filled', words: 'Atoms in full size'), const Choice('balls', words: 'Small atoms and bonds'), if (sum!.chains.isNotEmpty) const Choice('chain', words: 'The line of each chain'),
+        if (sum!.chains.isNotEmpty) const Choice('ribbon', words: 'Chains as ribbons'), const Choice('filled', words: 'Atoms in full size'), const Choice('balls', words: 'Small atoms and bonds'),
       ],
       onPick: (next) => showsAs = As.values.byName(next),
     ),
@@ -575,6 +658,7 @@ class SpaceLens extends Lens {
   void dispose() {
     _newest.dispose();
     _picking.dispose();
+    _looking.dispose();
     cut?.dispose();
     turning.dispose();
     super.dispose();

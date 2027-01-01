@@ -25,8 +25,9 @@ extension Between on Place {
 
 /// Numbers in base64, the smallest part of each first, as all our computers have them.
 Uint8List _raw(Object? words) => words == null ? Uint8List(0) : base64Decode(words as String);
-Float32List _floats(Object? words) => _raw(words).buffer.asFloat32List();
-Uint32List _counts(Object? words) => _raw(words).buffer.asUint32List();
+Float32List floatsIn(Object? words) => _raw(words).buffer.asFloat32List();
+Uint32List countsIn(Object? words) => _raw(words).buffer.asUint32List();
+Uint16List groupsIn(Object? words) => _raw(words).buffer.asUint16List();
 
 /// One way to put the points, or the faces, into groups.
 typedef Grouping = ({String name, List<({String name, int many})> groups});
@@ -34,7 +35,7 @@ typedef Grouping = ({String name, List<({String name, int many})> groups});
 /// The parts of a chain in their order, such as `HIS 57`.
 class Chain {
   Chain(Json said)
-    : name = said['name'], letters = said['letters'], numbers = _raw(said['numbers']).buffer.asInt32List(), measures = _floats(said['measures']), first = _counts(said['first']);
+    : name = said['name'], letters = said['letters'], numbers = _raw(said['numbers']).buffer.asInt32List(), measures = floatsIn(said['measures']), first = countsIn(said['first']);
   final String name, letters;
   final Int32List numbers;
 
@@ -50,7 +51,7 @@ class Sum {
   Sum(Json said)
     : what = said['what'], unit = said['unit'], title = said['title'], points = said['points'], faces = said['faces'], origin = placeIn(said['origin']),
       low = placeIn(said['low']), high = placeIn(said['high']), middle = [for (final one in said['middle'] as List) placeIn(one)], models = said['models'], kept = said['kept'],
-      hasColours = said['has_colours'], isGuessed = said['is_guessed'],
+      hasColours = said['has_colours'], isGuessed = said['is_guessed'], folds = said['folds'],
       by = [for (final one in (said['by'] as List).cast<Json>()) (name: one['name'], groups: [for (final group in (one['groups'] as List).cast<Json>()) (name: group['name'], many: group['many'])])],
       chains = [for (final one in (said['chains'] as List).cast<Json>()) Chain(one)],
       heights = [for (final one in said['heights'] as List) [for (final much in one as List) (much as num).toDouble()]],
@@ -60,6 +61,9 @@ class Sum {
   /// `atoms`, `points` or `corners`.
   final String what;
   final String? unit, title;
+
+  /// Who says what is a helix and what a sheet: the `file`, or they were `worked out`.
+  final String? folds;
   final int points, faces, models;
 
   /// So many points the core has. Of a huge cloud, some stand for the others.
@@ -93,8 +97,8 @@ class Sum {
 /// Points that are drawn, and the faces or bonds between them.
 class Solid {
   Solid(Json said)
-    : ids = _counts(said['ids']), points = _floats(said['points']), colours = _raw(said['colours']), faces = _counts(said['faces']), bonds = _counts(said['bonds']),
-      measures = _floats(said['measures']), by = [for (final one in said['by'] as List) _raw(one).buffer.asUint16List()], shown = said['shown'], all = said['all'] {
+    : ids = countsIn(said['ids']), points = floatsIn(said['points']), colours = _raw(said['colours']), faces = countsIn(said['faces']), bonds = countsIn(said['bonds']),
+      measures = floatsIn(said['measures']), by = [for (final one in said['by'] as List) groupsIn(one)], shown = said['shown'], all = said['all'] {
     final isUsed = Uint8List(ids.length);
     for (final point in faces) {
       isUsed[point] = 1;
@@ -125,12 +129,19 @@ class Solid {
   Place placeOf(int point) => (x: points[3 * point], y: points[3 * point + 1], z: points[3 * point + 2]);
 
   /// This one from far away, and inside the box all that `near` has there.
-  Solid and(Solid near, Place low, Place high) {
-    bool isIn(int point) {
-      final x = points[3 * point], y = points[3 * point + 1], z = points[3 * point + 2];
-      return x >= low.x && x <= high.x && y >= low.y && y <= high.y && z >= low.z && z <= high.z;
-    }
+  Solid and(Solid near, Place low, Place high) => _with(near, (point) {
+    final x = points[3 * point], y = points[3 * point + 1], z = points[3 * point + 2];
+    return x >= low.x && x <= high.x && y >= low.y && y <= high.y && z >= low.z && z <= high.z;
+  });
 
+  /// This one and some more points, of which a few can be here already.
+  Solid more(Solid others) {
+    final own = {...others.ids};
+    return _with(others, (point) => own.contains(ids[point]));
+  }
+
+  /// `isIn` says which ones come from `near` instead.
+  Solid _with(Solid near, bool Function(int point) isIn) {
     final many = ids.length, kept = <int>[for (var point = 0; point < many; point++) if (hasFaces || !isIn(point)) point];
     // A face that reaches into the box is there as a finer one.
     final left = <int>[for (var face = 0; face < faces.length ~/ 3; face++) if (!isIn(faces[3 * face]) && !isIn(faces[3 * face + 1]) && !isIn(faces[3 * face + 2])) face];
@@ -154,12 +165,15 @@ class Solid {
       }
       tones.setAll(3 * kept.length, near.colours);
     }
-    final groups = hasFaces ? left : kept;
+    final groups = hasFaces ? left : kept, to = {if (bonds.isNotEmpty) for (final (to, from) in kept.indexed) from: to};
     return Solid._(
       Uint32List.fromList([for (final one in kept) ids[one], ...near.ids]), floats(points, near.points, 3), tones, floats(measures, near.measures, 1),
       // With faces, all points stay, so their numbers do too.
       Uint32List.fromList([for (final one in left) ...faces.getRange(3 * one, 3 * one + 3), for (final corner in near.faces) corner + kept.length]),
-      Uint32List.fromList([for (final end in near.bonds) end + kept.length]),
+      Uint32List.fromList([
+        for (var i = 0; i + 1 < bonds.length; i += 2) if ((to[bonds[i]], to[bonds[i + 1]]) case (final one?, final other?)) ...[one, other],
+        for (final end in near.bonds) end + kept.length,
+      ]),
       [for (final (i, of) in by.indexed) Uint16List.fromList([for (final one in groups) of[one], ...near.by[i]])],
       [for (final one in loose) if (!isIn(one)) one, for (final one in near.loose) one + kept.length], near.shown, near.all,
     );

@@ -132,7 +132,7 @@ class _SpaceViewState extends State<SpaceView> {
                 if (drawing == null && lens.asks == null) Positioned.fill(child: Center(child: Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
                   Working(colour: look.colours.soft), Text('Reading where everything is…', style: look.words(size: Fonts.calm, colour: look.colours.soft)),
                 ]))),
-                if (drawing != null && lens.solid!.shown == 0) const Positioned.fill(child: Center(child: Note('Nothing of it is left. Show a group again, or more of its height.'))),
+                if (drawing != null && lens.isEmpty) const Positioned.fill(child: Center(child: Note('Nothing of it is left. Show a group again, or more of its height.'))),
                 Positioned.fill(child: MouseRegion(
                   cursor: SystemMouseCursors.grab,
                   child: Listener(
@@ -177,13 +177,17 @@ class _Foot extends StatelessWidget {
         'height' => ramp('${'xyz'[axis]} ${numberWords(sum.low.on(axis))}', numberWords(sum.high.on(axis))),
         'measure' when sum.isGuessed => Wrap(spacing: Gaps.m, children: [box(look.colours.seriesOrange, 'less than 70% sure'), ramp('70%', '100% sure')]),
         'measure' => ramp('moves 0', numberWords(lens.mostMeasure)),
-        _ => Text('Drag to turn it, with Shift to move it. ${sum.isAtoms ? 'Near atoms are larger and stronger.' : 'The wheel goes closer.'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
+        _ => Text('Drag to turn it, with Shift to move it. ${lens.isRibbon ? 'A click shows the atoms there.' : sum.isAtoms ? 'Near atoms are larger and stronger.' : 'The wheel goes closer.'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
       }),
       Flexible(flex: 2, child: Text(_shown(sum, solid), textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft)),
     ]);
   }
 
   String _shown(Sum sum, Solid solid) {
+    if (lens.isRibbon) {
+      final parts = lens.partsShown, some = '${inGroups(parts)} ${parts == 1 ? 'part' : 'parts'} of the chains ${parts == 1 ? 'shows' : 'show'}';
+      return lens.isCut || lens.hidden.isNotEmpty ? some : 'All ${inGroups(parts)} parts of the chains show';
+    }
     final what = solid.hasFaces ? 'faces' : sum.isAtoms ? 'atoms' : 'points', inFile = solid.hasFaces ? sum.faces : sum.points;
     // Of a huge file, some stand for the others already in the core.
     final all = solid.all == sum.kept && !solid.hasFaces ? inFile : solid.all;

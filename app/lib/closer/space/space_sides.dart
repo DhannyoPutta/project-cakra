@@ -59,6 +59,7 @@ class SpaceGroups extends StatelessWidget {
         ),
         if (grouping.groups.length > _most) Note('And ${inGroups(grouping.groups.length - _most)} more.'),
         const SizedBox(height: Gaps.xs),
+        if (grouping.name == 'part' && sum.folds == 'worked out') const Note('The file does not say what is a helix and what a sheet. It is worked out from where its atoms hold on to each other.'),
         if (hidden.isEmpty) const Note('A click hides one, and shows it again.', below: 0) else Align(alignment: Alignment.centerLeft, child: Button('Show all of them', isLow: true, onPress: lens.showAllGroups)),
       ],
       if (sum.models > 1) ...[
@@ -220,18 +221,18 @@ class _AlongState extends State<_Along> {
 
 /// Where each part of each chain is in the strip.
 class _Plan {
-  _Plan(this.chains, double wide) {
+  _Plan(this.chains, double wide) : gap = min(6, wide / 4 / max(1, chains.length)) {
     final all = chains.fold(0, (all, one) => all + one.first.length);
-    each = max(0, wide - _gap * (chains.length - 1)) / max(1, all);
+    each = max(0, wide - gap * (chains.length - 1)) / max(1, all);
     var left = 0.0;
     for (final one in chains) {
       lefts.add(left);
-      left += one.first.length * each + _gap;
+      left += one.first.length * each + gap;
     }
   }
 
   final List<Chain> chains;
-  static const _gap = 6.0;
+  final double gap;
   late final double each;
   final lefts = <double>[];
 

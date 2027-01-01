@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:ui';
 
 import '../../look/colours.dart';
+import 'ribbons.dart';
 import 'solid.dart';
 import 'space_lens.dart';
 
@@ -53,10 +54,10 @@ Color toneOfMeasure(SpaceLens lens, double measure, Colours colours) {
 
 class Tones {
   Tones(this.lens, this.solid, this.colours) : sum = lens.sum! {
-    final way = sum.by.indexWhere((one) => one.name == lens.tonesBy);
-    if (way >= 0) {
-      _of = solid.by[way];
-      _groups = [for (final (place, one) in sum.by[way].groups.indexed) toneOfGroup(lens.tonesBy, one.name, place, colours).toARGB32()];
+    _way = sum.by.indexWhere((one) => one.name == lens.tonesBy);
+    if (_way >= 0) {
+      _of = solid.by[_way];
+      _groups = [for (final (place, one) in sum.by[_way].groups.indexed) toneOfGroup(lens.tonesBy, one.name, place, colours).toARGB32()];
     }
     _elements = [for (final one in sum.by) if (one.name == 'element') for (final group in one.groups) _wides[group.name] ?? 1.7];
     _elementOf = sum.by.indexWhere((one) => one.name == 'element');
@@ -71,7 +72,7 @@ class Tones {
   List<int>? _of;
   List<int> _groups = const [];
   late final List<double> _elements;
-  late final int _elementOf, _partOf, _one;
+  late final int _way, _elementOf, _partOf, _one;
 
   /// From the middle of an atom to where others begin, in Å.
   static const _wides = {'H': 1.1, 'C': 1.7, 'N': 1.55, 'O': 1.52, 'F': 1.47, 'P': 1.8, 'S': 1.8, 'Cl': 1.75, 'Br': 1.85, 'I': 1.98};
@@ -79,9 +80,20 @@ class Tones {
 
   String? _partNameOf(int point) => _partOf < 0 ? null : sum.by[_partOf].groups[solid.by[_partOf][point]].name;
 
-  /// Whether the line of a chain goes through what it belongs to.
-  bool isOfChain(int point) => !const ['ligand', 'water'].contains(_partNameOf(point));
-  bool isWide(int point) => const ['helix', 'sheet'].contains(_partNameOf(point));
+  bool isOfChain(int point) => !const ['ligand', 'water', null].contains(_partNameOf(point));
+  late final List<int> _elementTones = _elementOf < 0 ? const [] : [for (final (place, one) in sum.by[_elementOf].groups.indexed) toneOfGroup('element', one.name, place, colours).toARGB32()];
+  int ofElement(int point) => _elementTones[solid.by[_elementOf][point]];
+  bool isWater(int point) => _partNameOf(point) == 'water';
+
+  /// What the piece of a chain looks like to which a part belongs.
+  Fold foldOf(Path path, int part) => _partOf < 0 ? Fold.loop : switch (sum.by[_partOf].groups[path.by[_partOf][part]].name) {
+    'helix' => Fold.helix, 'sheet' => Fold.sheet, 'DNA or RNA' => Fold.base, _ => Fold.loop,
+  };
+
+  int ofPart(Path path, int part) {
+    if (_way >= 0) return _groups[path.by[_way][part]];
+    return lens.tonesBy == 'measure' ? toneOfMeasure(lens, path.measures[part], colours).toARGB32() : _one;
+  }
 
   static const _stepsOf = 64;
   late final List<int> _shares = [for (var i = 0; i <= _stepsOf; i++) toneOfShare(i / _stepsOf, colours).toARGB32()];

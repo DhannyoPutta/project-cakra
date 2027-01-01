@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:cakrawala_app/closer/space/solid.dart';
 import 'package:cakrawala_app/closer/space/space_lens.dart';
 import 'package:cakrawala_app/closer/space/space_view.dart';
+import 'package:cakrawala_app/look/wear.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -43,6 +44,17 @@ void main() {
     expect(both.faces, [0, 1, 2]);
   });
 
+  test('bonds stay where others come beside them', () {
+    Solid solid(List<int> ids, List<int> bonds) => Solid({
+      'ids': base64Encode(Uint32List.fromList(ids).buffer.asUint8List()), 'points': base64Encode(Float32List.fromList([for (final id in ids) ...[id.toDouble(), 0.0, 0.0]]).buffer.asUint8List()),
+      'measures': '', 'faces': '', 'bonds': base64Encode(Uint32List.fromList(bonds).buffer.asUint8List()), 'colours': '', 'by': const <Object>[], 'shown': ids.length, 'all': ids.length,
+    });
+    // 5 is there twice, with the same bond to 6.
+    final both = solid([3, 4, 5, 6], [0, 1, 2, 3]).more(solid([5, 6, 7], [0, 1, 1, 2]));
+    expect(both.ids, [3, 4, 5, 6, 7]);
+    expect(both.bonds, [0, 1, 2, 3, 3, 4]);
+  });
+
   testWidgets('it begins in the colours of what has several groups', (tester) async {
     final made = Made('pdb', const [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], what: 'atoms', by: const {
       'part': (['protein'], [0, 0, 0, 0]), 'chain': (['A', 'B'], [0, 0, 1, 1]),
@@ -60,16 +72,19 @@ void main() {
       await drawn(tester);
       await see(tester, 'protein-$theme');
       final words = allWords(tester);
-      for (final said in ['2,004 atoms, PDB', 'helix', 'ligand', 'Along the chains: how sure the model is', 'orange: less than 70% sure', 'All atoms show', 'A MADE-UP FOLD WITH A LIGAND']) {
+      for (final said in ['2,004 atoms, PDB', 'helix', 'ligand', 'Along the chains: how sure the model is', 'orange: less than 70% sure', 'All 396 parts of the chains show', 'A MADE-UP FOLD WITH A LIGAND']) {
         expect(words, contains(said));
       }
-      lens.showsAs = As.chain;
       lens.pick(1981, (x: made.points[1981].$1, y: made.points[1981].$2, z: made.points[1981].$3));
       await drawn(tester);
       await see(tester, 'protein-chain-$theme');
       lens.tonesBy = 'measure';
       await drawn(tester);
       await see(tester, 'protein-sure-$theme');
+      lens.showsAs = As.filled;
+      await drawn(tester);
+      expect(allWords(tester), contains('All atoms show'));
+      await see(tester, 'protein-filled-$theme');
       await board.close();
     });
 
@@ -155,6 +170,7 @@ void main() {
   testWidgets('a click on a group hides it, and a hidden thing that is picked says so', (tester) async {
     final made = protein();
     final (board, lens) = await looking(tester, made);
+    lens.showsAs = As.filled;
     lens.goTo(1985, (x: made.points[1985].$1, y: made.points[1985].$2, z: made.points[1985].$3));
     await drawn(tester);
     expect(allWords(tester), contains('C6 of LIG 401 in A'));
@@ -170,6 +186,57 @@ void main() {
     lens.turning.bring((x: 40, y: 0, z: 0));
     await drawn(tester);
     expect(allWords(tester), contains('It is out of sight now.'));
+    await board.close();
+  });
+
+  testWidgets('a click on a ribbon picks its part, and shows the atoms around it', (tester) async {
+    final made = protein();
+    final (board, lens) = await looking(tester, made);
+    expect(lens.showsAs, As.ribbon);
+    expect(made.asked.where((ask) => ask['is'] == 'part').every((ask) => ask['beside'] == true), true, reason: 'nobody needs the other atoms');
+    expect(lens.solid!.ids.length, 24);
+    // Where somebody sees a part, and nothing lies before it.
+    final drawing = lens.drawingIn(Look.of(tester.element(find.byType(SpaceView))).colours);
+    final part = [for (var id = 1; id < 1980; id += 5) id].firstWhere((id) {
+      final at = made.points[id], seen = lens.turning.see((x: at.$1, y: at.$2, z: at.$3))!;
+      return (drawing!.faceAt(lens.turning, seen.at)?.depth ?? 1e9) < seen.depth + 0.6;
+    });
+    await clickOn(tester, lens, made.points[part]);
+    expect(((lens.chosen!.id - part) / 5).abs(), lessThanOrEqualTo(1), reason: 'that part, or the one beside it');
+    expect(lens.chosen!.id % 5, 1, reason: 'the middle of a part');
+    final ids = lens.solid!.ids;
+    expect(ids, contains(lens.chosen!.id + 3), reason: 'all of its atoms are there');
+    expect(ids.length, ids.toSet().length, reason: 'none is there twice');
+    await see(tester, 'ribbon-picked-dark');
+    lens.pickNothing();
+    await drawn(tester);
+    expect(lens.solid!.ids.length, 24);
+    await board.close();
+  });
+
+  testWidgets('a hidden group hides its ribbons, and its atoms too', (tester) async {
+    final made = protein();
+    final (board, lens) = await looking(tester, made);
+    lens.pick(1, (x: made.points[1].$1, y: made.points[1].$2, z: made.points[1].$3));
+    await drawn(tester);
+    await tester.hitWords('helix');
+    await drawn(tester);
+    expect(allWords(tester), contains('It is hidden now.'));
+    expect(allWords(tester), contains('156 parts of the chains show'));
+    await tester.hitWords('Show it');
+    await drawn(tester);
+    expect(allWords(tester), contains('All 396 parts of the chains show'));
+    lens.pick(1985, (x: made.points[1985].$1, y: made.points[1985].$2, z: made.points[1985].$3));
+    await drawn(tester);
+    await tester.hitWords('ligand');
+    await drawn(tester);
+    expect(allWords(tester), contains('It is hidden now.'));
+    await board.close();
+  });
+
+  testWidgets('a file that does not say what is a helix says so', (tester) async {
+    final (board, _) = await looking(tester, protein(folds: 'worked out'));
+    expect(allWords(tester), contains('The file does not say what is a helix'));
     await board.close();
   });
 
@@ -197,9 +264,12 @@ void main() {
     await drawn(tester);
     lens.model = 2;
     await drawn(tester);
-    expect(lens.solid!.ids.first, 2 * 2004);
+    expect(lens.solid!.ids.first, 2 * 2004 + 1980, reason: 'only what lies beside the ribbons');
     expect(allWords(tester), contains('It is in model 1.'));
-    lens.showsAs = As.chain;
+    lens.showsAs = As.filled;
+    await drawn(tester);
+    expect(lens.solid!.ids.first, 2 * 2004);
+    lens.showsAs = As.ribbon;
     await drawn(tester);
     await see(tester, 'models-dark');
     await board.close();
