@@ -188,6 +188,14 @@ class PlaneLens extends Lens {
   HeavyRead? get asks => _asks;
   HeavyRead? _asks;
   bool _knows = false;
+
+  /// What all planes have to be read for, if they shall have the same colours and that is a lot.
+  HeavyRead? get asksForAll => _asksForAll;
+  HeavyRead? _asksForAll;
+  bool _knowsForAll = false;
+
+  /// Whether all of them are read now, which can take a while.
+  bool get isReadingAll => isForAll && _knowsForAll && _sumOfAll == null && _trouble == null;
   String? get trouble => _trouble;
   String? _trouble;
 
@@ -222,10 +230,15 @@ class PlaneLens extends Lens {
             _sum = Sum(said);
           }
         }
-        if (isForAll && _sumOfAll == null) {
-          final said = await thing.ask(const {'is': 'all'}, knows: _knows, signal: signal);
+        if (isForAll && _sumOfAll == null && _asksForAll == null) {
+          final said = await thing.ask(const {'is': 'all'}, knows: _knowsForAll, signal: signal);
           if (signal.isOver || isGone) return;
-          said['asks'] == null ? _sumOfAll = Sum(said) : isForAll = false;
+          if (said['asks'] case final Json asks) {
+            // Nobody asked for it yet if a scan has it from the start. Then each slice has its own.
+            _wantsAll ? _asksForAll = HeavyRead(asks) : isForAll = false;
+          } else {
+            _sumOfAll = Sum(said);
+          }
         }
         if (_whole == null && _sum != null || _wholeAt != null && !_isSame(_wholeAt!, at)) {
           final said = await _window(of, 0, sight.rows, 0, sight.columns, Size.square(_small), signal);
@@ -328,8 +341,17 @@ class PlaneLens extends Lens {
 
   /// Whether all planes of the file have the same colours.
   late bool isForAll;
+  bool _wantsAll = false;
   void forAll({required bool isOn}) {
-    isForAll = isOn;
+    isForAll = _wantsAll = isOn;
+    _asksForAll = null;
+    unawaited(_load());
+    tell();
+  }
+
+  void sayYesForAll() {
+    _knowsForAll = true;
+    _asksForAll = null;
     unawaited(_load());
     tell();
   }

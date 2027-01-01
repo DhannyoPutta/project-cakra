@@ -3,6 +3,7 @@
 import 'package:cakrawala_app/closer/plane/plane_lens.dart';
 import 'package:cakrawala_app/closer/plane/plane_view.dart';
 import 'package:cakrawala_app/core/door.dart';
+import 'package:cakrawala_app/look/themes/dark.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -134,6 +135,35 @@ void main() {
     expect((lens.cells!.fromRow, lens.cells!.isSingle), (0, true));
     expect(made.asked.every((ask) => ask['is'] != 'window' || (ask['rows'] as List)[1] < 100), true, reason: 'only what shows is read');
     await see(tester, 'asks');
+    await board.close();
+  });
+
+  testWidgets('the same colours for all of a large file ask first, and come after a yes', (tester) async {
+    final made = Made([12, 24, 24], (at) => at[0] * 10.0 + at[1], asksForAll: true);
+    final (board, lens) = await looking(tester, made);
+    double top() => lens.shadeIn(dark.colours)!.to;
+    expect(top(), 23);
+    await tester.hitWords('The same for all of the file');
+    await drawn(tester);
+    expect(allWords(tester), contains('Medium, 13 GB.'));
+    expect((lens.isForAll, top()), (true, 23), reason: 'the colours stay until all of it was read');
+    await see(tester, 'asks-for-all');
+    await tester.hitWords('Read all of it');
+    await drawn(tester);
+    expect((lens.isForAll, top()), (true, 133));
+    expect(allWords(tester), isNot(contains('Medium, 13 GB.')));
+    await board.close();
+  });
+
+  testWidgets('without a yes, each plane keeps its own colours', (tester) async {
+    final made = Made([12, 24, 24], (at) => at[0] * 10.0 + at[1], asksForAll: true);
+    final (board, lens) = await looking(tester, made);
+    lens.forAll(isOn: true);
+    await drawn(tester);
+    await tester.hitWords('The same for all of the file');
+    await drawn(tester);
+    expect(lens.isForAll, false);
+    expect(allWords(tester), isNot(contains('Medium, 13 GB.')));
     await board.close();
   });
 

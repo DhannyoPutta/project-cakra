@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:cakrawala_app/core/door.dart';
 
 class Made {
-  Made(this.shape, this.valueOf, {this.type = 'float32', this.kind = 'numbers', this.more = const {}, this.there, this.asksFirst = false});
+  Made(this.shape, this.valueOf, {this.type = 'float32', this.kind = 'numbers', this.more = const {}, this.there, this.asksFirst = false, this.asksForAll = false});
   final List<int> shape;
   final double Function(List<int> at) valueOf;
   final String type, kind;
@@ -18,6 +18,9 @@ class Made {
 
   /// Whether all of a plane is a lot to read.
   final bool asksFirst;
+
+  /// Whether all planes together are a lot to read, and one of them is not.
+  final bool asksForAll;
   final asked = <Json>[];
 
   int get all => shape.fold(1, (all, one) => all * one);
@@ -33,6 +36,7 @@ class Made {
     asked.add(ask);
     if (ask['is'] == 'place') return _place((ask['at'] as List).cast());
     if (asksFirst && !knows && ask['is'] != 'window') return _heavy;
+    if (ask['is'] == 'all' && asksForAll && !knows) return _heavy;
     if (ask['is'] == 'all') return _sum(const {'down': 0, 'across': 1, 'at': null});
     final Json of = ask['of'];
     return ask['is'] == 'sum' ? _sum(of) : _window(of, (ask['rows'] as List).cast(), (ask['columns'] as List).cast(), (ask['most'] as List).cast(), ask['mean']);

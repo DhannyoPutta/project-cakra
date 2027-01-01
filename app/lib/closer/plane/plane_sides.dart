@@ -48,6 +48,8 @@ class PlaneGroups extends StatelessWidget {
         lens.isMiddle ? 'The highest and the lowest 1% are beyond it. They have the last colour on their side.' : 'The middle 98% are all the same number, so the colours stand for all values.', below: 0)),
       const SizedBox(height: Gaps.xs),
       if (others.isNotEmpty) Tick(lens.isScan ? 'The same in all slices' : 'The same for all of the file', isOn: lens.isForAll, onTurn: (isOn) => lens.forAll(isOn: isOn)),
+      if (lens.asksForAll case final asks?) Padding(padding: const EdgeInsets.symmetric(vertical: Gaps.s), child: MayRead(asks: asks, does: 'Read all of it', onYes: lens.sayYesForAll)),
+      if (lens.isReadingAll) const Note('Reading all of it. Until then, each has its own colours.'),
       if (lens.canBeTwoSided) Tick('Two colours around 0', isOn: lens.isTwoSided, onTurn: (isOn) => lens.twoSided(isOn: isOn)),
       if (sum != null) ...[
         const SideTitle('Go to'),
