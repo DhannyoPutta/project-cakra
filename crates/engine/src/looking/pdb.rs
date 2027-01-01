@@ -818,5 +818,6 @@ pub(super) mod tests {
         let part = ask("a.pdb", file.as_bytes(), hide).expect("a part");
         assert_eq!((&part["shown"], &part["all"]), (&json!(5), &json!(5)));
         assert_eq!(numbers(&part["ids"]), [0, 3, 6, 9, 10]);
+        assert_eq!(unpack(&part["measures"]), [90.0, 90.0, 90.0, 20.0, 20.0]);
     }
 }

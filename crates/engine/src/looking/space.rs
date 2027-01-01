@@ -419,6 +419,19 @@ struct Fewer {
     alone: Vec<u32>,
 }
 
+fn central(points: &[[f32; 3]], some: &[(u64, u32)]) -> u32 {
+    let at = |one: &(u64, u32)| points[one.1 as usize];
+    let sum = some.iter().map(at).fold([0f64; 3], |sum, one| {
+        [0, 1, 2].map(|way| sum[way] + f64::from(one[way]))
+    });
+    let middle = sum.map(|one| (one / some.len() as f64) as f32);
+    let far = |one: &(u64, u32)| away(at(one), middle);
+    let nearest = some
+        .iter()
+        .min_by(|one, other| far(one).total_cmp(&far(other)));
+    nearest.map_or(0, |one| one.1)
+}
+
 fn fewer(points: &[[f32; 3]], faces: &[[u32; 3]], some: &[u32], most: usize) -> Fewer {
     let face = |one: &u32| faces[*one as usize];
     if some.len() <= most {
@@ -443,7 +456,12 @@ fn fewer(points: &[[f32; 3]], faces: &[[u32; 3]], some: &[u32], most: usize) -> 
         .map(|one| (of(*one).checked_shr(3 * size).unwrap_or(0), *one))
         .collect();
     order.sort_unstable();
-    order.dedup_by_key(|one| one.0);
+    // The one nearest to the middle of its box, so that the edge of a shape stays as straight as
+    // it can be.
+    let order: Vec<(u64, u32)> = order
+        .chunk_by(|one, other| one.0 == other.0)
+        .map(|own| (own[0].0, central(points, own)))
+        .collect();
     let place = |corner: u32| {
         let own = of(corner).checked_shr(3 * size).unwrap_or(0);
         order.binary_search_by_key(&own, |one| one.0).unwrap_or(0)
@@ -763,6 +781,10 @@ impl Body {
             .by
             .iter()
             .map(|one| pack(of.iter().map(|at| [one.of[*at as usize]]), u16::to_le_bytes));
+        let measures = points
+            .iter()
+            .filter_map(|one| self.atoms.get(*one as usize));
+        let measures = measures.map(|atom| [atom.measure]);
         let colours = points
             .iter()
             .filter_map(|one| self.colours.get(*one as usize));
@@ -772,6 +794,7 @@ impl Body {
             "colours": pack(colours.copied(), u8::to_le_bytes),
             "faces": pack(faces.iter().copied(), u32::to_le_bytes),
             "bonds": bonds,
+            "measures": pack(measures, f32::to_le_bytes),
             "by": by.collect::<Vec<_>>(),
             // How many of them are drawn, and of how many.
             "shown": of.len(),
