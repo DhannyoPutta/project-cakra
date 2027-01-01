@@ -389,8 +389,12 @@ impl Said {
     }
 }
 
-/// In GFF, `%20` stands for a space.
 fn decoded(value: &[u8]) -> String {
+    words(&plain(value), 200)
+}
+
+/// In GFF, `%20` stands for a space.
+fn plain(value: &[u8]) -> Vec<u8> {
     let mut plain = Vec::with_capacity(value.len());
     let mut at = 0;
     while at < value.len() {
@@ -401,7 +405,7 @@ fn decoded(value: &[u8]) -> String {
         plain.push(hex.unwrap_or(value[at]));
         at += if hex.is_some() { 3 } else { 1 };
     }
-    words(&plain, 200)
+    plain
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -775,9 +779,12 @@ impl All {
             };
             let has = |at: &usize| {
                 let column = columns.get(*at).copied().unwrap_or_default();
-                String::from_utf8_lossy(column)
-                    .to_lowercase()
-                    .contains(&wanted)
+                let has = |text: &[u8]| {
+                    let text = String::from_utf8_lossy(text);
+                    text.to_lowercase().contains(&wanted)
+                };
+                let is_plain = self.format != Format::Gff || !column.contains(&b'%');
+                has(column) || !is_plain && has(&plain(column))
             };
             if said.iter().any(has)
                 && let Some(found) = Found::of(self.format, row.text)
@@ -1162,6 +1169,15 @@ mod tests {
         // In GFF, a quote is a sign like any other one.
         let gff = b"##gff-version 3\nc\t.\tgene\t5\t40\t.\t+\t.\tNote=6\" long;ID=g;Name=\"n\n";
         assert_eq!(all_on("a.gff", gff, 0, 0, 90)[0]["id"], "g");
+    }
+
+    #[test]
+    fn a_gene_is_found_by_the_name_that_shows() {
+        for words in ["my gene", "MY%20gene", "id=g1"] {
+            let find = json!({ "is": "find", "words": words, "from": 0 });
+            let found = ask("a", GFF_FILE, find).expect("an answer");
+            assert_eq!(found["hit"]["name"], "my gene", "{words}");
+        }
     }
 
     #[test]
