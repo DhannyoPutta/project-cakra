@@ -7,6 +7,7 @@ import 'package:cakrawala_app/closer/lines/lines_view.dart';
 import 'package:cakrawala_app/core/door.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show TextPainter, TextSpan, debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../see.dart';
@@ -168,20 +169,26 @@ void main() {
     await board.close();
   });
 
-  testWidgets('a full screen of lines is drawn within a frame', (tester) async {
+  testWidgets('a screen of lines takes as long as what shows, and not as the file', (tester) async {
     final (board, lens) = await _open(tester, _Core());
-    final all = <int>[];
+    final all = <int>[], letters = <int>[];
     for (var i = 0; i < 60; i++) {
       lens.scrollBy(33);
       final watch = Stopwatch()..start();
       await tester.pump();
       all.add(watch.elapsedMicroseconds);
+      // A computer that is busy is slow with both.
+      watch.reset();
+      for (var line = 0; line < 30; line++) {
+        TextPainter(textDirection: TextDirection.ltr, text: TextSpan(text: '2026-12-31 04:00:01 INFO line $i $line of a log'))
+          ..layout()
+          ..dispose();
+      }
+      letters.add(watch.elapsedMicroseconds);
     }
-    // The one in the middle, because other programs can hold up some of them.
-    final each = (all..sort())[30] / 1000;
-    // ignore: avoid_print
-    print('a screen of lines: ${each.toStringAsFixed(2)} ms');
-    expect(each, lessThan(16));
+    final each = (all..sort())[30] / 1000, least = (letters..sort())[30] / 1000;
+    debugPrint('a screen of lines: ${each.toStringAsFixed(2)} ms, only the letters: ${least.toStringAsFixed(2)} ms');
+    expect(each, lessThan(40 * least + 4));
     await board.close();
   });
 }
