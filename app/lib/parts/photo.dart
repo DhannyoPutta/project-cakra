@@ -58,6 +58,10 @@ Future<String> sidesOf(Uint8List file) async {
   }
 }
 
+/// A picture out of points that the app itself worked out: red, green, blue and how solid, a byte
+/// each. Nothing of it was written by somebody else, so there is no size to doubt.
+void paintPhoto(Uint8List points, int width, int height, ValueChanged<ui.Image> then) => ui.decodeImageFromPixels(points, width, height, ui.PixelFormat.rgba8888, then);
+
 /// A picture in its own size as long as there is room, or why it does not show.
 class Photo extends StatelessWidget {
   const Photo(this.bytes, {super.key, required this.words});

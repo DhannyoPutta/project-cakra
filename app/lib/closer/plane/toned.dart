@@ -4,6 +4,7 @@
 import 'dart:ui' as ui;
 
 import '../../core/teller.dart';
+import '../../parts/photo.dart' show paintPhoto;
 import 'cells.dart';
 
 class Toned extends Teller {
@@ -34,7 +35,7 @@ class Toned extends Teller {
   void _paint() {
     final turn = ++_turn, cells = _wanted, shade = _shade;
     if (cells == null || shade == null || cells.wide == 0 || cells.high == 0) return;
-    ui.decodeImageFromPixels(shade.paint(cells), cells.wide, cells.high, ui.PixelFormat.rgba8888, (image) {
+    paintPhoto(shade.paint(cells), cells.wide, cells.high, (image) {
       if (isGone || turn != _turn) return image.dispose();
       _now?.image.dispose();
       _now = (image: image, cells: cells);
