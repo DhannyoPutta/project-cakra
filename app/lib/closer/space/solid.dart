@@ -135,7 +135,7 @@ class Solid {
     // A face that reaches into the box is there as a finer one.
     final left = <int>[for (var face = 0; face < faces.length ~/ 3; face++) if (!isIn(faces[3 * face]) && !isIn(faces[3 * face + 1]) && !isIn(faces[3 * face + 2])) face];
     Float32List floats(Float32List one, Float32List other, int each) {
-      if (one.isEmpty || other.isEmpty) return other;
+      if (one.isEmpty) return other;
       final all = Float32List(kept.length * each + other.length);
       for (final (to, from) in kept.indexed) {
         for (var i = 0; i < each; i++) {

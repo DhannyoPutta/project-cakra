@@ -1,5 +1,9 @@
 // Things in space, in the whole board. The core is made up (`spaces.dart`).
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cakrawala_app/closer/space/solid.dart';
 import 'package:cakrawala_app/closer/space/space_lens.dart';
 import 'package:cakrawala_app/closer/space/space_view.dart';
 import 'package:flutter/gestures.dart';
@@ -27,6 +31,18 @@ Future<void> clickOn(WidgetTester tester, SpaceLens lens, At at) async {
 }
 
 void main() {
+  test('where nothing is close by, all that is far away stays', () {
+    String packed(Iterable<double> all) => base64Encode(Float32List.fromList([...all]).buffer.asUint8List());
+    String counted(List<int> all) => base64Encode(Uint32List.fromList(all).buffer.asUint8List());
+    Solid solid(List<int> ids, List<double> points, List<int> faces) => Solid({
+      'ids': counted(ids), 'points': packed(points), 'measures': packed([for (final one in ids) one.toDouble()]), 'faces': counted(faces), 'bonds': counted(const []), 'colours': '', 'by': const <Object>[], 'shown': 1, 'all': 2,
+    });
+    final far = solid([0, 1, 2], [0, 0, 0, 9, 0, 0, 0, 9, 0], [0, 1, 2]), both = far.and(solid([], [], []), (x: 4, y: 4, z: -1), (x: 5, y: 5, z: 1));
+    expect(both.points, far.points);
+    expect(both.measures, far.measures);
+    expect(both.faces, [0, 1, 2]);
+  });
+
   testWidgets('it begins in the colours of what has several groups', (tester) async {
     final made = Made('pdb', const [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], what: 'atoms', by: const {
       'part': (['protein'], [0, 0, 0, 0]), 'chain': (['A', 'B'], [0, 0, 1, 1]),
