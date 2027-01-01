@@ -238,6 +238,8 @@ Ready-made downloads for Linux, Windows and the Mac, with everything up to step 
 ### Step 4.10: proteins as scientists look at them
 mmCIF files, and the chains of proteins, DNA and RNA as ribbons (D75). **Gate:** the same structure gives the same atoms, parts and chains as mmCIF and as PDB, a file without helices and sheets gets those that others find in it, and a whole ribosome turns smoothly in the app on Linux and Windows.
 
+**Result on 2 January 2027:** reached on Windows. On Linux it was only tried without a graphics card. Crambin, ubiquitin and haemoglobin have the same atoms, parts and chains in both formats. The helices and sheets that the core works out for ubiquitin are those of the published result, and for haemoglobin from AlphaFold they agree in 140 of 142 parts. A ribosome with 149,338 atoms first needed 37 ms of work for each frame on Linux, which was not smooth. Now it turns with fewer faces and rests with all of them: 12.6 ms on Windows, and 14.8 for the slowest 5 in 100, with a target of 16. A Mac has not seen it yet.
+
 ### Step 5: lasso
 It comes after the first release (D73).
 
