@@ -1,6 +1,6 @@
-//! NIfTI-1, in which scans of a head or a body are kept: numbers in three directions, how large
-//! each step is, and where left, front and top are. Here is how to read the one that is a single
-//! file and not compressed.
+//! NIfTI, in which scans of a head or a body are kept: numbers in three directions, how large
+//! each step is, and where left, front and top are. Here is how to read both versions, if it is a
+//! single file and not compressed.
 
 use serde_json::{Value, json};
 
@@ -11,9 +11,16 @@ pub(super) const READER: Reader = Reader {
     kind: "scan",
     words: "a scan in slices",
     shape: Shape::Plane,
-    is: |thing| match thing.start.get(344..348) {
-        Some(b"n+1\0" | b"ni1\0") => Is::Sure("it begins like a NIfTI scan"),
-        _ => Is::No,
+    is: |thing| {
+        let has = |at: usize, all: [&[u8]; 2]| {
+            let behind = thing.start.get(at..).unwrap_or_default();
+            all.iter().any(|one| behind.starts_with(one))
+        };
+        let is_first = has(FIRST.magic, [b"n+1\0", b"ni1\0"]);
+        match is_first || has(SECOND.magic, [b"n+2\0\r\n\x1a\n", b"ni2\0\r\n\x1a\n"]) {
+            true => Is::Sure("it begins like a NIfTI scan"),
+            false => Is::No,
+        }
     },
     about: |look| {
         let (field, more) = open(look)?;
@@ -26,24 +33,85 @@ pub(super) const READER: Reader = Reader {
     read: |look| plane::read(look, &open(look)?.0),
 };
 
+/// Where a version of the format writes what. All of them lie within the header.
+struct Places {
+    /// So long is the header, which is also its first number.
+    long: usize,
+    /// Behind `n+` or `ni`, with the version.
+    magic: usize,
+    kind: usize,
+    shape: usize,
+    steps: usize,
+    begin: usize,
+    scale: usize,
+    unit: usize,
+    /// Whether the two ways to say where the sides are have something to say, and what.
+    is_turn: usize,
+    is_rows: usize,
+    turn: usize,
+    rows: usize,
+    /// How many bytes a length, a code and a number with a fraction have.
+    length: usize,
+    code: usize,
+    part: usize,
+}
+
+const FIRST: Places = Places {
+    long: 348,
+    magic: 344,
+    kind: 70,
+    shape: 40,
+    steps: 76,
+    begin: 108,
+    scale: 112,
+    unit: 123,
+    is_turn: 252,
+    is_rows: 254,
+    turn: 256,
+    rows: 280,
+    length: 2,
+    code: 2,
+    part: 4,
+};
+
+const SECOND: Places = Places {
+    long: 540,
+    magic: 4,
+    kind: 12,
+    shape: 16,
+    steps: 104,
+    begin: 168,
+    scale: 176,
+    unit: 500,
+    is_turn: 344,
+    is_rows: 348,
+    turn: 352,
+    rows: 400,
+    length: 8,
+    code: 4,
+    part: 8,
+};
+
 /// The numbers of a header, in the order of bytes that its first one tells.
 struct Header<'a> {
     bytes: &'a [u8],
     is_big: bool,
+    places: &'static Places,
 }
-
-/// So long is every one of them.
-const LONG: usize = 348;
 
 impl<'a> Header<'a> {
     fn of(bytes: &'a [u8]) -> Option<Self> {
-        let bytes = bytes.get(..LONG)?;
         let first = *bytes.first_chunk()?;
-        let is_big = i32::from_be_bytes(first) == LONG as i32;
-        (is_big || i32::from_le_bytes(first) == LONG as i32).then_some(Self { bytes, is_big })
+        let [big, little] = [i32::from_be_bytes(first), i32::from_le_bytes(first)];
+        let is_it = |one: &&Places| [big, little].contains(&(one.long as i32));
+        let places = [&FIRST, &SECOND].into_iter().find(is_it)?;
+        Some(Self {
+            bytes: bytes.get(..places.long)?,
+            is_big: big == places.long as i32,
+            places,
+        })
     }
 
-    /// Every place in here is written in the code and lies within the header.
     fn raw<const N: usize>(&self, at: usize) -> [u8; N] {
         let mut own = [0; N];
         own.copy_from_slice(&self.bytes[at..at + N]);
@@ -53,28 +121,51 @@ impl<'a> Header<'a> {
         own
     }
 
-    fn whole(&self, at: usize) -> i16 {
-        i16::from_le_bytes(self.raw(at))
+    fn whole(&self, at: usize, long: usize) -> i64 {
+        match long {
+            1 => self.bytes[at].into(),
+            2 => i16::from_le_bytes(self.raw(at)).into(),
+            4 => i32::from_le_bytes(self.raw(at)).into(),
+            _ => i64::from_le_bytes(self.raw(at)),
+        }
     }
 
-    fn part(&self, at: usize) -> f64 {
-        f64::from(f32::from_le_bytes(self.raw(at)))
+    /// One of the numbers with a fraction that stand there, one behind the other.
+    fn part(&self, at: usize, which: usize) -> f64 {
+        let at = at + which * self.places.part;
+        match self.places.part {
+            4 => f32::from_le_bytes(self.raw(at)).into(),
+            _ => f64::from_le_bytes(self.raw(at)),
+        }
+    }
+
+    /// Where its numbers begin, if that is behind the header and within the file.
+    fn begin(&self, all: u64) -> Option<u64> {
+        let at = match self.places.long == FIRST.long {
+            true => {
+                let at = self.part(self.places.begin, 0);
+                (at >= 0.0 && at <= all as f64).then_some(at as u64)?
+            }
+            false => u64::try_from(self.whole(self.places.begin, 8)).ok()?,
+        };
+        (self.places.long as u64..=all).contains(&at).then_some(at)
     }
 }
 
 fn open(look: &Look<'_>) -> Result<(Field, Value), No> {
     let header = Header::of(&look.thing.start)
         .ok_or_else(|| look.wrong("has a header that nothing here understands"))?;
-    if header.bytes[344..].starts_with(b"ni1") {
+    let places = header.places;
+    if header.bytes[places.magic..].starts_with(b"ni") {
         return Err(look.wrong("says only what the scan is. Its numbers are in another file"));
     }
-    let many = header.whole(40);
+    let many = header.whole(places.shape, places.length);
     if !(1..=7).contains(&many) {
         return Err(look.wrong("says that it has a number of directions that cannot be"));
     }
     let mut shape = Vec::new();
     for axis in 1..=many as usize {
-        let long = u64::try_from(header.whole(40 + 2 * axis))
+        let long = u64::try_from(header.whole(places.shape + places.length * axis, places.length))
             .ok()
             .filter(|long| *long > 0);
         shape.push(long.ok_or_else(|| look.wrong("has a direction without any numbers"))?);
@@ -86,7 +177,7 @@ fn open(look: &Look<'_>) -> Result<(Field, Value), No> {
     if shape.len() < 2 {
         return Err(look.wrong("has numbers in only one direction"));
     }
-    let kind = match header.whole(70) {
+    let kind = match header.whole(places.kind, 2) {
         2 => Kind::U8,
         4 => Kind::I16,
         8 => Kind::I32,
@@ -104,23 +195,23 @@ fn open(look: &Look<'_>) -> Result<(Field, Value), No> {
             return Err(look.wrong(&why));
         }
     };
-    let at = header.part(108);
-    let is_there = at >= LONG as f64 && at <= look.thing.bytes as f64;
-    if !is_there {
-        return Err(look.wrong("says that its numbers begin where they cannot be"));
-    }
-    let (by, plus) = (header.part(112), header.part(116));
+    let at = header
+        .begin(look.thing.bytes)
+        .ok_or_else(|| look.wrong("says that its numbers begin where they cannot be"))?;
+    let (by, plus) = (header.part(places.scale, 0), header.part(places.scale, 1));
     // With nothing to multiply with, the numbers are as they stand there.
     let is_scaled = by != 0.0 && by.is_finite() && plus.is_finite() && (by, plus) != (1.0, 0.0);
+    // In the second version it has four bytes, and its highest ones are empty.
+    let unit = header.whole(places.unit, if places.long == FIRST.long { 1 } else { 4 });
     let more = json!({
         "sides": sides(&header, shape.len()),
-        "unit": match header.bytes[123] & 7 { 1 => Some("m"), 2 => Some("mm"), 3 => Some("µm"), _ => None },
-        "time_unit": match header.bytes[123] & 56 { 8 => Some("s"), 16 => Some("ms"), 24 => Some("µs"), _ => None },
+        "unit": match unit & 7 { 1 => Some("m"), 2 => Some("mm"), 3 => Some("µm"), _ => None },
+        "time_unit": match unit & 56 { 8 => Some("s"), 16 => Some("ms"), 24 => Some("µs"), _ => None },
     });
     let field = Field::new(
         look,
         Said {
-            at: at as u64,
+            at,
             kind,
             is_big: header.is_big,
             shape,
@@ -138,7 +229,7 @@ fn sides(header: &Header<'_>, many: usize) -> Vec<Value> {
     const BODY: [[&str; 2]; 3] = [["left", "right"], ["back", "front"], ["bottom", "top"]];
     let ways = ways(header);
     let side = |axis: usize| {
-        let step = header.part(76 + 4 * (axis + 1)).abs();
+        let step = header.part(header.places.steps, axis + 1).abs();
         let step = Some(step).filter(|step| step.is_finite() && *step > 0.0);
         let way = ways.and_then(|ways| ways.get(axis).copied());
         let (from, to) = way.map_or((None, None), |(body, is_back)| {
@@ -185,16 +276,22 @@ fn ways(header: &Header<'_>) -> Option<[(usize, bool); 3]> {
 /// For each direction of the body, how far each direction of the file goes there. A file can say
 /// it in two ways, or not at all.
 fn turned(header: &Header<'_>) -> Option<[[f64; 3]; 3]> {
-    if header.whole(254) > 0 {
-        let row = |at: usize| [header.part(at), header.part(at + 4), header.part(at + 8)];
-        return Some([row(280), row(296), row(312)]);
+    let places = header.places;
+    if header.whole(places.is_rows, places.code) > 0 {
+        // Each row has a fourth number, which says where the scan begins.
+        let row = |body: usize| [0, 1, 2].map(|axis| header.part(places.rows, body * 4 + axis));
+        return Some([0, 1, 2].map(row));
     }
-    if header.whole(252) <= 0 {
+    if header.whole(places.is_turn, places.code) <= 0 {
         return None;
     }
-    let (b, c, d) = (header.part(256), header.part(260), header.part(264));
+    let [b, c, d] = [0, 1, 2].map(|one| header.part(places.turn, one));
     let a = (1.0 - b * b - c * c - d * d).max(0.0).sqrt();
-    let last = if header.part(76) < 0.0 { -1.0 } else { 1.0 };
+    let last = if header.part(places.steps, 0) < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
     Some([
         [
             a * a + b * b - c * c - d * d,
@@ -368,5 +465,104 @@ mod tests {
         let ask =
             json!({ "is": "sum", "of": { "down": 1, "across": 0, "at": [0, 0, 0, 0, 0, 0, 0] } });
         super::super::testing::ask("a", &huge, ask).expect_err("more than a file can have");
+    }
+
+    /// The second version of the format, with longer numbers in other places.
+    fn second(shape: &[i64], is_big: bool, own: &[u8]) -> Vec<u8> {
+        let mut file = vec![0; 544];
+        let mut put = |at: usize, little: &[u8]| {
+            let place = &mut file[at..at + little.len()];
+            place.copy_from_slice(little);
+            if is_big {
+                place.reverse();
+            }
+        };
+        put(0, &540i32.to_le_bytes());
+        put(12, &4i16.to_le_bytes());
+        put(16, &(shape.len() as i64).to_le_bytes());
+        for (axis, long) in shape.iter().enumerate() {
+            put(24 + 8 * axis, &long.to_le_bytes());
+        }
+        for (axis, step) in [-1f64, 0.5, 0.25, 3.0].iter().enumerate() {
+            put(104 + 8 * axis, &step.to_le_bytes());
+        }
+        put(168, &544i64.to_le_bytes());
+        put(176, &2f64.to_le_bytes());
+        put(184, &(-10f64).to_le_bytes());
+        put(348, &1i32.to_le_bytes());
+        let turned = [-0.5, 0., 0., 0., 0., 0.25, 0., 0., 0., 0., 3., 0.];
+        for (at, one) in turned.iter().enumerate() {
+            put(400 + 8 * at, &f64::to_le_bytes(*one));
+        }
+        put(500, &10i32.to_le_bytes());
+        file[4..12].copy_from_slice(b"n+2\0\r\n\x1a\n");
+        file.extend(own);
+        file
+    }
+
+    #[test]
+    fn the_second_version_of_the_format_is_a_scan_too() {
+        for is_big in [false, true] {
+            let own: Vec<u8> = (0..24i16)
+                .flat_map(|one| match is_big {
+                    true => one.to_be_bytes(),
+                    false => one.to_le_bytes(),
+                })
+                .collect();
+            let file = second(&[2, 3, 4, 1], is_big, &own);
+            let about = seen("a.nii", &file);
+            assert_eq!(about["kind"], "scan");
+            let about = &about["about"];
+            assert_eq!(about["shape"], json!([2, 3, 4]));
+            assert_eq!(
+                (&about["unit"], &about["time_unit"]),
+                (&json!("mm"), &json!("s"))
+            );
+            assert_eq!(
+                about["sides"],
+                json!([
+                    { "step": 0.5, "from": "right", "to": "left" },
+                    { "step": 0.25, "from": "back", "to": "front" },
+                    { "step": 3.0, "from": "bottom", "to": "top" },
+                ])
+            );
+            let got = ask("a", &file, above(1)).expect("a slice");
+            assert_eq!(numbers(&got, "values"), [2., 4., 6., 8., 10., 12.]);
+        }
+        let mut turned = second(&[2, 2, 2], false, &[0; 16]);
+        // By half a turn around the way up, and its last direction the other way round.
+        turned[348] = 0;
+        turned[344] = 1;
+        turned[368..376].copy_from_slice(&1f64.to_le_bytes());
+        let sides = &seen("a", &turned)["about"]["sides"];
+        assert_eq!(
+            [0, 1, 2].map(|axis| sides[axis]["from"].clone()),
+            ["right", "front", "top"]
+        );
+    }
+
+    #[test]
+    fn a_broken_one_of_the_second_version_says_what_is_wrong() {
+        let wrong = |file: &[u8]| match ask("a", file, above(0)) {
+            Err(No::Wrong(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        let good = second(&[2, 2, 2], false, &[0; 16]);
+        assert!(wrong(&good[..500]).contains("nothing here understands"));
+        let mut apart = good.clone();
+        apart[4..8].copy_from_slice(b"ni2\0");
+        assert!(wrong(&apart).contains("in another file"));
+        for at in [-1, 0, 400, 5000, i64::MAX, i64::MIN] {
+            let mut file = good.clone();
+            file[168..176].copy_from_slice(&at.to_le_bytes());
+            assert!(wrong(&file).contains("cannot be"), "{at}");
+        }
+        for many in [0, 8, -1, i64::MAX] {
+            let mut file = good.clone();
+            file[16..24].copy_from_slice(&many.to_le_bytes());
+            assert!(wrong(&file).contains("a number of directions"), "{many}");
+        }
+        wrong(&second(&[i64::MAX; 7], false, &[0; 16]));
+        wrong(&second(&[2, i64::MIN], false, &[0; 16]));
     }
 }
