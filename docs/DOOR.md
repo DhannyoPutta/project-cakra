@@ -62,7 +62,7 @@ They come on the input too, because only the launcher may name a folder. One lin
 
 | Line | What it does |
 |---|---|
-| `place` | Says what a project would be called and where it would be, and makes nothing. Takes a `name`, `data`, or both. The folder is not there yet. |
+| `place` | Says what a project would be called and where it would be, and makes nothing. Takes a `name`, `data`, or both, and as `around` the folder that it should go into, else that is `Cakrawala` in the home folder. The folder of the project is not there yet. |
 | `new` | Makes the project and opens it as a tab. `data` is a file or a folder, and is copied. Without it the project is empty. `step` is the name of that data, and `left_out` says how many files of a folder stayed away: hidden ones, links, and names that not every system knows. |
 | `example` | `{name, folder?}` opens a copy of `cafe`, `restock` or `taxi`. |
 

@@ -30,6 +30,8 @@ pub struct Place {
     /// Without one, it is called as its data.
     name: Option<String>,
     data: Option<PathBuf>,
+    /// The folder that it goes into. Without one, that is `Cakrawala` in the home folder.
+    around: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,11 +71,11 @@ const EXAMPLES: &[(&str, Files)] = &[
 ];
 
 /// What a new project would be called and where it would be. Makes nothing.
-pub fn place(Place { name, data }: Place) -> Result<Value, String> {
+pub fn place(Place { name, data, around }: Place) -> Result<Value, String> {
     let named = name.filter(|name| !name.trim().is_empty());
     let of_data = || Some(data?.file_stem()?.to_string_lossy().into_owned());
     let name = named.or_else(of_data).unwrap_or_default();
-    let folder = free_folder(&name)?;
+    let folder = free_folder(&name, around)?;
     Ok(json!({ "name": name.trim(), "folder": shown(&folder) }))
 }
 
@@ -98,7 +100,7 @@ pub fn example(Example { name, folder }: Example, tabs: &Tabs) -> Result<Value, 
         .iter()
         .find(|(known, _)| *known == name)
         .ok_or("There is no such example")?;
-    let folder = folder.map_or_else(|| free_folder(name), Ok)?;
+    let folder = folder.map_or_else(|| free_folder(name, None), Ok)?;
     made(&folder, || {
         for (file, bytes) in *files {
             let path = folder.join(file);
@@ -255,10 +257,10 @@ fn step_of(data: &Path) -> String {
 }
 
 /// A folder that is not there yet.
-fn free_folder(name: &str) -> Result<PathBuf, String> {
-    let home = std::env::home_dir().filter(|home| home.is_absolute());
-    let around = home.ok_or("Could not find your home folder. Choose a folder yourself")?;
-    let around = around.join(AROUND);
+fn free_folder(name: &str, around: Option<PathBuf>) -> Result<PathBuf, String> {
+    let usual = || Some(std::env::home_dir()?.join(AROUND));
+    let around = around.or_else(usual).filter(|around| around.is_absolute());
+    let around = around.ok_or("Could not find your home folder. Choose a folder yourself")?;
     let own = folder_of(name);
     let names = (1..1000).map(|number| match number {
         1 => own.clone(),
