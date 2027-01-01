@@ -181,7 +181,7 @@ fn read(look: &Look<'_>, format: Format) -> Result<Value, No> {
             only,
         } => {
             all.one(look, of)?;
-            Ok(json!({ "hit": all.next(of, from, back, &only) }))
+            Ok(json!({ "hit": all.next(look, of, from, back, &only)? }))
         }
         Ask::Find { words, from } => Ok(json!({ "hit": all.find(look, &words, from)? })),
         Ask::One { .. } => Ok(Value::Null),
@@ -691,7 +691,14 @@ impl All {
         Ok(told)
     }
 
-    fn next(&self, of: u32, from: u64, back: bool, only: &Only) -> Value {
+    fn next(
+        &self,
+        look: &Look<'_>,
+        of: u32,
+        from: u64,
+        back: bool,
+        only: &Only,
+    ) -> Result<Value, No> {
         let marks = &self.marks[self.all[of as usize].marks.clone()];
         let at = marks.partition_point(|mark| u64::from(mark.from) < from);
         let same = self
@@ -707,7 +714,18 @@ impl All {
             true => marks[..at].iter().rev().find(counts),
             false => marks[at..].iter().find(counts),
         };
-        json!(next.map(|mark| json!({ "at": mark.at, "from": mark.from, "to": mark.to })))
+        next.map_or(Ok(Value::Null), |mark| self.whole(look, mark))
+    }
+
+    /// A mark with what its line says.
+    fn whole(&self, look: &Look<'_>, mark: &Mark) -> Result<Value, No> {
+        let (mut parts, mut line) = (Parts::of(look)?, Vec::new());
+        parts.read(
+            mark.at,
+            u64::from(mark.bytes).min(LONGEST as u64),
+            &mut line,
+        )?;
+        Ok(self.format.told(mark, without_end(&line)))
     }
 
     fn find(&self, look: &Look<'_>, wanted: &str, from: u64) -> Result<Value, No> {
@@ -716,7 +734,7 @@ impl All {
             return Ok(Value::Null);
         }
         look.may_read(look.thing.bytes.saturating_sub(from))?;
-        let mut hit = Value::Null;
+        let mut hit = None;
         each_line(look, from, LONGEST, &mut |row| {
             if row.text.is_empty() || self.format.is_about_file(row.text) {
                 return Ok(row.text != b"##FASTA");
@@ -736,14 +754,20 @@ impl All {
             if said.iter().any(has)
                 && let Some(found) = Found::of(self.format, row.text)
             {
-                hit = json!({
-                    "at": row.at, "next": row.at + row.bytes, "reference": words(found.sequence, 200),
-                    "from": found.from, "to": found.to,
-                });
+                hit = Some((row.at, row.at + row.bytes, words(found.sequence, 200)));
             }
-            Ok(hit.is_null())
+            Ok(hit.is_none())
         })?;
-        Ok(hit)
+        let Some((at, next, name)) = hit else {
+            return Ok(Value::Null);
+        };
+        let mut told = match self.marks.iter().find(|mark| mark.at == at) {
+            Some(mark) => self.whole(look, mark)?,
+            None => return Ok(Value::Null),
+        };
+        told["next"] = json!(next);
+        told["reference"] = json!(name);
+        Ok(told)
     }
 }
 
@@ -1142,6 +1166,9 @@ mod tests {
             (&find("abc1")["from"], &find("RS1")["from"], find("gone")),
             (&json!(19), &json!(9), Value::Null)
         );
+        let first = ask("a", VCF_FILE, json!({ "is": "next", "of": 0, "from": 0 })).expect("one");
+        assert_eq!(first["hit"]["was"], find("RS1")["was"]);
+        assert!(first["hit"]["kind"].is_u64(), "a hit says all that a mark says");
     }
 
     #[test]
