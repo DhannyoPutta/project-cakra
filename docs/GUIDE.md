@@ -2,6 +2,12 @@
 
 The [front page](../README.md) says what it is and how to set it up. This is everything that it can do.
 
+## Begin
+
+Without a project, the app offers three ways to begin. **Begin with a file** makes a project around a file of yours and shows it at once. **New project** asks for a name, and for data if you have some: a file, or a folder such as one with pictures. **Open a project** takes any folder that has a `cakrawala.toml`. Below them are three examples, which open as copies, so you can change everything in them. Later, the + beside the tabs does the same.
+
+New projects go into the folder `Cakrawala` in your home folder, or where you say. Your data is copied into the project, and the original stays as it is. Is there too much of it to copy? Begin without it, and write where it is into `cakrawala.toml`.
+
 ## In the terminal
 
 ```sh

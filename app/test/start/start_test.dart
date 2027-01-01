@@ -44,16 +44,18 @@ extension on WidgetTester {
 }
 
 void main() {
-  testWidgets('the first time there are three ways to begin and three examples', (tester) async {
-    final app = await tester.begin();
-    final said = allWords(tester);
-    for (final words in ['Begin with a file', 'New project', 'Open a project', 'Examples', 'Café', 'Restock', 'Taxi']) {
-      expect(said, contains(words));
-    }
-    expect(said, isNot(contains('Earlier')));
-    await see(tester, 'start first');
-    await app.close();
-  });
+  for (final theme in ['dark', 'light']) {
+    testWidgets('the first time there are three ways to begin and three examples, in $theme', (tester) async {
+      final app = await tester.begin(theme: theme);
+      final said = allWords(tester);
+      for (final words in ['Begin with a file', 'New project', 'Open a project', 'Examples', 'Café', 'Restock', 'Taxi']) {
+        expect(said, contains(words));
+      }
+      expect(said, isNot(contains('Earlier')));
+      await see(tester, 'start first $theme');
+      await app.close();
+    });
+  }
 
   for (final theme in ['dark', 'light']) {
     testWidgets('later the projects from before stand beside them, in $theme', (tester) async {
