@@ -176,6 +176,44 @@ app-windows:
     cp target/debug/cakrawala.exe "$duckdb" "$finished/"
     echo "the finished app is in $data\\cakra-win\\flutter-app\\src\\app\\build\\windows\\x64\\runner\\Release"
 
+# The download for Linux, in `target/release-linux`. Needs Docker. The first time takes a while, because it compiles DuckDB.
+release-linux: app-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+    shown=$(sed -n 's/^version: //p' app/pubspec.yaml)
+    if [ "$version" != "$shown" ]; then echo "the core is $version and the app is $shown" >&2; exit 1; fi
+    rust=$(rustc --print sysroot)
+    flutter=$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")
+    packages=${PUB_CACHE:-$HOME/.pub-cache}
+    finished="$PWD/target/release-linux"
+    cargo="$finished/home/.cargo"
+    mkdir -p "$finished/build" "$cargo/registry"
+    cargo fetch --locked
+    (cd app && flutter pub get --enforce-lockfile > /dev/null)
+    docker build --quiet --tag cakrawala-release app/linux/release > /dev/null
+    # Only these folders, and as the same user, so that nothing belongs to root afterwards.
+    inside() {
+        docker run --rm --init --user "$(id -u):$(id -g)" --cpus "${CPUS:-$(nproc)}" \
+            --env HOME="$finished/home" --env CARGO_HOME="$cargo" --env PUB_CACHE="$packages" \
+            --env CARGO_TARGET_DIR="$finished/build" --env FLUTTER_SUPPRESS_ANALYTICS=true --env DART_SUPPRESS_ANALYTICS=true \
+            --env PATH="$rust/bin:$flutter/bin:/usr/bin:/bin" \
+            --volume "$PWD:$PWD" --volume "$rust:$rust:ro" --volume "$flutter:$flutter" --volume "$packages:$packages" \
+            --volume "${CARGO_HOME:-$HOME/.cargo}/registry:$cargo/registry" \
+            --workdir "$PWD/${at:-}" cakrawala-release "$@"
+    }
+    inside cargo build --offline --locked --release -p cakrawala --features bundled
+    at=app inside flutter build linux --release --no-pub
+    name="cakrawala-$version-linux-x64"
+    rm -rf "${finished:?}/$name"
+    cp -R app/build/linux/x64/release/bundle "$finished/$name"
+    rm -f "$finished/$name/libduckdb.so"
+    cp "$finished/build/release/cakrawala" LICENSE NOTICE "$finished/$name/"
+    strip "$finished/$name/cakrawala"
+    python3 licences/collect.py "$finished/$name/LICENCES.txt"
+    tar -C "$finished" --owner 0 --group 0 --sort name -czf "$finished/$name.tar.gz" "$name"
+    (cd "$finished" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+
 # Compare DuckDB's byte counter with bytes a local server really sent.
 smoke-bytes:
     python3 spikes/00-bytes-smoke/run.py
