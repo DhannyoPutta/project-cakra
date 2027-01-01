@@ -195,3 +195,42 @@ fn a_table_and_a_folder_find_each_other() {
     let status = board.get("/api/at/1/steps/photos/named").status;
     assert_eq!(status, 404, "it is no table");
 }
+
+#[test]
+fn a_sound_is_told_and_read_in_windows() {
+    // 64 values of 8 bits at 8,000 in a second. From 0 to 127 such a value is below the middle.
+    let header = "RIFF\x64\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0";
+    let values: String = (0_u8..64).map(|at| char::from(at + 64)).collect();
+    let sound = format!("{header}data\x40\0\0\0{values}");
+    let demo = Demo::new(
+        "[nodes.sound]\ndata = \"one.wav\"\n",
+        &[("one.wav", &sound)],
+    );
+    let board = Board::start(&demo, true);
+    let said = ask(&board, "sound/thing");
+    assert_eq!(
+        (&said["kind"], &said["shape"]),
+        (&json!("wav"), &json!("strip"))
+    );
+    assert_eq!(said["about"]["long"], json!(0.008));
+    assert_eq!(said["about"]["notes"], json!([]));
+
+    let far =
+        json!({ "ask": { "is": "window", "channels": [0], "from": 0, "to": 0.008, "places": 4 } });
+    let far = send(&board, "sound/thing", &far);
+    // Four numbers with 32 bits each, as base64.
+    for side in ["low", "high"] {
+        let text = far["channels"][0][side].as_str().expect("numbers");
+        assert_eq!(text.len(), 24, "{side}");
+    }
+    let all = json!({ "ask": { "is": "stretch", "channels": [0], "from": 0, "to": 0.008 } });
+    let all = &send(&board, "sound/thing", &all)["channels"][0];
+    assert_eq!(
+        (&all["many"], &all["low"], &all["low_at"]),
+        (&json!(64), &json!(-0.5), &json!(0.0))
+    );
+    let wrong =
+        json!({ "ask": { "is": "window", "channels": [1], "from": 0, "to": 1, "places": 4 } });
+    let status = board.post("/api/at/1/steps/sound/thing", &wrong).status;
+    assert_eq!(status, 409);
+}
