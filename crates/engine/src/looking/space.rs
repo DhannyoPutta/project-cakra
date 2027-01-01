@@ -736,6 +736,9 @@ enum Ask {
         /// Not these groups of one of the ways.
         #[serde(default)]
         hide: Option<Hide>,
+        /// Only what belongs to no chain, for an app that draws the chains as `Chains` has them.
+        #[serde(default)]
+        beside: bool,
     },
     /// The path of each chain. All of it, however many atoms there are.
     Chains {
@@ -771,8 +774,9 @@ pub(super) fn read(
             model,
             within,
             hide,
+            beside,
         } => body
-            .part(most.min(MOST_DRAWN), model, within, hide)
+            .part(most.min(MOST_DRAWN), model, within, hide, beside)
             .ok_or_else(|| look.wrong("has no such part")),
         Ask::Chains { model } => body
             .paths(model)
@@ -1040,6 +1044,7 @@ impl Body {
         model: usize,
         within: Option<[[f32; 3]; 2]>,
         hide: Option<Hide>,
+        beside: bool,
     ) -> Option<Value> {
         let hidden = match &hide {
             Some(hide) => Some((&self.by.get(hide.by)?.of, &hide.groups)),
@@ -1061,7 +1066,9 @@ impl Body {
         };
         let at = |one: u32| self.points[one as usize];
         if self.faces.is_empty() {
-            let some = range.filter(|one| is_seen(*one) && is_within(self.points[*one]));
+            let is_asked = |one: usize| !beside || !self.is_in_chain(one);
+            let some =
+                range.filter(|one| is_asked(*one) && is_seen(*one) && is_within(self.points[*one]));
             let some: Vec<u32> = some.map(|one| one as u32).collect();
             let kept = thinned(&self.points, &some, most);
             let known = |one: u32| kept.binary_search(&one).ok().map(|one| one as u32);

@@ -1,6 +1,7 @@
 //! The chains of a molecule as lines through space: where each part of them is, and to which side it
 //! points. With that, an app can draw them as ribbons.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use serde_json::{Value, json};
@@ -12,34 +13,39 @@ use super::space::{Atom, Body, Chain, away, pack};
 const APART: f64 = 8.5;
 
 impl Body {
+    /// Whether an atom belongs to a part of a chain, and does not only lie beside it.
+    pub fn is_in_chain(&self, atom: usize) -> bool {
+        let Some(parts) = self.by.first().filter(|by| by.name == "part") else {
+            return false;
+        };
+        let group = &parts.groups[usize::from(parts.of[atom])];
+        !matches!(&group[..], "water" | "ligand")
+    }
+
     /// The chains of one model, part by part, without what only lies beside them.
     pub fn chains_in(&self, model: Range<usize>) -> Vec<Chain> {
         /// More parts than that have no place in a strip, and more chains none in a list.
         const MOST_PARTS: usize = 200_000;
-        const MOST_CHAINS: usize = 200;
+        const MOST_CHAINS: usize = 2000;
         let mut all: Vec<Chain> = Vec::new();
+        let mut places: HashMap<u16, usize> = HashMap::new();
         let (mut count, mut next) = (0, model.start);
         for own in self.atoms[model].chunk_by(Atom::is_beside) {
             let first = next;
             next += own.len();
-            let parts = &self.by[0];
-            let kind = &parts.groups[usize::from(parts.of[first])][..];
-            if matches!(kind, "water" | "ligand") || count == MOST_PARTS {
+            if !self.is_in_chain(first) || count == MOST_PARTS {
                 continue;
             }
             count += 1;
-            let name = self.chain_of(&own[0]);
-            let chain = match all.iter().position(|one| one.name == name) {
-                Some(chain) => &mut all[chain],
-                None if all.len() == MOST_CHAINS => continue,
-                None => {
-                    all.push(Chain {
-                        name: name.to_owned(),
-                        ..Chain::default()
-                    });
-                    let last = all.len() - 1;
-                    &mut all[last]
-                }
+            let place = *places.entry(own[0].chain).or_insert(all.len());
+            if place == all.len() && place < MOST_CHAINS {
+                all.push(Chain {
+                    name: self.chain_of(&own[0]).to_owned(),
+                    ..Chain::default()
+                });
+            }
+            let Some(chain) = all.get_mut(place) else {
+                continue;
             };
             let letter = letter_of(&own[0].residue).unwrap_or('X');
             chain.letters.push(letter);
@@ -54,7 +60,8 @@ impl Body {
             let middle = ["CA", "C4'", "C4*", "P"].into_iter().find_map(at);
             let middle = middle.unwrap_or(0);
             chain.first.push((first + middle) as u32);
-            let side = match kind {
+            let kind = &self.by[0].groups[usize::from(self.by[0].of[first])];
+            let side = match &kind[..] {
                 // To where it holds on to the other half of a pair.
                 "DNA or RNA" => {
                     at(if at("N9").is_some() { "N1" } else { "N3" }).map(|to| (middle, to))
@@ -227,6 +234,30 @@ mod tests {
         assert_eq!(whole(&second["chains"][0]["ids"]), [2]);
         let third = json!({ "is": "chains", "model": 2 });
         ask("a.pdb", file.as_bytes(), third).expect_err("only two");
+    }
+
+    #[test]
+    fn what_lies_beside_the_chains_can_come_alone() {
+        let mut file = line(1, "CA", "GLY", 'A', 1, [0.0; 3], 1.0);
+        file += &line(1, "ZN", "ZN", 'A', 2, [9.0; 3], 1.0);
+        file += &line(1, "CA", "GLY", 'B', 1, [0.0; 3], 1.0);
+        file += &line(1, "O", "HOH", 'B', 2, [9.0; 3], 1.0);
+        let part = json!({ "is": "part", "most": 100, "beside": true });
+        let part = ask("a.pdb", file.as_bytes(), part).expect("a part");
+        assert_eq!((whole(&part["ids"]), &part["all"]), (vec![1, 3], &json!(2)));
+    }
+
+    #[test]
+    fn very_many_chains_all_have_a_path() {
+        use std::fmt::Write;
+        // A shell of a virus has hundreds of them.
+        let mut file = "data_x\nloop_\n_atom_site.label_atom_id\n_atom_site.auth_comp_id\n_atom_site.auth_asym_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n".to_owned();
+        for one in 0..900 {
+            writeln!(file, "CA GLY C-{one} {one} 0 0").expect("room");
+        }
+        let said = ask("a.cif", file.as_bytes(), json!({ "is": "chains" })).expect("chains");
+        assert_eq!(said["chains"].as_array().map(Vec::len), Some(900));
+        assert_eq!(said["chains"][899]["name"], "C-899");
     }
 
     #[test]
