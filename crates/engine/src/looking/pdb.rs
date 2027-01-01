@@ -93,8 +93,10 @@ struct Reading {
     parts: By,
     chains: By,
     elements: By,
-    /// Names of the atoms of the part that is read now, because one can stand there twice.
-    part: (u8, i32, u8, [u8; 3]),
+    /// The part that is read now, which others can share a place with, and the names of its atoms,
+    /// because one can stand there twice.
+    part: (u8, i32, u8),
+    residue: [u8; 3],
     names: HashSet<[u8; 4]>,
     /// Where the model that is read now begins.
     model: usize,
@@ -115,7 +117,8 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         parts: By::new("part"),
         chains: By::new("chain"),
         elements: By::new("element"),
-        part: (0, 0, 0, [0; 3]),
+        part: (0, 0, 0),
+        residue: [0; 3],
         names: HashSet::new(),
         model: 0,
         words: String::new(),
@@ -207,13 +210,19 @@ impl Reading {
         // A number that is too large for its four places is written in another way. Then nobody
         // knows it.
         let number = whole(field(line, 23, 26)).unwrap_or(0);
-        let part = (chain, number, line[26], residue);
-        if part != self.part {
-            self.part = part;
+        let (letter, other) = (line[26], line[16]);
+        let part = (chain, number, letter);
+        if part != self.part || (residue != self.residue && other == b' ') {
+            (self.part, self.residue) = (part, residue);
             self.names.clear();
         }
+        // Another part can stand in the same place, and its lines can lie between those of this one.
+        if residue != self.residue {
+            self.gather.body.trouble.again += 1;
+            return true;
+        }
         // The same atom in another place.
-        if !self.names.insert(name) && line[16] != b' ' {
+        if !self.names.insert(name) && other != b' ' {
             self.gather.body.trouble.again += 1;
             return true;
         }
@@ -227,7 +236,7 @@ impl Reading {
             element,
             residue,
             number,
-            letter: line[26],
+            letter,
             chain,
             measure,
         };
@@ -879,6 +888,15 @@ pub(super) mod tests {
         )
     }
 
+    fn sum(file: &str) -> Value {
+        ask("a.pdb", file.as_bytes(), json!({ "is": "sum" })).expect("a sum")
+    }
+
+    fn bonds_of(file: &str, model: usize) -> Vec<u32> {
+        let part = json!({ "is": "part", "most": 100, "model": model });
+        numbers(&ask("a.pdb", file.as_bytes(), part).expect("a part")["bonds"])
+    }
+
     #[test]
     fn any_line_of_the_format_can_be_the_first() {
         let atom = raw(" N", ' ', "GLY", "1", [0.0; 3], "N");
@@ -898,5 +916,25 @@ pub(super) mod tests {
         let head = "HEADER    OXYGEN STORAGE                          05-APR-73   1MBN\n";
         let long = head.to_owned() + &"REMARK   1\n".repeat(40_000) + &atom;
         assert_eq!(seen("1mbn", long.as_bytes())["kind"], "pdb");
+    }
+
+    #[test]
+    fn of_two_parts_in_one_place_only_the_first_shows() {
+        let mut file = raw(" CA", ' ', "ALA", "21", [-3.0, 0.0, 0.0], "C");
+        for (at, name) in [" N", " CA", " C"].iter().enumerate() {
+            for (other, part, y) in [('A', "PRO", 0.0), ('B', "SER", 0.5)] {
+                let element = &name[1..2];
+                file += &raw(name, other, part, "22", [at as f64 * 1.4, y, 0.0], element);
+            }
+        }
+        // The next one has the same number by chance, and no letter for another place.
+        file += &raw(" CA", ' ', "GLY", "22", [9.0, 0.0, 0.0], "C");
+        let said = sum(&file);
+        assert_eq!(
+            (&said["chains"][0]["letters"], &said["points"]),
+            (&json!("APG"), &json!(5))
+        );
+        assert_eq!(said["trouble"]["again"], 3);
+        assert_eq!(bonds_of(&file, 0), [1, 2, 2, 3]);
     }
 }
