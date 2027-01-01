@@ -27,6 +27,15 @@ Future<void> clickOn(WidgetTester tester, SpaceLens lens, At at) async {
 }
 
 void main() {
+  testWidgets('it begins in the colours of what has several groups', (tester) async {
+    final made = Made('pdb', const [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], what: 'atoms', by: const {
+      'part': (['protein'], [0, 0, 0, 0]), 'chain': (['A', 'B'], [0, 0, 1, 1]),
+    });
+    final (board, lens) = await looking(tester, made);
+    expect(lens.tonesBy, 'chain');
+    await board.close();
+  });
+
   for (final theme in ['dark', 'light']) {
     testWidgets('a protein shows its parts, and how sure the model is along the chains ($theme)', (tester) async {
       final made = protein();

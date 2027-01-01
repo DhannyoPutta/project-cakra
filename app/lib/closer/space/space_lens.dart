@@ -153,7 +153,9 @@ class SpaceLens extends Lens {
 
   void _begin(Sum sum) {
     _sum = sum;
-    _tonesBy = sum.hasColours ? 'colours' : sum.by.isNotEmpty ? sum.by.first.name : sum.isAtoms || sum.faces > 0 ? 'one' : 'height';
+    // One colour for everything says nothing, as for a protein without any other part.
+    final by = sum.by.where((one) => one.groups.length > 1).firstOrNull ?? sum.by.firstOrNull;
+    _tonesBy = sum.hasColours ? 'colours' : by != null ? by.name : sum.isAtoms || sum.faces > 0 ? 'one' : 'height';
     _as = sum.points > 600 ? As.filled : As.balls;
     cutAxis = turning.up ?? 2;
   }
