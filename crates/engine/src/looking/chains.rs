@@ -109,6 +109,26 @@ impl Body {
         }
     }
 
+    /// Whole parts with an atom that is so near to this one, for an app that shows ribbons and no
+    /// atoms. Nothing, if there is no such atom.
+    pub fn around(&self, at: usize, near: f32) -> Option<Value> {
+        /// More of them would hide what one looks at.
+        const MOST: usize = 5000;
+        let (own, _) = (*self.points.get(at)?, self.atoms.get(at)?);
+        let mut models = self.all_models().into_iter();
+        let model = models.find(|model| model.contains(&at))?;
+        let is_near = |one: usize| away(own, self.points[one]) <= f64::from(near);
+        let (mut kept, mut next) = (Vec::new(), model.start);
+        for part in self.atoms[model].chunk_by(Atom::is_beside) {
+            let atoms = next..next + part.len();
+            next = atoms.end;
+            if kept.len() + part.len() <= MOST && atoms.clone().any(is_near) {
+                kept.extend(atoms.map(|one| one as u32));
+            }
+        }
+        Some(self.said_points(&kept, kept.len()))
+    }
+
     /// The chains of one model, ready to be drawn. Nothing, if there is no such model.
     pub fn paths(&self, model: usize) -> Option<Value> {
         let models = self.all_models();
@@ -245,6 +265,24 @@ mod tests {
         let part = json!({ "is": "part", "most": 100, "beside": true });
         let part = ask("a.pdb", file.as_bytes(), part).expect("a part");
         assert_eq!((whole(&part["ids"]), &part["all"]), (vec![1, 3], &json!(2)));
+    }
+
+    #[test]
+    fn parts_around_an_atom_come_whole() {
+        let mut file = String::new();
+        for (number, x) in [(1, 0.0), (2, 3.0), (3, 20.0)] {
+            file += &line(1, "CA", "GLY", 'A', number, [x, 0.0, 0.0], 1.0);
+            file += &line(1, "CB", "GLY", 'A', number, [x + 1.5, 0.0, 0.0], 1.0);
+        }
+        let around = |at, near| {
+            let ask_ = json!({ "is": "around", "at": at, "near": near });
+            ask("a.pdb", file.as_bytes(), ask_)
+        };
+        let some = around(0, 3.1).expect("atoms");
+        assert_eq!(whole(&some["ids"]), [0, 1, 2, 3]);
+        assert_eq!(whole(&some["bonds"]), [0, 1, 1, 2, 2, 3]);
+        assert_eq!(whole(&around(5, 0.0).expect("atoms")["ids"]), [4, 5]);
+        around(6, 3.0).expect_err("not there");
     }
 
     #[test]

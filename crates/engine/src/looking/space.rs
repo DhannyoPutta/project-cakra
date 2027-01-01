@@ -745,6 +745,8 @@ enum Ask {
         #[serde(default)]
         model: usize,
     },
+    /// All atoms of each part that has one so near to this atom.
+    Around { at: usize, near: f32 },
     /// One point, and what lies up to so far away from it.
     One { at: usize, near: f32 },
 }
@@ -781,6 +783,9 @@ pub(super) fn read(
         Ask::Chains { model } => body
             .paths(model)
             .ok_or_else(|| look.wrong("has no such model")),
+        Ask::Around { at, near } => body
+            .around(at, near)
+            .ok_or_else(|| look.wrong("has no such atom")),
         Ask::One { at, near } => body
             .one(at, near)
             .ok_or_else(|| look.wrong("has no such point")),
@@ -1071,17 +1076,7 @@ impl Body {
                 range.filter(|one| is_asked(*one) && is_seen(*one) && is_within(self.points[*one]));
             let some: Vec<u32> = some.map(|one| one as u32).collect();
             let kept = thinned(&self.points, &some, most);
-            let known = |one: u32| kept.binary_search(&one).ok().map(|one| one as u32);
-            let bonds = self.bonds.iter();
-            let bonds = bonds.filter_map(|[a, b]| Some([known(*a)?, known(*b)?]));
-            // With many points left out, a bond between two others means nothing.
-            let bonds = bonds.take(if kept.len() == some.len() {
-                usize::MAX
-            } else {
-                0
-            });
-            let bonds = pack(bonds, u32::to_le_bytes);
-            return Some(self.said(&kept, &kept, &[], some.len(), Some(bonds)));
+            return Some(self.said_points(&kept, some.len()));
         }
         // A large face can go through the box with all three corners outside. Some that only pass
         // close to it are taken too, which does no harm.
@@ -1103,6 +1098,17 @@ impl Body {
         let from: Vec<u32> = faces.iter().map(|(_, from)| *from).collect();
         kept.extend(thinned(&self.points, &alone, most / 4));
         Some(self.said(&kept, &from, &own, some.len(), None))
+    }
+
+    /// Points without faces, in their order, and how many there would be in all.
+    pub fn said_points(&self, kept: &[u32], all: usize) -> Value {
+        let known = |one: u32| kept.binary_search(&one).ok().map(|one| one as u32);
+        let bonds = self.bonds.iter();
+        let bonds = bonds.filter_map(|[a, b]| Some([known(*a)?, known(*b)?]));
+        // With many points left out, a bond between two others means nothing.
+        let most = if kept.len() == all { usize::MAX } else { 0 };
+        let bonds = pack(bonds.take(most), u32::to_le_bytes);
+        self.said(kept, kept, &[], all, Some(bonds))
     }
 
     /// `of` says which points or faces have the groups that are sent.
@@ -1529,6 +1535,7 @@ pub(super) mod tests {
             json!({ "is": "part", "most": usize::MAX, "within": [[0, 0, 0], [1, 1, 1]] }),
             json!({ "is": "one", "at": 1, "near": 1e30 }),
             json!({ "is": "chains" }),
+            json!({ "is": "around", "at": 1, "near": 1e30 }),
         ];
         let mut chance = 0x2545_f491_4f6c_dd1d;
         for (name, good) in files {
