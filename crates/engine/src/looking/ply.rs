@@ -387,7 +387,7 @@ fn rows(
         }
     }
     if element.name != b"vertex" {
-        return Ok(gather.body.faces.len() < MOST_FACES);
+        return Ok(!gather.may_thin);
     }
     if place.iter().any(|one| !one.is_finite()) {
         gather.body.trouble.lose(row);
@@ -428,8 +428,12 @@ fn corners(
         }
         if let (Some(first), Some(last)) = (first, last)
             && !is_lost
-            && gather.body.faces.len() < MOST_FACES
         {
+            // One face in the file can be many here.
+            if gather.body.faces.len() == MOST_FACES {
+                gather.without_faces();
+                return Ok(());
+            }
             gather.body.faces.push([first, last, corner]);
         }
         first = first.or(Some(corner));
@@ -604,5 +608,21 @@ mod tests {
             // The point, and the face that counts on it.
             assert_eq!(sum["trouble"]["lost"], 2, "{odd}");
         }
+    }
+
+    #[test]
+    fn faces_with_so_many_corners_that_they_do_not_fit_are_said() {
+        let corners = MOST_FACES + 3;
+        let mut file = b"ply\nformat binary_little_endian 1.0\nelement vertex 3\nproperty char x\nproperty char y\nproperty char z\n\
+            element face 1\nproperty list uint uchar vertex_indices\nend_header\n"
+            .to_vec();
+        file.extend([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+        file.extend((corners as u32).to_le_bytes());
+        file.extend((0..corners).map(|one| if one == 0 { 0 } else { 1 + (one % 2) as u8 }));
+        let sum = ask("a", &file, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["trouble"]["has_no_faces"], &sum["what"]),
+            (&json!(true), &json!("points"))
+        );
     }
 }
