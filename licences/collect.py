@@ -1,6 +1,8 @@
 """Writes the licences of everything inside the core: its packages, DuckDB with its parts, and Rust itself.
 
-    python3 licences/collect.py LICENCES.txt
+    python3 licences/collect.py LICENCES.txt [UV]
+
+`UV` is the folder with the source of the `uv` that lies next to the core. Its licences come last.
 
 It stops if something has no text. Then its text belongs into `licences/texts/`.
 What the app adds to that, such as Flutter, shows in the app itself (`app/lib/system/licences.dart`).
@@ -25,18 +27,18 @@ IN_DUCKDB = ["duckdb", "alp", "unicode"]
 LINE = "~" * 80
 
 
-def said(*command: str) -> str:
-    return subprocess.run(command, cwd=HERE.parent, check=True, capture_output=True, text=True).stdout
+def said(*command: str, at: Path = HERE.parent) -> str:
+    return subprocess.run(command, cwd=at, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
-def packages() -> list[dict]:
-    """What is compiled into the core on any of our systems. Tools that only build it are not in it."""
+def packages(at: Path, program: str, features: list[str]) -> list[dict]:
+    """What is compiled into a program on any of our systems. Tools that only build it are not in it."""
     inside = {}
     for system in SYSTEMS:
-        about = json.loads(said("cargo", "metadata", "--locked", "--format-version", "1", "--all-features", "--filter-platform", system))
+        about = json.loads(said("cargo", "metadata", "--locked", "--format-version", "1", *features, "--filter-platform", system, at=at))
         by_id = {one["id"]: one for one in about["packages"]}
         needs = {one["id"]: one["deps"] for one in about["resolve"]["nodes"]}
-        waiting = [one for one in about["workspace_members"] if by_id[one]["name"] == "cakrawala"]
+        waiting = [one for one in about["workspace_members"] if by_id[one]["name"] == program]
         seen = set(waiting)
         while waiting:
             for need in needs[waiting.pop()]:
@@ -57,10 +59,19 @@ def kept(name: str) -> list[str]:
     return [file.read_text(encoding="utf-8").strip()] if file.exists() else []
 
 
-def main(out: str) -> None:
+def of_uv(at: Path) -> list[tuple[str, list[str]]]:
+    """It is a program of its own, unchanged. Some parts want that people learn where their source is."""
+    parts = packages(at, "uv", [])
+    told = "\n".join(f"{one['name']} {one['version']}, {one['license']}: {one['repository'] or 'https://crates.io/crates/' + one['name']}" for one in parts)
+    about = f"uv is made by Astral and comes with Cakrawala unchanged, as a program of its own.\nIts source: https://github.com/astral-sh/uv\n\nWhat is in it, under which licence, and where the source of that is:\n\n{told}"
+    found = [("uv", [about, *texts_in(at)])]
+    return found + [(f"{one['name']} {one['version']} in uv", texts) for one in parts if (texts := texts_in(Path(one["manifest_path"]).parent))]
+
+
+def main(out: str, uv: str | None = None) -> None:
     found: list[tuple[str, list[str]]] = [("Cakrawala", [(HERE.parent / "LICENSE").read_text(encoding="utf-8").strip()])]
     duckdb = None
-    for one in packages():
+    for one in packages(HERE.parent, "cakrawala", ["--all-features"]):
         name, folder = one["name"], Path(one["manifest_path"]).parent
         family = ELSEWHERE.get(name) or next((of for start, of in FAMILIES.items() if name.startswith(start)), None)
         found.append((f"{name} {one['version']}", texts_in(folder) or (kept(family) if family else [])))
@@ -78,6 +89,9 @@ def main(out: str) -> None:
         sys.exit("the source of Rust's own library is missing: rustup component add rust-src")
     found.append(("the library of Rust", [one.read_text(encoding="utf-8").strip() for name in ("MIT", "Apache-2.0") if (one := rust / f"share/doc/rust/licenses/{name}.txt").exists()]))
     found += [(f"{one.name} in the library of Rust", texts_in(one)) for one in sorted(vendor.iterdir()) if texts_in(one)]
+
+    if uv:
+        found += of_uv(Path(uv))
 
     missing = [name for name, texts in found if not texts]
     if missing:
@@ -100,6 +114,6 @@ def main(out: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    main(sys.argv[1])
+    main(*sys.argv[1:])

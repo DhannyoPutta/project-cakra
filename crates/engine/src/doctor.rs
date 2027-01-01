@@ -1,6 +1,9 @@
 //! Checks that the tools the engine depends on are present and usable.
 
+use std::path::Path;
 use std::process::Command;
+
+use crate::program;
 
 pub struct Check {
     pub name: &'static str,
@@ -15,7 +18,7 @@ pub fn run() -> Vec<Check> {
         },
         Check {
             name: "uv",
-            result: command_version("uv"),
+            result: command_version(&program::find_anywhere("uv").unwrap_or_else(|| "uv".into())),
         },
     ]
 }
@@ -26,16 +29,14 @@ fn duckdb_version() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-fn command_version(program: &str) -> Result<String, String> {
+fn command_version(program: &Path) -> Result<String, String> {
+    let name = program.display();
     let output = Command::new(program)
         .arg("--version")
         .output()
-        .map_err(|e| format!("could not run `{program}`: {e}"))?;
+        .map_err(|e| format!("could not run `{name}`: {e}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "`{program} --version` exited with {}",
-            output.status
-        ));
+        return Err(format!("`{name} --version` exited with {}", output.status));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
@@ -52,7 +53,8 @@ mod tests {
 
     #[test]
     fn missing_program_is_reported_by_name() {
-        let error = command_version("cakrawala-no-such-program").expect_err("should be missing");
+        let error =
+            command_version(Path::new("cakrawala-no-such-program")).expect_err("should be missing");
         assert!(error.contains("cakrawala-no-such-program"));
     }
 }

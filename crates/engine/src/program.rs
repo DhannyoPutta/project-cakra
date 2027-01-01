@@ -154,7 +154,41 @@ pub fn find(folder: &Path, name: &str) -> Result<PathBuf, String> {
 /// Finds a program that will work outside the sandbox. It never comes from the
 /// project, not even if the user has the project's own programs switched on.
 pub(crate) fn find_outside(project: &Path, name: &str) -> Option<PathBuf> {
+    // The user's own one counts first.
     find_in(name, folders_outside(project, SEARCHED), project)
+        .or_else(|| find_beside(project, our_folder()?, name))
+}
+
+/// The same for what is never about a project.
+pub(crate) fn find_anywhere(name: &str) -> Option<PathBuf> {
+    let beside = || Some(our_folder()?.join(file_of(name))).filter(|path| path.is_file());
+    which::which(name).ok().or_else(beside)
+}
+
+/// A download of Cakrawala has `uv` next to our own program.
+fn find_beside(project: &Path, ours: &Path, name: &str) -> Option<PathBuf> {
+    let path = ours.join(file_of(name));
+    (path.is_file() && !is_inside(project, &path)).then_some(path)
+}
+
+fn file_of(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Where our program really is, also if it was started through a link.
+fn our_folder() -> Option<&'static Path> {
+    static OURS: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let find = || {
+        let program = std::env::current_exe().ok()?;
+        // Windows would give a kind of path that not every program understands.
+        let program = if cfg!(windows) {
+            program
+        } else {
+            program.canonicalize().ok()?
+        };
+        Some(program.parent()?.to_owned())
+    };
+    OURS.get_or_init(find).as_deref()
 }
 
 /// An empty list is not one with the current folder in it.
@@ -504,6 +538,28 @@ mod tests {
         let there = Some(folder.path().as_os_str().to_owned());
         assert!(find_in("tool", there, folder.path()).is_some());
         assert_eq!(find_in("tool", Some(OsString::new()), folder.path()), None);
+    }
+
+    #[test]
+    fn what_came_with_us_counts_unless_the_project_has_it() {
+        let folder = tempfile::tempdir().expect("folder");
+        let (ours, project) = (folder.path().join("ours"), folder.path().join("project"));
+        let theirs = project.join("bin");
+        let name = format!("uv{}", std::env::consts::EXE_SUFFIX);
+        for place in [&ours, &theirs] {
+            std::fs::create_dir_all(place).expect("create");
+        }
+        assert_eq!(find_beside(&project, &ours, "uv"), None);
+        for place in [&ours, &theirs] {
+            std::fs::write(place.join(&name), "").expect("write");
+        }
+        assert_eq!(find_beside(&project, &ours, "uv"), Some(ours.join(&name)));
+        // Somebody unpacked us into the project, or the project came with all of this.
+        assert_eq!(find_beside(&project, &theirs, "uv"), None);
+        // A folder is not a program.
+        std::fs::remove_file(ours.join(&name)).expect("remove");
+        std::fs::create_dir(ours.join(&name)).expect("create");
+        assert_eq!(find_beside(&project, &ours, "uv"), None);
     }
 
     #[test]

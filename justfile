@@ -176,6 +176,37 @@ app-windows:
     cp target/debug/cakrawala.exe "$duckdb" "$finished/"
     echo "the finished app is in $data\\cakra-win\\flutter-app\\src\\app\\build\\windows\\x64\\runner\\Release"
 
+# Python steps need `uv`, so a download has it. Exactly this one, because all tests ran with it.
+uv := "0.13.4"
+uv_sums := """
+2b428396f12572d4429cf210ca234dd599a33b3af0958a4d5ed569d63e3f344f  uv-x86_64-unknown-linux-gnu.tar.gz
+ccec7508a07d9933d7cb1261880633efcf1f30d6e6eddab21823f1dae6f23225  uv-x86_64-pc-windows-msvc.zip
+e0b1d4743ce64c55d9f0f4a444afa6b81125680070ee04e853fcd0f6c1ebf8f1  uv-aarch64-apple-darwin.tar.gz
+e1d874361b540ca2f1bc625d2a97b05bd38270437c935b1d6f01dff99c728b74  source.tar.gz
+"""
+
+# Puts `uv` for a system, and its source, which says all its licences, into `FOLDER/uv`.
+[private]
+with-uv file folder:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "{{ folder }}/uv"
+    cd "{{ folder }}/uv"
+    for one in "uv-{{ file }}" source.tar.gz; do
+        grep "  $one\$" > "$one.sum" <<< '{{ uv_sums }}'
+        sha256sum --check --status "$one.sum" 2> /dev/null || curl -fsSL -o "$one" "https://github.com/astral-sh/uv/releases/download/{{ uv }}/$one"
+        sha256sum --check --quiet "$one.sum"
+    done
+    rm -rf source
+    mkdir source
+    tar -xzf source.tar.gz -C source --strip-components 1
+    # It names another Rust, which is not needed to read what is in it.
+    rm -f source/rust-toolchain.toml
+    case "{{ file }}" in
+        *.zip) python3 -m zipfile -e "uv-{{ file }}" . ;;
+        *) tar -xzf "uv-{{ file }}" --strip-components 1 ;;
+    esac
+
 # The download for Linux, in `target/release-linux`. Needs Docker. The first time takes a while, because it compiles DuckDB.
 release-linux: app-tools
     #!/usr/bin/env bash
@@ -210,7 +241,9 @@ release-linux: app-tools
     rm -f "$finished/$name/libduckdb.so"
     cp "$finished/build/release/cakrawala" LICENSE NOTICE "$finished/$name/"
     strip "$finished/$name/cakrawala"
-    python3 licences/collect.py "$finished/$name/LICENCES.txt"
+    just with-uv x86_64-unknown-linux-gnu.tar.gz "$finished"
+    cp "$finished/uv/uv" "$finished/$name/"
+    python3 licences/collect.py "$finished/$name/LICENCES.txt" "$finished/uv/source"
     tar -C "$finished" --owner 0 --group 0 --sort name -czf "$finished/$name.tar.gz" "$name"
     (cd "$finished" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
 
