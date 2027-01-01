@@ -79,8 +79,13 @@ const LEAST_SHARE: f64 = 0.2;
 /// So many places that differ are listed.
 const MOST_DIFFER: usize = 20_000;
 
-/// A read without letters can claim any length. This is more than any machine reads.
+/// A read without letters can claim any length, and any read that so many are gone. This is more
+/// than any machine reads.
 const LONGEST_READ: u64 = 4 * 1024 * 1024;
+
+/// So many pieces of a sequence, each of so many places, are counted at a time.
+const MOST_OPEN: usize = 400;
+const PIECE: u32 = 4096;
 
 /// After so many steps, somebody has to say whether to go on.
 const MOST_STEPS: usize = 50_000_000;
@@ -245,13 +250,24 @@ impl<'a> Line<'a> {
         })
     }
 
+    /// On so many places it is, or says that a letter is gone. Without letters, a few bytes can claim
+    /// very many, and to go through them takes as long as reading them.
+    fn claims(&self) -> u64 {
+        let steps = self.steps().flatten();
+        let steps = steps.filter(|(sign, _)| is_read(*sign) || *sign == b'D');
+        steps.map(|(_, many)| u64::from(many)).sum()
+    }
+
     /// Which places it covers. Nothing if it does not fit to its letters or to any sequence.
     fn covers(&self) -> Option<Range<u32>> {
-        let (mut there, mut own) = (0_u64, 0_u64);
+        let (mut there, mut own, mut gone) = (0_u64, 0_u64, 0_u64);
         for step in self.steps() {
             let (sign, many) = step?;
             if has_place(sign) {
                 there += u64::from(many);
+            }
+            if sign == b'D' {
+                gone += u64::from(many);
             }
             if has_letters(sign) {
                 own += u64::from(many);
@@ -264,7 +280,8 @@ impl<'a> Line<'a> {
         let from = self.place.checked_sub(1)?;
         let to = u32::try_from(u64::from(from) + there).ok()?;
         // Nothing that is read is longer than this, and a claimed length costs time.
-        (is_right && there > 0).then_some(from..to)
+        let is_right = is_right && there > 0 && gone <= LONGEST_READ;
+        is_right.then_some(from..to)
     }
 }
 
@@ -356,7 +373,7 @@ impl All {
             is_in_order: true,
             has_more: false,
         };
-        let (mut bins, mut steps) = (0, 0);
+        let (mut bins, mut steps, mut claimed) = (0, 0, 0);
         each_line(look, 0, LONGEST, &mut |row| {
             if row.text.starts_with(b"@") {
                 all.head(row.text);
@@ -384,6 +401,10 @@ impl All {
             };
             all.count(&line);
             all.add_run(look, of, &covers, row.at, row.bytes)?;
+            if line.letters == b"*" && line.flag & flag::NOT_COUNTED == 0 {
+                claimed += line.claims() >> all.shift;
+                look.may_read(look.thing.bytes.saturating_add(claimed))?;
+            }
             all.add_bins(&line, of, &covers, &mut bins);
             steps += (covers.len() >> all.shift) + 1;
             if steps > MOST_STEPS {
@@ -670,6 +691,9 @@ impl All {
                 .covers()
                 .filter(|covers| covers.start < part.end && covers.end > part.start);
             if let Some(covers) = covers {
+                let claims = line.claims().min(part.len() as u64);
+                reading.read += claims.saturating_sub(line.letters.len() as u64);
+                reading.look.may_read(reading.read)?;
                 reading.look.go_on()?;
                 tell(Laid::of(&line, covers, begins));
             }
@@ -822,42 +846,133 @@ impl All {
         let one = &self.all[of as usize];
         let runs = &self.runs[one.runs.clone()];
         let mut reading = Reading::of(look)?;
+        let long = u32::try_from(one.long).unwrap_or(u32::MAX);
+        let mut open = Open::new(long);
         let mut found = Differs {
             of,
             places: Vec::new(),
             has_more: false,
         };
-        let long = u32::try_from(one.long).unwrap_or(u32::MAX);
+        // Mostly each read is read once. Only if they reach to very many places far away, those wait
+        // until everything before them is known.
         let mut from = 0;
         while from < long {
-            // Nobody looks at the parts where no read lies.
-            let at = runs.partition_point(|run| run.reach <= from);
-            let Some(next) = runs.get(at) else {
+            look.go_on()?;
+            let first = runs.partition_point(|run| run.reach <= from);
+            let Some(next) = runs.get(first) else {
                 break;
             };
-            from = from.max(next.from);
-            let to = from.saturating_add(MOST_NEAR as u32).min(long);
-            let (part, mut pile) = (from..to, vec![Spot::default(); (to - from) as usize]);
-            for run in self.runs_on(of, &part) {
+            open.begin(from.max(next.from));
+            for run in &runs[first..] {
+                if run.from >= open.end() {
+                    break;
+                }
+                if run.to <= from {
+                    continue;
+                }
+                // This run and all after it begin here or later.
+                open.tell_before(run.from, &mut found);
+                if found.has_more {
+                    return Ok(found);
+                }
+                let part = from..open.end();
                 self.each_laid(&mut reading, run, &part, &mut |read| {
-                    read.count(&part, &mut |place, what| {
-                        pile[(place - from) as usize].add(what);
-                    });
+                    let part = from..open.end();
+                    read.count(&part, &mut |place, what| open.add(place, what));
                 })?;
             }
-            for (place, spot) in part.zip(&pile) {
+            from = open.end();
+            open.tell_before(from, &mut found);
+        }
+        Ok(found)
+    }
+}
+
+/// What the reads say on the part of a sequence that is looked at, in pieces. A piece in which
+/// nothing lies takes no memory and no time.
+struct Open {
+    long: u32,
+    pieces: Vec<Option<Box<[Spot]>>>,
+    /// These are open now. What lies after them has to wait.
+    now: Range<usize>,
+    many: usize,
+}
+
+impl Open {
+    fn new(long: u32) -> Self {
+        let pieces = vec![None; long.div_ceil(PIECE) as usize];
+        Self {
+            long,
+            now: 0..pieces.len(),
+            pieces,
+            many: 0,
+        }
+    }
+
+    fn begin(&mut self, from: u32) {
+        self.now = (from / PIECE) as usize..self.pieces.len();
+    }
+
+    /// The first place that is not open any more.
+    fn end(&self) -> u32 {
+        let end = self.now.end as u64 * u64::from(PIECE);
+        u32::try_from(end).map_or(self.long, |end| end.min(self.long))
+    }
+
+    fn add(&mut self, place: u32, what: Count) {
+        let at = (place / PIECE) as usize;
+        if at < self.now.end && self.pieces[at].is_none() {
+            if self.many >= MOST_OPEN {
+                self.close_last();
+            }
+            if at < self.now.end {
+                self.pieces[at] = Some(vec![Spot::default(); PIECE as usize].into());
+                self.many += 1;
+            }
+        }
+        if at < self.now.end
+            && let Some(piece) = &mut self.pieces[at]
+        {
+            piece[(place % PIECE) as usize].add(what);
+        }
+    }
+
+    /// Makes room for one that comes before it.
+    fn close_last(&mut self) {
+        while self.now.end > self.now.start {
+            self.now.end -= 1;
+            if self.pieces[self.now.end].take().is_some() {
+                self.many -= 1;
+                break;
+            }
+        }
+    }
+
+    /// The places where many reads differ, in all pieces that end before this one.
+    fn tell_before(&mut self, place: u32, found: &mut Differs) {
+        let end = match place >= self.end() {
+            true => self.now.end,
+            false => (place / PIECE) as usize,
+        };
+        while self.now.start < end {
+            let at = self.now.start;
+            self.now.start += 1;
+            let Some(piece) = self.pieces[at].take() else {
+                continue;
+            };
+            self.many -= 1;
+            for (i, spot) in piece.iter().enumerate() {
                 let Some((most, all)) = spot.differs() else {
                     continue;
                 };
+                let place = at as u32 * PIECE + i as u32;
                 if found.places.len() >= MOST_DIFFER {
                     found.has_more = true;
-                    return Ok(found);
+                    return;
                 }
                 found.places.push((place, most, all));
             }
-            from = to;
         }
-        Ok(found)
     }
 }
 
@@ -1358,9 +1473,13 @@ fn find(look: &Look<'_>, wanted: &str, from: u64) -> Result<Value, No> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
     use super::super::letters::testing::survives;
     use super::super::testing::{ask, seen};
     use super::*;
+    use crate::things::Place;
+    use crate::things::tests::folder;
 
     /// The reference is `ACGTACGTACGTACGTACGT`. Places in the file count from 1.
     /// `b` has a C where the reference has a G at place 7, and `c` has no 8 and 9, and one more
@@ -1609,6 +1728,69 @@ mod tests {
         let differs = json!({ "is": "differs", "of": 0 });
         let differs = ask("a", content.as_bytes(), differs).expect("places");
         assert_eq!(differs["places"], json!([[18_001, 5, 5]]));
+    }
+
+    fn differs_of(content: &str, of: u32) -> Result<Value, No> {
+        let differs = json!({ "is": "differs", "of": of });
+        ask("a", content.as_bytes(), differs).map(|got| got["places"].clone())
+    }
+
+    #[test]
+    fn places_where_nothing_lies_take_no_time() {
+        let read = "r\t0\tc\t1\t60\t1M4294967293N1M\t*\t0\t0\tAC\t*\tMD:Z:0T0G\n";
+        let content = format!("@SQ\tSN:c\tLN:4294967295\n{read}{read}");
+        let begins = std::time::Instant::now();
+        let places = json!([[0, 2, 2], [4_294_967_294_u32, 2, 2]]);
+        assert_eq!(differs_of(&content, 0).expect("places"), places);
+        // It needs some milliseconds, and minutes if it looks everywhere.
+        assert!(begins.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn places_far_from_each_other_are_found_in_their_order() {
+        // Each two of them begin together and end at a place of their own, the last one first.
+        let many = 2 * MOST_OPEN as u32;
+        let mut content = "@SQ\tSN:c\tLN:400000000\n".to_owned();
+        for i in 0..many {
+            let far = (many - i) * 100_000;
+            let read = format!("r\t0\tc\t1\t60\t1M{far}N1M\t*\t0\t0\tAC\t*\tMD:Z:1G0\n");
+            content += &read.repeat(2);
+        }
+        let right: Vec<Value> = (1..=many).map(|i| json!([i * 100_000 + 1, 2, 2])).collect();
+        assert_eq!(differs_of(&content, 0).expect("places"), json!(right));
+    }
+
+    #[test]
+    fn what_is_read_again_or_only_claimed_counts_as_read() {
+        let read = "r\t0\tc\t1\t60\t20000X\t*\t0\t0\t*\t*\n";
+        let folder = folder(&[("a", read.as_bytes())]);
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
+        let (thing, stop) = (thing.expect("a file"), AtomicBool::new(false));
+        let look = Look {
+            thing: &thing,
+            ask: Value::Null,
+            knows: false,
+            stop: &stop,
+        };
+        let all = All::of(&look).expect("reads");
+        let read = |before: u64| {
+            let mut reading = Reading::of(&look).expect("a file");
+            reading.read = before;
+            all.each_laid(&mut reading, &all.runs[0], &(0..20_000), &mut |_| {})
+        };
+        let most = (1..).map(|i| i * 100_000_000);
+        let most = { most }.find(|bytes| look.may_read(*bytes).is_err());
+        let most = most.expect("something is too much");
+        assert!(read(most - 100_000_000).is_ok());
+        assert!(matches!(read(most - 10_000), Err(No::Heavy(_))));
+    }
+
+    #[test]
+    fn a_read_cannot_say_that_millions_of_letters_are_gone() {
+        let line = "r\t0\tc\t1\t60\t1M3999999998D1M\t*\t0\t0\tAC\t*\n";
+        let content = format!("{SMALL}{line}");
+        let sum = ask("a", content.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(sum["counts"]["broken"], 1);
     }
 
     #[test]
