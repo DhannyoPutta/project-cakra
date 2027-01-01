@@ -29,9 +29,20 @@ fn is(thing: &Thing) -> Is {
     if ["fa", "fasta", "fna", "faa", "ffn", "frn", "afa"].contains(&&thing.ending[..]) {
         return Is::Sure("its name says so, and it begins with a name after `>`");
     }
-    let mut lines = thing.start.trim_ascii_start().split(|byte| *byte == b'\n');
+    let lines = thing.start.trim_ascii_start().split(|byte| *byte == b'\n');
     let is_letter = |one: &u8| CLASS[usize::from(*one)] != Class::Odd as u8 && *one != b' ';
-    match lines.all(|line| line.starts_with(b">") || line.iter().all(is_letter)) {
+    let (mut has_letters, mut is_sure) = (false, true);
+    for line in lines {
+        match line.strip_prefix(b">") {
+            // A quote goes on with a space or with one more of them.
+            Some(name) => is_sure &= !name.starts_with(b" ") && !name.starts_with(b">"),
+            None => {
+                is_sure &= line.iter().all(is_letter);
+                has_letters |= !line.trim_ascii().is_empty();
+            }
+        }
+    }
+    match is_sure && has_letters {
         true => Is::Sure("a name after `>`, and then letters"),
         false => Is::Maybe,
     }
@@ -923,6 +934,20 @@ mod tests {
         assert_eq!(seen("a.fa", SMALL)["shape"], "letters");
         assert_eq!(is("reads", b">a\nACGT"), "fasta");
         assert_eq!(is("mail.txt", b"> you said:\nGood morning, all\n"), "lines");
+        for quote in [
+            "> you said:\n> Good morning, all\n> 1 + 1 = 2\n",
+            "> Yes\nNo\n",
+            ">>> x = 1\n>>> print(x)\n",
+            ">>> x\nx\n",
+            "> only one quoted line, really.\n",
+            ">one line",
+            ">\n\n",
+        ] {
+            assert_eq!(is("mail.txt", quote.as_bytes()), "lines", "{quote}");
+            let can = seen("mail.txt", quote.as_bytes())["can"].to_string();
+            assert!(can.contains("fasta"), "somebody can still say so");
+        }
+        assert_eq!(is("a.fa", b"> chr1\nACGT\n"), "fasta", "its name says so");
         assert_eq!(is("a.fa", b">a\nAC\0GT"), "bytes");
         let long = [b">a\n".to_vec(), vec![b'A'; 9000]].concat();
         assert_eq!(is("long", &long), "fasta");
