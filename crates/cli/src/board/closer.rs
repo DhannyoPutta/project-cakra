@@ -214,8 +214,9 @@ pub fn files_named(
     Ok(json!(folders))
 }
 
-/// So many files are looked at to find those that belong together, and so many are told.
-const MOST_LOOKED_AT: usize = 400;
+/// So many files of a folder are looked at to find those that belong together. A large folder has
+/// mostly files of one kind. So many are told.
+const MOST_LOOKED_AT: usize = 50;
 const MOST_BESIDE: usize = 40;
 
 /// The files of other steps that one moves through like this one, the nearest steps first. So the
@@ -229,7 +230,7 @@ pub fn beside(scene: Scene<'_>, step: &str, which: &Which, stop: &AtomicBool) ->
     let Some(project) = project else {
         return Ok(json!([]));
     };
-    let (mut files, mut looked_at) = (Vec::new(), 0);
+    let mut files = Vec::new();
     let its_own = step;
     for one in near(project, step, |kind| !kind.is_table()) {
         let Near { step, result, .. } = one;
@@ -249,11 +250,10 @@ pub fn beside(scene: Scene<'_>, step: &str, which: &Which, stop: &AtomicBool) ->
                 Err(_) => continue,
             },
         };
-        for name in names {
-            if files.len() >= MOST_BESIDE || looked_at >= MOST_LOOKED_AT || stop.load(SeqCst) {
+        for name in names.into_iter().take(MOST_LOOKED_AT) {
+            if files.len() >= MOST_BESIDE || stop.load(SeqCst) {
                 return Ok(json!(files));
             }
-            looked_at += 1;
             let Ok(thing) = Thing::open(&place, name.as_deref(), step) else {
                 continue;
             };

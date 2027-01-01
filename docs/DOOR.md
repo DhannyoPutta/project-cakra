@@ -140,7 +140,7 @@ All of these begin with `/api/at/{at}`. The names of the shapes are those in the
 | `GET /steps/{step}/told` | `?result=&past=`. The tables of the project with a column that names its files, such as their labels, the nearest ones first: `[{step, result, file, columns: [{name, type, is_number}]}]`. |
 | `POST /steps/{step}/told` | `{result?, past?, from: {step, result?}, file, columns, knows?}`: what such a table says. `{things, columns, rows, lost, again, has_more}`: `things` are places in the list of files, and each column has `numbers`, or `words` and which of them each file has in `at`. `lost` rows name no file, and `again` ones name a file for the second time. |
 | `GET /steps/{step}/named` | `?result=&past=`. The other way round, for a table: the folders with the files that one of its columns names, such as the pictures of the wrong guesses: `[{step, result, file}]`. |
-| `GET /steps/{step}/beside` | `?result=&name=&past=`. The files of other steps that one moves through like this one, the nearest steps first, such as the genes and the reads for a genome: `[{step, result, name, kind, bytes}]`. At most 40. |
+| `GET /steps/{step}/beside` | `?result=&name=&past=`. The files of other steps that one moves through like this one, the nearest steps first, such as the genes and the reads for a genome: `[{step, result, name, kind, bytes}]`. At most 40, and only the first 50 files of a folder are looked at. |
 | `GET /steps/{step}/file` | `?result=&past=`. A result as a file. |
 | `GET /steps/{step}/style` | How a chart looks, if a step says it. |
 | `GET /steps/{step}/section` | What the project file says about it: `file`, `line`, `text`. Also while it has mistakes. |

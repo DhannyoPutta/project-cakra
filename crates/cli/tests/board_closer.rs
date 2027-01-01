@@ -275,3 +275,28 @@ fn files_that_belong_together_are_found_in_all_steps() {
     let log = ask(&board, "log/beside");
     assert_eq!(log[0]["name"], "read me.txt");
 }
+
+/// A large folder of something else comes before the genes, in the order of the names.
+#[test]
+fn a_large_folder_does_not_hide_the_files_that_come_after_it() {
+    let demo = Demo::new(
+        "[nodes.genome]\ndata = \"genome.fa\"\n\
+         [nodes.many]\ndata = \"many\"\n\
+         [nodes.regions]\ndata = \"genes.gff\"\n",
+        &[
+            (
+                "genes.gff",
+                "##gff-version 3\nchr1\tx\tgene\t2\t4\t.\t+\t.\tID=a\n",
+            ),
+            ("genome.fa", ">chr1\nGATTACA\n"),
+        ],
+    );
+    for i in 0..500 {
+        demo.write(&format!("many/{i}.txt"), "text");
+    }
+    let board = Board::start(&demo, true);
+    let found = ask(&board, "genome/beside");
+    let steps = found.as_array().expect("files").iter();
+    let steps: Vec<_> = steps.map(|one| &one["step"]).collect();
+    assert_eq!(steps, ["regions"]);
+}
