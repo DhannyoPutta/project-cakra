@@ -23,7 +23,7 @@ pub(super) struct Cells {
 }
 
 /// How the numbers of a channel become cells. None has numbers from before and after a gap in it,
-/// because a block never has, unless the blocks are so short that several have to share a cell.
+/// because a block never has. Only if there are very many short blocks, several share a cell.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct How {
     /// So many numbers of the channel are in a block.
@@ -33,10 +33,11 @@ pub(super) struct How {
 }
 
 impl How {
-    fn new(channel: &Channel, few: u64) -> Self {
+    fn new(channel: &Channel, few: u64, has_gaps: bool) -> Self {
         let per = channel.per.max(1);
         let long = match per >= few {
             true => few,
+            false if has_gaps => (few / FEW).max(1).saturating_mul(per),
             false => few / per * per,
         };
         Self { per, long }
@@ -86,12 +87,12 @@ impl Cells {
         ends
     }
 
-    /// The number in the middle of the cell that is loudest there.
-    pub fn loudest(&self, from: u64, to: u64, whole: (u64, u64)) -> Option<u64> {
+    /// The number in the middle of the cell that is loudest there, and how loud it is.
+    pub fn loudest(&self, from: u64, to: u64, whole: (u64, u64)) -> Option<(u64, f32)> {
         let size = |cell: &[f32; 2]| cell[0].abs().max(cell[1].abs());
         let cells = self.some(from, to, whole).iter().enumerate();
         let cells = cells.filter(|(_, cell)| !cell[0].is_nan());
-        let (at, _) = cells.max_by(|one, other| size(one.1).total_cmp(&size(other.1)))?;
+        let (at, loudest) = cells.max_by(|one, other| size(one.1).total_cmp(&size(other.1)))?;
         let cell = self.round(from, whole) + at as u64;
         let first = match self.how.long <= self.how.per {
             true => {
@@ -100,7 +101,7 @@ impl Cells {
             }
             false => cell * self.how.long,
         };
-        Some(first + self.how.long / 2)
+        Some((first + self.how.long / 2, size(loudest)))
     }
 
     /// The cell that begins nearest to a number.
@@ -133,9 +134,13 @@ fn add(ends: &mut Option<(f32, f32)>, [low, high]: &[f32; 2]) {
 /// How each channel is put together, so that all of it takes not too much memory.
 pub(super) fn plan(strip: &Strip) -> Vec<How> {
     let blocks = strip.blocks();
+    let has_gaps = strip.runs.len() > 1;
     let mut few = FEW;
     loop {
-        let all = strip.channels.iter().map(|one| How::new(one, few));
+        let all = strip
+            .channels
+            .iter()
+            .map(|one| How::new(one, few, has_gaps));
         let all: Vec<How> = all.collect();
         let pairs = all.iter().map(|one| one.many(blocks));
         let pairs = pairs.fold(0, u64::saturating_add);

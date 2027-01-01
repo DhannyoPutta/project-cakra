@@ -770,7 +770,8 @@ fn a_very_large_file_asks_first_and_shows_its_start() {
         .write(true)
         .open(path)
         .expect("a file");
-    let bytes = 3_000_000_000u64;
+    // More than the 32 bits of a length can say.
+    let bytes = 5_000_000_000u64;
     file.set_len(bytes).expect("a long file");
     let thing =
         Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "a").expect("a file");
@@ -809,6 +810,152 @@ fn a_very_large_file_asks_first_and_shows_its_start() {
         ask(long).expect_err("a lot"),
         No::Heavy((bytes - 44) / 2 * 2)
     );
+}
+
+#[test]
+fn a_sound_that_lost_its_last_bit_is_not_said_to_be_all_there() {
+    let file = wav(1, 8000, &[5; 1000]);
+    let about = seen("a", &file[..file.len() - 2]);
+    let note = about["about"]["notes"][0].as_str().expect("a note");
+    assert!(note.contains("only more than 99% of"), "{note}");
+}
+
+#[test]
+fn a_file_with_nothing_but_notes_shows_them() {
+    let notes = said(&[
+        "+0\x14\x14\0+0\x1530\x14sleep\x14\0",
+        "+30\x1560\x14awake\x14\0",
+    ]);
+    let own = seen("a", &edf("EDF+C", "0", "2", &[notes]))["about"].clone();
+    assert_eq!(
+        (&own["long"], &own["has_time"]),
+        (&json!(90.0), &json!(true))
+    );
+    assert_eq!(own["marks"]["kinds"], json!(["sleep", "awake"]));
+    assert_eq!(own["marks"]["at"], json!([0.0, 30.0]));
+    assert_eq!(own["channels"], json!([]));
+    assert_eq!(own["gaps"], json!([]));
+    assert_eq!(
+        own["notes"],
+        json!(["It has notes, and nothing that was measured."])
+    );
+    // With values that have no time, nobody knows where a note belongs.
+    let records: [&[i16]; 2] = [&[1, 2], &[3, 4]];
+    let notes = said(&["+0\x14\x14\0+0\x14sleep\x14\0", "+1\x14\x14\0"]);
+    let file = edf("EDF+C", "0", "2", &[measured("a", "V", &records), notes]);
+    let own = seen("a", &file)["about"].clone();
+    assert_eq!(own["has_time"], false);
+    let note = own["notes"][0].as_str().expect("a note");
+    assert!(note.contains("its notes do not show"), "{note}");
+}
+
+#[test]
+fn a_record_that_begins_a_little_early_does_not_lose_the_gaps() {
+    let values: Vec<i16> = (0..5000).collect();
+    let records = [&values[..]; 4];
+    let gaps = |times: [&str; 4]| {
+        let times = times.map(|time| format!("+{time}\x14\x14\0"));
+        let times: Vec<&str> = times.iter().map(String::as_str).collect();
+        let file = edf(
+            "EDF+D",
+            "1",
+            "4",
+            &[measured("a", "V", &records), said(&times)],
+        );
+        let own = seen("a", &file)["about"].clone();
+        (
+            own["gaps"].clone(),
+            own["notes"].as_array().map_or(0, Vec::len),
+        )
+    };
+    let (found, notes) = gaps(["0", "0.99", "7200", "7201.0003"]);
+    assert_eq!((found, notes), (json!([[2.0, 7200.0]]), 0));
+    // This one really goes back.
+    let (found, notes) = gaps(["0", "1", "0.5", "7200"]);
+    assert_eq!((found, notes), (json!([]), 1));
+}
+
+#[test]
+fn a_slow_channel_keeps_its_peak_on_its_side_of_a_gap() {
+    // One value in each second, and a pause after 1,000 of them.
+    let mut values = vec![[1i16]; 40_000];
+    values[999] = [900];
+    let times: Vec<String> = (0..values.len())
+        .map(|at| format!("+{}\x14\x14\0", if at < 1000 { at } else { at + 100_000 }))
+        .collect();
+    let records: Vec<&[i16]> = values.iter().map(|one| &one[..]).collect();
+    let times: Vec<&str> = times.iter().map(String::as_str).collect();
+    let file = edf(
+        "EDF+D",
+        "1",
+        "-1",
+        &[measured("a", "V", &records), said(&times)],
+    );
+    let folder = folder(&[("a", &file)]);
+    let thing =
+        Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "a").expect("a file");
+    let stop = AtomicBool::new(false);
+    let look = look(&thing, &stop);
+    let strip = edf::make(&look).expect("a strip");
+    summary::of(&look, &strip).expect("a summary");
+    let got = window::read(&look, &strip, &[0], 0.0, strip.long(), 140).expect("a window");
+    let high = unpacked(&got["channels"][0]["high"]);
+    assert!(high[0] > 89.0, "{}", high[0]);
+    let after = high[1..].iter().copied().fold(0.0, f32::max);
+    assert!(after < 1.0, "{after} after the gap");
+}
+
+/// The strength of each row and place.
+fn strengths(got: &Value) -> Vec<Vec<u8>> {
+    let all = STANDARD.decode(got["strong"].as_str().expect("bytes"));
+    let places = got["places"].as_u64().expect("places") as usize;
+    all.expect("base64")
+        .chunks(places)
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+#[test]
+fn what_stays_the_same_has_no_pitch_at_its_ends_either() {
+    let records = [&[500i16; 250][..]; 8];
+    let file = edf("", "1", "8", &[measured("a", "V", &records)]);
+    let wanted =
+        json!({ "is": "pitches", "channel": 0, "from": 0, "to": 8, "places": 40, "rows": 32 });
+    let got = strengths(&ask("a", &file, wanted).expect("pitches"));
+    let most = got.iter().flatten().max();
+    assert!(most < Some(&40), "{most:?}");
+}
+
+#[test]
+fn pitches_of_a_short_part_between_long_gaps_show() {
+    // The quiet part comes first in its place, and the loud one between two of the moments that are looked at.
+    let quiet: Vec<i16> = (0..250).map(|at| at % 2).collect();
+    let loud: Vec<i16> = (0..250)
+        .map(|at| if at % 10 < 5 { 900 } else { -900 })
+        .collect();
+    let records = [&quiet[..], &loud[..], &quiet[..]];
+    let notes = said(&["+0\x14\x14\0", "+70\x14\x14\0", "+9999\x14\x14\0"]);
+    let file = edf("EDF+D", "1", "3", &[measured("a", "V", &records), notes]);
+    let wanted =
+        json!({ "is": "pitches", "channel": 0, "from": 0, "to": 10000, "places": 200, "rows": 32 });
+    let got = strengths(&ask("a", &file, wanted).expect("pitches"));
+    let most = |place: usize| got.iter().map(|row| row[place]).max().expect("rows");
+    assert!(
+        most(0) > 0 && most(1) > 220 && most(199) > 0,
+        "{} {} {}",
+        most(0),
+        most(1),
+        most(199)
+    );
+    assert_eq!(most(50), 0);
+    // A channel that does not say what its numbers mean has no loudness, but it has a time.
+    let mut plain = measured("a", "V", &records);
+    plain.real = [0.0, 0.0];
+    let file = edf("", "1", "3", &[plain]);
+    let wanted =
+        json!({ "is": "pitches", "channel": 0, "from": 0, "to": 3, "places": 9, "rows": 9 });
+    let trouble = format!("{:?}", ask("a", &file, wanted).expect_err("no pitches"));
+    assert!(trouble.contains("no scale"), "{trouble}");
 }
 
 #[test]

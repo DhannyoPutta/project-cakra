@@ -5,7 +5,9 @@
 use std::io::{Read, Seek, SeekFrom};
 
 use super::number::{Kind, Number};
-use super::{Channel, Look, MOST_CHANNELS, Marks, No, Region, Run, Strip, about, read, short};
+use super::{
+    Channel, Look, MOST_CHANNELS, Marks, No, PIECE, Region, Run, Strip, about, read, short,
+};
 use crate::looking::{Is, Reader, Shape};
 use crate::things::Thing;
 
@@ -29,8 +31,12 @@ const HEAD: usize = 256;
 /// A record has a second or so. One larger than this is none.
 const LARGEST: usize = 64 * 1024 * 1024;
 
-/// The notes of so many records are read.
+/// The notes of so many records are read, and not more bytes of them than this.
 const MOST_RECORDS: u64 = 1_000_000;
+const MOST_NOTES: u64 = 256 * 1024 * 1024;
+
+/// Nobody writes down more exactly than this when a record begins, in seconds.
+const NEAR: f64 = 0.001;
 
 fn is_edf(thing: &Thing) -> bool {
     let start = &thing.start;
@@ -164,10 +170,10 @@ pub(super) fn make(look: &Look<'_>) -> Result<Strip, No> {
         None => notes.push("This recording was not finished, so its start does not say how long it is. You see all that is there.".to_owned()),
     }
     let every = number_in(cell(244, 8)).filter(|every| *every > 0.0);
-    let has_time = every.is_some();
+    let mut has_time = every.is_some();
     // Without a time, a place is the number of a value of the channel that has most of them.
     let most = channels.iter().map(|one| one.per).max().unwrap_or(1).max(1);
-    let every = every.unwrap_or(most as f64);
+    let mut every = every.unwrap_or(most as f64);
 
     let mut runs = vec![Run {
         at: 0.0,
@@ -175,17 +181,32 @@ pub(super) fn make(look: &Look<'_>) -> Result<Strip, No> {
         many: blocks,
     }];
     let mut marks = Marks::default();
-    if !said.is_empty() && has_time {
+    if !said.is_empty() && !has_time && !channels.is_empty() {
+        notes.push(
+            "It does not say how long its records take, so its notes do not show.".to_owned(),
+        );
+    } else if !said.is_empty() {
         let place = Place {
             from,
             block,
             blocks,
             every,
-            near: every / most as f64,
+            near: (every / most as f64).max(NEAR),
         };
         let known = Notes::read(look, &place, &said)?;
         marks = known.marks;
-        if is_broken_up {
+        if channels.is_empty() {
+            // Each note has its own time, so the last one says how long all of it is.
+            let last = marks
+                .all
+                .iter()
+                .map(|one| one.1 + one.2)
+                .fold(0.0, f64::max);
+            let measured = if has_time { every * blocks as f64 } else { 0.0 };
+            every = last.max(measured) / blocks.max(1) as f64;
+            has_time = true;
+            notes.push("It has notes, and nothing that was measured.".to_owned());
+        } else if is_broken_up {
             if known.is_mixed_up {
                 notes.push(
                     "The times of its records do not go forward, so they show one after the other."
@@ -255,6 +276,8 @@ struct Notes {
     runs: Vec<Run>,
     /// So many records were read.
     records: u64,
+    /// When the last one begins.
+    last: Option<f64>,
     is_mixed_up: bool,
 }
 
@@ -267,8 +290,12 @@ impl Notes {
         let mut file = look.thing.file()?;
         let mut start = None;
         let mut bytes = Vec::new();
-        for record in 0..place.blocks.min(MOST_RECORDS) {
-            if record % 1024 == 0 {
+        let each: u64 = said.iter().map(|own| own.len() as u64).sum();
+        let most = (MOST_NOTES / each.max(1)).clamp(1, MOST_RECORDS);
+        // Looking whether somebody still waits takes no time beside so many bytes.
+        let rest = (PIECE as u64 / each.max(1)).clamp(1, 1024);
+        for record in 0..place.blocks.min(most) {
+            if record % rest == 0 {
                 look.go_on()?;
             }
             let mut when = None;
@@ -304,10 +331,12 @@ impl Notes {
             .last()
             .map_or(0.0, |run| run.at + run.many as f64 * place.every);
         let when = when.unwrap_or(end);
+        // Times are rounded, so a record can begin a little before the one before it ended.
+        self.is_mixed_up |= self.last.is_some_and(|last| when <= last) || end - when > place.every;
+        self.last = Some(when);
         match self.runs.last_mut() {
-            Some(run) if (when - end).abs() < place.near => run.many += 1,
+            Some(run) if when - end < place.near => run.many += 1,
             _ => {
-                self.is_mixed_up |= when < end;
                 self.runs.push(Run {
                     at: when.max(end),
                     first: record,

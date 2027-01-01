@@ -65,10 +65,12 @@ fn chunks(look: &Look<'_>) -> Result<Chunks, No> {
         let rest = all.saturating_sub(from);
         let mut claimed = u64::from(claimed);
         if name == b"data" {
+            let is_open = claimed == u64::from(u32::MAX) && long.is_none();
             if claimed == u64::from(u32::MAX) {
                 claimed = long.unwrap_or(claimed);
             }
             let is_told = match claimed {
+                _ if is_open => false,
                 0 => {
                     rest == 0
                         || look
@@ -196,6 +198,7 @@ pub(super) fn make(look: &Look<'_>) -> Result<Strip, No> {
 fn share_words(share: f64) -> String {
     match share {
         ..1.0 => "less than 1%".to_owned(),
+        99.5.. => "more than 99%".to_owned(),
         _ => format!("{share:.0}%"),
     }
 }

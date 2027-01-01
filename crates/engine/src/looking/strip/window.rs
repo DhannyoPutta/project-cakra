@@ -280,29 +280,20 @@ pub(super) fn at(look: &Look<'_>, strip: &Strip, wanted: &[usize], at: f64) -> R
             let (first, last) = whole(channel, run);
             let own = ((at - run.at) / strip.between(channel)).round() as u64;
             let number = (first + own).min(last - 1);
-            let block = number / channel.per;
-            tape.blocks(
-                &strip.regions[channel.region],
-                block,
-                block + 1,
-                &mut |first, bytes| {
-                    strip.pieces(
-                        channel,
-                        first,
-                        bytes,
-                        number,
-                        number + 1,
-                        &mut |_, piece| {
-                            channel.number.each(piece, piece.len(), &mut |some| {
-                                for one in some {
-                                    found.1 = tidy(channel.value(*one));
-                                }
-                            });
-                        },
-                    );
-                    Ok(())
-                },
-            )?;
+            // Only this one number, because the blocks of a file with many channels are large.
+            let region = &strip.regions[channel.region];
+            let place = number / channel.per * region.block as u64
+                + (channel.offset + (number % channel.per) as usize * channel.step) as u64;
+            let wide = channel.number.wide();
+            let bytes = tape.part(region.from + place, wide)?;
+            if bytes.len() < wide {
+                return Err(look.wrong("became shorter while it was read"));
+            }
+            channel.number.each(bytes, wide, &mut |some| {
+                for one in some {
+                    found.1 = tidy(channel.value(*one));
+                }
+            });
             found.0 = tidy(run.at + (number - first) as f64 * strip.between(channel));
         }
         all.push(json!({ "channel": one, "at": found.0, "value": found.1 }));

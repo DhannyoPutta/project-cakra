@@ -36,8 +36,11 @@ pub(super) fn read(
     rows: usize,
 ) -> Result<Value, No> {
     let channel = &strip.channels[one];
-    let Some(full) = channel.full.filter(|_| strip.has_time && channel.per > 0) else {
+    if !strip.has_time || channel.per == 0 {
         return Err(look.wrong("does not say how many values there are in a second"));
+    }
+    let Some(full) = channel.full else {
+        return Err(look.wrong("has no scale for this channel, so nobody knows how loud it is"));
     };
     let between = strip.between(channel);
     let (places, rows) = (places.clamp(1, MOST_PLACES), rows.clamp(1, MOST_ROWS));
@@ -72,12 +75,27 @@ pub(super) fn read(
             Some((run, Cut::number(strip, channel, run, at)))
         });
         let mut wanted: Vec<(&Run, u64)> = evenly.collect();
-        if let Some(summary) = &summary
-            && let Some((run, _)) = wanted.first().copied()
-        {
-            let number = |at: f64| Cut::number(strip, channel, run, at);
-            let loud = summary.cells[one].loudest(number(start), number(end), whole(channel, run));
-            wanted.extend(loud.map(|loud| (run, loud)));
+        let runs = strip.runs_between(start, end);
+        // Short runs can lie between these moments. Each one gets its own as long as there are not too many.
+        if runs.len() > 1 || wanted.is_empty() {
+            let has = |run: &Run| wanted.iter().any(|(known, _)| known.first == run.first);
+            let missed = runs.iter().filter(|run| !has(run)).take(parts as usize);
+            let missed = missed.map(|run| {
+                let at = (run.at.max(start) + strip.end_of(run).min(end)) / 2.0;
+                (*run, Cut::number(strip, channel, run, at))
+            });
+            let missed: Vec<(&Run, u64)> = missed.collect();
+            wanted.extend(missed);
+        }
+        if let Some(summary) = &summary {
+            let loud = runs.iter().filter_map(|run| {
+                let number = |at: f64| Cut::number(strip, channel, run, at);
+                let (number, size) =
+                    summary.cells[one].loudest(number(start), number(end), whole(channel, run))?;
+                Some((*run, number, size))
+            });
+            let loud = loud.max_by(|one, other| one.2.total_cmp(&other.2));
+            wanted.extend(loud.map(|(run, number, _)| (run, number)));
         }
         for (run, number) in wanted {
             has_any = true;
@@ -161,7 +179,7 @@ fn part(
         },
     )?;
     // Something that stays the same is no pitch.
-    let mean = part.iter().sum::<f32>() / size as f32;
+    let mean = part.iter().sum::<f32>() / (to - from) as f32;
     let own = shift..(shift + (to - from) as usize).min(size);
     for one in &mut part[own] {
         *one -= mean;
