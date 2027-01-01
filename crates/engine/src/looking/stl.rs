@@ -408,4 +408,18 @@ pub(super) mod tests {
             (&json!(0), &json!(8))
         );
     }
+
+    #[test]
+    fn the_surface_of_a_face_counts_wherever_it_is() {
+        let said = sum(&plain(&block([2.0, 3.0, 4.0]), ""));
+        let heights = said["heights"][2].as_array().expect("along z");
+        let heights: Vec<f64> = heights.iter().filter_map(Value::as_f64).collect();
+        assert!((heights.iter().sum::<f64>() - 52.0).abs() < 1e-3);
+        // The four sides, which are 10 around, and at both ends the bottom and the top.
+        for (at, much) in heights.iter().enumerate() {
+            let end = if matches!(at, 0 | 119) { 6.0 } else { 0.0 };
+            let wanted = 10.0 * 4.0 / 120.0 + end;
+            assert!((much - wanted).abs() < 1e-3, "{at}: {much}");
+        }
+    }
 }

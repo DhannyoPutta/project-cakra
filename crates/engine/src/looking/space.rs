@@ -828,9 +828,14 @@ impl Body {
                 .for_each(|point| add(*point, 1.0));
         }
         for face in &self.faces {
-            let [a, b, c] = face.map(|one| self.points[one as usize]);
-            let middle = |way: usize| (a[way] + b[way] + c[way]) / 3.0;
-            add([middle(0), middle(1), middle(2)], area(a, b, c));
+            let corners = face.map(|one| self.points[one as usize]);
+            let much = area(corners[0], corners[1], corners[2]);
+            for way in 0..3 {
+                let long = f64::from(high[way]) - f64::from(low[way]);
+                let bars = BARS as f64 / if long > 0.0 { long } else { 1.0 };
+                let at = corners.map(|one| (f64::from(one[way]) - f64::from(low[way])) * bars);
+                spread(at, much, &mut all[way]);
+            }
         }
         all.iter()
             .map(|one| one.iter().map(|much| *much as f32).collect())
@@ -1057,6 +1062,36 @@ impl Body {
             say("faces", own.count().to_string());
         }
         facts
+    }
+}
+
+/// Adds the surface of a face to each of the bars that it goes through, as much as lies in it. `at`
+/// says where its corners are, counted in bars.
+fn spread(mut at: [f64; 3], much: f64, bars: &mut [f64]) {
+    at.sort_unstable_by(f64::total_cmp);
+    let [low, middle, high] = at;
+    let last = bars.len() - 1;
+    let (from, to) = ((low as usize).min(last), (high as usize).min(last));
+    // How much of it lies below: it grows with the square from both ends to the corner in between.
+    let below = |at: f64| match at {
+        _ if at >= high => 1.0,
+        _ if at <= low => 0.0,
+        _ if at < middle => (at - low).powi(2) / ((high - low) * (middle - low)),
+        _ => 1.0 - (high - at).powi(2) / ((high - low) * (high - middle)),
+    };
+    if from == to {
+        bars[from] += much;
+        return;
+    }
+    let mut before = 0.0;
+    for (bar, sum) in bars.iter_mut().enumerate().take(to + 1).skip(from) {
+        let next = if bar == to {
+            1.0
+        } else {
+            below(bar as f64 + 1.0)
+        };
+        *sum += much * (next - before);
+        before = next;
     }
 }
 
