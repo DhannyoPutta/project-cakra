@@ -1263,3 +1263,13 @@ Agreed to by the owner. It settles whether the release comes before steps 5 to 7
 - **Step 4.8 is part of it,** because it shows best what makes Cakrawala different.
 - **The lasso comes after it.**
 - **Before it is announced:** the attack tests of the steps in a database and of the board, done by a person (D24, D32), and the trademark search of D31.
+
+### D74. Somebody without a project starts in the app, not in a terminal (1 January 2027)
+Agreed to by the owner from a drawing. A download is of little use if the first step is to write a file by hand.
+
+- **While no project is open, the app shows a start screen:** begin with a file, make a new project, open one, the last four projects, and three examples.
+- **"Begin with a file" asks nothing else.** It makes a project that is called as the file, and the file fills the middle at once.
+- **New projects go into `Cakrawala` in the home folder,** or into any folder that somebody chooses. A new one never goes into a folder that has something in it.
+- **Data is copied into the project.** The original stays as it is, and a project can still be moved as one folder. Who has too much data to copy writes its path into `cakrawala.toml`.
+- **The examples are copies** of `cafe`, `restock` and `taxi`, which need nothing else on the computer.
+- **Only the launcher can ask for this,** through the input of the core (`DOOR.md`) and not through a web call. So whoever gets hold of the key of the board still cannot name a folder.
