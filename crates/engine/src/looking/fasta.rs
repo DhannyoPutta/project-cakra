@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::letters::{
-    MOST_SEQUENCES, Parts, Sought, cell_of, opposite, rounded, shown, start_of_cell, words,
+    MOST_SEQUENCES, Parts, Sought, cell_of, line_end, opposite, rounded, shown, start_of_cell,
+    words,
 };
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
@@ -144,7 +145,10 @@ fn read(look: &Look<'_>) -> Result<Value, No> {
             of,
             from,
             back,
-        } => all.find(look, letters.trim().as_bytes(), of, from, back),
+        } => {
+            let hit = all.find(look, letters.trim().as_bytes(), of, from, back)?;
+            Ok(json!({ "hit": hit }))
+        }
     }
 }
 
@@ -382,7 +386,7 @@ impl All {
                     }
                     now = In::Letters;
                 }
-                let end = piece[i..].iter().position(|byte| *byte == b'\n');
+                let end = line_end(&piece[i..]);
                 let stop = end.map_or(piece.len(), |end| i + end);
                 let part = &piece[i..stop];
                 match now {
@@ -1085,7 +1089,7 @@ mod tests {
             let content = b">a\nAAGA\nTTTT\n>b\nCCAAA\nTCCC\n";
             let find =
                 json!({ "is": "find", "letters": letters, "of": of, "from": from, "back": back });
-            ask("a", content, find).expect("an answer")
+            ask("a", content, find).expect("an answer")["hit"].clone()
         };
         let hit = |of: usize, from: u64, to: u64, is_across: bool| json!({ "of": of, "from": from, "to": to, "is_across": is_across });
         assert_eq!(find("gatt", 0, 0, false), hit(0, 2, 6, false));
@@ -1100,7 +1104,7 @@ mod tests {
         assert_eq!(find("", 0, 0, false), Value::Null);
         // Places that are left out are not in the way.
         let gaps = json!({ "is": "find", "letters": "MKL", "of": 0, "from": 0 });
-        let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", gaps).expect("an answer");
+        let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", gaps).expect("an answer")["hit"].clone();
         assert_eq!(found, hit(1, 1, 5, false));
     }
 

@@ -181,9 +181,9 @@ fn read(look: &Look<'_>, format: Format) -> Result<Value, No> {
             only,
         } => {
             all.one(look, of)?;
-            Ok(all.next(of, from, back, &only))
+            Ok(json!({ "hit": all.next(of, from, back, &only) }))
         }
-        Ask::Find { words, from } => all.find(look, &words, from),
+        Ask::Find { words, from } => Ok(json!({ "hit": all.find(look, &words, from)? })),
         Ask::One { .. } => Ok(Value::Null),
     }
 }
@@ -1110,7 +1110,7 @@ mod tests {
     fn the_next_one_is_found_by_place_and_by_name() {
         let next = |from: u64, back: bool, kinds: Value| {
             let next = json!({ "is": "next", "of": 0, "from": from, "back": back, "kinds": kinds });
-            ask("a", VCF_FILE, next).expect("an answer")["from"].clone()
+            ask("a", VCF_FILE, next).expect("an answer")["hit"]["from"].clone()
         };
         assert_eq!(
             (next(0, false, Value::Null), next(10, false, Value::Null)),
@@ -1128,14 +1128,15 @@ mod tests {
         assert_eq!(next(0, false, json!([2])), 29);
         let gene =
             ask("a", GFF_FILE, json!({ "is": "next", "of": 0, "from": 5 })).expect("an answer");
-        assert_eq!(gene, Value::Null, "an exon is no gene of its own");
+        assert_eq!(gene["hit"], Value::Null, "an exon is no gene of its own");
         let find = |words: &str| {
             ask(
                 "a",
                 VCF_FILE,
                 json!({ "is": "find", "words": words, "from": 0 }),
             )
-            .expect("an answer")
+            .expect("an answer")["hit"]
+                .clone()
         };
         assert_eq!(
             (&find("abc1")["from"], &find("RS1")["from"], find("gone")),

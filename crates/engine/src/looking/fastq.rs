@@ -8,7 +8,9 @@ use std::collections::BinaryHeap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::letters::{Parts, Row, Sought, each_line, opposite, rounded, shown, without_end, words};
+use super::letters::{
+    Parts, Row, Sought, cell_of, each_line, opposite, rounded, shown, without_end, words,
+};
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
 
@@ -58,6 +60,9 @@ const MOST_UNSURE: usize = 1000;
 
 /// The places along a read are counted in so many columns.
 const COLUMNS: usize = 1024;
+
+/// The strip with all reads has so many parts.
+const ALONG: usize = 240;
 
 /// How sure a machine can be, from 0 to 93.
 const SURES: usize = 94;
@@ -141,7 +146,9 @@ fn read(look: &Look<'_>) -> Result<Value, No> {
             };
             Ok(json!({ "from": from, "many": many, "reads": reads }))
         }
-        Ask::Find { words, from, back } => all.find(look, &words, from, back),
+        Ask::Find { words, from, back } => {
+            Ok(json!({ "hit": all.find(look, &words, from, back)? }))
+        }
     }
 }
 
@@ -301,6 +308,8 @@ struct All {
     long_each: u64,
     /// The least sure reads: how likely each letter is wrong, which one, where it is, and how many bytes.
     unsure: Vec<(f32, u64, u64, u64)>,
+    /// The file cut into parts of the same size: how many letters each has, and how much doubt.
+    along: Vec<(u64, f64)>,
     /// What stands for 0: 33, or 64 in files from before 2011.
     zero: u8,
     trouble: Option<String>,
@@ -331,6 +340,7 @@ impl All {
             longs: vec![0; LONGS],
             long_each: 1,
             unsure: Vec::new(),
+            along: vec![(0, 0.0); ALONG],
             zero: b'!',
             trouble: None,
         };
@@ -350,6 +360,9 @@ impl All {
             all.longest = all.longest.max(read.long);
             all.add_long(read.long);
             let doubt = all.add_letters(read, &doubts);
+            let part = &mut all.along[cell_of(read.at, 0, look.thing.bytes, ALONG)];
+            part.0 += read.letters.len() as u64;
+            part.1 += f64::from(doubt);
             if read.letters.is_empty() {
                 return Ok(true);
             }
@@ -410,16 +423,20 @@ impl All {
             self.columns.resize(columns, Column::NONE);
         }
         let mut doubt = 0.0;
-        let pieces = read
-            .letters
-            .chunks(self.each)
-            .zip(read.quality.chunks(self.each));
-        for (column, (letters, signs)) in self.columns.iter_mut().zip(pieces) {
-            for (letter, sign) in letters.iter().zip(signs) {
-                column.letters[usize::from(LETTER[usize::from(*letter)])] += 1;
-                // Every sign was looked at before and is in this range.
-                column.signs[usize::from(sign.saturating_sub(b'!')).min(SURES - 1)] += 1;
-                doubt += doubts[usize::from(*sign)];
+        let mut add = |column: &mut Column, letter: &u8, sign: &u8| {
+            column.letters[usize::from(LETTER[usize::from(*letter)])] += 1;
+            // Every sign was looked at before and is in this range.
+            column.signs[usize::from(sign.saturating_sub(b'!')).min(SURES - 1)] += 1;
+            doubt += doubts[usize::from(*sign)];
+        };
+        let both = read.letters.iter().zip(read.quality);
+        if self.each == 1 {
+            for (column, (letter, sign)) in self.columns.iter_mut().zip(both) {
+                add(column, letter, sign);
+            }
+        } else {
+            for (at, (letter, sign)) in both.enumerate() {
+                add(&mut self.columns[at / self.each], letter, sign);
             }
         }
         doubt
@@ -464,6 +481,11 @@ impl All {
         let wrong =
             (sures.iter().enumerate()).map(|(sure, many)| doubt_of(sure as f64) * *many as f64);
         let known: u64 = letters[..4].iter().sum();
+        // The doubt was counted as if 33 stood for 0.
+        let times = 10_f64.powf(shift as f64 / 10.0);
+        let along = self.along.iter().map(|(many, doubt)| {
+            (*many > 0).then(|| (times * doubt / *many as f64 * 1e6).round() / 1e6)
+        });
         let last = self.longs.iter().rposition(|many| *many > 0).unwrap_or(0);
         json!({
             "many": self.many, "all": self.letters, "shortest": self.shortest, "longest": self.longest,
@@ -474,6 +496,8 @@ impl All {
             "unknown": letters[4],
             "each": self.each, "columns": columns,
             "longs": { "each": self.long_each, "many": self.longs[..=last] },
+            // How likely a letter is wrong in each part of the file, from its first read to its last.
+            "along": along.collect::<Vec<_>>(),
             "unsure": self.unsure.len(), "zero": self.zero,
             "trouble": self.trouble.iter().collect::<Vec<_>>(),
         })
@@ -645,6 +669,12 @@ mod tests {
             json!({ "each": 1, "many": [0, 0, 0, 1, 1, 0, 1] })
         );
         assert_eq!(sum["trouble"], json!([]));
+        assert_eq!(
+            (sum["along"].as_array().map(Vec::len), &sum["along"][5]),
+            (Some(240), &Value::Null)
+        );
+        let first = sum["along"][0].as_f64().expect("a share");
+        assert!((first - 0.0103 / 4.0).abs() < 0.0001, "{first}");
     }
 
     #[test]
@@ -739,7 +769,7 @@ mod tests {
     fn a_read_is_found_by_its_name_and_its_letters() {
         let find = |words: &str, from: u64, back: bool| {
             let find = json!({ "is": "find", "words": words, "from": from, "back": back });
-            ask("a", SMALL, find).expect("an answer")
+            ask("a", SMALL, find).expect("an answer")["hit"].clone()
         };
         assert_eq!(find("THREE", 0, false), json!({ "number": 2 }));
         assert_eq!(find("one", 1, false), Value::Null);

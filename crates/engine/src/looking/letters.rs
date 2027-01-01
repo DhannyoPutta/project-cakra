@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::{Look, No};
 
@@ -39,7 +39,7 @@ pub(super) fn each_line(
     let mut goes_on = true;
     look.each(from, &mut |piece| {
         let mut rest = piece;
-        while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+        while let Some(end) = line_end(rest) {
             let bytes = long + end as u64 + 1;
             let is_cut = bytes - 1 > most as u64;
             let text = match long {
@@ -76,6 +76,14 @@ pub(super) fn each_line(
         })?;
     }
     Ok(())
+}
+
+/// Where the first line ends. The library looks at many bytes at once for this.
+pub(super) fn line_end(bytes: &[u8]) -> Option<usize> {
+    let mut rest = bytes;
+    let read = rest.skip_until(b'\n').ok()?;
+    let end = read.checked_sub(1)?;
+    (bytes.get(end) == Some(&b'\n')).then_some(end)
 }
 
 fn keep(open: &mut Vec<u8>, more: &[u8], most: usize) {

@@ -136,7 +136,7 @@ fn read(look: &Look<'_>) -> Result<Value, No> {
         }
         Ask::Place { of, at } => all.place(look, of, at),
         Ask::Differs { of } => all.differs(look, of),
-        Ask::Find { words, from } => find(look, &words, from),
+        Ask::Find { words, from } => Ok(json!({ "hit": find(look, &words, from)? })),
         Ask::Read { .. } => Ok(Value::Null),
     }
 }
@@ -1448,6 +1448,7 @@ mod tests {
                 SMALL.as_bytes(),
                 json!({ "is": "find", "words": words, "from": from }),
             )
+            .map(|got| got["hit"].clone())
         };
         let hit = find("C", 0).expect("a read");
         assert_eq!(
