@@ -3583,7 +3583,10 @@ fn an_app_makes_a_project_around_a_file() {
     );
     std::fs::create_dir_all(at("mine/Sales-2027")).expect("create");
     let mine = ask(json!({ "id": 1, "place": { "name": "Sales 2027", "around": at("mine") } }));
-    assert_eq!(mine["place"]["folder"], json!(at("mine/Sales-2027-2")));
+    assert_eq!(
+        mine["place"]["folder"],
+        json!(at("mine").join("Sales-2027-2"))
+    );
     let wrong = ask(json!({ "id": 1, "place": { "name": "a", "around": "b" } }));
     assert!(wrong["problem"].is_string(), "{wrong}");
 
