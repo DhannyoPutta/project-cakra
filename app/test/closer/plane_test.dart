@@ -2,6 +2,7 @@
 
 import 'package:cakrawala_app/closer/plane/plane_lens.dart';
 import 'package:cakrawala_app/closer/plane/plane_view.dart';
+import 'package:cakrawala_app/core/door.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -134,6 +135,16 @@ void main() {
     expect(made.asked.every((ask) => ask['is'] != 'window' || (ask['rows'] as List)[1] < 100), true, reason: 'only what shows is read');
     await see(tester, 'asks');
     await board.close();
+  });
+
+  testWidgets('one slice of a scan shows from its own side', (tester) async {
+    for (final (one, other, view) in [('front', 'top', 'From the side'), ('left', 'top', 'From the front'), ('left', 'front', 'From above'), (null, null, 'From above')]) {
+      Json side(String? to) => {'step': 1.0, 'from': switch (to) { 'front' => 'back', 'top' => 'bottom', 'left' => 'right', _ => null }, 'to': to};
+      final made = Made([30, 20], (at) => at[0] * 1.0 + at[1], kind: 'scan', more: {'sides': [side(one), side(other)], 'unit': 'mm'});
+      final (board, lens) = await looking(tester, made);
+      expect((lens.down, lens.across, lens.view), (1, 0, view), reason: 'to the $one and the $other');
+      await board.close();
+    }
   });
 
   testWidgets('a file that ends early says so, and shows what is there', (tester) async {

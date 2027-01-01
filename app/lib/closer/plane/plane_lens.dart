@@ -81,7 +81,7 @@ class PlaneLens extends Lens {
     unit = more['unit'];
     // The middle of a body says more than its edge.
     at = [for (var axis = 0; axis < shape.length; axis++) isScan && axis < 3 ? shape[axis] ~/ 2 : 0];
-    _plane = isScan ? views['From above']! : (shape.length - 2, shape.length - 1);
+    _plane = !isScan ? (shape.length - 2, shape.length - 1) : views.values.firstOrNull ?? (1, 0);
     // A scan has the same colours in all of its slices, unless that is a lot to read.
     isForAll = isScan && shape.length > 2 && thing.about.bytes < _few;
     _turned();
@@ -117,9 +117,11 @@ class PlaneLens extends Lens {
 
   Map<String, (int, int)> _viewsOf() {
     // If the file does not say which direction is which, they are as most files have them.
-    int axisOf(String side, int usual) => switch (sides.indexWhere((one) => one.from == side || one.to == side)) { -1 => usual, final axis => axis };
+    int axisOf(String side, int usual) => knowsSides ? sides.indexWhere((one) => one.from == side || one.to == side) : usual;
     final right = axisOf('left', 0), front = axisOf('front', 1), up = axisOf('top', 2);
-    return {'From above': (front, right), if (shape.length > 2) ...{'From the front': (up, right), 'From the side': (up, front)}};
+    // One slice alone shows only from one side.
+    bool isThere((int, int) plane) => plane.$1 != plane.$2 && min(plane.$1, plane.$2) >= 0 && max(plane.$1, plane.$2) < shape.length;
+    return {for (final (name, plane) in [('From above', (front, right)), ('From the front', (up, right)), ('From the side', (up, front))]) if (isThere(plane)) name: plane};
   }
 
   /// Which of them shows, if it is one of them.
