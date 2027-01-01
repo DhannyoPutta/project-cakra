@@ -295,7 +295,8 @@ fn is_number(kind: &str) -> bool {
 /// The files of a folder by their names.
 struct Known<'a> {
     names: HashMap<&'a str, usize>,
-    /// Without folder and ending, as many tables name them. Nothing for one that several have.
+    /// Without some of its folders, and without folder and ending, as many tables name them. Nothing
+    /// for what several have.
     short: HashMap<&'a str, Option<usize>>,
 }
 
@@ -303,9 +304,13 @@ impl<'a> Known<'a> {
     fn new(names: &'a [String]) -> Self {
         let mut short = HashMap::new();
         for (at, name) in names.iter().enumerate() {
-            match short.entry(without_ending(last(name))) {
-                Entry::Vacant(free) => _ = free.insert(Some(at)),
-                Entry::Occupied(mut taken) => _ = taken.insert(None),
+            let ends = name.match_indices('/').map(|(slash, _)| &name[slash + 1..]);
+            for way in ends.chain([without_ending(last(name))]) {
+                match short.entry(way) {
+                    Entry::Vacant(free) => _ = free.insert(Some(at)),
+                    Entry::Occupied(taken) if *taken.get() == Some(at) => {}
+                    Entry::Occupied(mut taken) => _ = taken.insert(None),
+                }
             }
         }
         let names = names.iter().enumerate();
@@ -318,7 +323,8 @@ impl<'a> Known<'a> {
     fn find(&self, value: &str) -> Option<usize> {
         let path = value.replace('\\', "/");
         let named = ways(&path).find_map(|way| self.names.get(way).copied());
-        // Only a name by itself can mean one without its ending.
+        // Only all of a value can mean one in a folder that it does not say. Else `dog/9.png` would
+        // be a picture of a cat.
         named.or_else(|| *self.short.get(&path[..])?)
     }
 
@@ -474,6 +480,10 @@ mod tests {
             ("/data/photos/dog/2.png", Some(2)),
             ("photos\\cat\\2.png", Some(1)),
             ("1", Some(0)),
+            // Without the folder, but only one file ends like that.
+            ("1.png", Some(0)),
+            ("dog/9.png", None),
+            ("/x/1.png", None),
             // Two files are called like that.
             ("2", None),
             ("2.png", None),
