@@ -89,7 +89,8 @@ void Give(GdkEvent* event) {
 }
 
 void OnDone(GObject*, GAsyncResult* result, gpointer) {
-  g_autoptr(FlValue) answer = fl_basic_message_channel_send_finish(channel, result, nullptr);
+  // Older compilers call it unused, though it has to be freed.
+  [[maybe_unused]] g_autoptr(FlValue) answer = fl_basic_message_channel_send_finish(channel, result, nullptr);
   is_busy = false;
   silent = 0;
   while (!is_busy && !g_queue_is_empty(&waiting)) {
