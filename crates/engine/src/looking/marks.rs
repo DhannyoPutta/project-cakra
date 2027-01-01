@@ -266,9 +266,7 @@ impl<'a> Found<'a> {
                 // Place 0 is the end of a chromosome before its first letter.
                 let from = number(column(1)?)?.saturating_sub(1);
                 let long = u32::try_from(reference.len()).ok()?;
-                let end = column(7)
-                    .and_then(|info| in_info(info, b"END"))
-                    .and_then(number);
+                let end = end_in(column(7).unwrap_or_default(), sequence, from, other);
                 Self {
                     sequence,
                     from,
@@ -292,6 +290,27 @@ impl<'a> Found<'a> {
 fn in_info<'a>(info: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
     let mut all = info.split(|byte| *byte == b';');
     all.find_map(|one| one.strip_prefix(wanted)?.strip_prefix(b"="))
+}
+
+/// Where a large variant ends, if the row says so without all of its letters.
+fn end_in(info: &[u8], sequence: &[u8], from: u32, other: &[u8]) -> Option<u32> {
+    // The other end can be on another sequence.
+    if in_info(info, b"CHR2").is_some_and(|other| other != sequence) {
+        return None;
+    }
+    if let Some(end) = in_info(info, b"END").and_then(number) {
+        return Some(end);
+    }
+    let goes_on = [&b"<DEL"[..], b"<DUP", b"<INV", b"<CNV"];
+    if !goes_on.iter().any(|kind| other.starts_with(kind)) {
+        return None;
+    }
+    let long = in_info(info, b"SVLEN")?
+        .split(|byte| *byte == b',')
+        .next()?;
+    // The place is the one before the variant.
+    from.checked_add(1)?
+        .checked_add(number(long.strip_prefix(b"-").unwrap_or(long))?)
 }
 
 fn kind_of(reference: &[u8], other: &[u8]) -> &'static [u8] {
@@ -1268,6 +1287,27 @@ mod tests {
             ("A", "C", "letter"),
         ] {
             assert_eq!(kind(was, is), right, "{was} {is}");
+        }
+    }
+
+    #[test]
+    fn a_large_variant_ends_where_it_says_on_its_own_sequence() {
+        let to = |is: &str, info: &str| {
+            let row = format!("##fileformat=VCFv4.3\nc\t100\t.\tN\t{is}\t.\tPASS\t{info}\n");
+            all_on("a.vcf", row.as_bytes(), 0, 0, u64::MAX)[0]["to"].clone()
+        };
+        for (is, info, right) in [
+            ("<DEL>", "SVTYPE=DEL;SVLEN=-500", 600),
+            ("<DUP:TANDEM>", "SVLEN=500,20", 600),
+            ("<DEL>", "SVLEN=-500;END=700", 700),
+            ("<INS>", "SVLEN=500", 100),
+            ("A", "SVLEN=500", 100),
+            ("<DEL>", "SVLEN=-4294967295", 100),
+            ("<DEL>", "SVLEN=long", 100),
+            ("<TRA>", "SVTYPE=TRA;CHR2=d;END=90000", 100),
+            ("<INV>", "CHR2=c;END=90000", 90_000),
+        ] {
+            assert_eq!(to(is, info), right, "{is} {info}");
         }
     }
 
