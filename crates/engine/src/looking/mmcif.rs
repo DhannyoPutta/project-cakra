@@ -148,7 +148,9 @@ const TABLES: &[Table] = &[
         name: "_struct",
         columns: &["title"],
         row: |all, _, row| {
-            all.molecule.title += &String::from_utf8_lossy(&row[0]);
+            if all.molecule.title.len() < MOST_WORDS {
+                all.molecule.title += &(String::from_utf8_lossy(&row[0]) + " ");
+            }
             all.words(&row[0])
         },
     },
@@ -712,6 +714,14 @@ HETATM 11 O O . HOH D . ? 30 40 0 20 201 HA 1\n#\n"
             no,
             Err(No::Wrong("`a.cif` has no atoms with a place".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_title_without_end_is_cut() {
+        let titles = "_struct.title\n".to_owned() + &"'a long title'\n".repeat(5000);
+        let sum = sum(&format!("{}loop_\n{titles}", small()));
+        let long = sum["title"].as_str().map(str::len);
+        assert!(long.is_some_and(|long| long < 9000), "{long:?}");
     }
 
     #[test]
