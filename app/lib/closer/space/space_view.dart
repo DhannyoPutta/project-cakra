@@ -61,6 +61,7 @@ class _SpaceViewState extends State<SpaceView> {
     _hold.begin(event, move: (move) {
       if (!isMoved && (move.position - event.position).distance < unsteady) return;
       isMoved = true;
+      _lens.moves();
       isShift ? turning.move(move.position - last) : turning.roll(move.position - last);
       last = move.position;
     }, drop: () => isMoved ? null : _lens.pickUnder(event.localPosition, isSecond: isShift));
@@ -68,6 +69,7 @@ class _SpaceViewState extends State<SpaceView> {
 
   void _zoom(double by, Offset at) {
     final turning = _lens.turning, old = turning.zoom, depth = _depth ??= _lens.depthAt(at);
+    _lens.moves();
     turning.zoomAt(by, at, depth: depth);
     // What one goes to is nearer to the middle now.
     _depth = depth * old / turning.zoom;
@@ -88,7 +90,11 @@ class _SpaceViewState extends State<SpaceView> {
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {
     final keys = HardwareKeyboard.instance, lens = _lens;
     if (event is KeyUpEvent || keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) return KeyEventResult.ignored;
-    void go(double right, double down) => keys.isShiftPressed ? lens.turning.move(Offset(right, down) * 40) : lens.turning.roll(Offset(right, down) * lens.turning.room.shortestSide * 0.04);
+    void go(double right, double down) {
+      lens.moves();
+      keys.isShiftPressed ? lens.turning.move(Offset(right, down) * 40) : lens.turning.roll(Offset(right, down) * lens.turning.room.shortestSide * 0.04);
+    }
+
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft: go(-1, 0);
       case LogicalKeyboardKey.arrowRight: go(1, 0);
@@ -138,6 +144,7 @@ class _SpaceViewState extends State<SpaceView> {
                   child: Listener(
                     behavior: HitTestBehavior.opaque, onPointerDown: _onDown, onPointerSignal: _onSignal, onPointerPanZoomStart: (_) => _scale = 1,
                     onPointerPanZoomUpdate: (event) {
+                      lens.moves();
                       lens.turning.move(event.localPanDelta);
                       if (event.scale != _scale) _zoom(event.scale / _scale, event.localPosition);
                       _scale = event.scale;
@@ -213,13 +220,13 @@ class _RampPainter extends CustomPainter {
 }
 
 class _SpacePainter extends CustomPainter {
-  _SpacePainter(this.lens, this.look) : super(repaint: lens.turning);
+  _SpacePainter(this.lens, this.look) : super(repaint: Listenable.merge([lens.turning, lens.isMoving]));
   final SpaceLens lens;
   final Look look;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final turning = lens.turning, drawing = lens.drawingIn(look.colours);
+    final turning = lens.turning, drawing = lens.shownIn(look.colours);
     if (turning.room.isEmpty || drawing == null) return;
     canvas
       ..save()

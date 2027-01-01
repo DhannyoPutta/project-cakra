@@ -14,6 +14,7 @@ import 'dart:ui' show FrameTiming;
 import 'package:cakrawala_app/board.dart' show Board;
 import 'package:cakrawala_app/closer/around.dart' show MayRead;
 import 'package:cakrawala_app/closer/closer.dart' show lookable;
+import 'package:cakrawala_app/closer/space/space_lens.dart' show SpaceLens;
 import 'package:cakrawala_app/closer/stage.dart' show Stage;
 import 'package:cakrawala_app/core/door.dart' show Json;
 import 'package:cakrawala_app/desk.dart';
@@ -105,12 +106,21 @@ Future<void> main(List<String> words) async {
     await _until(() => desk.closer.lens != null || desk.closer.trouble != null);
     final showed = clock.elapsedMilliseconds;
     if (desk.closer.trouble case final trouble?) problems.add('${step.name}: $trouble');
+    // Something in space comes in parts, and the first picture of it can be without its chains.
+    final space = switch (desk.closer.lens) { final SpaceLens one => one, _ => null };
+    if (space != null) await _until(() => space.solid != null && space.showsRibbons == space.isRibbon);
+    final ready = clock.elapsedMilliseconds;
     // All of a large file is wanted, and the questions about that can come one after the other.
     for (var i = 0; i < 20; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       (_find((one) => one.widget is MayRead)?.widget as MayRead?)?.onYes();
     }
-    found[step.name] = {'showed_after': showed, 'scrolled': await _during(_scroll), 'dragged': await _during(_drag)};
+    found[step.name] = {
+      'showed_after': showed, 'ready_after': ready, if (space != null && space.showsRibbons) 'parts_of_chains': space.partsShown,
+      // Before the scrolling too, because something in space is another size after it.
+      if (space != null) 'turned': await _during(_drag),
+      'scrolled': await _during(_scroll), 'dragged': await _during(_drag),
+    };
   }
   File(words[1]).writeAsStringSync(const JsonEncoder.withIndent(' ').convert({'problems': problems, 'steps': found}));
   exit(0);

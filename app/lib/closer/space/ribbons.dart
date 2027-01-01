@@ -60,12 +60,14 @@ class Ribbons {
   /// Of more parts, nobody would see the single ones, and turning them would be slow.
   static const mostParts = 40000;
 
-  /// `toneOf` gives the colour of a part, and nothing if it does not show.
-  Ribbons(this.paths, {required Fold Function(PartOf) foldOf, required int? Function(PartOf) toneOf}) {
+  /// `toneOf` gives the colour of a part, and nothing if it does not show. While one turns many of
+  /// them, they are `quick`: with fewer faces, which nobody sees in something that moves.
+  Ribbons(this.paths, {required Fold Function(PartOf) foldOf, required int? Function(PartOf) toneOf, bool isQuick = false}) {
     final many = paths.parts;
     // Of very many, each is small on the screen.
-    _steps = many < 400 ? 10 : many < 1200 ? 7 : many < 3000 ? 5 : many < 6000 ? 4 : many < 14000 ? 3 : many < 25000 ? 2 : 1;
-    _sides = many < 3000 ? 8 : 4;
+    final steps = many < 400 ? 10 : many < 1200 ? 7 : many < 3000 ? 5 : many < 6000 ? 4 : many < 14000 ? 3 : many < 25000 ? 2 : 1;
+    _steps = isQuick ? (7000 ~/ max(1, many)).clamp(1, steps) : steps;
+    _sides = many < 3000 && !isQuick ? 8 : 4;
     _shapes = [for (var side = 0; side < _sides; side++) _shapeOf(side, _sides)];
     for (final (chain, path) in paths.chains.indexed) {
       final parts = path.ids.length;

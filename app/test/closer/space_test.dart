@@ -1,12 +1,16 @@
 // Things in space, in the whole board. The core is made up (`spaces.dart`).
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' show Canvas, PictureRecorder;
 
+import 'package:cakrawala_app/closer/space/drawing.dart';
 import 'package:cakrawala_app/closer/space/solid.dart';
 import 'package:cakrawala_app/closer/space/space_lens.dart';
 import 'package:cakrawala_app/closer/space/space_sides.dart' show nameBetween;
 import 'package:cakrawala_app/closer/space/space_view.dart';
+import 'package:cakrawala_app/closer/space/turning.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -224,6 +228,55 @@ void main() {
     lens.pickNothing();
     await drawn(tester);
     expect(lens.solid!.ids.length, 24);
+    await board.close();
+  });
+
+  testWidgets('a large molecule turns with fewer faces, and shows all of them when it rests', (tester) async {
+    // A long way that is wound up. Each part has 5 atoms.
+    final made = Made('mmcif', [for (var i = 0; i < 7500; i++) (20 * cos(i / 300), 20 * sin(i / 300), i / 100)], what: 'atoms', unit: 'Å', names: [for (var i = 0; i < 7500; i++) 'C$i'], by: {
+      'part': (const ['loop'], List.filled(7500, 0)), 'chain': (const ['A'], List.filled(7500, 0)), 'element': (const ['C'], List.filled(7500, 0)),
+    }, chains: [chainOf('A', [for (var part = 0; part < 1500; part++) 5 * part + 1])]);
+    final (board, lens) = await looking(tester, made);
+    final colours = Look.of(tester.element(find.byType(SpaceView))).colours;
+    final all = lens.drawingIn(colours)!, middle = tester.getCenter(find.byType(SpaceView));
+    expect(identical(lens.shownIn(colours), all), true);
+    final hand = await tester.startGesture(middle, kind: PointerDeviceKind.mouse);
+    await hand.moveBy(const Offset(30, 10));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(lens.shownIn(colours)!.faces, lessThan(all.faces * 0.6));
+    expect(lens.shownIn(colours)!.discs, all.discs, reason: 'what lies beside the chains stays');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(identical(lens.shownIn(colours), all), true, reason: 'nothing moves, although the button is still down');
+    await hand.up();
+    await board.close();
+  });
+
+  test('a line far away is drawn with fewer discs, without a hole', () {
+    final discs = Discs()..line((x: -10, y: 0, z: 0), (x: 10, y: 0, z: 0), 0.05, 0xffffff, 0xffffff, most: 1000);
+    final drawing = Drawing(discs: discs), turning = Turning()
+      ..room = const Size(400, 400)
+      ..far = 10;
+    int seen(double zoom) {
+      turning.toStart();
+      turning.zoomAt(zoom, const Offset(200, 200));
+      final recorder = PictureRecorder();
+      drawing.draw(Canvas(recorder), turning, 0xff000000);
+      recorder.endRecording().dispose();
+      return drawing.seen;
+    }
+
+    final near = seen(1), far = seen(0.4);
+    expect(near, drawing.discs, reason: 'here each of them is needed');
+    expect(far, lessThan(drawing.discs * 0.6));
+    // Each part has two discs, and is at least 0.8 from its middle to its edge on the screen.
+    expect(20 * turning.scale / (far / 2), lessThan(0.8), reason: 'so far they are from each other');
+  });
+
+  testWidgets('a smaller molecule keeps all of its faces while it turns', (tester) async {
+    final (board, lens) = await looking(tester, protein());
+    final colours = Look.of(tester.element(find.byType(SpaceView))).colours, all = lens.drawingIn(colours);
+    lens.moves();
+    expect(identical(lens.shownIn(colours), all), true);
     await board.close();
   });
 

@@ -321,11 +321,34 @@ class SpaceLens extends Lens {
     if (solid == null) return null;
     if (_drawing != null && identical(colours, _drawnIn)) return _drawing;
     _drawnIn = colours;
+    _quick = null;
     return _drawing = _draw(solid, Tones(this, solid, colours));
   }
 
   Drawing? _drawing;
   Colours? _drawnIn;
+
+  /// The same with fewer faces, if it has very many. Turning all of them would not be smooth.
+  Drawing? _quick;
+  static const _manyFaces = 90000;
+
+  /// Whether it moves right now. What shows is then the quick one.
+  final isMoving = ValueNotifier(false);
+  Timer? _still;
+
+  /// Somebody turns it, moves it or goes closer. Soon after the last time, all of it shows again.
+  void moves() {
+    if (_quick == null) return;
+    isMoving.value = true;
+    _still?.cancel();
+    _still = Timer(const Duration(milliseconds: 180), () => isMoving.value = false);
+  }
+
+  /// What is on the screen now.
+  Drawing? shownIn(Colours colours) {
+    final all = drawingIn(colours);
+    return isMoving.value ? _quick ?? all : all;
+  }
 
   /// Of each face that is drawn, which one it was cut from.
   List<int>? _cutFrom;
@@ -377,8 +400,9 @@ class SpaceLens extends Lens {
   /// The chains as ribbons, and what lies beside them as small atoms with bonds.
   Drawing _drawRibbons(Solid solid, Discs discs, Tones tones, int keep) {
     final paths = _drawnPaths!, chains = paths.chains;
-    final ribbons = Ribbons(
-      paths, foldOf: (one) => tones.foldOf(chains[one.chain], one.part), toneOf: (one) => _isPartShown(one) ? tones.ofPart(chains[one.chain], one.part) : null);
+    Ribbons made({required bool isQuick}) => Ribbons(
+      paths, isQuick: isQuick, foldOf: (one) => tones.foldOf(chains[one.chain], one.part), toneOf: (one) => _isPartShown(one) ? tones.ofPart(chains[one.chain], one.part) : null);
+    final ribbons = made(isQuick: false);
     _partsAlone = [for (final (one, _) in ribbons.alone) one];
     for (final (i, (one, tone)) in ribbons.alone.indexed) {
       final at = chains[one.chain].placeOf(one.part);
@@ -394,9 +418,11 @@ class SpaceLens extends Lens {
     }
     _bonds(solid, discs, tones, toneOf: toneOf);
     _partOfFace = ribbons.of;
-    return Drawing(
-      discs: discs, points: Float32List.fromList(ribbons.points), looks: Float32List.fromList(ribbons.looks), faces: Uint32List.fromList(ribbons.faces), tones: Int32List.fromList(ribbons.tones),
+    Drawing drawn(Ribbons own) => Drawing(
+      discs: discs, points: Float32List.fromList(own.points), looks: Float32List.fromList(own.looks), faces: Uint32List.fromList(own.faces), tones: Int32List.fromList(own.tones),
       isClosed: true, keep: keep);
+    if (ribbons.tones.length > _manyFaces) _quick = drawn(made(isQuick: true));
+    return drawn(ribbons);
   }
 
   void _bonds(Solid solid, Discs discs, Tones tones, {required int Function(int) toneOf}) {
@@ -684,6 +710,8 @@ class SpaceLens extends Lens {
     _picking.dispose();
     _looking.dispose();
     cut?.dispose();
+    _still?.cancel();
+    isMoving.dispose();
     turning.dispose();
     super.dispose();
   }

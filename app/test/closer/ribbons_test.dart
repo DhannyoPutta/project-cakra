@@ -114,4 +114,16 @@ void main() {
     expect(own.tones.length, lessThan(260000));
     expect(watch.elapsedMilliseconds, lessThan(4000));
   });
+
+  test('while very many turn they have far fewer faces, and go the same way', () {
+    final paths = pathsOf([for (var i = 0; i < 50; i++) helix(200)]), all = ribbonsOf(paths, (_) => Fold.helix);
+    final quick = Ribbons(paths, isQuick: true, foldOf: (_) => Fold.helix, toneOf: (one) => one.part);
+    expect(quick.tones.length, lessThan(all.tones.length * 0.4));
+    expect({for (final one in quick.of) one}, {for (final one in all.of) one}, reason: 'each part is there');
+    expect(insideOf(quick), greaterThan(0));
+    for (final axis in [0, 1, 2]) {
+      double most(Ribbons of) => [for (var i = axis; i < of.points.length; i += 3) of.points[i]].reduce(max);
+      expect(most(quick), closeTo(most(all), 0.7));
+    }
+  });
 }
