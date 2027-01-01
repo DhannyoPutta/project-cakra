@@ -97,7 +97,8 @@ Edges paintWave(Canvas canvas, Lane lane, Drawn drawn, StripWindow window, Sight
     final each = window.wide / long * wide, first = xOf(window.from);
     final start = max(0, ((box.left + from - first) / each).floor()), end = min(low.length, ((box.left + right - first) / each).ceil() + 1);
     if (end > start) {
-      final lines = Float32List((end - start) * 4);
+      // As one batch of triangles: thousands of lines with smooth edges take longer than a frame.
+      final bars = Float32List((end - start) * 12), half = max(1, each) / 2;
       var many = 0, before = double.nan, beforeTo = double.nan;
       for (var i = start; i < end; i++) {
         var least = low[i].toDouble(), most = high[i].toDouble();
@@ -116,18 +117,21 @@ Edges paintWave(Canvas canvas, Lane lane, Drawn drawn, StripWindow window, Sight
         (before, beforeTo) = (own, ownTo);
         var top = lane.yOf(most).clamp(box.top, box.bottom), bottom = lane.yOf(least).clamp(box.top, box.bottom);
         if (bottom - top < _thin) (top, bottom) = ((top + bottom - _thin) / 2, (top + bottom + _thin) / 2);
-        lines[many++] = x;
-        lines[many++] = top;
-        lines[many++] = x;
-        lines[many++] = bottom;
+        final left = x - half, side = x + half;
+        bars[many] = bars[many + 4] = bars[many + 10] = left;
+        bars[many + 2] = bars[many + 6] = bars[many + 8] = side;
+        bars[many + 1] = bars[many + 3] = bars[many + 7] = top;
+        bars[many + 5] = bars[many + 9] = bars[many + 11] = bottom;
+        many += 12;
       }
-      canvas.drawRawPoints(ui.PointMode.lines, Float32List.sublistView(lines, 0, many), paint
-        ..strokeWidth = max(1, each * 1.05)
-        ..isAntiAlias = each > 1.5);
+      if (many > 0) {
+        final all = ui.Vertices.raw(ui.VertexMode.triangles, Float32List.sublistView(bars, 0, many));
+        canvas.drawVertices(all, BlendMode.src, paint);
+        all.dispose();
+      }
     }
   }
   paint
-    ..isAntiAlias = true
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round;
   for (final piece in drawn.pieces) {
@@ -150,7 +154,14 @@ Edges paintWave(Canvas canvas, Lane lane, Drawn drawn, StripWindow window, Sight
         points[(k - begin) * 2] = x;
         points[(k - begin) * 2 + 1] = lane.yOf(value).clamp(box.top, box.bottom);
       }
-      canvas.drawRawPoints(ui.PointMode.polygon, points, paint..strokeWidth = _thin);
+      // One curve, and not a line with two round ends for each step of it.
+      final curve = Path()..moveTo(points[0], points[1]);
+      for (var k = 2; k < points.length; k += 2) {
+        curve.lineTo(points[k], points[k + 1]);
+      }
+      canvas.drawPath(curve, paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = _thin);
       if (each >= _dotsFrom || i - begin == 1) canvas.drawRawPoints(ui.PointMode.points, points, paint..strokeWidth = min(_dot, max(3, each * 0.6)));
     }
   }

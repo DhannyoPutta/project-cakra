@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PictureRecorder;
 
 import 'package:cakrawala_app/closer/strip/clock.dart';
+import 'package:cakrawala_app/closer/strip/paints.dart';
 import 'package:cakrawala_app/closer/strip/strip_lens.dart';
 import 'package:cakrawala_app/closer/strip/strip_view.dart';
 import 'package:cakrawala_app/closer/strip/told.dart';
@@ -42,6 +43,29 @@ Offset _spot(WidgetTester tester, double share, [double down = 0.3]) {
 }
 
 void main() {
+  testWidgets('a wave fills all between its lowest and its highest values, and a curve joins its dots', (tester) async {
+    const wide = 40, high = 20, blue = Color(0xff3987e5);
+    final window = StripWindow({'from': 0, 'to': 40, 'places': 40, 'channels': const <Object>[]});
+    Future<Uint32List> painted(Drawn drawn) async {
+      final recorder = PictureRecorder();
+      paintWave(Canvas(recorder), const Lane(Rect.fromLTWH(0, 0, 40, 20), -1, 1), drawn, window, (from: 0, to: 40), blue);
+      final image = recorder.endRecording().toImageSync(wide, high);
+      return (await tester.runAsync(() async => (await image.toByteData())!.buffer.asUint32List()))!;
+    }
+
+    final full = await painted(Drawn.of(Float32List(40)..fillRange(0, 40, -1), Float32List(40)..fillRange(0, 40, 1)));
+    expect(full.toSet(), hasLength(1), reason: 'each dot has the same colour');
+    expect(full.first, isNot(0));
+    final low = await painted(Drawn.of(Float32List(40)..fillRange(0, 40, -1), Float32List(40)));
+    expect([low[9 * wide + 20], low[10 * wide + 20], low[19 * wide + 20]], [0, full.first, full.first]);
+    final values = Float32List.fromList([for (var i = 0; i < 40; i++) 0]);
+    final curve = await painted(Drawn({'channel': 0, 'runs': [{'at': 0.5, 'every': 1, 'values': base64Encode(values.buffer.asUint8List())}]}));
+    for (var x = 2; x < 38; x++) {
+      expect(curve[9 * wide + x] | curve[10 * wide + x], isNot(0), reason: 'at $x');
+      expect(curve[3 * wide + x], 0);
+    }
+  });
+
   for (final theme in ['dark', 'light']) {
     testWidgets('a night of sound is seen from far away and up close ($theme)', (tester) async {
       final (board, lens) = await looking(tester, night(), theme: theme);
