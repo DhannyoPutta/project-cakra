@@ -270,7 +270,10 @@ class _AlongPainter extends CustomPainter {
         canvas.drawRect(Rect.fromLTWH(left + part * plan.each, tall - high, wide * (step > 1 ? 1 : isApart ? 0.8 : 1), high), Paint()..color = isGuessed ? (own < sureEnough ? colours.seriesOrange : colours.seriesBlue) : colours.seriesBlue);
       }
       if (many == 0) continue;
-      final room = many * plan.each, from = words('${chain.numbers.first}'), to = words('${chain.numbers.last}'), name = words(plan.chains.length > 1 ? 'chain ${chain.name}' : '');
+      final room = many * plan.each;
+      // No letter fits there.
+      if (room < 5) continue;
+      final from = words('${chain.numbers.first}'), to = words('${chain.numbers.last}'), name = words(plan.chains.length > 1 ? 'chain ${chain.name}' : '');
       if (from.width + to.width + name.width + 2 * Gaps.s < room) {
         from.paint(canvas, Offset(left, tall));
         to.paint(canvas, Offset(left + room - to.width, tall));

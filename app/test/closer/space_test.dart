@@ -53,6 +53,10 @@ void main() {
     final both = solid([3, 4, 5, 6], [0, 1, 2, 3]).more(solid([5, 6, 7], [0, 1, 1, 2]));
     expect(both.ids, [3, 4, 5, 6, 7]);
     expect(both.bonds, [0, 1, 2, 3, 3, 4]);
+    // Only 5 comes again, and it still holds on to both of its neighbours.
+    final again = solid([4, 5, 6], [0, 1, 1, 2]).more(solid([5], []));
+    expect(again.ids, [4, 6, 5]);
+    expect(again.bonds, [0, 2, 2, 1]);
   });
 
   testWidgets('it begins in the colours of what has several groups', (tester) async {
@@ -211,6 +215,32 @@ void main() {
     lens.pickNothing();
     await drawn(tester);
     expect(lens.solid!.ids.length, 24);
+    await board.close();
+  });
+
+  testWidgets('what opened as atoms can show as ribbons too', (tester) async {
+    final made = Made('mmcif', [for (var i = 0; i < 20; i++) (i * 0.7, i.isEven ? 0.5 : 0, 0)], what: 'atoms', unit: 'Å', names: [for (var i = 0; i < 20; i++) 'C$i'], by: {
+      'part': (const ['loop'], List.filled(20, 0)), 'chain': (const ['A'], List.filled(20, 0)), 'element': (const ['C'], List.filled(20, 0)),
+    }, chains: [chainOf('A', [1, 6, 11, 16])]);
+    final (board, lens) = await looking(tester, made);
+    expect(lens.showsAs, As.balls, reason: 'four parts are too few for it');
+    final before = lens.drawingIn(Look.of(tester.element(find.byType(SpaceView))).colours);
+    lens.showsAs = As.ribbon;
+    expect(lens.drawingIn(Look.of(tester.element(find.byType(SpaceView))).colours), same(before), reason: 'what shows stays until the chains have come');
+    await drawn(tester);
+    expect(tester.takeException(), isNull);
+    expect(allWords(tester), contains('All 4 parts of the chains show'));
+    await board.close();
+  });
+
+  testWidgets('a part that shows as a ball can be picked', (tester) async {
+    final made = Made('pdb', [for (var i = 0; i < 60; i++) ((i ~/ 5) * (i >= 55 ? 6.0 : 3.5) + (i % 5) * 0.2, 0.3 * (i % 2), 0)], what: 'atoms', unit: 'Å', names: [for (var i = 0; i < 60; i++) 'C$i'], by: {
+      'part': (const ['loop'], List.filled(60, 0)), 'chain': (const ['A'], List.filled(60, 0)), 'element': (const ['C'], List.filled(60, 0)),
+    }, chains: [chainOf('A', [for (var i = 1; i < 60; i += 5) i])]);
+    final (board, lens) = await looking(tester, made);
+    expect(lens.showsAs, As.ribbon);
+    await clickOn(tester, lens, made.points[56]);
+    expect(lens.chosen?.id, 56, reason: 'nothing is near to the last part');
     await board.close();
   });
 

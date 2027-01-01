@@ -129,6 +129,7 @@ class SpaceLens extends Lens {
         if (said == null || version != _version) return;
         _near = _nearBox = null;
         _whole = said;
+        _all = isRibbon ? Float32List.fromList([..._paths!.places, ...said.points]) : said.points;
         if (!_hasBegun) turning.begin((_sum!.low - _sum!.origin + (_sum!.high - _sum!.origin)) * 0.5, _all, rim: _rim);
         _hasBegun = true;
         _putTogether();
@@ -165,7 +166,7 @@ class SpaceLens extends Lens {
     final by = sum.by.where((one) => one.groups.length > 1).firstOrNull ?? sum.by.firstOrNull;
     _tonesBy = sum.hasColours ? 'colours' : by != null ? by.name : sum.isAtoms || sum.faces > 0 ? 'one' : 'height';
     // A few parts in a row say more as atoms.
-    _as = sum.chains.any((one) => one.first.length >= 10) ? As.ribbon : sum.points > 600 ? As.filled : As.balls;
+    _as = hasRibbons && sum.chains.any((one) => one.first.length >= 10) ? As.ribbon : sum.points > 600 ? As.filled : As.balls;
     cutAxis = turning.up ?? 2;
   }
 
@@ -174,10 +175,23 @@ class SpaceLens extends Lens {
   int? _pathsOf;
   bool get isRibbon => _sum != null && _as == As.ribbon;
 
+  /// The same for what is drawn now. Somebody can want another one that is still on its way.
+  Paths? _drawnPaths;
+  As? _drawnAs;
+  bool get showsRibbons => _drawnAs == As.ribbon;
+
+  /// Whether the molecule has chains, and not too many parts of them for ribbons.
+  late final bool hasRibbons = () {
+    final parts = sum!.chains.fold(0, (all, one) => all + one.first.length);
+    return parts > 0 && parts <= Ribbons.mostParts;
+  }();
+
   /// All places that are drawn, as far as one sees them from far away.
-  Float32List get _all => isRibbon ? Float32List.fromList([..._paths!.places, ..._whole!.points]) : _whole!.points;
+  Float32List _all = Float32List(0);
 
   void _putTogether() {
+    _drawnAs = _as;
+    _drawnPaths = isRibbon ? _paths : null;
     _solid = _near == null ? _whole : _whole!.and(_near!, _nearBox!.$1, _nearBox!.$2);
     if (_hasAround) _solid = _solid!.more(_around!.atoms);
     final some = _near ?? _whole!, size = _near == null ? turning.far : (_nearBox!.$2 - _nearBox!.$1).long / 2;
@@ -293,9 +307,12 @@ class SpaceLens extends Lens {
     if (next == _as) return;
     final wasRibbon = isRibbon;
     _as = next;
+    // With ribbons, other atoms are there. What shows stays until they have come.
+    if (wasRibbon || isRibbon) return _again();
+    // The atoms that come have to show like that too.
+    if (_drawnAs != As.ribbon) _drawnAs = next;
     _drawing = null;
-    // With ribbons, other atoms are there.
-    wasRibbon || isRibbon ? _again() : tell();
+    tell();
   }
 
   /// The atoms as they are in the last answer, with the colours of this look.
@@ -337,8 +354,8 @@ class SpaceLens extends Lens {
       }
       return Drawing(discs: discs, least: 1.1, most: 4, keep: keep);
     }
-    if (isRibbon) return _drawRibbons(solid, discs, tones, keep);
-    final isFilled = _as == As.filled;
+    if (showsRibbons) return _drawRibbons(solid, discs, tones, keep);
+    final isFilled = _drawnAs == As.filled;
     for (var point = 0; point < many; point++) {
       dot(point, tones.wide(point) * (isFilled ? 0.8 : 0.26), isBall: true);
     }
@@ -354,14 +371,18 @@ class SpaceLens extends Lens {
   /// Which part each face shows.
   List<PartOf>? _partOfFace;
 
+  /// Those that show as a ball. Their discs come behind those of all atoms.
+  List<PartOf> _partsAlone = const [];
+
   /// The chains as ribbons, and what lies beside them as small atoms with bonds.
   Drawing _drawRibbons(Solid solid, Discs discs, Tones tones, int keep) {
-    final paths = _paths!, chains = paths.chains;
+    final paths = _drawnPaths!, chains = paths.chains;
     final ribbons = Ribbons(
       paths, foldOf: (one) => tones.foldOf(chains[one.chain], one.part), toneOf: (one) => _isPartShown(one) ? tones.ofPart(chains[one.chain], one.part) : null);
-    for (final (one, tone) in ribbons.alone) {
+    _partsAlone = [for (final (one, _) in ribbons.alone) one];
+    for (final (i, (one, tone)) in ribbons.alone.indexed) {
       final at = chains[one.chain].placeOf(one.part);
-      discs.add(at.x, at.y, at.z, 0.6, tone, kind: Kind.ball);
+      discs.add(at.x, at.y, at.z, 0.6, tone, of: solid.ids.length + i, kind: Kind.ball);
     }
     final points = solid.points;
     // On a ribbon, atoms have the colours of atoms.
@@ -383,7 +404,7 @@ class SpaceLens extends Lens {
     final parts = (_parts / max(1, solid.bonds.length)).ceil().clamp(2, 60);
     for (var i = 0; i + 1 < solid.bonds.length; i += 2) {
       final from = solid.bonds[i], to = solid.bonds[i + 1];
-      if (isRibbon && !(_isAtomShown(solid, from) && _isAtomShown(solid, to))) continue;
+      if (showsRibbons && !(_isAtomShown(solid, from) && _isAtomShown(solid, to))) continue;
       discs.line(solid.placeOf(from), solid.placeOf(to), 0.13, toneOf(from), toneOf(to), after: tones.wide(from) * 0.24, before: tones.wide(to) * 0.24, most: parts);
     }
   }
@@ -398,14 +419,14 @@ class SpaceLens extends Lens {
 
   /// Whether a part of a chain is in no hidden group, and not cut away.
   bool _isPartShown(PartOf one) {
-    final path = _paths!.chains[one.chain];
+    final path = _drawnPaths!.chains[one.chain];
     if (hidden.isNotEmpty && hidden.contains(path.by[_way][one.part])) return false;
     if (!isCut) return true;
     final own = path.placeOf(one.part).on(cutAxis);
     return own >= _placeAt(cut!.from) && own <= _placeAt(cut!.to);
   }
 
-  int get partsShown => [for (final (chain, one) in _paths!.chains.indexed) for (var part = 0; part < one.ids.length; part++) if (_isPartShown((chain: chain, part: part))) part].length;
+  int get partsShown => [for (final (chain, one) in _drawnPaths!.chains.indexed) for (var part = 0; part < one.ids.length; part++) if (_isPartShown((chain: chain, part: part))) part].length;
 
   /// Whether nothing of it is left.
   bool get isEmpty => _drawing != null && _drawing!.faces == 0 && _drawing!.discs == 0;
@@ -471,8 +492,8 @@ class SpaceLens extends Lens {
   bool isShown(Point point) => point.model == model && !isHidden(point) && turning.shows(point.at);
 
   bool isHidden(Point point) {
-    if (isRibbon) {
-      if (_paths?.partOf[point.id] case final one?) return !_isPartShown(one);
+    if (showsRibbons) {
+      if (_drawnPaths?.partOf[point.id] case final one?) return !_isPartShown(one);
       final own = this.solid, here = own?.ids.indexOf(point.id) ?? -1;
       return here >= 0 && !_isAtomShown(own!, here);
     }
@@ -530,15 +551,18 @@ class SpaceLens extends Lens {
     final drawing = _drawing, solid = this.solid;
     if (drawing == null || solid == null) return;
     final face = drawing.faceAt(turning, pointer), disc = drawing.discAt(turning, pointer);
-    if (_partOfFace case final parts? when isRibbon) {
-      // Whatever is nearer to the eye.
-      final own = disc == null ? null : turning.see(solid.placeOf(drawing.of[disc]))?.depth;
-      if (face != null && (own == null || face.depth > own)) {
-        final part = parts[face.face], path = _paths!.chains[part.chain];
-        return pick(path.ids[part.part], path.placeOf(part.part), isSecond: isSecond);
+    if (_partOfFace case final parts? when showsRibbons) {
+      void pickPart(PartOf one) {
+        final path = _drawnPaths!.chains[one.chain];
+        pick(path.ids[one.part], path.placeOf(one.part), isSecond: isSecond);
       }
-      if (disc != null) pick(solid.ids[drawing.of[disc]], solid.placeOf(drawing.of[disc]), isSecond: isSecond);
-      return;
+
+      // Whatever is nearer to the eye.
+      final own = disc == null ? null : turning.see((x: drawing.at[3 * disc], y: drawing.at[3 * disc + 1], z: drawing.at[3 * disc + 2]))?.depth;
+      if (face != null && (own == null || face.depth > own)) return pickPart(parts[face.face]);
+      if (disc == null) return;
+      final atom = drawing.of[disc], many = solid.ids.length;
+      return atom < many ? pick(solid.ids[atom], solid.placeOf(atom), isSecond: isSecond) : pickPart(_partsAlone[atom - many]);
     }
     int? point = disc == null ? null : drawing.of[disc];
     if (face != null) {
@@ -630,7 +654,7 @@ class SpaceLens extends Lens {
   List<Widget> tools(BuildContext context) => [
     if (sum != null && sum!.isAtoms) PickList(
       words: 'How the atoms show', isLow: true, value: _as.name, all: [
-        if (sum!.chains.isNotEmpty) const Choice('ribbon', words: 'Chains as ribbons'), const Choice('filled', words: 'Atoms in full size'), const Choice('balls', words: 'Small atoms and bonds'),
+        if (hasRibbons) const Choice('ribbon', words: 'Chains as ribbons'), const Choice('filled', words: 'Atoms in full size'), const Choice('balls', words: 'Small atoms and bonds'),
       ],
       onPick: (next) => showsAs = As.values.byName(next),
     ),

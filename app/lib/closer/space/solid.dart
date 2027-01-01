@@ -140,7 +140,8 @@ class Solid {
     return _with(others, (point) => own.contains(ids[point]));
   }
 
-  /// `isIn` says which ones come from `near` instead.
+  /// `isIn` says which ones come from `near` instead. A bond from one of those to one that stays is
+  /// in neither of both answers, so it is made again.
   Solid _with(Solid near, bool Function(int point) isIn) {
     final many = ids.length, kept = <int>[for (var point = 0; point < many; point++) if (hasFaces || !isIn(point)) point];
     // A face that reaches into the box is there as a finer one.
@@ -166,12 +167,14 @@ class Solid {
       tones.setAll(3 * kept.length, near.colours);
     }
     final groups = hasFaces ? left : kept, to = {if (bonds.isNotEmpty) for (final (to, from) in kept.indexed) from: to};
+    final there = {if (bonds.isNotEmpty) for (final (to, id) in near.ids.indexed) id: to + kept.length};
     return Solid._(
       Uint32List.fromList([for (final one in kept) ids[one], ...near.ids]), floats(points, near.points, 3), tones, floats(measures, near.measures, 1),
       // With faces, all points stay, so their numbers do too.
       Uint32List.fromList([for (final one in left) ...faces.getRange(3 * one, 3 * one + 3), for (final corner in near.faces) corner + kept.length]),
       Uint32List.fromList([
-        for (var i = 0; i + 1 < bonds.length; i += 2) if ((to[bonds[i]], to[bonds[i + 1]]) case (final one?, final other?)) ...[one, other],
+        for (var i = 0; i + 1 < bonds.length; i += 2) if (to[bonds[i]] != null || to[bonds[i + 1]] != null)
+          if ((to[bonds[i]] ?? there[ids[bonds[i]]], to[bonds[i + 1]] ?? there[ids[bonds[i + 1]]]) case (final one?, final other?)) ...[one, other],
         for (final end in near.bonds) end + kept.length,
       ]),
       [for (final (i, of) in by.indexed) Uint16List.fromList([for (final one in groups) of[one], ...near.by[i]])],

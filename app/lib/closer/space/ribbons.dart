@@ -57,11 +57,14 @@ typedef _Cut = ({double wide, double thick, bool isFlat});
 const _Cut _helix = (wide: 1.3, thick: 0.28, isFlat: false), _sheet = (wide: 1.35, thick: 0.26, isFlat: true), _arrow = (wide: 2.2, thick: 0.26, isFlat: true), _loop = (wide: 0.3, thick: 0.3, isFlat: false), _strand = (wide: 0.55, thick: 0.55, isFlat: false), _step = (wide: 0.34, thick: 0.34, isFlat: false);
 
 class Ribbons {
+  /// Of more parts, nobody would see the single ones, and turning them would be slow.
+  static const mostParts = 40000;
+
   /// `toneOf` gives the colour of a part, and nothing if it does not show.
   Ribbons(this.paths, {required Fold Function(PartOf) foldOf, required int? Function(PartOf) toneOf}) {
     final many = paths.parts;
     // Of very many, each is small on the screen.
-    _steps = many < 400 ? 10 : many < 1200 ? 7 : many < 3000 ? 5 : many < 6000 ? 4 : 3;
+    _steps = many < 400 ? 10 : many < 1200 ? 7 : many < 3000 ? 5 : many < 6000 ? 4 : many < 14000 ? 3 : many < 25000 ? 2 : 1;
     _sides = many < 3000 ? 8 : 4;
     _shapes = [for (var side = 0; side < _sides; side++) _shapeOf(side, _sides)];
     for (final (chain, path) in paths.chains.indexed) {

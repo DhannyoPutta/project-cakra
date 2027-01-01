@@ -132,6 +132,11 @@ class Made {
   }
 }
 
+Json chainOf(String name, List<int> first) => {
+  'name': name, 'letters': 'G' * first.length, 'numbers': base64Encode(Int32List.fromList([for (var i = 1; i <= first.length; i++) i]).buffer.asUint8List()),
+  'measures': _floats(List.filled(first.length, 50)), 'first': _counts(first),
+};
+
 /// A protein of helices and sheets around a ligand, as a program guesses it: 5 atoms for each part.
 Made protein({bool isGuessed = true, int models = 0, String folds = 'file'}) {
   final points = <At>[], names = <String>[], parts = <int>[], chains = <int>[], elements = <int>[], measures = <double>[], bonds = <(int, int)>[], all = <Json>[];

@@ -177,14 +177,14 @@ class _Foot extends StatelessWidget {
         'height' => ramp('${'xyz'[axis]} ${numberWords(sum.low.on(axis))}', numberWords(sum.high.on(axis))),
         'measure' when sum.isGuessed => Wrap(spacing: Gaps.m, children: [box(look.colours.seriesOrange, 'less than 70% sure'), ramp('70%', '100% sure')]),
         'measure' => ramp('moves 0', numberWords(lens.mostMeasure)),
-        _ => Text('Drag to turn it, with Shift to move it. ${lens.isRibbon ? 'A click shows the atoms there.' : sum.isAtoms ? 'Near atoms are larger and stronger.' : 'The wheel goes closer.'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
+        _ => Text('Drag to turn it, with Shift to move it. ${lens.showsRibbons ? 'A click shows the atoms there.' : sum.isAtoms ? 'Near atoms are larger and stronger.' : 'The wheel goes closer.'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
       }),
       Flexible(flex: 2, child: Text(_shown(sum, solid), textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft)),
     ]);
   }
 
   String _shown(Sum sum, Solid solid) {
-    if (lens.isRibbon) {
+    if (lens.showsRibbons) {
       final parts = lens.partsShown, some = '${inGroups(parts)} ${parts == 1 ? 'part' : 'parts'} of the chains ${parts == 1 ? 'shows' : 'show'}';
       return lens.isCut || lens.hidden.isNotEmpty ? some : 'All ${inGroups(parts)} parts of the chains show';
     }
