@@ -201,6 +201,7 @@ fn atoms(look: &Look<'_>) -> Result<Body, No> {
         pdb::bonds(&mut body, 0..many);
     } else {
         for model in body.models.clone() {
+            look.go_on()?;
             pdb::bonds(&mut body, model);
         }
     }

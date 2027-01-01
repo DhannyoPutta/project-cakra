@@ -290,6 +290,7 @@ impl Reading {
             false => body.models.clone(),
         };
         for model in models {
+            look.go_on()?;
             bonds(&mut body, model);
         }
         bound(&mut body, &self.serials, &self.bound);
@@ -463,15 +464,16 @@ fn reach(element: [u8; 2]) -> f64 {
     }
 }
 
+/// Of more atoms at once, nobody sees a single bond.
+const MOST_BOUND: usize = 500_000;
+
 /// Atoms that are as close as a bond is long. Most files do not say what is bound.
 pub(super) fn bonds(body: &mut Body, model: std::ops::Range<usize>) {
-    /// Of more atoms, nobody sees a single bond.
-    const MOST: usize = 500_000;
     /// No atom has more near to it, unless the file is broken.
     const NEAR: usize = 40;
     /// No bond is longer, and so large is a box in which one looks for the others.
     const LONGEST: f64 = 3.2;
-    if body.atoms.len() > MOST || body.atoms.len() != body.points.len() {
+    if model.len() > MOST_BOUND || body.atoms.len() != body.points.len() {
         return;
     }
     let box_of =
@@ -521,10 +523,10 @@ pub(super) fn bonds(body: &mut Body, model: std::ops::Range<usize>) {
 
 /// What the file itself says is bound, such as a metal.
 fn bound(body: &mut Body, serials: &[i32], bound: &[[i32; 2]]) {
-    if bound.is_empty() || body.bonds.is_empty() && body.atoms.len() > 500_000 {
+    let first = body.models.first().cloned().unwrap_or(0..body.points.len());
+    if bound.is_empty() || first.len() > MOST_BOUND {
         return;
     }
-    let first = body.models.first().cloned().unwrap_or(0..body.points.len());
     let places: HashMap<i32, u32> = serials[first.clone()]
         .iter()
         .zip(first)
@@ -839,5 +841,21 @@ pub(super) mod tests {
             (&json!("CA of GLY 82B in A"), &json!("CA of GLY 82A in A"))
         );
         assert_eq!(one["facts"][2], json!(["part", "GLY 82B"]));
+    }
+
+    #[test]
+    fn a_long_movement_of_a_small_molecule_has_bonds() {
+        let model = (0..100)
+            .map(|one| {
+                let at = [f64::from(one) * 1.5, 0.0, 0.0];
+                line(one as usize, "C", "GLY", 'A', one, at, 50.0)
+            })
+            .collect::<String>();
+        let file = format!("{model}ENDMDL\n").repeat(5001);
+        let ask = |model| {
+            let part = json!({ "is": "part", "most": 100, "model": model });
+            ask("a.pdb", file.as_bytes(), part).expect("a part")
+        };
+        assert_eq!(numbers(&ask(0)["bonds"]).len(), 2 * 99);
     }
 }
