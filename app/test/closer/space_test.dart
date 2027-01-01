@@ -1,0 +1,261 @@
+// Things in space, in the whole board. The core is made up (`spaces.dart`).
+
+import 'package:cakrawala_app/closer/space/space_lens.dart';
+import 'package:cakrawala_app/closer/space/space_view.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../see.dart';
+import '../whole.dart';
+import 'alone.dart';
+import 'spaces.dart';
+
+Future<(OneBoard, SpaceLens)> looking(WidgetTester tester, Made made, {String theme = 'dark'}) async {
+  final board = await lookingAt(tester, about: made.about, read: made.read, theme: theme);
+  return (board, tester.widget<SpaceView>(find.byType(SpaceView)).lens);
+}
+
+/// Where a point shows on the screen.
+Offset placeOf(WidgetTester tester, SpaceLens lens, At at) =>
+  tester.getRect(find.descendant(of: find.byType(SpaceView), matching: find.byType(MouseRegion)).last).topLeft + lens.turning.see((x: at.$1, y: at.$2, z: at.$3))!.at;
+
+Future<void> clickOn(WidgetTester tester, SpaceLens lens, At at) async {
+  await tester.tapAt(placeOf(tester, lens, at), kind: PointerDeviceKind.mouse);
+  await drawn(tester);
+}
+
+void main() {
+  for (final theme in ['dark', 'light']) {
+    testWidgets('a protein shows its parts, and how sure the model is along the chains ($theme)', (tester) async {
+      final made = protein();
+      final (board, lens) = await looking(tester, made, theme: theme);
+      lens.turning.roll(const Offset(90, 60));
+      await drawn(tester);
+      await see(tester, 'protein-$theme');
+      final words = allWords(tester);
+      for (final said in ['2,004 atoms, PDB', 'helix', 'ligand', 'Along the chains: how sure the model is', 'orange: less than 70% sure', 'All atoms show', 'A MADE-UP FOLD WITH A LIGAND']) {
+        expect(words, contains(said));
+      }
+      lens.showsAs = As.chain;
+      lens.pick(1981, (x: made.points[1981].$1, y: made.points[1981].$2, z: made.points[1981].$3));
+      await drawn(tester);
+      await see(tester, 'protein-chain-$theme');
+      lens.tonesBy = 'measure';
+      await drawn(tester);
+      await see(tester, 'protein-sure-$theme');
+      await board.close();
+    });
+
+    testWidgets('a room shows in its colours, and as heights ($theme)', (tester) async {
+      final (board, lens) = await looking(tester, room(), theme: theme);
+      await see(tester, 'room-$theme');
+      expect(allWords(tester), contains('The file does not say in which unit.'));
+      lens.tonesBy = 'height';
+      lens.span.show(0, 60);
+      await drawn(tester);
+      await see(tester, 'room-heights-$theme');
+      expect(lens.solid!.shown, lessThan(60000), reason: 'the upper half of the walls is cut off');
+      await board.close();
+    });
+
+    testWidgets('a shape to print says whether it is closed ($theme)', (tester) async {
+      final (board, _) = await looking(tester, ring(), theme: theme);
+      await see(tester, 'print-$theme');
+      for (final said in ['21,600 faces, STL', 'yes, all around', 'An STL file does not say in which unit.', 'handle']) {
+        expect(allWords(tester), contains(said));
+      }
+      await board.close();
+    });
+
+    testWidgets('a small molecule shows its bonds ($theme)', (tester) async {
+      final (board, lens) = await looking(tester, ethanol(), theme: theme);
+      expect(lens.showsAs, As.balls);
+      await see(tester, 'ethanol-$theme');
+      await board.close();
+    });
+  }
+
+  testWidgets('between two picked atoms it says how far that is', (tester) async {
+    final made = ethanol();
+    final (board, lens) = await looking(tester, made);
+    await clickOn(tester, lens, made.points[2]);
+    expect(lens.chosen!.id, 2);
+    expect(allWords(tester), contains('0.90 Å'), reason: 'the nearest one is the H at its side');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await clickOn(tester, lens, made.points[4]);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    final away = awayFrom(made.points[2], made.points[4]);
+    expect((lens.chosen!.id, lens.second!.id), (2, 4));
+    expect(lens.between, closeTo(away, 1e-5));
+    expect(allWords(tester), contains('${away.toStringAsFixed(2)} Å'));
+    await see(tester, 'ethanol-two-dark');
+    await board.close();
+  });
+
+  testWidgets('dragging turns it, Shift and dragging moves it, the wheel goes closer, and R goes back', (tester) async {
+    final made = protein();
+    final (board, lens) = await looking(tester, made);
+    final turning = lens.turning, start = [...turning.turn], room = tester.getRect(find.byType(SpaceView));
+    await tester.dragFrom(room.center, const Offset(80, 0), kind: PointerDeviceKind.mouse);
+    await drawn(tester);
+    expect(turning.turn, isNot(start));
+    expect(turning.middle, turning.centre);
+    expect(lens.chosen, isNull, reason: 'that was no click');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final turned = [...turning.turn];
+    await tester.dragFrom(room.center, const Offset(80, 0), kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await drawn(tester);
+    expect(turning.turn, turned);
+    expect(turning.middle, isNot(turning.centre));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR, character: 'r');
+    await drawn(tester);
+    expect(turning.turn, start);
+    expect(turning.isStart, true);
+    // Nothing turns by itself.
+    await tester.pump(const Duration(seconds: 3));
+    expect(turning.turn, start);
+    final at = made.points[1990], before = placeOf(tester, lens, at), mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(before);
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, -200)));
+    await drawn(tester);
+    expect(turning.zoom, closeTo(1.65, 0.01));
+    expect((placeOf(tester, lens, at) - before).distance, lessThan(12), reason: 'what is under the pointer stays there');
+    await tester.keyOf(LogicalKeyboardKey.arrowRight);
+    expect(turning.turn, isNot(start));
+    await board.close();
+  });
+
+  testWidgets('a click on a group hides it, and a hidden thing that is picked says so', (tester) async {
+    final made = protein();
+    final (board, lens) = await looking(tester, made);
+    lens.goTo(1985, (x: made.points[1985].$1, y: made.points[1985].$2, z: made.points[1985].$3));
+    await drawn(tester);
+    expect(allWords(tester), contains('C6 of LIG 401 in A'));
+    await tester.hitWords('ligand');
+    await drawn(tester);
+    expect(made.asked.lastWhere((ask) => ask['is'] == 'part')['hide'], {'by': 0, 'groups': [3]});
+    expect(lens.solid!.ids.length, 1980);
+    expect(allWords(tester), contains('It is hidden now.'));
+    await tester.hitWords('Show it');
+    await drawn(tester);
+    expect(lens.solid!.ids.length, 2004);
+    expect(allWords(tester), isNot(contains('It is hidden now.')));
+    lens.turning.bring((x: 40, y: 0, z: 0));
+    await drawn(tester);
+    expect(allWords(tester), contains('It is out of sight now.'));
+    await board.close();
+  });
+
+  testWidgets('a click in the strip goes to that part of the chain', (tester) async {
+    final made = protein();
+    final (board, lens) = await looking(tester, made);
+    final strip = tester.getRect(find.bySemanticsLabel('How sure the model is along the chain'));
+    await tester.tapAt(strip.centerLeft + Offset((strip.width - 6) / 396 * 50.5, 0), kind: PointerDeviceKind.mouse);
+    await drawn(tester);
+    expect(lens.chosen!.id, 251, reason: 'the CA of the 51st part');
+    expect(allWords(tester), contains('CA of GLY 51 in A'));
+    await tester.keyOf(LogicalKeyboardKey.arrowRight);
+    await drawn(tester);
+    expect(lens.chosen!.id, 256);
+    await board.close();
+  });
+
+  testWidgets('a measured structure says how much it moves, and never how sure it is', (tester) async {
+    final (board, lens) = await looking(tester, protein(isGuessed: false, models: 4));
+    final words = allWords(tester);
+    expect(words, contains('how much each part moves'));
+    expect(words, isNot(contains('sure')));
+    expect(words, contains('1 of 4'));
+    lens.pick(0, (x: 0, y: 0, z: 0));
+    await drawn(tester);
+    lens.model = 2;
+    await drawn(tester);
+    expect(lens.solid!.ids.first, 2 * 2004);
+    expect(allWords(tester), contains('It is in model 1.'));
+    lens.showsAs = As.chain;
+    await drawn(tester);
+    await see(tester, 'models-dark');
+    await board.close();
+  });
+
+  testWidgets('from near, what was left out is there', (tester) async {
+    final made = room(many: 250000);
+    final (board, lens) = await looking(tester, made);
+    expect(allWords(tester), contains('of 250,000 points show, closer there are more'));
+    lens.turning.bring((x: 3, y: 2.2, z: 1), around: 0.5);
+    await drawn(tester);
+    final near = made.asked.last['within'] as List?;
+    expect(near, isNotNull);
+    final solid = lens.solid!, ids = solid.ids.toSet();
+    expect(ids.length, solid.ids.length, reason: 'none is there twice');
+    final ball = [for (var i = 9; i < 250000; i += 10) i];
+    expect(ball.every(ids.contains), true, reason: 'all of the ball');
+    await see(tester, 'room-near-dark');
+    final asked = made.asked.length;
+    lens.turning.roll(const Offset(30, 0));
+    await drawn(tester);
+    expect(made.asked.length, asked, reason: 'it is there already');
+    await board.close();
+  });
+
+  testWidgets('what lies far outside is said, and one can go to the rest', (tester) async {
+    final (board, lens) = await looking(tester, room(hasFar: true, hasColours: false));
+    expect(allWords(tester), contains('A few points lie far away from all others.'));
+    await see(tester, 'room-far-dark');
+    await tester.hitWords('Most of it');
+    await drawn(tester);
+    expect(lens.turning.zoom, greaterThan(4));
+    await board.close();
+  });
+
+  testWidgets('a corner of a shape can be picked, also where a face is large', (tester) async {
+    final made = block();
+    final (board, lens) = await looking(tester, made);
+    await see(tester, 'block-dark');
+    lens.turning.from('Front');
+    await drawn(tester);
+    // Beside the upper right corner of the front, which is where z is highest.
+    await clickOn(tester, lens, (38, 18, 10));
+    expect(lens.chosen!.id, 7);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await clickOn(tester, lens, (2, 2, 10));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(lens.second!.id, 4);
+    expect(lens.between, closeTo(44.7214, 1e-4));
+    expect(allWords(tester), contains('44.72'));
+    await board.close();
+  });
+
+  testWidgets('open edges and what is broken are said, and a lot to read asks first', (tester) async {
+    final (board, _) = await looking(tester, ring(open: 14));
+    expect(allWords(tester), contains('no, 14 open edges'));
+    await board.close();
+    final made = Made('pdb', protein().points, what: 'atoms', unit: 'Å', asksFirst: true, trouble: const {'lost': 3, 'first': 12, 'again': 1});
+    final (next, _) = await looking(tester, made);
+    expect(allWords(tester), contains('That reads all of it: Medium, 3.1 GB.'));
+    await tester.hitWords('Read and show it');
+    await drawn(tester);
+    final words = allWords(tester);
+    expect(words, contains('3 lines or rows make no sense and are left out, the first at 12.'));
+    expect(words, contains('One atom has a second place'));
+    await next.close();
+  });
+
+  testWidgets('a hundred thousand points and as many faces are drawn quickly', (tester) async {
+    for (final (name, made) in [('points', room(many: 100000)), ('faces', ring(around: 500, about: 100, hasParts: false))]) {
+      final (board, lens) = await looking(tester, made);
+      expect(lens.solid!.shown, 100000);
+      final watch = Stopwatch()..start();
+      for (var i = 0; i < 60; i++) {
+        lens.turning.roll(const Offset(3, 1));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      debugPrint('$name: ${watch.elapsedMicroseconds / 60000} ms for a frame');
+      // This is the slow way to run it. Built for real, it takes a part of this.
+      expect(watch.elapsedMilliseconds / 60, lessThan(60));
+      await board.close();
+    }
+  });
+}
