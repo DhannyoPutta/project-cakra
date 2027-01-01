@@ -135,6 +135,8 @@ pub(super) struct Atom {
     /// Of which part of a chain, such as `HIS`, and its number there.
     pub residue: [u8; 3],
     pub number: i32,
+    /// A letter behind the number, if a part was put between two others. Else it is a space or 0.
+    pub letter: u8,
     pub chain: u8,
     /// The number of 0 to 100 that says how sure a guess is, or how much an atom moves.
     pub measure: f32,
@@ -149,6 +151,14 @@ pub(super) struct Chain {
     pub numbers: Vec<i32>,
     pub measures: Vec<f32>,
     pub first: Vec<u32>,
+}
+
+impl Atom {
+    /// What the file calls its part of the chain, such as `HIS 82A`.
+    fn part(&self) -> String {
+        let (residue, letter) = (short(&self.residue), short(&[self.letter]));
+        format!("{residue} {}{letter}", self.number)
+    }
 }
 
 /// Takes points in, one after the other.
@@ -897,7 +907,7 @@ impl Body {
         if atom.residue == [0; 3] {
             return Some(name);
         }
-        let mut words = format!("{name} of {} {}", short(&atom.residue), atom.number);
+        let mut words = format!("{name} of {}", atom.part());
         if atom.chain != b' ' {
             words += &format!(" in {}", char::from(atom.chain));
         }
@@ -911,7 +921,7 @@ impl Body {
             say("element", short(&atom.element));
             if atom.residue != [0; 3] {
                 say("atom", short(&atom.name));
-                say("part", format!("{} {}", short(&atom.residue), atom.number));
+                say("part", atom.part());
                 say("chain", char::from(atom.chain).to_string());
                 let name = match self.is_guessed {
                     true => "how sure",

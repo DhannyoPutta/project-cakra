@@ -215,6 +215,7 @@ impl Reading {
             element,
             residue,
             number,
+            letter: line[26],
             chain,
             measure,
         };
@@ -404,7 +405,8 @@ fn chains(atoms: &[Atom], parts: &[u16], names: &[String]) -> Vec<Chain> {
     let mut count = 0;
     let mut at = 0;
     let is_same = |one: &Atom, other: &Atom| {
-        (one.chain, one.number, one.residue) == (other.chain, other.number, other.residue)
+        let part = |one: &Atom| (one.chain, one.number, one.letter, one.residue);
+        part(one) == part(other)
     };
     for own in atoms.chunk_by(is_same) {
         let first = at;
@@ -819,5 +821,23 @@ pub(super) mod tests {
         assert_eq!((&part["shown"], &part["all"]), (&json!(5), &json!(5)));
         assert_eq!(numbers(&part["ids"]), [0, 3, 6, 9, 10]);
         assert_eq!(unpack(&part["measures"]), [90.0, 90.0, 90.0, 20.0, 20.0]);
+    }
+
+    #[test]
+    fn parts_with_the_same_number_and_another_letter_are_two() {
+        let with = |letter: &str, serial, x| {
+            let own = line(serial, "CA", "GLY", 'A', 82, [x, 0.0, 0.0], 50.0);
+            format!("{}{letter}{}", &own[..26], &own[27..])
+        };
+        let file = format!("{}{}", with("A", 1, 0.0), with("B", 2, 3.8));
+        let sum = ask("a.pdb", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(sum["chains"][0]["letters"], "GG");
+        let one = json!({ "is": "one", "at": 1, "near": 9 });
+        let one = ask("a.pdb", file.as_bytes(), one).expect("one");
+        assert_eq!(
+            (&one["words"], &one["near"][0]["words"]),
+            (&json!("CA of GLY 82B in A"), &json!("CA of GLY 82A in A"))
+        );
+        assert_eq!(one["facts"][2], json!(["part", "GLY 82B"]));
     }
 }
