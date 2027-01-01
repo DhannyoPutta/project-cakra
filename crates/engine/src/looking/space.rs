@@ -457,19 +457,31 @@ fn same_ends(points: &[[f32; 3]], edges: &[[u32; 2]]) -> Vec<u32> {
     same
 }
 
-/// An edge as one number, whichever of its ends comes first.
+/// An edge as one number, in which the last digit says which way it goes. No point has a number
+/// with more than 31 digits, because `MOST_POINTS` has fewer.
 fn as_edge(one: u32, other: u32) -> u64 {
-    u64::from(one.min(other)) << 32 | u64::from(one.max(other))
+    u64::from(one.min(other)) << 32 | u64::from(one.max(other)) << 1 | u64::from(one > other)
 }
 
-/// Those that are there only once.
-fn alone(mut edges: Vec<u64>) -> Vec<[u32; 2]> {
+/// Those that are there only once, as they go. In the middle of a closed shape, each belongs to two
+/// faces. Also says whether all others go one way as often as the other way.
+fn alone(mut edges: Vec<u64>) -> (Vec<[u32; 2]>, bool) {
     edges.sort_unstable();
-    let same = edges.chunk_by(|one, other| one == other);
-    let alone = same.filter(|same| same.len() == 1);
-    alone
-        .map(|same| [(same[0] >> 32) as u32, same[0] as u32])
-        .collect()
+    let (mut alone, mut is_well) = (Vec::new(), true);
+    for same in edges.chunk_by(|one, other| one >> 1 == other >> 1) {
+        let back = same.iter().filter(|one| *one & 1 == 1).count();
+        if let [one] = same {
+            let (first, second) = ((one >> 32) as u32, (*one as u32) >> 1);
+            alone.push(if back == 1 {
+                [second, first]
+            } else {
+                [first, second]
+            });
+        } else {
+            is_well &= back * 2 == same.len();
+        }
+    }
+    (alone, is_well)
 }
 
 /// At most so many of these points, so that each of the others has one of them near, and those at
@@ -681,7 +693,7 @@ impl Body {
     /// has the group of each face.
     pub fn join_corners(&mut self, of: &mut Vec<u16>) {
         // Wherever two corners should be one, the edges between them and the next ones are open.
-        let same = same_ends(&self.points, &self.open_edges());
+        let same = same_ends(&self.points, &self.open_edges().0);
         // Each one goes to a place at or before its own.
         let (mut to, mut many) = (same, 0);
         for one in 0..to.len() {
@@ -854,30 +866,37 @@ impl Body {
         if self.is_coarse {
             return Some(json!({ "area": all, "open": null, "inside": null }));
         }
-        let open = self.holes().len();
+        let (open, is_turned_well) = self.holes();
         let inside: f64 = faces().map(|[a, b, c]| hold(a, b, c)).sum();
-        let inside = (open == 0).then_some(inside.abs());
+        let inside = (open == 0 && is_turned_well).then_some(inside.abs());
         Some(json!({ "area": all, "open": open, "inside": inside }))
     }
 
-    /// The edges that have a face at only one side. In the middle of a closed shape, each belongs to
-    /// two.
-    fn open_edges(&self) -> Vec<[u32; 2]> {
+    /// The edges that have a face at only one side, as `alone` gives them.
+    fn open_edges(&self) -> (Vec<[u32; 2]>, bool) {
         let mut edges: Vec<u64> = Vec::with_capacity(self.faces.len() * 3);
         for [a, b, c] in &self.faces {
-            edges.extend([(a, b), (b, c), (c, a)].map(|(one, other)| as_edge(*one, *other)));
+            // Without any width, it is no face.
+            if a != b && b != c && c != a {
+                edges.extend([as_edge(*a, *b), as_edge(*b, *c), as_edge(*c, *a)]);
+            }
         }
         alone(edges)
     }
 
-    /// The same, if two corners in the same place are one. Many programs write the corners of a
-    /// seam twice, with a number for each side of it.
-    fn holes(&self) -> Vec<[u32; 2]> {
-        let edges = self.open_edges();
+    /// How many edges have a face at only one side, and whether all others have as many faces that
+    /// go along them one way as the other way. Only then all faces look outside, or all inside, and
+    /// one can count how much is between them.
+    ///
+    /// Two corners in the same place are one here. Many programs write the corners of a seam twice,
+    /// with a number for each side of it.
+    fn holes(&self) -> (usize, bool) {
+        let (edges, is_well) = self.open_edges();
         let same = same_ends(&self.points, &edges);
         let edges = edges.iter().map(|edge| edge.map(|one| same[one as usize]));
         let edges = edges.filter(|[one, other]| one != other);
-        alone(edges.map(|[one, other]| as_edge(one, other)).collect())
+        let (open, is_rest_well) = alone(edges.map(|[one, other]| as_edge(one, other)).collect());
+        (open.len(), is_well && is_rest_well)
     }
 
     fn part(

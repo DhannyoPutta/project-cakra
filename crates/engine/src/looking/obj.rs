@@ -250,4 +250,37 @@ mod tests {
         );
         assert_eq!(hole.expect("a sum")["shape"]["open"], 3);
     }
+
+    /// The corners of a cube, and its faces as they go around it from outside.
+    fn cube() -> String {
+        let corners =
+            (0..8).map(|one| format!("v {} {} {}\n", one & 1, one >> 1 & 1, one >> 2 & 1));
+        let faces = "f 1 3 4\nf 1 4 2\nf 5 6 8\nf 5 8 7\nf 1 2 6\nf 1 6 5\nf 3 7 8\nf 3 8 4\nf 1 5 7\nf 1 7 3\n\
+            f 2 4 8\nf 2 8 6\n";
+        corners.collect::<String>() + faces
+    }
+
+    #[test]
+    fn what_fits_inside_is_only_said_if_all_faces_look_outside() {
+        let shape = |file: &str| {
+            let sum = ask("a.obj", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+            let inside = sum["shape"]["inside"].as_f64();
+            (sum["shape"]["open"].clone(), inside.map(|one| one as f32))
+        };
+        assert_eq!(shape(&cube()), (json!(0), Some(1.0)));
+        let turned = cube().replace("f 2 4 8\nf 2 8 6\n", "f 2 8 4\nf 2 6 8\n");
+        assert_eq!(shape(&turned), (json!(0), None));
+        // All of them the other way is the same shape.
+        let inside_out = |line: &str| match line.split(' ').collect::<Vec<_>>()[..] {
+            ["f", a, b, c] => format!("f {a} {c} {b}\n"),
+            _ => format!("{line}\n"),
+        };
+        let all: String = cube().lines().map(inside_out).collect();
+        assert_eq!(shape(&all), (json!(0), Some(1.0)));
+        // A face without any width is no face.
+        assert_eq!(
+            shape(&(cube() + "f 1 1 2\nf 3 4 3\n")),
+            (json!(0), Some(1.0))
+        );
+    }
 }
