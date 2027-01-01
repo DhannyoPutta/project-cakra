@@ -1,7 +1,7 @@
 //! PDB, in which proteins and other large molecules are kept, measured or guessed by a program. A
 //! line for each atom, and each field at a fixed place of the line.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::json;
 
@@ -69,13 +69,6 @@ fn whole(bytes: &[u8]) -> Option<i32> {
     std::str::from_utf8(bytes).ok()?.parse().ok()
 }
 
-/// The first letters of a word, and nothing behind them if it is shorter.
-fn letters<const N: usize>(word: &[u8]) -> [u8; N] {
-    let mut own = [0; N];
-    own.iter_mut().zip(word).for_each(|(to, from)| *to = *from);
-    own
-}
-
 /// A number in so many places. What is too large for them goes on with letters: behind `9999` comes
 /// `A000`, and behind `ZZZZ` comes `a000`.
 fn counted(bytes: &[u8], places: u32) -> Option<i32> {
@@ -95,6 +88,13 @@ fn counted(bytes: &[u8], places: u32) -> Option<i32> {
     Some(own - 10 * round + 10i32.pow(places) + if is_small { 26 * round } else { 0 })
 }
 
+/// The first letters of a word, and nothing behind them if it is shorter.
+fn letters<const N: usize>(word: &[u8]) -> [u8; N] {
+    let mut own = [0; N];
+    own.iter_mut().zip(word).for_each(|(to, from)| *to = *from);
+    own
+}
+
 /// A piece of a chain that is wound up or stretched out, from one number to another.
 struct Piece {
     from: i32,
@@ -105,13 +105,38 @@ struct Piece {
 /// So many of them are believed.
 const MOST_PIECES: usize = 20_000;
 
+/// From which number on a chain is which piece, in order. Where two of them lie over each other, the
+/// first one in the file counts.
+fn pieces_in_order(all: &[Piece]) -> Vec<(i64, Option<&'static str>)> {
+    let mut ends: Vec<(i64, bool, usize)> = Vec::with_capacity(all.len() * 2);
+    for (at, one) in all.iter().enumerate().filter(|(_, one)| one.from <= one.to) {
+        ends.push((one.from.into(), true, at));
+        ends.push((i64::from(one.to) + 1, false, at));
+    }
+    ends.sort_unstable();
+    let mut open = BTreeSet::new();
+    let mut order: Vec<(i64, Option<&'static str>)> = Vec::new();
+    for (number, begins, at) in ends {
+        match begins {
+            true => open.insert(at),
+            false => open.remove(&at),
+        };
+        let now = open.first().map(|one: &usize| all[*one].name);
+        match order.last_mut() {
+            Some(last) if last.0 == number => last.1 = now,
+            _ => order.push((number, now)),
+        }
+    }
+    order
+}
+
+#[derive(Default)]
 struct Reading {
     gather: Gather,
     pieces: HashMap<u8, Vec<Piece>>,
     many_pieces: usize,
-    parts: By,
-    chains: By,
-    elements: By,
+    /// Of each atom, whether the file says that it belongs to no chain.
+    loose: Vec<bool>,
     /// The part that is read now, which others can share a place with, and the names of its atoms,
     /// because one can stand there twice.
     part: (u8, i32, u8),
@@ -129,23 +154,7 @@ struct Reading {
 }
 
 fn body(look: &Look<'_>) -> Result<Body, No> {
-    let mut all = Reading {
-        gather: Gather::default(),
-        pieces: HashMap::new(),
-        many_pieces: 0,
-        parts: By::new("part"),
-        chains: By::new("chain"),
-        elements: By::new("element"),
-        part: (0, 0, 0),
-        residue: [0; 3],
-        names: HashSet::new(),
-        model: 0,
-        words: String::new(),
-        method: String::new(),
-        title: String::new(),
-        serials: Vec::new(),
-        bound: Vec::new(),
-    };
+    let mut all = Reading::default();
     space::lines(look, &mut |count, line| Ok(all.line(count, line)))?;
     all.done(look)
 }
@@ -257,55 +266,48 @@ impl Reading {
             chain,
             measure,
         };
-        let is_loose = line.starts_with(b"HETATM");
-        let kind = self.part_of(&atom, is_loose);
-        let put = |by: &mut By, name: &str| {
-            let group = by.group(name);
-            by.of.push(group);
-        };
-        put(&mut self.parts, kind);
-        put(&mut self.chains, String::from_utf8_lossy(&[chain]).trim());
-        put(&mut self.elements, &word(&element));
-        self.serials
-            .push(counted(field(line, 7, 11), 5).unwrap_or(-1));
+        self.loose.push(line.starts_with(b"HETATM"));
+        let serial = counted(field(line, 7, 11), 5).unwrap_or(-1);
+        self.serials.push(serial);
         self.gather.body.atoms.push(atom);
         true
     }
 
-    fn part_of(&self, atom: &Atom, is_loose: bool) -> &'static str {
-        let name = word(&atom.residue);
-        if matches!(&name[..], "HOH" | "WAT" | "DOD" | "H2O") {
-            return "water";
+    /// What each atom is a part of, and its chain and its element.
+    fn groups(&self, atoms: &[Atom]) -> [By; 3] {
+        let pieces: HashMap<u8, _> = self
+            .pieces
+            .iter()
+            .map(|(chain, all)| (*chain, pieces_in_order(all)))
+            .collect();
+        let [mut parts, mut chains, mut elements] = ["part", "chain", "element"].map(By::new);
+        let put = |by: &mut By, name: &str, many: usize| {
+            let group = by.group(name);
+            by.of.resize(by.of.len() + many, group);
+        };
+        for own in atoms.chunk_by(Atom::is_beside) {
+            let first = &own[0];
+            let piece = pieces.get(&first.chain).and_then(|all| {
+                let after = all.partition_point(|one| one.0 <= first.number.into());
+                all.get(after.checked_sub(1)?)?.1
+            });
+            let kind = match kind_of(own, self.loose[parts.of.len()]) {
+                Some(kind) => kind,
+                None if pieces.is_empty() => "protein",
+                None => piece.unwrap_or("loop"),
+            };
+            put(&mut parts, kind, own.len());
+            let chain = String::from_utf8_lossy(&[first.chain]).trim().to_owned();
+            put(&mut chains, &chain, own.len());
+            own.iter()
+                .for_each(|atom| put(&mut elements, &word(&atom.element), 1));
         }
-        let is_changed = matches!(
-            &name[..],
-            "MSE" | "SEP" | "TPO" | "PTR" | "CSO" | "HYP" | "MLY"
-        );
-        if is_loose && !is_changed {
-            return "ligand";
-        }
-        if matches!(
-            &name[..],
-            "A" | "C" | "G" | "U" | "I" | "DA" | "DC" | "DG" | "DT" | "DU" | "DI"
-        ) {
-            return "DNA or RNA";
-        }
-        let pieces = self.pieces.get(&atom.chain);
-        let found = pieces.and_then(|pieces| {
-            pieces
-                .iter()
-                .find(|one| (one.from..=one.to).contains(&atom.number))
-        });
-        match found {
-            Some(piece) => piece.name,
-            None if self.pieces.is_empty() => "protein",
-            None => "loop",
-        }
+        [parts, chains, elements]
     }
 
     fn done(mut self, look: &Look<'_>) -> Result<Body, No> {
         self.end_model();
-        let mut body = self.gather.done();
+        let mut body = std::mem::take(&mut self.gather).done();
         if body.points.is_empty() {
             return Err(look.wrong("has no atoms with a place"));
         }
@@ -319,11 +321,8 @@ impl Reading {
         body.is_guessed = is_guessed(&self.method, &self.words, &body.atoms);
         let title = self.title.split_whitespace().collect::<Vec<_>>().join(" ");
         body.title = Some(title).filter(|title| !title.is_empty());
-        body.chains = chains(
-            &body.atoms[first.clone()],
-            &self.parts.of,
-            &self.parts.groups,
-        );
+        let [parts, chains, elements] = self.groups(&body.atoms);
+        body.chains = chains_of(&body.atoms[first.clone()], &parts.of, &parts.groups);
         let models = match body.models.is_empty() {
             true => vec![first],
             false => body.models.clone(),
@@ -333,7 +332,7 @@ impl Reading {
             bonds(&mut body, model);
         }
         bound(&mut body, &self.serials, &self.bound);
-        body.by = vec![self.parts, self.chains, self.elements];
+        body.by = vec![parts, chains, elements];
         Ok(body)
     }
 }
@@ -341,6 +340,32 @@ impl Reading {
 fn word(letters: &[u8]) -> String {
     let letters = letters.iter().take_while(|one| **one != 0);
     letters.map(|one| char::from(*one)).collect()
+}
+
+/// What a part is if it is no protein. Some programs write all of their lines as if they belonged
+/// to a chain, so what stands in them counts too.
+fn kind_of(atoms: &[Atom], is_loose: bool) -> Option<&'static str> {
+    const WATER: &[&str] = &[
+        "HOH", "WAT", "DOD", "H2O", "SOL", "TIP", "TP3", "TP4", "TP5", "T3P", "T4P", "SPC", "OH2",
+    ];
+    const DNA: &[&str] = &["A", "C", "G", "U", "I", "DA", "DC", "DG", "DT", "DU", "DI"];
+    // Changed a bit, but still in the chain.
+    const CHANGED: &[&str] = &["MSE", "SEP", "TPO", "PTR", "CSO", "HYP", "MLY"];
+    let name = word(&atoms[0].residue);
+    let is_one = |all: &[&str]| all.contains(&&name[..]);
+    if is_one(WATER) {
+        return Some("water");
+    }
+    if is_loose && !is_one(CHANGED) {
+        return Some("ligand");
+    }
+    if is_one(DNA) {
+        return Some("DNA or RNA");
+    }
+    // The carbon that each part of a protein has, and not calcium.
+    let is_middle = |one: &Atom| one.name == *b"CA\0\0" && one.element == *b"C\0";
+    let is_protein = letter_of(&atoms[0].residue).is_some() || atoms.iter().any(is_middle);
+    (!is_protein).then_some("ligand")
 }
 
 /// As it stands in its own field, or else from the name of the atom, which begins with it.
@@ -395,8 +420,8 @@ fn is_guessed(method: &str, words: &str, atoms: &[Atom]) -> bool {
     !is_measured && is_named && is_share
 }
 
-/// One letter for each part of a protein, of DNA and of RNA.
-fn letter_of(residue: &[u8; 3]) -> char {
+/// One letter for each part of a protein, of DNA and of RNA, if it is one of those.
+fn letter_of(residue: &[u8; 3]) -> Option<char> {
     const ALL: &[(&str, char)] = &[
         ("ALA", 'A'),
         ("ARG", 'R'),
@@ -422,6 +447,26 @@ fn letter_of(residue: &[u8; 3]) -> char {
         ("SEP", 'S'),
         ("TPO", 'T'),
         ("PTR", 'Y'),
+        ("CSO", 'C'),
+        ("HYP", 'P'),
+        ("MLY", 'K'),
+        ("SEC", 'U'),
+        ("PYL", 'O'),
+        ("ASX", 'B'),
+        ("GLX", 'Z'),
+        ("UNK", 'X'),
+        // As programs that let molecules move call them.
+        ("HID", 'H'),
+        ("HIE", 'H'),
+        ("HIP", 'H'),
+        ("HSD", 'H'),
+        ("HSE", 'H'),
+        ("HSP", 'H'),
+        ("CYX", 'C'),
+        ("CYM", 'C'),
+        ("ASH", 'D'),
+        ("GLH", 'E'),
+        ("LYN", 'K'),
         ("A", 'A'),
         ("C", 'C'),
         ("G", 'G'),
@@ -433,22 +478,18 @@ fn letter_of(residue: &[u8; 3]) -> char {
     ];
     let name = word(residue);
     let found = ALL.iter().find(|(long, _)| *long == name);
-    found.map_or('X', |(_, letter)| *letter)
+    found.map(|(_, letter)| *letter)
 }
 
 /// The chains part by part, without what only lies beside them.
-fn chains(atoms: &[Atom], parts: &[u16], names: &[String]) -> Vec<Chain> {
+fn chains_of(atoms: &[Atom], parts: &[u16], names: &[String]) -> Vec<Chain> {
     /// More parts than that have no place in a strip, and more chains none in a list.
     const MOST_PARTS: usize = 200_000;
     const MOST_CHAINS: usize = 200;
     let mut all: Vec<Chain> = Vec::new();
     let mut count = 0;
     let mut at = 0;
-    let is_same = |one: &Atom, other: &Atom| {
-        let part = |one: &Atom| (one.chain, one.number, one.letter, one.residue);
-        part(one) == part(other)
-    };
-    for own in atoms.chunk_by(is_same) {
+    for own in atoms.chunk_by(Atom::is_beside) {
         let first = at;
         at += own.len();
         let is_beside = matches!(&names[usize::from(parts[first])][..], "water" | "ligand");
@@ -469,7 +510,9 @@ fn chains(atoms: &[Atom], parts: &[u16], names: &[String]) -> Vec<Chain> {
                 &mut all[last]
             }
         };
-        chain.letters.push(letter_of(&own[0].residue));
+        chain
+            .letters
+            .push(letter_of(&own[0].residue).unwrap_or('X'));
         chain.numbers.push(own[0].number);
         let sum: f64 = own.iter().map(|one| f64::from(one.measure)).sum();
         chain.measures.push((sum / own.len() as f64) as f32);
@@ -976,6 +1019,91 @@ pub(super) mod tests {
         assert_eq!(
             numbers(&said["chains"][0]["numbers"]),
             [9999, 10_000, 10_001, 1_223_055, 1_223_056]
+        );
+    }
+
+    #[test]
+    fn water_and_what_lies_beside_it_are_no_protein_whatever_the_line_says() {
+        let mut file = raw(" CA", ' ', "GLY", "1", [0.0; 3], "C");
+        for (at, (name, part)) in [
+            (" OW", "SOL"),
+            (" OH2", "TIP"),
+            ("CL", "CL"),
+            ("NA", "NA"),
+            ("CA", "CA"),
+            (" C1", "POP"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            file += &raw(
+                name,
+                ' ',
+                part,
+                &(at + 2).to_string(),
+                [9.0 * at as f64 + 9.0, 0.0, 0.0],
+                "",
+            );
+        }
+        let said = sum(&file);
+        let wanted = [("protein", 1), ("water", 2), ("ligand", 4)];
+        assert_eq!(
+            groups(&said, 0),
+            wanted.map(|(name, many)| (name.to_owned(), many))
+        );
+        assert_eq!(said["chains"][0]["letters"], "G");
+    }
+
+    #[test]
+    fn many_pieces_take_no_time_for_each_atom() {
+        // Small ones in large ones, and the first one in the file counts.
+        let piece = |kind: &str, from: i32, to: i32| match kind {
+            "HELIX" => format!("HELIX    1   1 GLY A {from:>4}  GLY A {to:>4}  1\n"),
+            _ => format!("SHEET    1   A 1 GLY A{from:>4}  GLY A{to:>4}  0\n"),
+        };
+        let atoms: String = [1, 5, 7, 10, 11]
+            .iter()
+            .map(|one| {
+                raw(
+                    " CA",
+                    ' ',
+                    "GLY",
+                    &one.to_string(),
+                    [f64::from(*one), 0.0, 0.0],
+                    "C",
+                )
+            })
+            .collect();
+        let few = piece("SHEET", 5, 6) + &piece("HELIX", 2, 10) + &piece("SHEET", 9, 11) + &atoms;
+        let wanted = [("loop", 1), ("sheet", 2), ("helix", 2)];
+        assert_eq!(
+            groups(&sum(&few), 0),
+            wanted.map(|(name, many)| (name.to_owned(), many))
+        );
+        let many: String = (0..MOST_PIECES as i32)
+            .map(|one| piece("HELIX", 9000, 9000 + one % 2))
+            .collect();
+        let atoms: String = (0..40_000)
+            .map(|one| {
+                raw(
+                    " CA",
+                    ' ',
+                    "GLY",
+                    &(one % 8000).to_string(),
+                    [f64::from(one % 1000), 0.0, 0.0],
+                    "C",
+                )
+            })
+            .collect();
+        let time = |file: &str| {
+            let begin = std::time::Instant::now();
+            sum(file);
+            begin.elapsed()
+        };
+        let (alone, with_pieces) = (time(&atoms), time(&(many + &atoms)));
+        assert!(
+            with_pieces.as_secs_f64() < alone.as_secs_f64() * 2.0 + 0.5,
+            "{with_pieces:?}, and {alone:?} without them"
         );
     }
 }

@@ -156,6 +156,12 @@ pub(super) struct Chain {
 }
 
 impl Atom {
+    /// Whether two atoms, one behind the other, are in the same part of a chain.
+    pub fn is_beside(&self, other: &Self) -> bool {
+        let part = |one: &Self| (one.chain, one.number, one.letter, one.residue);
+        part(self) == part(other)
+    }
+
     /// What the file calls its part of the chain, such as `HIS 82A`.
     fn part(&self) -> String {
         let (residue, letter) = (short(&self.residue), short(&[self.letter]));
