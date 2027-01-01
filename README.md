@@ -27,7 +27,7 @@ It is a data science workspace on your own computer. Think of Linux pipes, but w
 
 ## Where it stands
 
-**This is early work and not a release.** The project file and the commands can still change, and the security tests are not finished. Do not run projects from people you do not trust.
+**This is an early preview.** The project file and the commands can still change, and the security tests are not finished. Do not run projects from people you do not trust.
 
 | | |
 | --- | --- |
@@ -49,7 +49,11 @@ For Python it says "not known" rather than guess, and it was never sure and wron
 
 ## Try it
 
-There is no installer yet. You need [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/). The first build takes a while, because it compiles everything.
+[Install it](docs/INSTALL.md) on Windows, a Mac or Linux. You unpack one folder, and everything is in it. Then begin with a file of yours, or with an example.
+
+### Build it yourself
+
+You need [rustup](https://rustup.rs) and [uv](https://docs.astral.sh/uv/). The first build takes a while, because it compiles everything.
 
 ```sh
 git clone https://github.com/DhannyoPutta/project-cakra
