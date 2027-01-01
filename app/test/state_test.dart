@@ -149,6 +149,12 @@ void main() {
     state.json['run'] = run(isLight: true);
     overall['would_run'] = 2;
     expect(runAllWords(state), (words: 'Run 2 steps', isOff: false));
+    // Without `uv` a Python step cannot run, and the run that found out says "failed" and "skipped".
+    for (final is_ in ['failed', 'skipped', 'stopped']) {
+      final state = cafeState()..overall!.json['would_run'] = 0;
+      stand(state, 'forecast', is_);
+      expect(runAllWords(state), (words: is_ == 'skipped' ? 'Up to date' : 'Cannot run', isOff: true), reason: is_);
+    }
   });
 
   test('a result that is out of date is something to notice, and a step that never ran is not', () {

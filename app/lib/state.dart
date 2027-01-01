@@ -540,7 +540,8 @@ const _open = {'asks_first', 'would_run', 'may_run', 'failed', 'stopped', 'skipp
   final run = state.run, many = state.overall?.wouldRun ?? 0;
   if (state.isRunningElsewhere || (run != null && !run.isLight)) return (words: 'Running', isOff: true);
   if (many > 0) return (words: 'Run ${count(many, 'step')}', isOff: false);
-  final cannot = state.steps?.any((step) => step.standing.is_ == 'cannot_run') ?? false;
+  // What failed counts as a step that would run, unless it cannot run at all.
+  final cannot = state.steps?.any((step) => const {'cannot_run', 'failed', 'stopped'}.contains(step.standing.is_)) ?? false;
   return (words: cannot ? 'Cannot run' : 'Up to date', isOff: true);
 }
 
