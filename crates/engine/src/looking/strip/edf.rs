@@ -309,7 +309,7 @@ impl Notes {
                     .map_err(trouble)?;
                 let first = notes_in(&bytes, &mut |first, says, time, long| {
                     // All times count from the first record, which can begin a little later.
-                    let own = Some(first).filter(|_| at == 0);
+                    let own = (at == 0).then_some(first);
                     let start = start.or(when).or(own).unwrap_or(0.0);
                     notes.marks.add(says, (time - start).max(0.0), long);
                 });

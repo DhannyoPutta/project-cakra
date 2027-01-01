@@ -2,7 +2,7 @@
 
 use super::number::{Kind, Number};
 use super::{Channel, Look, Marks, No, Region, Run, Strip, about, read};
-use crate::looking::{Is, Reader, Shape};
+use crate::looking::{Is, Reader, Shape, npy, plane};
 use crate::things::Thing;
 
 const KIND: &str = "signal_numbers";
@@ -41,95 +41,45 @@ struct Head {
 }
 
 impl Head {
-    fn of(thing: &Thing) -> Result<Self, &'static str> {
-        let start = &thing.start;
-        if !start.starts_with(b"\x93NUMPY") {
-            return Err("does not begin like an NPY file");
-        }
-        let short = |at: usize| Some(u16::from_le_bytes(*start.get(at..)?.first_chunk()?));
-        let (long, from) = match start.get(6) {
-            Some(1) => (short(8).map(usize::from), 10),
-            Some(2 | 3) => (
-                short(8).filter(|_| short(10) == Some(0)).map(usize::from),
-                12,
-            ),
-            _ => (None, 0),
+    fn of(thing: &Thing) -> Result<Self, String> {
+        let (from, header) = npy::header_of(thing)?;
+        let kind = match header.kind {
+            plane::Kind::Bool | plane::Kind::U8 => Kind::U8,
+            plane::Kind::I8 => Kind::I8,
+            plane::Kind::I16 => Kind::I16,
+            plane::Kind::I32 => Kind::I32,
+            plane::Kind::I64 => Kind::I64,
+            plane::Kind::U16 => Kind::U16,
+            plane::Kind::U32 => Kind::U32,
+            plane::Kind::U64 => Kind::U64,
+            plane::Kind::F16 => Kind::F16,
+            plane::Kind::F32 => Kind::F32,
+            plane::Kind::F64 => Kind::F64,
         };
-        let words = long.and_then(|long| start.get(from..from + long));
-        let words = words.ok_or("says too little about its numbers")?;
-        let words = String::from_utf8_lossy(words);
-        let after = |name: &str| {
-            let at = ["'", "\""]
-                .iter()
-                .find_map(|sign| words.split_once(&format!("{sign}{name}{sign}")));
-            at.map(|(_, rest)| rest.trim_start_matches([' ', ':']))
-        };
-        let kind = after("descr").and_then(|rest| {
-            let sign = rest
-                .chars()
-                .next()
-                .filter(|sign| matches!(sign, '\'' | '"'))?;
-            rest[1..].split(sign).next()
-        });
-        let number = kind
-            .and_then(number_of)
-            .ok_or("has numbers that nothing here reads")?;
-        let is_turned = after("fortran_order").is_some_and(|rest| rest.starts_with("True"));
-        let sides = after("shape").and_then(|rest| rest.strip_prefix('(')?.split(')').next());
-        let sides = sides.ok_or("does not say how many numbers it has")?;
-        let sides = sides
-            .split(',')
-            .map(str::trim)
-            .filter(|side| !side.is_empty());
-        let sides: Result<Vec<u64>, _> = sides
-            .map(|side| side.trim_end_matches('L').parse::<u64>())
-            .collect();
-        let shape = match sides.as_deref() {
-            Ok([many]) => Lies::Row(*many),
-            Ok([rows, columns]) if *rows.min(columns) <= MOST && *rows.min(columns) > 0 => {
+        let shape = match header.shape[..] {
+            [many] => Lies::Row(many),
+            [rows, columns] if (1..=MOST).contains(&rows.min(columns)) => {
                 // The numbers of a row lie beside each other, unless it was turned.
-                let is_beside = (columns <= rows) != is_turned;
-                let (channels, many) = (*rows.min(columns), *rows.max(columns));
-                if is_beside {
-                    Lies::Beside(channels, many)
-                } else {
-                    Lies::Behind(channels, many)
+                let is_beside = (columns <= rows) != header.is_first_fast;
+                let (channels, many) = (rows.min(columns), rows.max(columns));
+                match is_beside {
+                    true => Lies::Beside(channels, many),
+                    false => Lies::Behind(channels, many),
                 }
             }
-            Ok(_) => return Err("has numbers in more directions than channels can have"),
-            Err(_) => return Err("does not say how many numbers it has"),
+            _ => {
+                return Err("has numbers in more directions than channels can have".to_owned());
+            }
         };
         Ok(Self {
-            number,
+            number: Number {
+                kind,
+                is_big: header.is_big,
+            },
             shape,
-            from: (from + long.unwrap_or_default()) as u64,
+            from,
         })
     }
-}
-
-/// `<f4` is a number with a point and 4 bytes, the smallest part first.
-fn number_of(words: &str) -> Option<Number> {
-    let mut letters = words.chars();
-    let is_big = match letters.next()? {
-        '>' => true,
-        '<' | '|' | '=' => false,
-        _ => return None,
-    };
-    let kind = match letters.as_str() {
-        "i1" => Kind::I8,
-        "i2" => Kind::I16,
-        "i4" => Kind::I32,
-        "i8" => Kind::I64,
-        "u1" | "b1" => Kind::U8,
-        "u2" => Kind::U16,
-        "u4" => Kind::U32,
-        "u8" => Kind::U64,
-        "f2" => Kind::F16,
-        "f4" => Kind::F32,
-        "f8" => Kind::F64,
-        _ => return None,
-    };
-    Some(Number { kind, is_big })
 }
 
 pub(super) fn make(look: &Look<'_>) -> Result<Strip, No> {
@@ -137,7 +87,7 @@ pub(super) fn make(look: &Look<'_>) -> Result<Strip, No> {
         number,
         shape,
         from,
-    } = Head::of(look.thing).map_err(|why| look.wrong(why))?;
+    } = Head::of(look.thing).map_err(|why| look.wrong(&why))?;
     let wide = number.wide();
     let there = look.thing.bytes.saturating_sub(from) / wide as u64;
     // How many channels, how many numbers each, and how many of them are there.

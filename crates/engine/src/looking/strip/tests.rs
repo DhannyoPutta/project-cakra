@@ -9,7 +9,7 @@ use super::{
     Look, Make, No, Value, edf, json, pitches, signal_numbers, summary, tidy, wav, window,
 };
 use crate::looking::testing::{ask, seen};
-use crate::looking::{about, read};
+use crate::looking::{Is, about, read};
 use crate::things::tests::folder;
 use crate::things::{Place, Thing};
 use std::io::SeekFrom;
@@ -488,17 +488,17 @@ fn a_row_of_numbers_is_a_strip_and_a_table_of_them_can_be_one() {
         as_strip(&npy(">i2", false, "(2, 3)", &numbers[..8])),
         behind[..1]
     );
+    let is_sure = |file: &[u8]| {
+        let folder = folder(&[("a", file)]);
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "a");
+        let is = (signal_numbers::READER.is)(&thing.expect("a file"));
+        matches!(is, Is::Sure(_))
+    };
+    assert!(is_sure(&row));
     for other in ["(3, 2, 1)", "(100, 100)", "()", "(-3,)", "(x,)"] {
-        assert_ne!(
-            seen("a", &npy("<f4", false, other, &[0; 24]))["kind"],
-            "signal_numbers",
-            "{other}"
-        );
+        assert!(!is_sure(&npy("<f4", false, other, &[0; 24])), "{other}");
     }
-    assert_ne!(
-        seen("a", &npy("<c8", false, "(3,)", &[0; 24]))["kind"],
-        "signal_numbers"
-    );
+    assert!(!is_sure(&npy("<c8", false, "(3,)", &[0; 24])));
 }
 
 /// What it is by itself, and the channels that it has as a strip.

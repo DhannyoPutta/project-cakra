@@ -27,10 +27,6 @@ mod json;
 mod letters;
 mod lines;
 mod marks;
-mod picture;
-mod sam;
-mod strip;
-mod tree;
 mod nifti;
 mod npy;
 mod obj;
@@ -38,8 +34,11 @@ mod pdb;
 mod picture;
 mod plane;
 mod ply;
+mod sam;
 mod space;
 mod stl;
+mod strip;
+mod tree;
 mod xyz;
 
 /// How one moves through it.

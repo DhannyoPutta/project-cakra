@@ -15,8 +15,8 @@ pub(super) const READER: Reader = Reader {
             return Is::No;
         };
         // Whoever cannot be understood is for here too, to say what is wrong.
-        match head(from).and_then(|(_, head)| Header::of(&head)) {
-            Ok(header) if header.shape.len() < 2 => Is::No,
+        match header_of(from) {
+            Ok((_, header)) if header.shape.len() < 2 => Is::No,
             _ => Is::Sure("it begins like a NumPy array"),
         }
     },
@@ -30,8 +30,7 @@ const MAGIC: &[u8] = b"\x93NUMPY";
 const LONGEST: usize = 64 * 1024;
 
 fn field(look: &Look<'_>) -> Result<Field, No> {
-    let (at, head) = head(look.thing).map_err(|why| look.wrong(&why))?;
-    let header = Header::of(&head).map_err(|why| look.wrong(&why))?;
+    let (at, header) = header_of(look.thing).map_err(|why| look.wrong(&why))?;
     if header.shape.len() < 2 {
         return Err(look.wrong("has numbers in only one direction"));
     }
@@ -46,7 +45,15 @@ fn field(look: &Look<'_>) -> Result<Field, No> {
     Field::new(look, said)
 }
 
-/// Where the numbers begin, and the words before them.
+/// Where the numbers begin, and what stands before them.
+pub(super) fn header_of(thing: &Thing) -> Result<(u64, Header), String> {
+    if !thing.start.starts_with(MAGIC) {
+        return Err("does not begin like an NPY file".to_owned());
+    }
+    let (at, head) = head(thing)?;
+    Ok((at, Header::of(&head)?))
+}
+
 fn head(thing: &Thing) -> Result<(u64, Vec<u8>), String> {
     let cut = || "ends before its numbers begin".to_owned();
     let start = &thing.start[..];
@@ -80,11 +87,11 @@ fn head(thing: &Thing) -> Result<(u64, Vec<u8>), String> {
 /// What stands before the numbers, such as
 /// `{'descr': '<f4', 'fortran_order': False, 'shape': (3, 4), }`.
 #[derive(Debug, PartialEq, Eq)]
-struct Header {
-    kind: Kind,
-    is_big: bool,
-    is_first_fast: bool,
-    shape: Vec<u64>,
+pub(super) struct Header {
+    pub kind: Kind,
+    pub is_big: bool,
+    pub is_first_fast: bool,
+    pub shape: Vec<u64>,
 }
 
 impl Header {
