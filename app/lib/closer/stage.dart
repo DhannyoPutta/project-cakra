@@ -1,6 +1,8 @@
 // The middle of the board while somebody looks closer: the pipe on top, and the data below it. And
 // what the three tabs around it show.
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -103,7 +105,10 @@ class _StageState extends State<Stage> {
             all: [(null, 'Rows'), for (final one in closer.named.take(2)) (one, closer.named.length == 1 ? 'Files' : 'Files in ${one.step}')],
           )),
         ]),
-        if (closer.trouble case final trouble?) Padding(padding: const EdgeInsets.all(Gaps.l), child: Note(sentence(large(trouble))))
+        if (closer.trouble case final trouble?) Padding(padding: const EdgeInsets.all(Gaps.l), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, spacing: Gaps.m, children: [
+          Note(sentence(large(trouble))),
+          if (closer.hasBytes) Button('Show its bytes', onPress: () => unawaited(closer.showBytes())),
+        ]))
         else if (lens == null) const Padding(padding: EdgeInsets.all(Gaps.l), child: _Soon())
         else ...[
           // A table has a line of its own that says all of this.

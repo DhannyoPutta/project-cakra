@@ -55,6 +55,11 @@ class Closer extends Teller {
   Signal _signal = Signal();
   String? _version;
 
+  /// A file whose format is broken, or is one that nothing here knows. Its bytes can still show.
+  bool get hasBytes => _trouble != null && _broken != null;
+  ({String? name})? _broken;
+  Future<void> showBytes() async => await show(_broken!.name, readAs: 'bytes');
+
   static String _versionOf(Step step, Result result) => '${step.standing.ranAt} ${result.name} ${result.type} ${result.isThere}';
 
   /// The folders with the files that the table on the stage names, and whether it shows as these.
@@ -154,9 +159,10 @@ class Closer extends Teller {
     final signal = _signal, server = _server();
     final (:step, :result) = _from;
     final ThingOf thing = (step: step, result: result, name: name, readAs: readAs);
+    _broken = (name: name);
     final about = await server.aboutThing(thing, signal: signal);
     if (signal.isOver || isGone) return;
-    _trouble = null;
+    _trouble = _broken = null;
     _lens?.dispose();
     _lens = lensOf(_thing = OneThing(server, thing, about));
     tell();
@@ -166,7 +172,7 @@ class Closer extends Teller {
   void back() {
     if (_thing == null || _wall == null) return close();
     _lens?.dispose();
-    _lens = _thing = _trouble = null;
+    _lens = _thing = _trouble = _broken = null;
     tell();
   }
 
@@ -202,7 +208,7 @@ class Closer extends Teller {
     _signal = Signal();
     _lens?.dispose();
     _wall?.dispose();
-    _lens = _wall = _thing = _trouble = _ofNamed = null;
+    _lens = _wall = _thing = _trouble = _broken = _ofNamed = null;
     _named = const [];
   }
 

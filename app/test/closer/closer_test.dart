@@ -219,4 +219,23 @@ void main() {
     expect(find.byType(Stage), findsOne);
     await board.close();
   });
+
+  testWidgets('a file with a broken start still shows its bytes', (tester) async {
+    final board = OneBoard(tester);
+    board.core.answer = (path, body) => switch (path) {
+      _ when path.contains('/things') => {'names': ['sales'], 'bytes': [3], 'left_out': 0, 'is_alone': true},
+      _ when body != null => {'from': 0, 'base64': 'YWJj'},
+      _ when path.contains('/thing') && !board.core.looked.last.contains('read_as=bytes') => throw const Refusal('trouble', '`sales` has a header that nothing here understands'),
+      _ when path.contains('/thing') => {'kind': 'bytes', 'words': 'bytes', 'shape': 'bytes', 'why': 'you chose it', 'bytes': 3, 'can': <Object>[], 'about': <String, Object>{}},
+      _ => null,
+    };
+    await board.open(withPhotos());
+    await tester.clickCard('sales');
+    await tester.hitWords('Look closer');
+    expect(allWords(tester), contains('`sales` has a header that nothing here understands.'));
+    await tester.hitWords('Show its bytes');
+    expect(allWords(tester), isNot(contains('nothing here understands')));
+    expect(allWords(tester), contains('abc'));
+    await board.close();
+  });
 }
