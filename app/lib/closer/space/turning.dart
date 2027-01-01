@@ -22,6 +22,9 @@ class Turning extends ChangeNotifier {
   Place centre = (x: 0, y: 0, z: 0);
   double far = 1;
 
+  /// How long it is along x, y and z.
+  Place _size = (x: 0, y: 0, z: 0);
+
   /// Three rows: what goes to the right, what goes up, and what comes towards the eye.
   final turn = Float64List(9);
   Place _middle = (x: 0, y: 0, z: 0);
@@ -55,6 +58,14 @@ class Turning extends ChangeNotifier {
   /// How deep what one looks at is, in front of the middle and behind it.
   double get deep => _zoom <= 1 ? far : max(far / _zoom * 1.4, far * 0.05);
 
+  /// How much of its colour something keeps that is so near: all of it in front, and nothing at the
+  /// back of what one looks at. Something thin has no back.
+  double strong(double near) {
+    final (:x, :y, :z) = centre - _middle;
+    final front = turn[6] * x + turn[7] * y + turn[8] * z + (turn[6].abs() * _size.x + turn[7].abs() * _size.y + turn[8].abs() * _size.z) / 2;
+    return (1 - (min(front, deep) - near) / (2 * deep)).clamp(0.0, 1.0);
+  }
+
   /// Whether one sees it as it was at the start.
   bool get isStart => _zoom == 1 && _middle == centre;
 
@@ -62,11 +73,17 @@ class Turning extends ChangeNotifier {
   void begin(Place centre, Float32List points, {double rim = 0}) {
     this.centre = centre;
     var most = 0.0;
+    final low = Float64List(3)..fillRange(0, 3, double.infinity), high = Float64List(3)..fillRange(0, 3, double.negativeInfinity);
     for (var i = 0; i + 2 < points.length; i += 3) {
+      for (var axis = 0; axis < 3; axis++) {
+        low[axis] = min(low[axis], points[i + axis]);
+        high[axis] = max(high[axis], points[i + axis]);
+      }
       final x = points[i] - centre.x, y = points[i + 1] - centre.y, z = points[i + 2] - centre.z;
       most = max(most, x * x + y * y + z * z);
     }
     far = most > 0 ? sqrt(most) : 1;
+    _size = points.length < 3 ? (x: 0, y: 0, z: 0) : (x: high[0] - low[0], y: high[1] - low[1], z: high[2] - low[2]);
     toStart();
     fit(points, rim: rim);
   }
@@ -89,10 +106,30 @@ class Turning extends ChangeNotifier {
   }
 
   void toStart() {
-    from(up == null ? 'Front' : 'Corner', isQuiet: true);
+    _wide();
     _middle = centre;
     _zoom = 1;
     notifyListeners();
+  }
+
+  /// Looks along the shortest side, with the longest one across, so that one sees the most of it.
+  void _wide() {
+    final order = [0, 1, 2]..sort((one, other) => switch (_size.on(other).compareTo(_size.on(one))) { 0 => one - other, final less => less });
+    final [longest, middle, shortest] = order;
+    final up = this.up;
+    if (up == null) {
+      turn.fillRange(0, 9, 0);
+      turn[longest] = turn[3 + middle] = 1;
+      // Towards the eye or away from it, so that nothing is as in a mirror.
+      turn[6 + shortest] = (middle - longest) % 3 == 1 ? 1 : -1;
+      return;
+    }
+    // What is up stays up, and the longer one of the other two goes across.
+    final [across, along] = order.where((axis) => axis != up).toList();
+    from(across == 0 ? 'Front' : 'Side', isQuiet: true);
+    // Then a bit around the corner, so that one sees how deep it is. Something flat shows from above.
+    _turn(0.4, 0);
+    _turn(0, _size.on(up) < _size.on(along) / 2 ? 0.95 : 0.45);
   }
 
   static const sides = ['Front', 'Side', 'Above'];
@@ -111,10 +148,6 @@ class Turning extends ChangeNotifier {
       // towards the eye.
       final own = up == 2 ? [x, y, z] : [x, z, -y];
       turn.setAll(3 * row, own);
-    }
-    if (side == 'Corner') {
-      _turn(0.6, 0);
-      _turn(0, 0.45);
     }
     if (!isQuiet) notifyListeners();
   }

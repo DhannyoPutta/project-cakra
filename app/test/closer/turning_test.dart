@@ -28,6 +28,45 @@ void main() {
     expect((at(right).dx > 0, at(back).dy < 0, turning.see(top)!.depth > 0), (true, true, true));
   });
 
+  test('it begins with the longest side across, and not from its narrow end', () {
+    // Which side goes across, which one up, and how long a row of the turn is along each.
+    List<double> sizes(int? up, double x, double y, double z) {
+      final turning = Turning(up: up)
+        ..room = const Size(800, 600)
+        ..begin((x: 0, y: 0, z: 0), Float32List.fromList([-x / 2, -y / 2, -z / 2, x / 2, y / 2, z / 2]));
+      return turning.turn;
+    }
+
+    // A molecule has no side that is up, and is seen right along its shortest side.
+    for (final (x, y, z, across, upward, along) in [(26.0, 4.6, 90.0, 2, 0, 1), (90.0, 26.0, 4.6, 0, 1, 2), (4.6, 90.0, 26.0, 1, 2, 0), (26.0, 90.0, 4.6, 1, 0, 2)]) {
+      final turn = sizes(null, x, y, z);
+      expect((turn[across].abs(), turn[3 + upward].abs(), turn[6 + along].abs()), (1, 1, 1), reason: '$x x $y x $z');
+      // Nothing is as in a mirror.
+      expect(turn[0] * (turn[4] * turn[8] - turn[5] * turn[7]) - turn[1] * (turn[3] * turn[8] - turn[5] * turn[6]) + turn[2] * (turn[3] * turn[7] - turn[4] * turn[6]), 1);
+    }
+    for (final (up, x, y, z, across) in [(2, 90.0, 20.0, 30.0, 0), (2, 20.0, 90.0, 30.0, 1), (1, 20.0, 30.0, 90.0, 2), (1, 90.0, 30.0, 20.0, 0)]) {
+      final turn = sizes(up, x, y, z);
+      expect(turn[across].abs(), greaterThan(0.85), reason: 'the longest of $x x $y x $z goes across');
+      expect((turn[up], turn[3 + up] > 0.8), (0, true), reason: 'and what is up stays up');
+    }
+    // A landscape is seen from above, and still a bit from the side.
+    final flat = sizes(2, 100, 80, 10);
+    expect(flat[8], inInclusiveRange(0.7, 0.95));
+    expect(flat[5], greaterThan(0.3));
+  });
+
+  test('something thin keeps its colours, and something deep fades at its back', () {
+    Turning of(double z) => Turning()
+      ..room = const Size(800, 600)
+      ..begin((x: 0, y: 0, z: 0), Float32List.fromList([-50, -40, -z / 2, 50, 40, z / 2]));
+    expect(of(4).strong(0), greaterThan(0.95));
+    final deep = of(80);
+    expect(deep.strong(40), 1);
+    expect(deep.strong(-40), lessThan(0.5));
+    deep.zoomAt(20, deep.room.center(Offset.zero));
+    expect((deep.strong(deep.deep), deep.strong(-deep.deep)), (1, 0));
+  });
+
   test('what one holds follows the hand, and up stays up', () {
     for (final up in [null, 1, 2]) {
       final turning = over(up: up)..from('Front');

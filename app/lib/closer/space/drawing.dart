@@ -125,11 +125,11 @@ class Drawing {
   /// nearer, as on the screen: it is `from + by / (away - near)`. For each step, `_kept` has how much
   /// of a colour is left there.
   ({double from, double by}) _plan(Turning turning) {
-    final Turning(:away, :deep) = turning;
+    final away = turning.away;
     // Nothing is further away than twice the whole.
     final least = 1 / (away + 2.1 * turning.far), most = 1 / (away - min(turning.nearest, 2.1 * turning.far)), by = (_steps - 1) / (most - least);
     for (var step = 1; step <= _steps; step++) {
-      final near = away - 1 / (least + (step - 1) / by), share = ((near + deep) / (2 * deep)).clamp(0.0, 1.0);
+      final near = away - 1 / (least + (step - 1) / by), share = turning.strong(near);
       _kept[step] = keep + ((256 - keep) * share).toInt();
     }
     return (from: 1 - least * by, by: by);
