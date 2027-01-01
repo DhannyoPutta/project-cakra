@@ -744,8 +744,9 @@ impl All {
             .collect();
         // The same letters on both strands are one hit, and proteins have only one.
         let mut both = vec![(Sought::new(letters), false)];
-        if self.kind != Kind::Protein && !across.eq_ignore_ascii_case(letters) {
-            both.push((Sought::new(&across), true));
+        let across = Sought::new(&across);
+        if self.kind != Kind::Protein && !across.is_like(&both[0].0) {
+            both.push((across, true));
         }
         let mut parts = Parts::of(look)?;
         let which: Box<dyn Iterator<Item = usize>> = match back {
@@ -1130,6 +1131,13 @@ mod tests {
         assert_eq!(find("GATTT", 1, 9, true), hit(1, 2, 7, true));
         assert_eq!(find("GATTT", 1, 2, true), hit(0, 2, 7, false));
         assert_eq!(find("", 0, 0, false), Value::Null);
+        // The same letters on both strands are one hit, on this one.
+        for (letters, from, back) in [("ACGU", 0, false), ("ACGU", 8, true), ("acgt", 8, true)] {
+            let find =
+                json!({ "is": "find", "letters": letters, "of": 0, "from": from, "back": back });
+            let found = ask("a", b">a\nGGACGUGG\n", find).expect("an answer");
+            assert_eq!(found["hit"], hit(0, 2, 6, false), "{letters} {back}");
+        }
         // Places that are left out are not in the way.
         let gaps = json!({ "is": "find", "letters": "MKL", "of": 0, "from": 0 });
         let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", gaps).expect("an answer")["hit"].clone();

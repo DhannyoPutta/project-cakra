@@ -269,6 +269,11 @@ impl Sought {
         self.known == self.letters.len() && !self.letters.is_empty()
     }
 
+    /// Whether the two find the same.
+    pub fn is_like(&self, other: &Self) -> bool {
+        self.letters == other.letters
+    }
+
     pub fn begins_anew(&mut self) {
         self.known = 0;
     }
