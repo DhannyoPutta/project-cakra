@@ -111,6 +111,8 @@ class Layer {
     final edge = min(span.long, max(0, now.long - span.long)) / 4;
     if (now.from > max(0, span.from - edge) || now.to < min(sequence!.long, span.to + edge)) return false;
     if (now.isCutBefore(span.to)) return false;
+    // The reads come if less of it shows.
+    if (now.isPart) return now.long <= 3 * span.long;
     final hasIt = switch (_mostFor(span, wide)) {
       null => true, _mostLetters => now.reference != null, _ => isReads ? now.reads != null : now.letters != null,
     };
@@ -157,7 +159,7 @@ class Layer {
       differsAsks = said['asks'] == null ? null : HeavyRead(said['asks']);
       if (differsAsks == null) {
         differs = [for (final one in said['places'] as List) (at: (one as List)[0] as int, many: one[1] as int, all: one[2] as int)];
-        hasMoreDiffers = said['has_more'] || said['is_part'];
+        hasMoreDiffers = said['has_more'];
       }
     } on Object catch (error) {
       if (turn == _turn) trouble = wordsOf(error);

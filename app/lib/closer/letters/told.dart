@@ -123,7 +123,7 @@ class Piece {
   /// The core gives only so many reads, from the left on. Whether some are missing that begin before this place.
   bool isCutBefore(double place) => hidden > 0 && rows < 400 && reads != null && reads!.isNotEmpty && reads!.last.from < min(place, to);
 
-  /// There is so much here that only a part of it was read.
+  /// There are so many reads here that none was read, and only how many there are is known.
   final bool isPart;
   final String? reference;
   final List<Others> differs;

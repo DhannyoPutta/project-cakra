@@ -408,6 +408,7 @@ class _PlaceFacts extends StatelessWidget {
   Widget build(BuildContext context) => Load<Json>(
     what: (layer, layer.sequence?.of, at), load: (_, signal) => layer.ask({'is': 'place', 'of': layer.sequence!.of, 'at': at}, signal: signal),
     builder: (context, said, problem) {
+      if (said?['asks'] != null) return const Note('There are too many reads here to count all of them.');
       if (said == null || said['at'] != at) return problem == null ? const SizedBox() : Note(sentence(large(problem)));
       final all = said['reads'] as int, says = (said['says'] as List).cast<Json>(), was = (letter ?? said['reference'] as String?)?.toUpperCase();
       String many(num count) => '${inGroups(count.toInt())} ${count == 1 ? 'read' : 'reads'}';
@@ -432,7 +433,6 @@ class _PlaceFacts extends StatelessWidget {
           if (said['skipped'] > 0) Facts.one('skip this place', many(said['skipped'])),
           if (said['not_counted'] > 0) Facts.one('not counted', '${many(said['not_counted'])}: copies, or failed'),
         ]),
-        if (said['is_part']) const Note('There are too many reads here to count all of them.'),
       ]);
     },
   );

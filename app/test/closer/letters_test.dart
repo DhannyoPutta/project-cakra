@@ -202,6 +202,25 @@ void main() {
     await around.close();
   });
 
+  testWidgets('where far too many reads lie, they are only counted, and it is not asked again and again', (tester) async {
+    final around = Around(tester, 'reads.sam', files: const ['reads.sam'], instead: (body) {
+      final ask = body?['ask'] as Json?;
+      if (ask?['is'] != 'span' || ask!['to'] - ask['from'] > 20000) return null;
+      return {...made.answer('reads.sam', ask), 'is_part': true, 'reads': const <Object>[], 'rows': 0, 'differs': const <Object>[], 'reference': null};
+    });
+    await around.open();
+    await around.genome.goTo('chr1', 10000, 10100);
+    await settle(tester);
+    final asked = around.asks.length;
+    await around.genome.goTo('chr1', 10001, 10101);
+    await settle(tester);
+    expect((around.genome.main.now!.isPart, around.genome.main.trouble, around.asks.length - asked), (true, null, 0));
+    await around.genome.goTo('chr1', 10040, 10060);
+    await settle(tester);
+    expect(around.genome.main.now!.long, lessThanOrEqualTo(60));
+    await around.close();
+  });
+
   testWidgets('N goes to the next variant, or to the next difference if there are none', (tester) async {
     var around = Around(tester, 'calls.vcf');
     await around.open();

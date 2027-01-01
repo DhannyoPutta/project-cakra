@@ -2,6 +2,7 @@
 //! which bytes have the reads of which part, so that a window needs only its own. The file can be
 //! in any order, but it is much lighter if it is in the order of the places.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
@@ -51,9 +52,11 @@ const MOST_RUNS: usize = 6_000_000;
 /// share one, and so on.
 const MOST_BINS: usize = 8 * 1024 * 1024;
 
-/// Single reads are read only for parts up to so many letters, and up to so many bytes.
+/// Single reads are read only for parts up to so many letters.
 const MOST_NEAR: u64 = 20_000;
-const MOST_READ: u64 = 64 * 1024 * 1024;
+
+/// Reads wait in so many bytes of memory until no other one can begin before them.
+const MOST_WAITING: usize = 64 * 1024 * 1024;
 
 /// Letters are sent only for parts up to so many.
 const MOST_LETTERS: u64 = 2000;
@@ -129,9 +132,12 @@ fn read(look: &Look<'_>) -> Result<Value, No> {
             let long = all.one(look, of)?.long;
             let from = from.min(long);
             let to = to.clamp(from, long);
-            match to - from <= MOST_NEAR {
-                true => all.near(look, of, from, to, rows.min(MOST_ROWS)),
-                false => Ok(all.far(of, from, to, places.clamp(1, MOST_PLACES))),
+            if to - from > MOST_NEAR {
+                return Ok(all.far(of, from, to, places.clamp(1, MOST_PLACES)));
+            }
+            match all.near(look, of, from as u32..to as u32, rows.min(MOST_ROWS)) {
+                Err(No::Heavy(_)) => Ok(all.only_counted(of, from, to)),
+                near => near,
             }
         }
         Ask::Place { of, at } => all.place(look, of, at),
@@ -625,79 +631,109 @@ impl All {
         json!({ "from": from, "to": to, "places": places, "each": each, "low": low, "high": high })
     }
 
-    /// Reads that lie on this part, in the order of their places, and whether some were left out.
-    fn laid_on(
-        &self,
-        look: &Look<'_>,
-        parts: &mut Parts<'_>,
-        of: u32,
-        from: u32,
-        to: u32,
-    ) -> Result<(Vec<Laid>, bool), No> {
+    /// The runs with reads on this part, in the order of their places.
+    fn runs_on(&self, of: u32, part: &Range<u32>) -> impl Iterator<Item = &Run> {
         let runs = &self.runs[self.all[of as usize].runs.clone()];
-        let end = runs.partition_point(|run| run.from < to);
-        let wanted = runs[..end].iter().rev().take_while(|run| run.reach > from);
-        let mut wanted: Vec<&Run> = wanted.filter(|run| run.to > from).collect();
-        wanted.sort_unstable_by_key(|run| run.at);
-        let (mut reads, mut bytes, mut read, mut is_part) = (Vec::new(), Vec::new(), 0, false);
-        for run in wanted {
-            read += run.bytes;
-            if read > MOST_READ {
-                is_part = true;
-                break;
-            }
-            parts.read(run.at, run.bytes, &mut bytes)?;
-            let mut at = run.at;
-            for row in bytes.split_inclusive(|byte| *byte == b'\n') {
-                let begins = at;
-                at += row.len() as u64;
-                let line = Line::of(super::letters::without_end(row)).filter(Line::is_laid);
-                let Some(line) = line.filter(|line| self.names.is(of, line.reference)) else {
-                    continue;
-                };
-                let covers = line
-                    .covers()
-                    .filter(|covers| covers.start < to && covers.end > from);
-                if let Some(covers) = covers {
-                    reads.push(Laid::of(&line, covers, begins));
-                }
-            }
-        }
-        look.go_on()?;
-        reads.sort_by_key(|read| (read.covers.start, read.at));
-        Ok((reads, is_part))
+        let first = runs.partition_point(|run| run.reach <= part.start);
+        let end = runs.partition_point(|run| run.from < part.end);
+        let from = part.start;
+        let runs = &runs[first.min(end)..end];
+        runs.iter().filter(move |run| run.to > from)
     }
 
-    fn near(&self, look: &Look<'_>, of: u32, from: u64, to: u64, rows: usize) -> Result<Value, No> {
-        let (from, to) = (from as u32, to as u32);
-        let mut parts = Parts::of(look)?;
-        let (reads, is_part) = self.laid_on(look, &mut parts, of, from, to)?;
-        let pile = Pile::of(look, &reads, from, to)?;
-        let has_letters = u64::from(to - from) <= MOST_LETTERS;
-        // Where the last read of each row ends.
-        let mut ends: Vec<u32> = Vec::new();
-        let (mut shown, mut hidden) = (Vec::new(), 0_u64);
-        for read in &reads {
-            let row = ends.iter().position(|end| *end < read.covers.start);
-            let row = row.or_else(|| {
-                (ends.len() < rows).then(|| {
-                    ends.push(0);
-                    ends.len() - 1
-                })
-            });
-            match row.filter(|_| shown.len() < MOST_READS) {
-                Some(row) => {
-                    ends[row] = read.covers.end;
-                    shown.push(read.told(row, from, to, has_letters));
-                }
-                None => hidden += 1,
+    /// Tells each read of a run that lies on this part. Only the reads of one run are in the
+    /// memory, so that it does not matter how many there are.
+    fn each_laid(
+        &self,
+        reading: &mut Reading<'_>,
+        run: &Run,
+        part: &Range<u32>,
+        tell: &mut dyn FnMut(Laid),
+    ) -> Result<(), No> {
+        reading.read += run.bytes;
+        reading.look.may_read(reading.read)?;
+        reading.parts.read(run.at, run.bytes, &mut reading.bytes)?;
+        let mut at = run.at;
+        for row in reading.bytes.split_inclusive(|byte| *byte == b'\n') {
+            let begins = at;
+            at += row.len() as u64;
+            let line = Line::of(super::letters::without_end(row)).filter(Line::is_laid);
+            let Some(line) = line.filter(|line| self.names.is(run.of, line.reference)) else {
+                continue;
+            };
+            let covers = line
+                .covers()
+                .filter(|covers| covers.start < part.end && covers.end > part.start);
+            if let Some(covers) = covers {
+                reading.look.go_on()?;
+                tell(Laid::of(&line, covers, begins));
             }
         }
+        Ok(())
+    }
+
+    /// What all reads on this part say together, and as many of the reads as fit.
+    fn near(&self, look: &Look<'_>, of: u32, part: Range<u32>, rows: usize) -> Result<Value, No> {
+        let mut reading = Reading::of(look)?;
+        let mut pile = vec![Spot::default(); part.len()];
+        let mut sheet = Sheet {
+            has_letters: part.len() as u64 <= MOST_LETTERS,
+            part: part.clone(),
+            most_rows: rows,
+            ends: Vec::new(),
+            shown: Vec::new(),
+            hidden: 0,
+        };
+        // In the order of their places, if the file is in any order.
+        let mut waiting: BTreeMap<(u32, u64), Laid> = BTreeMap::new();
+        let mut waits = 0;
+        for run in self.runs_on(of, &part) {
+            while let Some(first) = waiting.first_entry() {
+                // This run and all after it begin here or later.
+                if first.key().0 >= run.from && waits <= MOST_WAITING {
+                    break;
+                }
+                let read = first.remove();
+                waits -= read.bytes();
+                sheet.add(&read);
+            }
+            self.each_laid(&mut reading, run, &part, &mut |read| {
+                read.count(&part, &mut |place, what| {
+                    pile[(place - part.start) as usize].add(what);
+                });
+                waits += read.bytes();
+                waiting.insert((read.covers.start, read.at), read);
+            })?;
+        }
+        waiting.values().for_each(|read| sheet.add(read));
+        let differs = (part.clone().zip(&pile))
+            .filter(|(_, spot)| spot.others.iter().any(|many| *many > 0))
+            .map(|(place, spot)| json!([place, spot.others]));
+        let reference = || {
+            let letters = pile.iter().map(|spot| spot.was.map_or('?', char::from));
+            letters.collect::<String>()
+        };
         Ok(json!({
-            "from": from, "to": to, "depth": pile.depth, "reads": shown, "rows": ends.len(),
-            "hidden": hidden, "is_part": is_part, "differs": pile.told(),
-            "reference": has_letters.then(|| pile.reference.iter().map(|one| char::from(*one)).collect::<String>()),
+            "from": part.start, "to": part.end,
+            "depth": pile.iter().map(|spot| spot.depth).collect::<Vec<_>>(),
+            "reads": sheet.shown, "rows": sheet.ends.len(), "hidden": sheet.hidden,
+            "differs": differs.collect::<Vec<_>>(), "is_part": false,
+            "reference": sheet.has_letters.then(reference),
         }))
+    }
+
+    /// The same for a part with so many reads that somebody has to agree to read them: only how
+    /// often each place was read.
+    fn only_counted(&self, of: u32, from: u64, to: u64) -> Value {
+        let bins = &self.all[of as usize].bins;
+        let depth = (from..to).map(|place| {
+            let many = bins.get((place >> self.shift) as usize);
+            f64::from(many.copied().unwrap_or(0)) / (1_u64 << self.shift) as f64
+        });
+        json!({
+            "from": from, "to": to, "depth": depth.map(f64::round).collect::<Vec<_>>(), "reads": [],
+            "rows": 0, "hidden": 0, "differs": [], "is_part": true, "reference": null,
+        })
     }
 
     fn place(&self, look: &Look<'_>, of: u32, at: u64) -> Result<Value, No> {
@@ -706,19 +742,18 @@ impl All {
             return Err(look.wrong("ends before that place"));
         }
         let from = u32::try_from(at).map_err(|_| look.wrong("ends before that place"))?;
-        let mut parts = Parts::of(look)?;
-        let (reads, is_part) = self.laid_on(look, &mut parts, of, from, from + 1)?;
+        let (mut reading, part) = (Reading::of(look)?, from..from + 1);
         // For each letter: how many reads say it, how many of them on the other strand, and how
         // sure the machine was of all of them together.
         let mut says: Vec<(u8, u64, u64, u64)> = Vec::new();
         let (mut not_counted, mut put_in, mut skipped, mut reference) = (0_u64, 0_u64, 0_u64, None);
-        for read in &reads {
+        let mut count = |read: Laid| {
             if read.flag & flag::NOT_COUNTED != 0 {
                 not_counted += 1;
-                continue;
+                return;
             }
             let mut own = None;
-            read.walk(from..from + 1, &mut |step| match step {
+            read.walk(part.clone(), &mut |step| match step {
                 Step::Letter {
                     letter, sure, was, ..
                 } => {
@@ -733,7 +768,7 @@ impl All {
                 _ => {}
             });
             let Some((letter, sure)) = own else {
-                continue;
+                return;
             };
             let at = says
                 .iter()
@@ -745,6 +780,9 @@ impl All {
             says[at].1 += 1;
             says[at].2 += u64::from(read.flag & flag::BACK != 0);
             says[at].3 += u64::from(sure.unwrap_or(0));
+        };
+        for run in self.runs_on(of, &part) {
+            self.each_laid(&mut reading, run, &part, &mut count)?;
         }
         says.sort_unstable_by_key(|one| std::cmp::Reverse(one.1));
         let said = says.iter().map(|(letter, many, back, sure)| {
@@ -755,7 +793,7 @@ impl All {
         });
         Ok(json!({
             "at": at, "says": said.collect::<Vec<_>>(), "reads": says.iter().map(|one| one.1).sum::<u64>(),
-            "put_in": put_in, "skipped": skipped, "not_counted": not_counted, "is_part": is_part,
+            "put_in": put_in, "skipped": skipped, "not_counted": not_counted,
             "reference": reference.map(char::from),
         }))
     }
@@ -770,18 +808,17 @@ impl All {
             true => known,
             false => std::sync::Arc::new(self.find_differs(look, of)?),
         };
-        Ok(json!({ "places": known.places, "has_more": known.has_more, "is_part": known.is_part }))
+        Ok(json!({ "places": known.places, "has_more": known.has_more }))
     }
 
     fn find_differs(&self, look: &Look<'_>, of: u32) -> Result<Differs, No> {
         let one = &self.all[of as usize];
         let runs = &self.runs[one.runs.clone()];
-        let mut parts = Parts::of(look)?;
+        let mut reading = Reading::of(look)?;
         let mut found = Differs {
             of,
             places: Vec::new(),
             has_more: false,
-            is_part: false,
         };
         let long = u32::try_from(one.long).unwrap_or(u32::MAX);
         let mut from = 0;
@@ -793,14 +830,23 @@ impl All {
             };
             from = from.max(next.from);
             let to = from.saturating_add(MOST_NEAR as u32).min(long);
-            let (reads, is_part) = self.laid_on(look, &mut parts, of, from, to)?;
-            found.is_part |= is_part;
-            for one in Pile::of(look, &reads, from, to)?.differs() {
+            let (part, mut pile) = (from..to, vec![Spot::default(); (to - from) as usize]);
+            for run in self.runs_on(of, &part) {
+                self.each_laid(&mut reading, run, &part, &mut |read| {
+                    read.count(&part, &mut |place, what| {
+                        pile[(place - from) as usize].add(what);
+                    });
+                })?;
+            }
+            for (place, spot) in part.zip(&pile) {
+                let Some((most, all)) = spot.differs() else {
+                    continue;
+                };
                 if found.places.len() >= MOST_DIFFER {
                     found.has_more = true;
                     return Ok(found);
                 }
-                found.places.push(one);
+                found.places.push((place, most, all));
             }
             from = to;
         }
@@ -813,7 +859,53 @@ struct Differs {
     of: u32,
     places: Vec<(u32, u32, u32)>,
     has_more: bool,
-    is_part: bool,
+}
+
+/// Reads runs of the file, and counts how much that was.
+struct Reading<'a> {
+    look: &'a Look<'a>,
+    parts: Parts<'a>,
+    bytes: Vec<u8>,
+    read: u64,
+}
+
+impl<'a> Reading<'a> {
+    fn of(look: &'a Look<'a>) -> Result<Self, No> {
+        Ok(Self {
+            look,
+            parts: Parts::of(look)?,
+            bytes: Vec::new(),
+            read: 0,
+        })
+    }
+}
+
+/// The reads that are sent, in rows in which none lies on another one.
+struct Sheet {
+    part: Range<u32>,
+    has_letters: bool,
+    most_rows: usize,
+    /// Where the last read of each row ends.
+    ends: Vec<u32>,
+    shown: Vec<Value>,
+    hidden: u64,
+}
+
+impl Sheet {
+    fn add(&mut self, read: &Laid) {
+        let row = self.ends.iter().position(|end| *end < read.covers.start);
+        let row = row.unwrap_or(self.ends.len());
+        if row >= self.most_rows || self.shown.len() >= MOST_READS {
+            self.hidden += 1;
+            return;
+        }
+        if row == self.ends.len() {
+            self.ends.push(0);
+        }
+        self.ends[row] = read.covers.end;
+        self.shown
+            .push(read.told(row, self.part.start, self.part.end, self.has_letters));
+    }
 }
 
 impl Differs {
@@ -958,6 +1050,51 @@ impl Laid {
         }
     }
 
+    /// How much memory it takes.
+    fn bytes(&self) -> usize {
+        let differs = self.differs.as_ref().map_or(0, Vec::capacity);
+        size_of::<Self>()
+            + self.letters.capacity()
+            + self.signs.capacity()
+            + self.steps.capacity() * size_of::<(u8, u32)>()
+            + differs * size_of::<(u64, u8)>()
+    }
+
+    /// What it adds to each place of this part.
+    fn count(&self, part: &Range<u32>, tell: &mut impl FnMut(u32, Count)) {
+        let is_counted = self.flag & flag::NOT_COUNTED == 0;
+        self.walk(part.clone(), &mut |step| match step {
+            Step::Letter {
+                place,
+                letter,
+                was,
+                differs,
+                ..
+            } => {
+                if let Some(was) = was {
+                    tell(place, Count::Was(was));
+                }
+                if !is_counted {
+                    return;
+                }
+                tell(place, Count::Read);
+                if differs == Some(true) {
+                    let which = b"ACGT".iter().position(|one| *one == letter);
+                    tell(place, Count::Other(which.unwrap_or(ANOTHER)));
+                }
+            }
+            Step::Gone { from, to } if is_counted => {
+                for place in from.max(part.start)..to.min(part.end) {
+                    tell(place, Count::Other(GONE));
+                }
+            }
+            Step::In { place, .. } if is_counted && part.contains(&place) => {
+                tell(place, Count::Other(PUT_IN));
+            }
+            _ => {}
+        });
+    }
+
     fn told(&self, row: usize, from: u32, to: u32, has_letters: bool) -> Value {
         let (mut parts, mut put_in, mut differs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut letters, mut signs) = (Vec::new(), Vec::new());
@@ -1070,90 +1207,44 @@ fn differences(said: &[u8], laid: u64) -> Option<Vec<(u64, u8)>> {
     (at == laid).then_some(differs)
 }
 
-/// What all reads of a part say together.
-struct Pile {
-    from: u32,
-    depth: Vec<u32>,
-    /// What differs at each place: A, C, G, T, another letter, a letter that is gone, and letters
-    /// that are put in before it.
-    others: Vec<[u32; 7]>,
-    /// The letter of the reference, where a read says it.
-    reference: Vec<u8>,
+/// What all reads say together about one place.
+#[derive(Debug, Clone, Default)]
+struct Spot {
+    depth: u32,
+    /// How many differ: A, C, G, T, another letter, a letter that is gone, and letters that are put
+    /// in before it.
+    others: [u32; 7],
+    /// The letter of the reference, if a read says it.
+    was: Option<u8>,
 }
 
-impl Pile {
-    fn of(look: &Look<'_>, reads: &[Laid], from: u32, to: u32) -> Result<Self, No> {
-        let long = (to - from) as usize;
-        let mut pile = Self {
-            from,
-            depth: vec![0; long],
-            others: vec![[0; 7]; long],
-            reference: vec![b'?'; long],
-        };
-        for (i, read) in reads.iter().enumerate() {
-            if i % 1000 == 0 {
-                look.go_on()?;
-            }
-            let is_counted = read.flag & flag::NOT_COUNTED == 0;
-            read.walk(from..to, &mut |step| match step {
-                Step::Letter {
-                    place,
-                    letter,
-                    was,
-                    differs,
-                    ..
-                } => {
-                    let at = (place - from) as usize;
-                    if let Some(was) = was {
-                        pile.reference[at] = was;
-                    }
-                    if !is_counted {
-                        return;
-                    }
-                    pile.depth[at] += 1;
-                    if differs == Some(true) {
-                        let which = b"ACGT".iter().position(|one| *one == letter).unwrap_or(4);
-                        pile.others[at][which] += 1;
-                    }
-                }
-                Step::Gone {
-                    from: start,
-                    to: end,
-                } if is_counted => {
-                    for place in start.max(from)..end.min(to) {
-                        pile.others[(place - from) as usize][5] += 1;
-                    }
-                }
-                Step::In { place, .. } if is_counted && (from..to).contains(&place) => {
-                    pile.others[(place - from) as usize][6] += 1;
-                }
-                _ => {}
-            });
+/// What one read adds to a place.
+enum Count {
+    Was(u8),
+    Read,
+    Other(usize),
+}
+
+const ANOTHER: usize = 4;
+const GONE: usize = 5;
+const PUT_IN: usize = 6;
+
+impl Spot {
+    fn add(&mut self, what: Count) {
+        match what {
+            Count::Was(letter) => self.was = Some(letter),
+            Count::Read => self.depth += 1,
+            Count::Other(which) => self.others[which] += 1,
         }
-        Ok(pile)
     }
 
-    /// The places where at least one read differs.
-    fn told(&self) -> Vec<Value> {
-        let has = self
-            .others
-            .iter()
-            .enumerate()
-            .filter(|(_, others)| others.iter().any(|many| *many > 0));
-        has.map(|(at, others)| json!([self.from as usize + at, others]))
-            .collect()
-    }
-
-    /// The places where many reads differ in the same way.
-    fn differs(&self) -> impl Iterator<Item = (u32, u32, u32)> {
-        let all = self.others.iter().zip(&self.depth).enumerate();
-        all.filter_map(|(at, (others, depth))| {
-            let most = *others.iter().max()?;
-            // A read that has no letter here was not counted as one that was read here.
-            let all = depth + others[5];
-            let is_much = most >= LEAST_DIFFER && f64::from(most) >= LEAST_SHARE * f64::from(all);
-            is_much.then(|| (self.from + at as u32, most, all))
-        })
+    /// How many reads differ in the same way, and how many there are, if that is much.
+    fn differs(&self) -> Option<(u32, u32)> {
+        let most = *self.others.iter().max()?;
+        // A read that has no letter here was not counted as one that was read here.
+        let all = self.depth + self.others[GONE];
+        let is_much = most >= LEAST_DIFFER && f64::from(most) >= LEAST_SHARE * f64::from(all);
+        is_much.then_some((most, all))
     }
 }
 
@@ -1406,9 +1497,14 @@ mod tests {
         let sum = ask("a", other.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         assert_eq!(sum["is_in_order"], false);
         let (one, two) = (near(SMALL, 0, 3, 18, 9), near(&other, 0, 3, 18, 9));
-        for name in ["depth", "differs", "reference"] {
+        for name in ["depth", "differs", "reference", "rows", "hidden"] {
             assert_eq!(one[name], two[name], "{name}");
         }
+        let places = |got: &Value| -> Vec<Value> {
+            let reads = got["reads"].as_array().expect("reads").iter();
+            reads.map(|read| read["from"].clone()).collect()
+        };
+        assert_eq!(places(&one), places(&two));
     }
 
     /// Many reads of 100 letters, with one place where half of them differ.
@@ -1457,8 +1553,30 @@ mod tests {
         .expect("places");
         assert_eq!(
             differs,
-            json!({ "places": [[50_000, 2, 4]], "has_more": false, "is_part": false })
+            json!({ "places": [[50_000, 2, 4]], "has_more": false })
         );
+    }
+
+    #[test]
+    fn a_place_with_many_bytes_of_reads_before_it_is_counted_too() {
+        let note = "x".repeat(1_000_000);
+        let mut content = "@SQ\tSN:c\tLN:20000\n".to_owned();
+        for i in 0..75 {
+            let (place, said) = if i < 70 { (1, "4") } else { (18_001, "1T2") };
+            content += &format!(
+                "r{i}\t0\tc\t{place}\t60\t4M\t*\t0\t0\tACGT\t*\tMD:Z:{said}\tCO:Z:{note}\n"
+            );
+        }
+        let got = near(&content, 0, 0, 20_000, 400);
+        assert_eq!(
+            (&got["depth"][0], &got["depth"][18_001]),
+            (&json!(70), &json!(5))
+        );
+        assert_eq!(got["differs"], json!([[18_001, [0, 5, 0, 0, 0, 0, 0]]]));
+        assert_eq!(got["reads"].as_array().expect("reads").len(), 75);
+        let differs = json!({ "is": "differs", "of": 0 });
+        let differs = ask("a", content.as_bytes(), differs).expect("places");
+        assert_eq!(differs["places"], json!([[18_001, 5, 5]]));
     }
 
     #[test]

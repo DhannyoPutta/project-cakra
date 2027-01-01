@@ -172,11 +172,11 @@ class GenomePainter extends CustomPainter {
         ..down = min(lens.down.value, lens.down.most)
         .._all = own;
       final said = [
-        if (piece.isPart) 'too many to read all of them', if (piece.hidden > 0 && (piece.rows >= 400 || piece.isCutBefore(span.to))) '${inGroups(piece.hidden)} near here not shown',
+        if (piece.hidden > 0 && (piece.rows >= 400 || piece.isCutBefore(span.to))) '${inGroups(piece.hidden)} near here not shown',
         if (lens.down.most > 1) 'more below: drag, or ↑ and ↓',
       ].join(', ');
       final knows = own.any((one) => !one.isUnknown), isCompared = !knows && isNear && reference?.now?.letters != null;
-      sheet.reads = track(high, own.isEmpty ? 'No read lies here' : knows ? 'The reads' : isCompared ? 'The reads, compared with ${reference!.thing.called}'
+      sheet.reads = track(high, piece.isPart ? 'Too many reads lie here to show them' : own.isEmpty ? 'No read lies here' : knows ? 'The reads' : isCompared ? 'The reads, compared with ${reference!.thing.called}'
           : 'The reads. The file does not say where they differ from the reference', said);
       _reads(canvas, cells, letters, sheet, own, piece, reference?.now, cell);
     } else {

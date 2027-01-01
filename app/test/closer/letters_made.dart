@@ -125,12 +125,12 @@ Json _laid(Json ask) {
         'differs': [if (changed >= from && changed < to) [changed, [0, 12, 0, 0, 0, 0, 0]]],
         'reads': [for (final one in all.take(mostReads)) _read(one, from, to, hasLetters)],
       };
-    case 'differs': return {'places': [[changed, 12, 24]], 'has_more': false, 'is_part': false};
+    case 'differs': return {'places': [[changed, 12, 24]], 'has_more': false};
     case 'place':
       final at = ask['at'] as int, was = letters[at], has = [for (final one in _reads) if (one.from <= at && one.from + 100 > at) one];
       final others = has.where((one) => at == changed && _hasOther(one)).length;
       return {
-        'at': at, 'reads': has.length, 'put_in': 0, 'skipped': 0, 'not_counted': 1, 'is_part': false, 'reference': null,
+        'at': at, 'reads': has.length, 'put_in': 0, 'skipped': 0, 'not_counted': 1, 'reference': null,
         'says': [
           {'letter': was, 'many': has.length - others, 'back': 6, 'sure': 38.0}, if (others > 0) {'letter': other(at), 'many': others, 'back': 0, 'sure': 37.0},
         ],
