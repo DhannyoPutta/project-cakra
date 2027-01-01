@@ -323,3 +323,101 @@ fn whatever_is_in_a_file_nothing_falls_over() {
         "there are too many branches in each other"
     );
 }
+
+/// Names with 4,000 bytes, each inside of the one before, would repeat all of them in each way.
+#[test]
+fn a_small_file_has_no_huge_answer() {
+    let deep = 200;
+    let names: String = (0..deep)
+        .map(|i| format!(r#"{{"{i}{}":"#, "n".repeat(3900)))
+        .collect();
+    let file = format!("{names}1{}", "}".repeat(deep));
+    let sum = ask("a", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+    assert!(sum.to_string().len() < 3_000_000);
+    assert_eq!(sum["has_more_fields"], true);
+    let first = sum["fields"][1]["way"][0].as_str().expect("a name");
+    assert!(first.starts_with("0nnn") && first.ends_with('…'), "{first}");
+}
+
+#[test]
+fn logs_that_begin_with_a_bracket_are_text() {
+    for text in [
+        "[    0.000000] Linux version 6\n[    0.1] more\n",
+        "[1234] INFO start\n",
+        "[1] A. Author, 1999\n",
+        "{} placeholders are filled in\n",
+    ] {
+        assert_eq!(seen("a", text.as_bytes())["kind"], "lines", "{text}");
+    }
+    for text in ["[1]\n[2]\n", "{}\n\n  {}\n", "[1]\nhello\n"] {
+        assert_eq!(seen("a", text.as_bytes())["kind"], "tree", "{text}");
+    }
+}
+
+/// As `jq` writes them, or with one bracket too many.
+#[test]
+fn what_follows_a_value_of_many_lines_does_not_take_it_away() {
+    let many = b"{\n \"a\": 1\n}\n{\n \"a\": 2,\n \"b\": [\n 3]\n}\n";
+    let sum = ask("a", many, json!({ "is": "sum" })).expect("a sum");
+    assert_eq!(
+        (&sum["is_lines"], &sum["count"], &sum["broken"]),
+        (&json!(false), &json!(2), &Value::Null)
+    );
+    let got = children(many, None, 1, 5);
+    assert_eq!(brief(&got), [(1, None, "object", "", 2)]);
+    let words = json!({ "is": "find", "words": "3" });
+    assert_eq!(
+        ask("a", many, words).expect("a place")["way"],
+        json!([1, 1, 0])
+    );
+    let extra = b"{\n \"a\": 1\n}\n}\n";
+    let sum = ask("a", extra, json!({ "is": "sum" })).expect("a sum");
+    assert_eq!(
+        (&sum["count"], &sum["broken"]["at"]),
+        (&json!(1), &json!(12))
+    );
+    assert_eq!(brief(&children(extra, None, 0, 5)).len(), 1);
+}
+
+#[test]
+fn a_cut_text_ends_with_a_whole_letter() {
+    let escaped = r"\u3042".repeat(1000);
+    let hearts = r"\ud83d\ude00".repeat(500);
+    let plain = "\u{3042}".repeat(30_000);
+    for text in [&escaped, &hearts, &plain] {
+        let file = format!("[\"{text}\"]");
+        let letter = if *text == hearts { '😀' } else { 'あ' };
+        let sum = ask("a", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        let shown = &sum["fields"][1]["values"][0]["text"];
+        let child = &children(file.as_bytes(), Some(0), 0, 1)["children"][0]["words"];
+        let value = ask("a", file.as_bytes(), json!({ "is": "value", "at": 1 }));
+        for got in [shown, child, &value.expect("a value")["text"]] {
+            let got = got.as_str().expect("text");
+            assert!(
+                !got.is_empty() && got.chars().all(|one| one == letter),
+                "{got}"
+            );
+        }
+    }
+}
+
+/// Whatever comes after a branch that never closed is in it, and not beside it.
+#[test]
+fn a_long_branch_that_breaks_has_nothing_after_it() {
+    let file = format!("[[{}1,, 3], 5]", "1,".repeat(50_000));
+    let got = children(file.as_bytes(), Some(0), 0, 9);
+    assert_eq!(brief(&got).len(), 1);
+    assert_eq!(got["broken"]["why"], "a value is missing");
+}
+
+#[test]
+fn a_list_has_no_fields_that_it_could_miss() {
+    let file = br#"[{"guest": {"name": 1}}, {"guest": []}, {"guest": {}}]"#;
+    let sum = ask("a", file, json!({ "is": "sum" })).expect("a sum");
+    let name = &field(&sum, &json!([null, "guest", "name"]))["field"];
+    let wanted = json!({ "is": "find", "field": name, "is_missing": true });
+    assert_eq!(
+        ask("a", file, wanted).expect("a place")["way"],
+        json!([0, 2, 0])
+    );
+}

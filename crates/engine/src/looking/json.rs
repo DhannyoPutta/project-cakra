@@ -47,6 +47,17 @@ pub(super) const FOLLOWS: &str = "something follows after the end";
 /// So much of a text is kept.
 pub(super) const LONGEST: usize = 4000;
 
+/// How the values of a file stand, if it has more than one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// There is only one.
+    One,
+    /// None goes on in the next line.
+    Lines,
+    /// One after the other, over as many lines as they need.
+    Many,
+}
+
 /// Nobody means more branches in each other than that.
 const DEEPEST: usize = 1000;
 
@@ -80,12 +91,17 @@ pub(super) struct Parser {
     token: Token,
     raw: Vec<u8>,
     token_at: u64,
-    /// One value comes after the other, and none goes on in the next line.
-    is_line: bool,
+    mode: Mode,
+    /// Whether a value goes on in the next line.
+    pub has_breaks: bool,
+    /// Where the last value ended that is not inside of another one.
+    pub ended: u64,
+    /// So much of a text is kept.
+    longest: usize,
 }
 
 impl Parser {
-    pub fn new(at: u64, is_line: bool) -> Self {
+    pub fn new(at: u64, mode: Mode) -> Self {
         Self {
             at,
             began: at,
@@ -94,13 +110,27 @@ impl Parser {
             token: Token::None,
             raw: Vec::new(),
             token_at: at,
-            is_line,
+            mode,
+            has_breaks: false,
+            ended: at,
+            longest: LONGEST,
         }
+    }
+
+    /// Long texts are kept up to there.
+    pub fn with_longest(mut self, longest: usize) -> Self {
+        self.longest = longest;
+        self
+    }
+
+    /// Begins again at the next line.
+    pub fn again(&mut self, at: u64) {
+        *self = Self::new(at, self.mode).with_longest(self.longest);
     }
 
     /// Inside of something that began before, right before one of its children.
     pub fn inside(at: u64, is_list: bool, is_first: bool) -> Self {
-        let mut parser = Self::new(at, false);
+        let mut parser = Self::new(at, Mode::One);
         parser.open.push(is_list);
         parser.want = match (is_list, is_first) {
             (true, true) => Want::ValueOrEnd,
@@ -172,8 +202,12 @@ impl Parser {
                 Token::None => {
                     i += 1;
                     match byte {
-                        b'\n' if self.is_line && !self.is_between() => {
-                            return Err(self.broken("it ends too early"));
+                        b'\n' if !self.is_between() => {
+                            if self.mode == Mode::Lines {
+                                return Err(self.broken("it ends too early"));
+                            }
+                            self.has_breaks = true;
+                            Next::On
                         }
                         b' ' | b'\t' | b'\r' | b'\n' => Next::On,
                         _ => {
@@ -194,9 +228,9 @@ impl Parser {
                 }
                 Next::To(to) => {
                     self.open.pop();
-                    self.after_value();
                     // Never back, whatever somebody says.
                     let to = to.max(base + i as u64);
+                    self.after_value(to);
                     if to > base + piece.len() as u64 {
                         self.at = to;
                         return Ok(Next::On);
@@ -230,7 +264,7 @@ impl Parser {
     }
 
     fn keep(&mut self, more: &[u8]) {
-        let room = LONGEST.saturating_sub(self.raw.len());
+        let room = self.longest.saturating_sub(self.raw.len());
         self.raw.extend(&more[..more.len().min(room)]);
     }
 
@@ -240,7 +274,10 @@ impl Parser {
         self.raw.clear();
     }
 
-    fn after_value(&mut self) {
+    fn after_value(&mut self, end: u64) {
+        if self.open.is_empty() {
+            self.ended = end;
+        }
         self.want = match self.open.is_empty() {
             true => Want::Nothing,
             false => Want::CommaOrEnd,
@@ -249,7 +286,7 @@ impl Parser {
 
     fn sign(&mut self, byte: u8, hear: &mut dyn Hear) -> Result<Next, Broken> {
         if self.want == Want::Nothing {
-            if !self.is_line {
+            if self.mode == Mode::One {
                 return Err(self.broken(FOLLOWS));
             }
             // Some programs write several values without a new line between them.
@@ -289,7 +326,7 @@ impl Parser {
                     return Err(self.broken("a bracket ends what did not begin"));
                 }
                 self.open.pop();
-                self.after_value();
+                self.after_value(self.at + 1);
                 Ok(hear.close(self.at + 1))
             }
             b',' if self.want == Want::CommaOrEnd => {
@@ -323,7 +360,7 @@ impl Parser {
             hear.key(self.token_at, &self.raw);
             return Next::On;
         }
-        self.after_value();
+        self.after_value(self.at);
         hear.plain(self.token_at, self.at, Kind::Text, &self.raw)
     }
 
@@ -342,7 +379,7 @@ impl Parser {
                 });
             }
         };
-        self.after_value();
+        self.after_value(self.at);
         Ok(hear.plain(self.token_at, self.at, kind, &self.raw))
     }
 }
@@ -360,12 +397,24 @@ pub(super) fn number_of(raw: &[u8]) -> Option<f64> {
     std::str::from_utf8(raw).ok()?.parse().ok()
 }
 
-/// The words of a text or a key as somebody reads them.
-pub(super) fn words_of(raw: &[u8]) -> String {
-    let mut quoted = Vec::with_capacity(raw.len() + 2);
-    quoted.push(b'"');
-    quoted.extend(raw);
-    quoted.push(b'"');
-    // One that is cut, or has something wrong in it, shows as it is.
-    serde_json::from_slice(&quoted).unwrap_or_else(|_| String::from_utf8_lossy(raw).into_owned())
+/// The words of a text or a key as somebody reads them. One that is cut can end in the middle of a
+/// letter, and that one is left out.
+pub(super) fn words_of(raw: &[u8], is_cut: bool) -> String {
+    // The longest way to write one letter is `\ud83d\ude00`.
+    let fewer = if is_cut { 11.min(raw.len()) } else { 0 };
+    let words = (0..=fewer).find_map(|fewer| {
+        let raw = &raw[..raw.len() - fewer];
+        let quoted = [b"\"", raw, b"\""].concat();
+        serde_json::from_slice(&quoted).ok()
+    });
+    // One that has something wrong in it shows as it is.
+    words.unwrap_or_else(|| lossy(raw, is_cut))
+}
+
+pub(super) fn lossy(raw: &[u8], is_cut: bool) -> String {
+    let mut words = String::from_utf8_lossy(raw).into_owned();
+    if is_cut && words.ends_with('\u{fffd}') {
+        words.pop();
+    }
+    words
 }

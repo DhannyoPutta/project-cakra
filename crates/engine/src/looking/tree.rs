@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::json::{Broken, FOLLOWS, Hear, Kind, Next, Parser, number_of, words_of};
+use super::json::{
+    Broken, FOLLOWS, Hear, Kind, LONGEST, Mode, Next, Parser, lossy, number_of, words_of,
+};
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
 
@@ -26,11 +28,23 @@ fn is(thing: &Thing) -> Is {
     if !matches!(first, Some(b'{' | b'[')) || !is_text(thing) {
         return Is::No;
     }
-    let mut parser = Parser::new(0, false);
-    match parser.feed(start, &mut Nobody) {
+    let mut parser = Parser::new(0, Mode::One);
+    let fed = parser.feed(start, &mut Nobody);
+    // `[1234] INFO` and `{} of them` are text.
+    let is_apart = |broken: &Broken| {
+        let between = &start[parser.ended as usize..broken.at as usize];
+        let inside = first.and_then(|first| {
+            let mut inside = start.iter().skip_while(|byte| *byte != first).skip(1);
+            inside.find(|byte| !byte.is_ascii_whitespace())
+        });
+        between.contains(&b'\n') || first == Some(&b'{') && inside == Some(&b'"')
+    };
+    match fed {
         Ok(_) => Is::Sure("it begins like JSON"),
         // A value in each line.
-        Err(broken) if broken.why == FOLLOWS => Is::Sure("its first line is JSON"),
+        Err(broken) if broken.why == FOLLOWS && is_apart(&broken) => {
+            Is::Sure("its first value is JSON")
+        }
         Err(_) if thing.ending.starts_with("json") => Is::Maybe,
         Err(_) => Is::No,
     }
@@ -126,12 +140,17 @@ fn walk(
     is_lines: bool,
     hear: &mut dyn Hear,
 ) -> Result<Option<Broken>, No> {
+    let (mut from, mut part) = (parser.at, Vec::new());
     loop {
         look.go_on()?;
-        let part = look.thing.part(parser.at, WINDOW)?;
+        let known = parser.at.checked_sub(from);
+        if known.is_none_or(|known| known >= part.len() as u64) {
+            from = parser.at;
+            part = look.thing.part(from, WINDOW)?;
+        }
         let done = match part.is_empty() {
             true => parser.finish(hear).map(|()| Next::Stop),
-            false => parser.feed(&part, hear),
+            false => parser.feed(&part[(parser.at - from) as usize..], hear),
         };
         match done {
             Ok(Next::Stop) => {
@@ -141,12 +160,20 @@ fn walk(
             Ok(_) => {}
             Err(broken) if !is_lines => return Ok(Some(broken)),
             Err(broken) => {
-                let end = end_of_line(look, broken.at)?;
+                // What broke can begin in the part before this one, but it is all on one line.
+                let after = broken.at.saturating_sub(from).min(part.len() as u64);
+                let end = part[after as usize..]
+                    .iter()
+                    .position(|byte| *byte == b'\n');
+                let end = match end {
+                    Some(end) => from + after + end as u64,
+                    None => end_of_line(look, from + part.len() as u64)?,
+                };
                 let next = hear.broken(parser.began.min(broken.at), end, broken.why);
                 if next == Next::Stop || end >= look.thing.bytes {
                     return Ok(None);
                 }
-                *parser = Parser::new(end + 1, true);
+                parser.again(end + 1);
             }
         }
     }
@@ -220,11 +247,21 @@ const MOST_SHOWN: usize = 12;
 /// Values are told apart by so many bytes.
 const LONGEST_VALUE: usize = 80;
 
+const LONGEST_NAME: usize = 100;
+/// Fields that are deeper are not said, and neither are those after so many bytes.
+const DEEPEST_SAID: usize = 50;
+const MOST_SAID: usize = 2_000_000;
+
+/// Words are looked for in so much of a text.
+const LONGEST_SEARCHED: usize = 256 * 1024;
+
 /// A branch that is long enough to need marks inside.
 struct Long {
     at: u64,
     end: u64,
     is_list: bool,
+    /// Without an end, whatever comes after it is in it.
+    has_end: bool,
     count: u64,
     marks: Vec<Mark>,
 }
@@ -239,13 +276,17 @@ struct Mark {
 const LONG: u64 = 64 * 1024;
 
 struct Index {
-    is_lines: bool,
+    mode: Mode,
+    /// Where the file is no JSON any more.
+    broken: Option<Broken>,
     /// The values of the lines, or the one of the file.
     top: Long,
     /// In the order of the file.
     long: Vec<Long>,
     fields: Vec<Field>,
     said: Value,
+    /// So much memory it takes, without the marks.
+    bytes: usize,
 }
 
 impl Index {
@@ -254,52 +295,70 @@ impl Index {
         size_of::<Self>()
             + (marks + self.top.marks.len()) * size_of::<Mark>()
             + self.long.len() * size_of::<Long>()
-            + self.fields.len() * 400
-            + 200_000
+            + self.bytes
     }
 
     fn of(look: &Look<'_>) -> Result<Self, No> {
         let start = (look.thing.start.len() - without_mark(&look.thing.start).len()) as u64;
-        let mut is_lines = false;
-        let mut counting = Counting::new(start);
-        let mut broken = walk(look, &mut Parser::new(start, false), false, &mut counting)?;
-        if broken.is_some_and(|broken| broken.why == FOLLOWS) {
-            is_lines = true;
-            counting = Counting::new(start);
-            broken = walk(look, &mut Parser::new(start, true), true, &mut counting)?;
+        let as_one = |mode| {
+            let (mut parser, mut counting) = (Parser::new(start, mode), Counting::new(start));
+            let broken = walk(look, &mut parser, mode == Mode::Lines, &mut counting)?;
+            Ok::<_, No>((mode, broken, counting, parser.has_breaks))
+        };
+        let mut found = as_one(Mode::One)?;
+        if found.1.is_some_and(|broken| broken.why == FOLLOWS) {
+            found = match found.3 {
+                true => as_one(Mode::Many)?,
+                false => as_one(Mode::Lines)?,
+            };
+            // Only the first value fits in one line, such as an empty one.
+            if found.0 == Mode::Lines && found.2.broken > 0 {
+                let many = as_one(Mode::Many)?;
+                if many.1.is_none() {
+                    found = many;
+                }
+            }
         }
+        let (mode, broken, mut counting, _) = found;
         let end = broken.map_or(look.thing.bytes, |broken| broken.at);
         // What never ended is there up to where the file breaks.
         while counting.open.len() > 1 {
-            counting.close(end);
+            counting.end(end, false);
         }
         let top = counting.open.pop().expect("the file itself");
         let mut long = counting.long;
         long.sort_unstable_by_key(|one| one.at);
+        let (fields, has_all) = said_of(&counting.fields);
         let said = json!({
-            "is_lines": is_lines,
+            "is_lines": mode == Mode::Lines,
             "count": top.count,
-            "fields": said_of(&counting.fields),
-            "has_more_fields": counting.has_more_fields,
+            "fields": fields,
+            "has_more_fields": counting.has_more_fields || !has_all,
             "broken": broken,
             "broken_lines": counting.broken,
             "first_broken": counting.first_broken,
         });
+        let mut bytes = 4 * said.to_string().len();
         for field in &mut counting.fields {
             field.values = HashMap::new();
+            // It is there twice, also as the key in the field around it.
+            bytes += 400 + 2 * field.name.as_ref().map_or(0, Vec::len);
         }
         Ok(Self {
-            is_lines,
+            mode,
+            broken,
             top: Long {
                 at: start,
                 end,
                 is_list: true,
+                has_end: broken.is_none(),
                 count: top.count,
                 marks: top.marks,
             },
             long,
             fields: counting.fields,
             said,
+            bytes,
         })
     }
 
@@ -325,7 +384,7 @@ impl Index {
         });
         let (mut parser, is_list) = match at {
             None => (
-                Parser::new(mark.map_or(self.top.at, |mark| mark.at), self.is_lines),
+                Parser::new(mark.map_or(self.top.at, |mark| mark.at), self.mode),
                 true,
             ),
             Some(at) => {
@@ -351,9 +410,13 @@ impl Index {
             depth: 0,
             children: Vec::new(),
             is_list,
+            has_end: true,
         };
-        let is_lines = at.is_none() && self.is_lines;
-        let broken = walk(look, &mut parser, is_lines, &mut listing)?;
+        let is_lines = at.is_none() && self.mode == Mode::Lines;
+        let mut broken = walk(look, &mut parser, is_lines, &mut listing)?;
+        if !listing.has_end {
+            broken = self.broken;
+        }
         // One that never ended.
         if let (Some(broken), Some(last)) = (broken, listing.children.last_mut()) {
             last.end = last.end.max(broken.at);
@@ -383,8 +446,9 @@ impl Index {
             open: vec![Way::default()],
             found: None,
         };
-        let mut parser = Parser::new(self.top.at, self.is_lines);
-        walk(look, &mut parser, self.is_lines, &mut finding)?;
+        let parser = Parser::new(self.top.at, self.mode);
+        let mut parser = parser.with_longest(LONGEST_SEARCHED);
+        walk(look, &mut parser, self.mode == Mode::Lines, &mut finding)?;
         Ok(match finding.found {
             Some((at, way)) => json!({ "at": at, "way": way }),
             None => json!({ "at": null }),
@@ -392,8 +456,21 @@ impl Index {
     }
 }
 
-fn said_of(fields: &[Field]) -> Vec<Value> {
-    let mut said = Vec::new();
+/// What one field is called, short enough to be said for each field in it.
+fn name_of(field: &Field) -> Option<String> {
+    let raw = field.name.as_ref()?;
+    let words = words_of(raw, raw.len() >= LONGEST);
+    Some(match words.char_indices().nth(LONGEST_NAME) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words,
+    })
+}
+
+/// All fields, and whether these are all of them. The names come from the file, and each field has
+/// those around it in its way, so there is an end to how much is said.
+fn said_of(fields: &[Field]) -> (Vec<Value>, bool) {
+    let names: Vec<Option<String>> = fields.iter().map(name_of).collect();
+    let (mut said, mut bytes, mut has_all) = (Vec::new(), 0, true);
     // Each field comes before those in it, in the order in which they were met.
     let mut open = vec![0];
     while let Some(at) = open.pop() {
@@ -405,10 +482,14 @@ fn said_of(fields: &[Field]) -> Vec<Value> {
         let mut way = Vec::new();
         let mut up = at;
         while up != 0 {
-            way.push(fields[up].name.as_ref().map(|name| words_of(name)));
+            way.push(&names[up]);
             up = fields[up].parent;
         }
         way.reverse();
+        if way.len() > DEEPEST_SAID || bytes > MOST_SAID {
+            has_all = false;
+            continue;
+        }
         // How many could have it: the objects around it, or the lists.
         let around = fields[field.parent].kinds;
         let of = match (at, &field.name) {
@@ -419,8 +500,11 @@ fn said_of(fields: &[Field]) -> Vec<Value> {
         let mut values: Vec<(&Vec<u8>, &u64)> = field.values.iter().collect();
         values.sort_unstable_by_key(|(words, count)| (std::cmp::Reverse(**count), *words));
         let shown = values.iter().take(MOST_SHOWN);
-        let shown = shown.map(|(words, count)| json!({ "text": words_of(words), "count": count }));
-        said.push(json!({
+        let shown = shown.map(|(words, count)| {
+            let text = words_of(words, words.len() >= LONGEST_VALUE);
+            json!({ "text": text, "count": count })
+        });
+        let one = json!({
             "field": at,
             "way": way,
             "kinds": field.kinds,
@@ -433,9 +517,11 @@ fn said_of(fields: &[Field]) -> Vec<Value> {
             "low": field.low,
             "high": field.high,
             "mean": (field.counted > 0).then(|| field.sum / field.counted as f64),
-        }));
+        });
+        bytes += one.to_string().len();
+        said.push(one);
     }
-    said
+    (said, has_all)
 }
 
 /// One that is open while all of it is counted.
@@ -505,6 +591,24 @@ impl Counting {
         Some(new)
     }
 
+    /// The one that is open is over, or the file is.
+    fn end(&mut self, end: u64, has_end: bool) {
+        let one = self.open.pop().expect("it was opened");
+        if let Some(field) = one.field {
+            self.fields[field].bytes += end - one.at;
+        }
+        if end - one.at >= LONG {
+            self.long.push(Long {
+                at: one.at,
+                end,
+                is_list: one.is_list,
+                has_end,
+                count: one.count,
+                marks: one.marks,
+            });
+        }
+    }
+
     /// One more in what is open. Gives its field.
     fn child(&mut self, at: u64, kind: Kind) -> Option<usize> {
         let key = self.key.take();
@@ -551,19 +655,7 @@ impl Hear for Counting {
     }
 
     fn close(&mut self, end: u64) -> Next {
-        let one = self.open.pop().expect("it was opened");
-        if let Some(field) = one.field {
-            self.fields[field].bytes += end - one.at;
-        }
-        if end - one.at >= LONG {
-            self.long.push(Long {
-                at: one.at,
-                end,
-                is_list: one.is_list,
-                count: one.count,
-                marks: one.marks,
-            });
-        }
+        self.end(end, true);
         Next::On
     }
 
@@ -640,13 +732,18 @@ struct First {
 
 /// The value of a text or a number, and whether that is not all of it.
 fn short(at: u64, end: u64, kind: Kind, raw: &[u8], most: usize) -> (String, bool) {
+    let is_cut = raw.len() as u64 + 2 < end - at;
     let words = match kind {
-        Kind::Text => words_of(raw),
+        Kind::Text => words_of(raw, is_cut),
         _ => String::from_utf8_lossy(raw).into_owned(),
     };
     let short: String = words.chars().take(most).collect();
-    let is_cut = short.len() < words.len() || raw.len() as u64 + 2 < end - at;
+    let is_cut = is_cut || short.len() < words.len();
     (short, is_cut)
+}
+
+fn key_of(raw: &[u8]) -> String {
+    words_of(raw, raw.len() >= LONGEST)
 }
 
 /// Lists what is in one branch.
@@ -662,6 +759,8 @@ struct Listing<'a> {
     depth: usize,
     children: Vec<Child>,
     is_list: bool,
+    /// Whether the last one has an end.
+    has_end: bool,
 }
 
 impl Listing<'_> {
@@ -732,8 +831,8 @@ const SHORTEST: usize = 40;
 impl Hear for Listing<'_> {
     fn key(&mut self, _: u64, raw: &[u8]) {
         match self.depth {
-            0 => self.key = Some(words_of(raw)),
-            1 => self.inner = Some(words_of(raw).chars().take(SHORTEST).collect()),
+            0 => self.key = Some(key_of(raw)),
+            1 => self.inner = Some(key_of(raw).chars().take(SHORTEST).collect()),
             _ => {}
         }
     }
@@ -745,6 +844,10 @@ impl Hear for Listing<'_> {
             if let Some(long) = self.index.long_at(at).filter(|one| one.is_list == is_list) {
                 if let Some(last) = self.last() {
                     (last.end, last.count) = (long.end, long.count);
+                }
+                if !long.has_end {
+                    self.has_end = false;
+                    return Next::Stop;
                 }
                 return match self.next() {
                     Next::On => Next::To(long.end),
@@ -816,6 +919,7 @@ struct Way {
     at: u64,
     count: u64,
     field: Option<usize>,
+    is_list: bool,
     /// Whether it had the field that somebody looks for.
     has: bool,
 }
@@ -835,7 +939,10 @@ impl Finding<'_> {
     fn has_words(&self, raw: &[u8]) -> bool {
         super::lines::has_words(raw, &self.wanted.words)
             || raw.contains(&b'\\')
-                && super::lines::has_words(words_of(raw).as_bytes(), &self.wanted.words)
+                && super::lines::has_words(
+                    words_of(raw, raw.len() >= LONGEST_SEARCHED).as_bytes(),
+                    &self.wanted.words,
+                )
     }
 
     /// One more in what is open: its field, and whether its key has the words.
@@ -909,6 +1016,7 @@ impl Hear for Finding<'_> {
         self.open.push(Way {
             at,
             field,
+            is_list,
             ..Way::default()
         });
         next
@@ -919,7 +1027,11 @@ impl Hear for Finding<'_> {
         let Some(wanted) = self.wanted.field.filter(|_| self.wanted.is_missing) else {
             return Next::On;
         };
-        let is_around = wanted != 0 && one.field == Some(self.index.fields[wanted].parent);
+        // A list cannot have a field with a name, and an object has nothing else.
+        let wanted_field = &self.index.fields[wanted];
+        let is_around = wanted != 0
+            && one.field == Some(wanted_field.parent)
+            && one.is_list == wanted_field.name.is_none();
         match is_around && !one.has {
             true => self.hit(one.at, self.open.len()),
             false => Next::On,
@@ -982,7 +1094,7 @@ fn value(look: &Look<'_>, at: u64) -> Result<Value, No> {
     }
     let mut end = End(0, None);
     let part = look.thing.part(at, MOST_VALUE)?;
-    let mut parser = Parser::new(at, false);
+    let mut parser = Parser::new(at, Mode::One);
     let fed = parser.feed(&part, &mut end);
     if at + part.len() as u64 >= look.thing.bytes && fed.is_ok() && end.1.is_none() {
         _ = parser.finish(&mut end);
@@ -990,9 +1102,9 @@ fn value(look: &Look<'_>, at: u64) -> Result<Value, No> {
     let long = end.1.map_or(part.len(), |end| (end - at) as usize);
     let raw = &part[..long.min(part.len())];
     let words = match raw {
-        [b'"', inside @ .., b'"'] if end.1.is_some() => words_of(inside),
-        [b'"', inside @ ..] => words_of(inside),
-        _ => String::from_utf8_lossy(raw).into_owned(),
+        [b'"', inside @ .., b'"'] if end.1.is_some() => words_of(inside, false),
+        [b'"', inside @ ..] => words_of(inside, true),
+        _ => lossy(raw, end.1.is_none()),
     };
     Ok(json!({ "text": words, "is_cut": end.1.is_none() }))
 }
