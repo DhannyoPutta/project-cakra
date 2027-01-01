@@ -235,6 +235,9 @@ Pictures, sound, measurements, DNA, logs, JSON, matrices, scans, molecules and s
 ### Step 4.9: the first release
 Ready-made downloads for Linux, Windows and the Mac, with everything up to step 4.8 in them (D73). **Gate:** on a computer without Rust and Flutter, somebody downloads the app, opens the café example and sees its results. Before it is announced, the list in D73 is done.
 
+### Step 4.10: proteins as scientists look at them
+mmCIF files, and the chains of proteins, DNA and RNA as ribbons (D75). **Gate:** the same structure gives the same atoms, parts and chains as mmCIF and as PDB, a file without helices and sheets gets those that others find in it, and a whole ribosome turns smoothly in the app on Linux and Windows.
+
 ### Step 5: lasso
 It comes after the first release (D73).
 

@@ -1273,3 +1273,14 @@ Agreed to by the owner from a drawing. A download is of little use if the first 
 - **Data is copied into the project.** The original stays as it is, and a project can still be moved as one folder. Who has too much data to copy writes its path into `cakrawala.toml`.
 - **The examples are copies** of `cafe`, `restock` and `taxi`, which need nothing else on the computer.
 - **Only the launcher can ask for this,** through the input of the core (`DOOR.md`) and not through a web call. So whoever gets hold of the key of the board still cannot name a folder.
+
+### D75. Proteins open as ribbons, and mmCIF files are read (2 January 2027)
+The owner asked whether we have something like PyMOL, and put this before the other open formats. Only for the app.
+
+- **mmCIF is read with our own code,** with the same result as PDB. New and large structures are only there in mmCIF. Chains and parts have the names and numbers that scientists use, not those that the collection gives them.
+- **A molecule with chains opens as ribbons:** wide where a chain is wound up, an arrow where it is stretched out, a thin tube between them, and a ladder for DNA and RNA. Full atoms, and small ones with bonds, are still one choice away. The thin line of each chain is gone, because the ribbons show the same and more.
+- **A click on a ribbon shows the atoms there,** with all of each part that is as near as the slider says.
+- **Where a file does not say what is a helix and what a sheet, the core works it out** in the way of Kabsch and Sander (1983), and the app says that it did.
+- **The core sends the path of each chain,** and not ribbons. So another launcher can draw them in its own way, and a ribosome does not need all of its 149,000 atoms for it.
+- **This is a viewer and no PyMOL.** Selections by commands, scripts and pictures for print stay with PyMOL. A step can still write a file that somebody opens there.
+- **Known limits:** no surface, no two structures over each other, and a crystal shows only what its file lists. Files for crystals of small molecules also end in `.cif`, and open as text.

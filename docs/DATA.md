@@ -64,7 +64,7 @@ Charts with a fixed form, such as networks, trees of a model or flows of money, 
 | Embeddings | what lies close together, with its picture | Plane | a table with two columns | |
 | DNA, RNA | letters, how sure, differences, genes | Letters | FASTA, FASTQ, SAM, GFF, BED, VCF | BAM, CRAM: step |
 | Proteins | letters, what stayed the same between species | Letters | FASTA, aligned FASTA | |
-| Molecules | shape, pockets, what lies near | Space | PDB, XYZ | mmCIF: later |
+| Molecules | shape, pockets, what lies near | Space | mmCIF, PDB, XYZ | |
 | Scans of rooms, robots, terrain | all around, distances | Space | PLY, XYZ | LAS, E57: step |
 | Shapes to build or print | the form, its size | Space | STL, OBJ | STEP: step |
 | Cells one by one | groups of cells, which genes | Plane, Table | tables | H5AD: step |
@@ -91,5 +91,5 @@ Charts with a fixed form, such as networks, trees of a model or flows of money, 
 | **Lines** | any text, with levels and repeating lines of a log | marks of a model in a text, chats |
 | **Tree** | JSON, one value in each line, and several behind each other | YAML, TOML, XML |
 | **Plane** | NPY and NIfTI, any two directions, the numbers themselves from near | huge pictures, maps, embeddings, matrices out of tables, `.nii.gz` |
-| **Space** | PDB, XYZ, PLY, STL and OBJ, with distances and cuts | mmCIF, faces that cross each other |
+| **Space** | mmCIF, PDB, XYZ, PLY, STL and OBJ, with distances and cuts. Proteins and DNA as ribbons | the surface of a molecule, two structures over each other, faces that cross each other |
 | Something unknown | its first bytes | |
