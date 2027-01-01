@@ -352,10 +352,10 @@ impl Field {
             return u64::try_from(lines * along * u128::from(PAGE)).unwrap_or(u64::MAX);
         }
         let next = u128::from(way.next) * u128::from(size);
-        // What lies between two lines is read too, if it is little.
+        // What lies between two lines is read too, if it is little. Else each line is read by itself.
         let each = match next.saturating_sub(along * step) <= u128::from(APART) {
             true => next.max(along * step),
-            false => along * step,
+            false => (along * step).max(u128::from(PAGE)),
         };
         let all = u64::try_from(lines * each).unwrap_or(u64::MAX);
         all.min(self.there * size)
@@ -618,7 +618,8 @@ fn steps(part: [u64; 2], all: u64, most: u64) -> (u64, Range<u64>) {
     let most = most.clamp(1, MOST);
     let mut step = 1u64;
     while (to - from).div_ceil(step) > most {
-        step *= 2;
+        // So large that the next one would be too large for a number is one place for all of it.
+        step = step.saturating_mul(2);
     }
     let from = from / step * step;
     (step, from..to.div_ceil(step).saturating_mul(step).min(all))
@@ -860,8 +861,15 @@ struct Wholes {
 
 const MOST_WHOLES: usize = 64 * 1024 * 1024;
 
+/// So many places has the summary of a plane at most, if the file has so many numbers. Whatever it
+/// says it has, nobody takes memory for more.
+fn enough(there: u64) -> u64 {
+    there.max(4096)
+}
+
 fn whole(look: &Look<'_>, field: &Field) -> Result<Arc<Wholes>, No> {
-    let room = field.there.saturating_mul(16).min(MOST_WHOLES as u64) as usize;
+    let room = enough(field.there).saturating_mul(20) + 8192;
+    let room = room.min(MOST_WHOLES as u64) as usize;
     let make = || {
         Ok(Wholes {
             all: Mutex::new(Vec::new()),
@@ -933,12 +941,16 @@ struct Sum {
 
 impl Whole {
     fn size(&self) -> usize {
-        size_of::<Self>() + self.grid.odd.len() * 13 + 4096
+        size_of::<Self>() + self.grid.odd.len() * 17 + 4096
     }
 
     fn of(look: &Look<'_>, field: &Field, plane: &Plane) -> Result<Self, No> {
-        let (step_down, rows) = steps([0, plane.rows], plane.rows, MOST);
-        let (step_across, columns) = steps([0, plane.columns], plane.columns, MOST);
+        let mut most = MOST;
+        while plane.rows.min(most) * plane.columns.min(most) > enough(field.there) {
+            most /= 2;
+        }
+        let (step_down, rows) = steps([0, plane.rows], plane.rows, most);
+        let (step_across, columns) = steps([0, plane.columns], plane.columns, most);
         let mut grid = Counting::new(rows.clone(), columns.clone(), [step_down, step_across]);
         let mut sum = Summing::new(plane, field.there);
         field.each(look, plane, rows, columns, &mut |run| {
@@ -1208,8 +1220,22 @@ fn unusual(lines: &[Line], each: u64) -> Vec<Unusual> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use super::super::kept_now;
     use super::*;
+    use crate::things::Thing;
+
+    /// How much memory the planes of a file are said to take, and how much they take.
+    pub(crate) fn kept(thing: &Thing) -> (usize, usize) {
+        let all = kept_now();
+        let own = all.0.iter().filter(|one| one.of.path == thing.path);
+        own.fold((0, 0), |(counted, real), one| {
+            let wholes = one.made.downcast_ref::<Wholes>().expect("planes");
+            let own = wholes.all.lock().unwrap_or_else(PoisonError::into_inner);
+            let size: usize = own.iter().map(|(_, one)| one.size()).sum();
+            (counted + one.bytes, real + size)
+        })
+    }
 
     #[test]
     fn nothing_is_read_ahead_between_numbers_that_lie_far_apart() {

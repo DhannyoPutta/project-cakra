@@ -675,6 +675,54 @@ pub(super) mod tests {
         }
     }
 
+    /// A file with a hole, which takes no room on the disk. Not every disk can do that.
+    fn hollow(shape: &str, bytes: u64) -> Option<tempfile::TempDir> {
+        let folder = folder(&[("a", &npy("|u1", false, shape, b""))]);
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(folder.path().join("a"))
+            .expect("a file");
+        file.set_len(128 + bytes).ok().map(|()| folder)
+    }
+
+    #[test]
+    fn a_narrow_part_counts_a_page_of_the_disk_for_each_row() {
+        let Some(folder) = hollow("(2000000, 50000)", 2_000_000 * 50_000) else {
+            return;
+        };
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
+        let column = window(of(&[0, 0]), [0, 2_000_000], [7, 8], 500);
+        let stop = AtomicBool::new(false);
+        let said = super::super::read(&thing.expect("a file"), None, column, false, &stop);
+        assert_eq!(said, Err(No::Heavy(2_000_000 * 4096)));
+    }
+
+    #[test]
+    fn a_small_file_that_claims_a_lot_takes_little_memory_and_says_how_much() {
+        let file = npy("|u1", false, "(1000000, 1000000)", &[1, 2, 3]);
+        let folder = folder(&[("a", &file)]);
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
+        let thing = thing.expect("a file");
+        for ask in [
+            window(of(&[0, 0]), [0, u64::MAX], [0, u64::MAX], 99),
+            json!({ "is": "sum", "of": of(&[0, 0]) }),
+        ] {
+            super::super::read(&thing, None, ask, false, &AtomicBool::new(false))
+                .expect("an answer");
+        }
+        let (counted, real) = plane::tests::kept(&thing);
+        assert!(real <= counted && real > 0, "{real} and not {counted}");
+        assert!(counted < 200_000, "{counted}");
+    }
+
+    #[test]
+    fn steps_of_the_largest_size_are_no_trouble() {
+        let file = npy("|u1", false, "(9300000000000000000, 1)", &[1, 2, 3]);
+        let all =
+            ask("a", &file, window(of(&[0, 0]), [0, u64::MAX], [0, 1], 1)).expect("one place");
+        assert_eq!((&all["high"], numbers(&all, "top")), (&json!(1), vec![3.]));
+    }
+
     /// Measures it: `cargo nextest run --release --run-ignored all -E 'test(a_large_plane_is_quick)' --no-capture`.
     #[test]
     #[ignore = "it writes 900 MB and measures"]
