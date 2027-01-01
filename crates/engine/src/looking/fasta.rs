@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::letters::{
-    MOST_SEQUENCES, Parts, Sought, cell_of, line_end, opposite, rounded, shown, start_of_cell,
-    words,
+    MOST_SEQUENCES, Parts, Sought, cell_of, held, line_end, opposite, rounded, shown,
+    start_of_cell, words,
 };
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
@@ -363,9 +363,7 @@ impl Counting {
 
 impl All {
     fn size(&self) -> usize {
-        self.all.len() * size_of::<One>()
-            + self.names.len()
-            + self.blocks.len() * size_of::<Block>()
+        held(&self.all) + held(&self.names) + held(&self.blocks)
     }
 
     fn of(look: &Look<'_>) -> Result<Self, No> {
@@ -418,6 +416,9 @@ impl All {
             Ok(true)
         })?;
         counting.close();
+        counting.all.shrink_to_fit();
+        counting.names.shrink_to_fit();
+        counting.blocks.shrink_to_fit();
         if counting.all.is_empty() {
             return Err(look
                 .wrong("has no sequence. The name of one stands in a line that begins with `>`"));
@@ -895,7 +896,7 @@ fn columns(look: &Look<'_>, all: &All) -> Result<std::sync::Arc<Columns>, No> {
             _ => "has sequences of different lengths, so they cannot stand below each other",
         }));
     }
-    let size = |columns: &Columns| columns.0.len() * size_of::<[u32; CLASSES]>();
+    let size = |columns: &Columns| held(&columns.0);
     look.kept("fasta columns", size, || {
         look.may_read(look.thing.bytes)?;
         let long = usize::try_from(all.all[0].long).unwrap_or(0);

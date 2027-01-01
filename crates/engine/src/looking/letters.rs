@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use super::{Look, No};
@@ -157,8 +158,13 @@ pub(super) fn words(text: &[u8], most: usize) -> String {
 /// The names of the sequences in the order in which they come, each once.
 #[derive(Debug, Default)]
 pub(super) struct Names {
-    all: Vec<Box<[u8]>>,
-    known: HashMap<Box<[u8]>, u32>,
+    /// All of them after each other, and where each one ends.
+    letters: Vec<u8>,
+    ends: Vec<u32>,
+    /// Which one it is, by a number made from its name. Two names with the same number are rare, and
+    /// then the second one has the next number.
+    known: HashMap<u64, u32>,
+    numbers: RandomState,
     /// The last one asked for. Mostly the next line is about the same.
     last: u32,
 }
@@ -167,20 +173,27 @@ impl Names {
     /// Which one it is, and a new one if there was none. Nothing if there are too many.
     pub fn of(&mut self, name: &[u8]) -> Option<u32> {
         let name = &name[..name.len().min(LONGEST_NAME)];
-        if self
-            .all
-            .get(self.last as usize)
-            .is_some_and(|last| **last == *name)
-        {
+        if self.get(self.last as usize) == Some(name) {
             return Some(self.last);
         }
-        let at = match self.known.get(name) {
-            Some(at) => *at,
-            None if self.all.len() >= MOST_SEQUENCES => return None,
+        let mut number = self.numbers.hash_one(name);
+        let known = loop {
+            match self.known.get(&number) {
+                Some(at) if self.get(*at as usize) != Some(name) => {
+                    number = number.wrapping_add(1);
+                }
+                known => break known.copied(),
+            }
+        };
+        let at = match known {
+            Some(at) => at,
+            None if self.len() >= MOST_SEQUENCES => return None,
             None => {
-                let at = u32::try_from(self.all.len()).ok()?;
-                self.all.push(name.into());
-                self.known.insert(name.into(), at);
+                let at = u32::try_from(self.len()).ok()?;
+                let end = u32::try_from(self.letters.len() + name.len()).ok()?;
+                self.letters.extend(name);
+                self.ends.push(end);
+                self.known.insert(number, at);
                 at
             }
         };
@@ -189,22 +202,41 @@ impl Names {
     }
 
     pub fn len(&self) -> usize {
-        self.all.len()
+        self.ends.len()
+    }
+
+    fn get(&self, at: usize) -> Option<&[u8]> {
+        let end = *self.ends.get(at)? as usize;
+        let start = at.checked_sub(1).map_or(0, |before| self.ends[before]) as usize;
+        self.letters.get(start..end)
     }
 
     pub fn word(&self, at: usize) -> String {
-        words(self.all.get(at).map_or(&[], |name| name), LONGEST_NAME)
+        words(self.get(at).unwrap_or_default(), LONGEST_NAME)
     }
 
     /// Whether the one with this number has this name.
     pub fn is(&self, at: u32, name: &[u8]) -> bool {
-        let known = self.all.get(at as usize);
-        known.is_some_and(|known| **known == name[..name.len().min(LONGEST_NAME)])
+        self.get(at as usize) == Some(&name[..name.len().min(LONGEST_NAME)])
+    }
+
+    /// No more of them come.
+    pub fn close(&mut self) {
+        self.letters.shrink_to_fit();
+        self.ends.shrink_to_fit();
+        self.known.shrink_to_fit();
     }
 
     pub fn bytes(&self) -> usize {
-        self.all.iter().map(|name| 2 * name.len() + 72).sum()
+        // A table like this is never fuller than seven of eight, and needs a byte more for each.
+        let places = (self.known.capacity() * 8 / 7).next_power_of_two();
+        held(&self.letters) + held(&self.ends) + places * (size_of::<(u64, u32)>() + 1)
     }
+}
+
+/// How much memory a list takes, with the room that it has for more.
+pub(super) fn held<T>(all: &Vec<T>) -> usize {
+    all.capacity() * size_of::<T>()
 }
 
 /// What stands across from a letter on the other strand. A letter that is no base stays.
@@ -495,6 +527,22 @@ mod tests {
             (names.len(), names.word(1), names.word(7)),
             (2, "2".into(), "".into())
         );
+        assert!(names.is(1, b"2") && !names.is(0, b"2") && !names.is(2, b"2"));
+        let long = [b'x'; LONGEST_NAME + 5];
+        assert_eq!(names.of(&long), names.of(&long[..LONGEST_NAME]));
+    }
+
+    #[test]
+    fn a_million_names_fit_into_the_memory() {
+        let mut names = Names::default();
+        let name = |i: u32| format!("contig_{i:07}");
+        for i in 0..100_000 {
+            assert_eq!(names.of(name(i).as_bytes()), Some(i));
+        }
+        let each = names.bytes() / 100_000;
+        assert!((14..64).contains(&each), "{each} bytes for 14 letters");
+        assert_eq!(names.of(name(77).as_bytes()), Some(77));
+        assert_eq!(names.word(99_999), name(99_999));
     }
 
     #[test]

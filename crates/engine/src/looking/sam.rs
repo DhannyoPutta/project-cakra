@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::letters::{Names, Parts, each_line, number, shown, start_of_cell, words};
+use super::letters::{Names, Parts, each_line, held, number, shown, start_of_cell, words};
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
 
@@ -356,11 +356,8 @@ struct All {
 
 impl All {
     fn size(&self) -> usize {
-        let bins: usize = self.all.iter().map(|one| one.bins.len() * 4).sum();
-        self.names.bytes()
-            + self.all.len() * size_of::<One>()
-            + bins
-            + self.runs.len() * size_of::<Run>()
+        let bins: usize = self.all.iter().map(|one| held(&one.bins)).sum();
+        self.names.bytes() + held(&self.all) + bins + held(&self.runs)
     }
 
     fn of(look: &Look<'_>) -> Result<Self, No> {
@@ -418,6 +415,10 @@ impl All {
             return Err(look.wrong("has no reads that can be understood"));
         }
         all.sort();
+        all.names.close();
+        all.runs.shrink_to_fit();
+        all.all.iter_mut().for_each(|one| one.bins.shrink_to_fit());
+        all.all.shrink_to_fit();
         Ok(all)
     }
 

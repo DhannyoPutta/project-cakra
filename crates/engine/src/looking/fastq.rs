@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::letters::{
-    Parts, Row, Sought, cell_of, each_line, opposite, rounded, shown, without_end, words,
+    Parts, Row, Sought, cell_of, each_line, held, opposite, rounded, shown, without_end, words,
 };
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
@@ -327,7 +327,7 @@ const LONGS: usize = 48;
 
 impl All {
     fn size(&self) -> usize {
-        self.at.len() * 8 + self.columns.len() * size_of::<Column>() + self.unsure.len() * 32
+        held(&self.at) + held(&self.columns) + held(&self.unsure) + held(&self.along)
     }
 
     fn of(look: &Look<'_>) -> Result<Self, No> {
@@ -385,6 +385,8 @@ impl All {
             let why = all.trouble.unwrap_or_else(|| "It has no reads".to_owned());
             return Err(No::Wrong(why));
         }
+        all.at.shrink_to_fit();
+        all.columns.shrink_to_fit();
         all.zero = all.find_zero();
         all.unsure = (unsure.into_iter())
             .map(|Reverse((Order(doubt), number, at, bytes))| (doubt, number, at, bytes))

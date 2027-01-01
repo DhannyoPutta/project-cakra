@@ -9,7 +9,7 @@ use std::ops::Range;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::letters::{Names, Parts, cell_of, decimal, each_line, number, without_end, words};
+use super::letters::{Names, Parts, cell_of, decimal, each_line, held, number, without_end, words};
 use super::{Is, Look, No, Reader, Shape, is_text};
 use crate::things::Thing;
 
@@ -504,9 +504,10 @@ struct All {
 impl All {
     fn size(&self) -> usize {
         self.names.bytes()
-            + self.all.len() * size_of::<One>()
-            + self.marks.len() * (size_of::<Mark>() + 4)
-            + self.kinds.len() * 40
+            + held(&self.all)
+            + held(&self.marks)
+            + held(&self.reach)
+            + self.kinds.capacity() * 40
     }
 
     fn of(look: &Look<'_>, format: Format) -> Result<Self, No> {
@@ -602,6 +603,10 @@ impl All {
         if !all.marks.is_sorted_by_key(|mark| (mark.of, mark.from)) {
             all.marks.sort_by_key(|mark| (mark.of, mark.from));
         }
+        all.names.close();
+        all.all.shrink_to_fit();
+        all.marks.shrink_to_fit();
+        all.reach.reserve_exact(all.marks.len());
         let mut reach = 0;
         for (i, mark) in all.marks.iter().enumerate() {
             if i == 0 || all.marks[i - 1].of != mark.of {
@@ -1063,7 +1068,7 @@ fn samples(look: &Look<'_>, columns: &[&[u8]]) -> Result<Vec<(String, String)>, 
 
 #[cfg(test)]
 mod tests {
-    use super::super::letters::testing::survives;
+    use super::super::letters::testing::{survives, with_look};
     use super::super::testing::{ask, seen};
     use super::*;
 
@@ -1309,6 +1314,21 @@ mod tests {
         ] {
             assert_eq!(to(is, info), right, "{is} {info}");
         }
+    }
+
+    #[test]
+    fn what_is_kept_has_no_empty_room() {
+        let content: String = (0..40_000).map(|i| format!("c{i}\t0\t5\n")).collect();
+        with_look(content.as_bytes(), |look| {
+            let all = All::of(look, Format::Bed).expect("marks");
+            assert_eq!(all.marks.capacity(), all.marks.len());
+            assert_eq!(all.all.capacity(), all.all.len());
+            let least = 40_000 * (size_of::<Mark>() + 4 + size_of::<One>());
+            assert_eq!(
+                all.size() - all.names.bytes() - all.kinds.capacity() * 40,
+                least
+            );
+        });
     }
 
     #[test]
