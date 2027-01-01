@@ -57,6 +57,9 @@ pub(super) struct Body {
     pub all: u64,
     pub all_faces: u64,
     pub trouble: Trouble,
+    /// The numbers of points without a place. Faces name points by their number, so each of these
+    /// still takes one, but no face may have it.
+    pub blank: HashSet<u32>,
     /// Whether corners that lie close together were made one, because there are so many.
     pub is_coarse: bool,
 }
@@ -211,10 +214,25 @@ impl Gather {
         self.body
     }
 
+    /// A point whose place nobody can read, and that only keeps the numbers of the others right.
+    pub fn blank(&mut self) {
+        let body = &mut self.body;
+        if self.may_thin || body.points.len() >= MOST_POINTS {
+            return;
+        }
+        body.blank.insert(body.points.len() as u32);
+        // That is the first good one.
+        body.points.push([0.0; 3]);
+        if !body.colours.is_empty() {
+            body.colours.push([255; 3]);
+        }
+    }
+
     /// There are too many faces to keep, so only the points stay.
     pub fn without_faces(&mut self) {
-        self.may_thin = true;
         self.body.faces = Vec::new();
+        self.body.drop_blank();
+        self.may_thin = true;
         self.body.trouble.has_no_faces = true;
     }
 }
@@ -557,6 +575,20 @@ fn pack<const N: usize, const M: usize, T: Copy>(
 }
 
 impl Body {
+    /// Without faces, nothing needs the points that have no place.
+    pub fn drop_blank(&mut self) {
+        if self.blank.is_empty() || !self.faces.is_empty() {
+            return;
+        }
+        let blank = std::mem::take(&mut self.blank);
+        let mut numbers = 0u32..;
+        self.points
+            .retain(|_| numbers.next().is_some_and(|one| !blank.contains(&one)));
+        let mut numbers = 0u32..;
+        self.colours
+            .retain(|_| numbers.next().is_some_and(|one| !blank.contains(&one)));
+    }
+
     fn size(&self) -> usize {
         let of: usize = self.by.iter().map(|one| one.of.len() * 2).sum();
         let chains = self.chains.iter().map(|one| one.numbers.len() * 13 + 100);
@@ -566,6 +598,7 @@ impl Body {
             + size_of_val(&self.faces[..])
             + size_of_val(&self.bonds[..])
             + size_of_val(&self.atoms[..])
+            + self.blank.len() * 8
             + of
             + chains.sum::<usize>()
     }

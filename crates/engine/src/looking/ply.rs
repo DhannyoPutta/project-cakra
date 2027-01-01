@@ -321,7 +321,12 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
                 Ok(true) => {}
                 Ok(false) => break,
                 // Of text, only this line is lost. Of plain numbers, nobody knows where the next begins.
-                Err(Gone::Odd) => gather.body.trouble.lose(row),
+                Err(Gone::Odd) => {
+                    gather.body.trouble.lose(row);
+                    if element.name == b"vertex" && gather.body.all_faces > 0 {
+                        gather.blank();
+                    }
+                }
                 Err(Gone::No(no)) => return Err(no),
                 Err(Gone::End) => {
                     let trouble = &mut gather.body.trouble;
@@ -340,6 +345,7 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
 
 fn finish(look: &Look<'_>, gather: Gather) -> Result<Body, No> {
     let mut body = gather.done();
+    body.drop_blank();
     if body.points.is_empty() {
         return Err(look.wrong("has no points with a place in it"));
     }
@@ -386,11 +392,10 @@ fn rows(
     if place.iter().any(|one| !one.is_finite()) {
         gather.body.trouble.lose(row);
         // Without it, the numbers of all others would be wrong.
-        if gather.body.all_faces > 0 && !gather.may_thin {
-            place = gather.body.origin;
-        } else {
-            return Ok(true);
+        if gather.body.all_faces > 0 {
+            gather.blank();
         }
+        return Ok(true);
     }
     let has_colour = colour.iter().all(|one| one.is_finite());
     let colour = has_colour.then(|| space::colour(colour, is_share));
@@ -415,11 +420,12 @@ fn corners(
         if own.is_for != For::Corners {
             continue;
         }
-        if corner < 0.0 || corner >= points || corner.fract() != 0.0 {
+        let is_there = corner >= 0.0 && corner < points && corner.fract() == 0.0;
+        let corner = corner as u32;
+        if !is_there || gather.body.blank.contains(&corner) {
             is_lost = true;
             continue;
         }
-        let corner = corner as u32;
         if let (Some(first), Some(last)) = (first, last)
             && !is_lost
             && gather.body.faces.len() < MOST_FACES
@@ -577,5 +583,26 @@ mod tests {
             (&json!(1), &json!(2))
         );
         assert_eq!(whole(&part(file.as_bytes())["faces"]), [0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn a_broken_line_of_a_point_does_not_move_the_faces() {
+        let head = "element vertex 5\nproperty float x\nproperty float y\nproperty float z\nelement face 2\nproperty list uchar int vertex_indices\nend_header\n";
+        for odd in ["oops 0 0", "nan 0 0"] {
+            let file = format!(
+                "ply\nformat ascii 1.0\n{head}{odd}\n5 0 0\n6 0 0\n5 1 0\n6 1 0\n3 1 2 3\n3 0 1 2\n"
+            );
+            let said = part(file.as_bytes());
+            assert_eq!(
+                unpack(&said["points"]),
+                [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                "{odd}"
+            );
+            assert_eq!(whole(&said["faces"]), [0, 1, 2], "{odd}");
+            let sum = ask("a", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+            assert_eq!(sum["low"], json!([5.0, 0.0, 0.0]), "{odd}");
+            // The point, and the face that counts on it.
+            assert_eq!(sum["trouble"]["lost"], 2, "{odd}");
+        }
     }
 }

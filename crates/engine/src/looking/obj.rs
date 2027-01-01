@@ -71,8 +71,7 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
                 None => {
                     gather.body.trouble.lose(count);
                     // The numbers of those behind it stay right.
-                    let at = gather.body.origin;
-                    _ = gather.add(at, None);
+                    gather.blank();
                 }
             },
             Some(b"f") => {
@@ -98,15 +97,15 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         Ok(true)
     })?;
     let mut body = gather.done();
-    if body.points.is_empty() {
-        return Err(look.wrong("has no corners with a place"));
-    }
     body.all_faces = all_faces;
     let many = body.points.len() as u32;
     let is_good: Vec<bool> = body
         .faces
         .iter()
-        .map(|face| face.iter().all(|one| *one < many))
+        .map(|face| {
+            let is_there = |one: &u32| *one < many && !body.blank.contains(one);
+            face.iter().all(is_there)
+        })
         .collect();
     body.trouble.lost += is_good.iter().filter(|is_good| !**is_good).count() as u64;
     if body.trouble.has_no_faces {
@@ -116,6 +115,10 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         body.faces.retain(|_| keep.next().is_some_and(|one| *one));
         let mut keep = is_good.iter();
         parts.of.retain(|_| keep.next().is_some_and(|one| *one));
+    }
+    body.drop_blank();
+    if body.points.is_empty() {
+        return Err(look.wrong("has no corners with a place"));
     }
     body.what = if body.faces.is_empty() {
         "points"
@@ -188,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_corner_can_come_later_and_must_come() {
-        let file = "f 1 2 3\nf 1 2 9\nf 0 1 2\nf 1 2\nv 0 0 0\nv 1 0 0\nv oops\nv 0 1 0\n";
+        let file = "f 1 2 4\nf 1 2 9\nf 0 1 2\nf 1 2\nv 0 0 0\nv 1 0 0\nv oops\nv 0 1 0\n";
         let sum = ask("a.obj", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         let trouble = &sum["trouble"];
         assert_eq!(
@@ -218,5 +221,15 @@ mod tests {
             (&json!("/wAAAP8A"), &json!(2))
         );
         ask("a.obj", b"vt 0 0\nvn 0 0 1\n", json!({ "is": "sum" })).expect_err("nothing to see");
+    }
+
+    #[test]
+    fn a_corner_without_a_place_belongs_to_no_face() {
+        let file = b"v oops\nv 5 0 0\nv 6 0 0\nv 5 1 0\nf 2 3 4\nf 1 2 3\n";
+        let sum = ask("a.obj", file, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(sum["low"], json!([5.0, 0.0, 0.0]));
+        assert_eq!(sum["trouble"]["lost"], 2);
+        let part = ask("a.obj", file, json!({ "is": "part", "most": 9 })).expect("a part");
+        assert_eq!(part["shown"], 1);
     }
 }
