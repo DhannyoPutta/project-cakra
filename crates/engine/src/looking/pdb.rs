@@ -19,10 +19,13 @@ pub(super) const READER: Reader = Reader {
             .find(|line| !line.is_empty());
         let first = first.filter(|_| is_text(thing)).unwrap_or_default();
         let is_named = matches!(&thing.ending[..], "pdb" | "ent");
-        let is_atom = is_atom(first) && place(first).is_some();
-        // The name of the kind of molecule comes at the 11th place, as in no other text.
-        let is_header = first.starts_with(b"HEADER    ") || first.starts_with(b"CRYST1 ");
-        match is_atom || is_header || is_named && RECORDS.iter().any(|one| first.starts_with(one)) {
+        let is_record = RECORDS.iter().any(|one| first.starts_with(one));
+        // Nobody else writes a place into just these letters of a line.
+        let mut lines = thing.start.split(|byte| *byte == b'\n');
+        let has_atoms =
+            || is_text(thing) && lines.any(|line| is_atom(line) && place(line).is_some());
+        let is_sure = is_record && is_named || is_dated(first);
+        match is_sure || ((is_record || is_named) && { has_atoms }()) {
             true => Is::Sure("its lines begin as in a PDB file"),
             false if is_named => Is::Maybe,
             false => Is::No,
@@ -36,7 +39,16 @@ pub(super) const READER: Reader = Reader {
 const RECORDS: &[&[u8]] = &[
     b"HEADER", b"TITLE", b"COMPND", b"SOURCE", b"EXPDTA", b"AUTHOR", b"REMARK", b"MODEL",
     b"SEQRES", b"HELIX", b"SHEET", b"PARENT", b"HETATM", b"ATOM", b"PFRMAT", b"SPLIT", b"NUMMDL",
+    b"CRYST1", b"USER", b"SSBOND", b"LINK", b"JRNL",
 ];
+
+/// Whether it is the first line of a file from the collection of all of them, with the day on which
+/// it came there. So many remarks can follow that one sees no atom yet.
+fn is_dated(line: &[u8]) -> bool {
+    let day = field(line, 51, 59);
+    let is_day = day.len() == 9 && day[2] == b'-' && day[6] == b'-';
+    line.starts_with(b"HEADER    ") && is_day && day[..2].iter().all(u8::is_ascii_digit)
+}
 
 fn is_atom(line: &[u8]) -> bool {
     line.starts_with(b"ATOM  ") || line.starts_with(b"HETATM")
@@ -857,5 +869,34 @@ pub(super) mod tests {
             ask("a.pdb", file.as_bytes(), part).expect("a part")
         };
         assert_eq!(numbers(&ask(0)["bonds"]).len(), 2 * 99);
+    }
+
+    /// Each field as somebody else wrote it. `name` has its four letters.
+    fn raw(name: &str, other: char, part: &str, number: &str, at: Spot, element: &str) -> String {
+        let [x, y, z] = at;
+        format!(
+            "ATOM      1 {name:<4}{other}{part:>3} A{number:>4}    {x:>8.3}{y:>8.3}{z:>8.3}  1.00 50.00          {element:>2}\n"
+        )
+    }
+
+    #[test]
+    fn any_line_of_the_format_can_be_the_first() {
+        let atom = raw(" N", ' ', "GLY", "1", [0.0; 3], "N");
+        for first in [
+            "USER  MOD reduce.3.24.130724 H: found=0, std=0, add=10, rem=0, adj=1",
+            "SSBOND   1 CYS A    3    CYS A   40",
+            "JRNL        AUTH   X",
+            "LINK         O   HOH A   1",
+            "made by a program of ours",
+        ] {
+            let file = format!("{first}\n{atom}");
+            assert_eq!(seen("a.pdb", file.as_bytes())["kind"], "pdb", "{first}");
+        }
+        let report = "HEADER    Quarterly report\nThis is a text about sales.\nNothing more.\n";
+        assert_eq!(seen("notes.txt", report.as_bytes())["kind"], "lines");
+        // So many remarks can come first that one sees no atom yet.
+        let head = "HEADER    OXYGEN STORAGE                          05-APR-73   1MBN\n";
+        let long = head.to_owned() + &"REMARK   1\n".repeat(40_000) + &atom;
+        assert_eq!(seen("1mbn", long.as_bytes())["kind"], "pdb");
     }
 }
