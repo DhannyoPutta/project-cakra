@@ -756,19 +756,22 @@ impl All {
         let mut last = vec![0_u64; letters.len()];
         for one in which {
             let begin = if one == of && !back { from } else { 0 };
-            let end = match one == of && back {
-                // A hit that begins before it can end after it.
-                true => from.saturating_add(letters.len() as u64 - 1),
-                false => u64::MAX,
-            };
+            // A hit that begins before this place can end so many letters after it.
+            let mut after = letters.len();
             both.iter_mut().for_each(|(sought, _)| sought.begins_anew());
             let (mut at, mut many, mut hit) = (begin, 0_usize, None);
-            self.each_run(&mut parts, one, begin, end, &mut |run| {
+            self.each_run(&mut parts, one, begin, u64::MAX, &mut |run| {
                 for letter in run {
                     let place = at;
                     at += 1;
                     if CLASS[usize::from(*letter)] == Class::Gap as u8 {
                         continue;
+                    }
+                    if back && one == of && place >= from {
+                        after -= 1;
+                        if after == 0 {
+                            return false;
+                        }
                     }
                     last[many % letters.len()] = place;
                     many += 1;
@@ -1131,6 +1134,12 @@ mod tests {
         let gaps = json!({ "is": "find", "letters": "MKL", "of": 0, "from": 0 });
         let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", gaps).expect("an answer")["hit"].clone();
         assert_eq!(found, hit(1, 1, 5, false));
+        for (from, right) in [(2, hit(1, 1, 5, false)), (1, Value::Null)] {
+            let back =
+                json!({ "is": "find", "letters": "MKL", "of": 1, "from": from, "back": true });
+            let found = ask("a", b">a\nWWWWWW\n>b\nWM-KLF\n", back).expect("an answer");
+            assert_eq!(found["hit"], right, "before {from}");
+        }
     }
 
     #[test]
