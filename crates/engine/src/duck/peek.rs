@@ -14,6 +14,12 @@ const QUICK_TO_COUNT: u64 = 16 * 1024 * 1024;
 /// More columns than anybody reads, and few enough that a file cannot make this slow.
 pub(super) const MOST_COLUMNS: usize = 100;
 
+/// So many bytes of text come at once, however many rows somebody wants.
+const MOST_BYTES: usize = 128 * 1024 * 1024;
+
+/// Nothing stands for a value that is not there.
+type Row = Vec<Option<String>>;
+
 /// What to read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Wanted {
@@ -39,8 +45,7 @@ pub struct Start {
     pub columns: Vec<(String, String)>,
     /// How many columns nobody asked for and that are not here.
     pub more_columns: usize,
-    /// Nothing stands for a value that is not there.
-    pub rows: Vec<Vec<Option<String>>>,
+    pub rows: Vec<Row>,
     /// Of the whole table, if it says so itself.
     pub all_rows: Option<u64>,
     /// How many of them fit the filters. Only the first page counts them.
@@ -78,9 +83,7 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
     );
     let mut statement = duckdb.prepare(&sql)?;
     let rows = statement.query_map([], |row| (0..picked.len()).map(|at| row.get(at)).collect())?;
-    let mut rows = rows.collect::<Result<Vec<Vec<Option<String>>>, _>>()?;
-    let has_more = rows.len() > wanted.rows;
-    rows.truncate(wanted.rows);
+    let (rows, has_more) = up_to(rows, wanted.rows, MOST_BYTES)?;
     let is_counted = match &wanted.source {
         // Both write down how many there are, and others have to be read.
         Source::Saved(_) | Source::Parquet(_) => true,
@@ -118,6 +121,24 @@ pub(super) fn peek(wanted: &Wanted) -> Result<Start, Failure> {
         fits,
         has_more,
     })
+}
+
+/// The first rows, and whether there are more. All of them are in the memory at once.
+fn up_to<E>(
+    all: impl Iterator<Item = Result<Row, E>>,
+    most: usize,
+    most_bytes: usize,
+) -> Result<(Vec<Row>, bool), E> {
+    let (mut rows, mut bytes) = (Vec::new(), 0);
+    for row in all {
+        let row = row?;
+        if rows.len() >= most || bytes > most_bytes {
+            return Ok((rows, true));
+        }
+        bytes += row.iter().flatten().map(String::len).sum::<usize>();
+        rows.push(row);
+    }
+    Ok((rows, false))
 }
 
 pub(super) struct Sifted {
@@ -177,4 +198,21 @@ pub(super) fn find<'a>(
     };
     let found = exact.or_else(similar);
     found.ok_or_else(|| Failure::new(format!("there is no column {}", quote(wanted))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_texts_end_it_before_the_last_row() {
+        let rows = || (0..100).map(|_| Ok::<_, Failure>(vec![Some("a".repeat(10)), None]));
+        let many = |most, bytes| {
+            let (rows, has_more) = up_to(rows(), most, bytes).expect("rows");
+            (rows.len(), has_more)
+        };
+        assert_eq!(many(100, 1000), (100, false));
+        assert_eq!(many(20, 1000), (20, true));
+        assert_eq!(many(100, 95), (10, true));
+    }
 }
