@@ -23,6 +23,8 @@ class App extends StatelessWidget {
     final look = Look(looks ?? readLooks(const {}), isDarkOutside: MediaQuery.platformBrightnessOf(context) == Brightness.dark), colours = look.colours;
     return Wear(look: look, child: Outside(isDark: look.side == 'dark', page: colours.page, child: WidgetsApp(
       title: 'Cakrawala', color: colours.page, debugShowCheckedModeBanner: false, textStyle: look.words(),
+      // Flutter's own way of Escape would keep it from all others, for a menu that we do not use.
+      shortcuts: {for (final MapEntry(:key, :value) in WidgetsApp.defaultShortcuts.entries) if (value is! DismissIntent) key: value},
       pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(settings: settings, pageBuilder: (context, _, _) => builder(context)),
       home: OwnFrame(child: ColoredBox(color: colours.page, child: Stack(fit: StackFit.expand, children: [
         Padding(padding: const EdgeInsets.fromLTRB(Gaps.l, Gaps.s, Gaps.l, Gaps.l), child: child ?? const SizedBox()),

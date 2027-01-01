@@ -357,20 +357,28 @@ class Desk extends Teller {
     tell();
   }
 
+  /// Around the data there are only a few tabs. For another one, the cards come back.
+  void _backFor(String tab) {
+    if (closer.isOpen && tabsWith(room.areas, tab).isEmpty) closer.close();
+  }
+
   /// Opens a tab of the project, also if the panel is hidden.
   void showOfProject(String tab) {
+    _backFor(tab);
     room.show(tab);
     pick(tab, tabsWith(room.areas, tab));
   }
 
   /// Shows a tab of a step. In the panel, a hidden one stays hidden.
   void open(String name, String tab) {
+    _backFor(tab);
     if (name == step?.name) return pick(tab, [tab]);
     shell?.takesFocus = false;
     goTo(name, tab);
   }
 
   void showTab(String name, String tab) {
+    _backFor(tab);
     room.show(tab);
     open(name, tab);
   }
