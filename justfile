@@ -85,6 +85,11 @@ check-mac branch="main":
     gh workflow run ci.yml --ref "{{ branch }}"
     @echo "Look at it with: gh run list --workflow ci.yml"
 
+# Make the download for the Mac on a Mac of GitHub, from a branch that is there, and try it there.
+download-mac branch="main":
+    gh workflow run download.yml --ref "{{ branch }}"
+    @echo "Look at it with: gh run list --workflow download.yml"
+
 # Build the app and start it, with the core of this folder: `just app examples/cafe`.
 [positional-arguments]
 app *folder: app-build
@@ -206,8 +211,8 @@ with-uv file folder:
     cd "{{ folder }}/uv"
     for one in "uv-{{ file }}" source.tar.gz; do
         grep "  $one\$" > "$one.sum" <<< '{{ uv_sums }}'
-        sha256sum --check --status "$one.sum" 2> /dev/null || curl -fsSL -o "$one" "https://github.com/astral-sh/uv/releases/download/{{ uv }}/$one"
-        sha256sum --check --quiet "$one.sum"
+        shasum -a 256 --check --status "$one.sum" 2> /dev/null || curl -fsSL -o "$one" "https://github.com/astral-sh/uv/releases/download/{{ uv }}/$one"
+        shasum -a 256 --check --status "$one.sum"
     done
     rm -rf source
     mkdir source
@@ -255,7 +260,7 @@ release-linux: app-tools
     cp "$finished/uv/uv" "$finished/$name/"
     python3 licences/collect.py "$finished/$name/LICENCES.txt" "$finished/uv/source"
     tar -C "$finished" --owner 0 --group 0 --sort name -czf "$finished/$name.tar.gz" "$name"
-    (cd "$finished" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+    (cd "$finished" && shasum -a 256 "$name.tar.gz" | tee "$name.tar.gz.sha256")
 
 # The download for Windows, in `target/release-windows`. Needs the same as `app-windows`.
 release-windows: version (app-windows "whole")
@@ -272,7 +277,36 @@ release-windows: version (app-windows "whole")
     python3 licences/collect.py "$finished/$name/LICENCES.txt" "$finished/uv/source"
     cd "$finished"
     python3 -m zipfile -c "$name.zip" "$name"
-    sha256sum "$name.zip" | tee "$name.zip.sha256"
+    shasum -a 256 "$name.zip" | tee "$name.zip.sha256"
+
+# The download for a Mac with an Apple processor, in `target/release-mac`. Only on a Mac.
+release-mac: app-tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    finished="$PWD/target/release-mac"
+    name="cakrawala-$(just version)-mac-arm64"
+    # The same oldest system as the app.
+    export MACOSX_DEPLOYMENT_TARGET=12.0
+    cargo build --locked --release -p cakrawala --features bundled --target-dir "$finished/build"
+    (cd app && flutter pub get --enforce-lockfile > /dev/null && flutter build macos --release --no-pub)
+    just with-uv aarch64-apple-darwin.tar.gz "$finished"
+    app="$finished/$name/Cakrawala.app"
+    rm -rf "${finished:?}/$name" "$finished/$name.zip"
+    mkdir -p "$finished/$name"
+    cp -R app/build/macos/Build/Products/Release/cakrawala-app.app "$app"
+    rm -f "$app/Contents/MacOS/libduckdb.dylib"
+    cp "$finished/build/release/cakrawala" "$finished/uv/uv" "$app/Contents/MacOS/"
+    strip -x "$app/Contents/MacOS/cakrawala"
+    # Next to a program, a Mac wants only programs.
+    python3 licences/collect.py "$app/Contents/Resources/LICENCES.txt" "$finished/uv/source"
+    cp LICENSE NOTICE "$app/Contents/Resources/"
+    # Each program inside first. It names nobody, and without it nothing would start.
+    for one in uv cakrawala; do codesign --force --sign - "$app/Contents/MacOS/$one"; done
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    ditto -c -k --keepParent "$app" "$finished/$name.zip"
+    cd "$finished"
+    shasum -a 256 "$name.zip" | tee "$name.zip.sha256"
 
 # The version of a download. The core and the app have to have the same.
 [private]
