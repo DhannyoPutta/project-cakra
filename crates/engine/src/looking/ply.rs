@@ -300,7 +300,10 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         gather.body.trouble.has_no_faces = gather.body.all_faces > 0;
     }
     let mut row = lines;
-    for element in &elements {
+    for (at, element) in elements.iter().enumerate() {
+        // Then each row has to be read, also if nobody needs it.
+        let has_points_behind = elements[at + 1..].iter().any(|one| one.name == b"vertex");
+        let to_come = if has_points_behind { points } else { 0 };
         let wanted = element.name == b"vertex" || (element.name == b"face" && !gather.may_thin);
         // What comes behind the last one that somebody wants to see is not read.
         let is_last = gather.body.all > 0 && !wanted;
@@ -317,9 +320,10 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
         };
         for done in 0..rows_there {
             row += 1;
-            match rows(&mut numbers, element, &mut gather, row) {
+            match rows(&mut numbers, element, &mut gather, to_come, row) {
                 Ok(true) => {}
-                Ok(false) => break,
+                Ok(false) if !has_points_behind => break,
+                Ok(false) => {}
                 // Of text, only this line is lost. Of plain numbers, nobody knows where the next begins.
                 Err(Gone::Odd) => {
                     gather.body.trouble.lose(row);
@@ -345,6 +349,12 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
 
 fn finish(look: &Look<'_>, gather: Gather) -> Result<Body, No> {
     let mut body = gather.done();
+    // Faces can come before the points, and then nobody could check them.
+    let many = body.points.len() as u32;
+    let is_there = |one: &u32| *one < many && !body.blank.contains(one);
+    let all = body.faces.len();
+    body.faces.retain(|face| face.iter().all(is_there));
+    body.trouble.lost += (all - body.faces.len()) as u64;
     body.drop_blank();
     if body.points.is_empty() {
         return Err(look.wrong("has no points with a place in it"));
@@ -365,6 +375,7 @@ fn rows(
     numbers: &mut Numbers<'_>,
     element: &Element,
     gather: &mut Gather,
+    to_come: u64,
     row: u64,
 ) -> Result<bool, Gone> {
     let (mut place, mut colour) = ([f64::NAN; 3], [f64::NAN; 3]);
@@ -373,7 +384,7 @@ fn rows(
     for own in &element.properties {
         if let Some(many) = own.many {
             let many = numbers.next(many)?;
-            corners(numbers, own, many, gather, row)?;
+            corners(numbers, own, many, gather, to_come, row)?;
             continue;
         }
         let value = numbers.next(own.kind)?;
@@ -387,7 +398,7 @@ fn rows(
         }
     }
     if element.name != b"vertex" {
-        return Ok(!gather.may_thin);
+        return Ok(element.name != b"face" || !gather.may_thin);
     }
     if place.iter().any(|one| !one.is_finite()) {
         gather.body.trouble.lose(row);
@@ -408,12 +419,13 @@ fn corners(
     own: &Property,
     many: f64,
     gather: &mut Gather,
+    points: u64,
     row: u64,
 ) -> Result<(), Gone> {
     if many < 0.0 {
         return Err(Gone::Odd);
     }
-    let points = gather.body.points.len() as f64;
+    let points = points.max(gather.body.points.len() as u64) as f64;
     let (mut first, mut last, mut is_lost) = (None, None, false);
     for _ in 0..many as u64 {
         let corner = numbers.next(own.kind)?;
@@ -428,13 +440,13 @@ fn corners(
         }
         if let (Some(first), Some(last)) = (first, last)
             && !is_lost
+            && !gather.may_thin
         {
             // One face in the file can be many here.
-            if gather.body.faces.len() == MOST_FACES {
-                gather.without_faces();
-                return Ok(());
+            match gather.body.faces.len() == MOST_FACES {
+                true => gather.without_faces(),
+                false => gather.body.faces.push([first, last, corner]),
             }
-            gather.body.faces.push([first, last, corner]);
         }
         first = first.or(Some(corner));
         last = first.filter(|one| *one != corner).map(|_| corner).or(last);
@@ -623,6 +635,58 @@ mod tests {
         assert_eq!(
             (&sum["trouble"]["has_no_faces"], &sum["what"]),
             (&json!(true), &json!("points"))
+        );
+    }
+
+    #[test]
+    fn what_comes_before_the_points_does_not_move_them() {
+        let place = "property float x\nproperty float y\nproperty float z\n";
+        let triangle: Vec<u8> = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+            .iter()
+            .flat_map(|one| one.to_le_bytes())
+            .collect();
+        let face = [3, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0];
+        let list = "property list uchar int vertex_indices\n";
+        let camera = [7f32, 8.].map(f32::to_le_bytes).concat();
+        // With too many faces to keep, only the points show.
+        for faces in [1, 5_000_000] {
+            let head = format!(
+                "ply\nformat binary_little_endian 1.0\nelement camera 2\nproperty float a\nelement vertex 3\n{place}element face {faces}\n{list}end_header\n"
+            );
+            let said = part(&[head.as_bytes(), &camera, &triangle, &face].concat());
+            assert_eq!(
+                unpack(&said["points"]),
+                [0., 0., 0., 1., 0., 0., 0., 1., 0.]
+            );
+        }
+        let head = format!(
+            "ply\nformat binary_little_endian 1.0\nelement face 2\n{list}element vertex 3\n{place}end_header\n"
+        );
+        let mut bad = face;
+        bad[9] = 3;
+        let file = [head.as_bytes(), &face, &bad, &triangle].concat();
+        let said = part(&file);
+        assert_eq!(whole(&said["faces"]), [0, 1, 2], "faces can come first");
+        let sum = ask("a", &file, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["points"], &sum["trouble"]["lost"]),
+            (&json!(3), &json!(1))
+        );
+    }
+
+    #[test]
+    fn so_many_corners_in_one_face_do_not_move_the_points_behind_it() {
+        let corners = MOST_FACES + 3;
+        let mut file = b"ply\nformat binary_little_endian 1.0\nelement face 1\nproperty list uint uchar vertex_indices\nelement vertex 3\n\
+            property char x\nproperty char y\nproperty char z\nend_header\n"
+            .to_vec();
+        file.extend((corners as u32).to_le_bytes());
+        file.extend((0..corners).map(|one| if one == 0 { 0 } else { 1 + (one % 2) as u8 }));
+        file.extend([0, 0, 0, 9, 0, 0, 0, 9, 0]);
+        let sum = ask("a", &file, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["trouble"]["has_no_faces"], &sum["high"]),
+            (&json!(true), &json!([9.0, 9.0, 0.0]))
         );
     }
 }
