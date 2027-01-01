@@ -263,6 +263,13 @@ void main() {
     expect(tester.takeException(), null);
   });
 
+  testWidgets('the strip below the cards has its names in a small window too', (tester) async {
+    await showScreen(tester, Screen(first: Arrangement.of(usual(), isHidden: false)), size: const Size(1024, 700));
+    expect(tester.getSize(cards).width, lessThan(460));
+    expect([for (final name in ['Scratchpad', 'Terminal']) tabOf(name).evaluate().length], [1, 1]);
+    expect(tester.takeException(), null);
+  });
+
   testWidgets('where two projects share the window, a side makes room for the other one', (tester) async {
     final screen = Screen(first: Arrangement.of(usual(), isHidden: false));
     await showScreen(tester, screen, size: const Size(698, 780));

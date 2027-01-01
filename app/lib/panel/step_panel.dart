@@ -88,8 +88,8 @@ class _StepPanelState extends State<StepPanel> {
   /// So wide the row is at least to say more than the tabs. The card says it too.
   static const _roomy = 620.0, _tight = 340.0;
 
-  /// About what a tab needs, and all that is not one.
-  static const _perTab = 64.0, _besides = 340.0;
+  /// About what a tab needs, and all that is not one. Without the name of a step, that is only the buttons.
+  static const _perTab = 64.0, _besides = 340.0, _buttons = 120.0;
 
   @override
   Widget build(BuildContext context) {
@@ -166,7 +166,7 @@ class _StepPanelState extends State<StepPanel> {
         if (isRight) bar.buttons(tab),
         if (isFirst && step != null) Name(step.name),
         // A row that is folded has only one line.
-        if (isOpen || wide >= _besides + _perTab * tabs.length)
+        if (isOpen || wide >= (standing.isEmpty && !isFirst ? _buttons : _besides) + _perTab * tabs.length)
           Tabs(key: _tabs, at: isOpen ? tabs.indexOf(tab) : -1, count: tabs.length, onGo: (at) => onPick(tabs[at]), children: [
             for (final one in tabs)
               Tab(
