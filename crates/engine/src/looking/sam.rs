@@ -64,6 +64,11 @@ const MOST_LETTERS: u64 = 2000;
 /// So many reads are sent, in so many rows.
 const MOST_READS: usize = 6000;
 const MOST_ROWS: usize = 400;
+
+/// All reads of an answer together can have so many places where something is different. A few bytes
+/// of a file can claim very many of them.
+const MOST_ENTRIES: usize = 300_000;
+
 const MOST_PLACES: usize = 4000;
 const MOST_NAMES: usize = 1000;
 
@@ -683,6 +688,8 @@ impl All {
             ends: Vec::new(),
             shown: Vec::new(),
             hidden: 0,
+            room: MOST_ENTRIES,
+            is_full: false,
         };
         // In the order of their places, if the file is in any order.
         let mut waiting: BTreeMap<(u32, u64), Laid> = BTreeMap::new();
@@ -889,22 +896,29 @@ struct Sheet {
     ends: Vec<u32>,
     shown: Vec<Value>,
     hidden: u64,
+    /// For so many places where something is different.
+    room: usize,
+    is_full: bool,
 }
 
 impl Sheet {
     fn add(&mut self, read: &Laid) {
         let row = self.ends.iter().position(|end| *end < read.covers.start);
         let row = row.unwrap_or(self.ends.len());
-        if row >= self.most_rows || self.shown.len() >= MOST_READS {
+        let has_room = row < self.most_rows && self.shown.len() < MOST_READS && !self.is_full;
+        let told = has_room.then(|| read.told(row, &self.part, self.has_letters, self.room));
+        let Some((told, entries)) = told.flatten() else {
+            // If only those with less to say came after it, all reads would look better than they are.
+            self.is_full |= has_room;
             self.hidden += 1;
             return;
-        }
+        };
         if row == self.ends.len() {
             self.ends.push(0);
         }
         self.ends[row] = read.covers.end;
-        self.shown
-            .push(read.told(row, self.part.start, self.part.end, self.has_letters));
+        self.room -= entries;
+        self.shown.push(told);
     }
 }
 
@@ -1095,10 +1109,23 @@ impl Laid {
         });
     }
 
-    fn told(&self, row: usize, from: u32, to: u32, has_letters: bool) -> Value {
+    /// What is sent about it, and at how many places something is different. Nothing if that is
+    /// more than there is room for.
+    fn told(
+        &self,
+        row: usize,
+        part: &Range<u32>,
+        has_letters: bool,
+        room: usize,
+    ) -> Option<(Value, usize)> {
+        let mut entries = 0;
+        let mut has_room = || {
+            entries += 1;
+            entries <= room
+        };
         let (mut parts, mut put_in, mut differs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut letters, mut signs) = (Vec::new(), Vec::new());
-        let seen = self.covers.start.max(from)..self.covers.end.min(to);
+        let seen = self.covers.start.max(part.start)..self.covers.end.min(part.end);
         self.walk(seen.clone(), &mut |step| match step {
             Step::Letter {
                 place,
@@ -1107,7 +1134,7 @@ impl Laid {
                 differs: is_other,
                 ..
             } => {
-                if is_other == Some(true) {
+                if is_other == Some(true) && has_room() {
                     differs.push(json!([place, char::from(ascii(letter))]));
                 }
                 if has_letters {
@@ -1119,18 +1146,23 @@ impl Laid {
                 if from < seen.end && to > seen.start =>
             {
                 let is_gone = matches!(step, Step::Gone { .. });
-                parts.push(json!([if is_gone { "gone" } else { "skip" }, from, to]));
+                if has_room() {
+                    parts.push(json!([if is_gone { "gone" } else { "skip" }, from, to]));
+                }
                 if has_letters {
                     let many = (to.min(seen.end) - from.max(seen.start)) as usize;
                     letters.extend(std::iter::repeat_n(if is_gone { b'-' } else { b' ' }, many));
                     signs.extend(std::iter::repeat_n(b' ', many));
                 }
             }
-            Step::In { place, letters } if seen.contains(&place) => {
+            Step::In { place, letters } if seen.contains(&place) && has_room() => {
                 put_in.push(json!([place, letters.len()]))
             }
             _ => {}
         });
+        if entries > room {
+            return None;
+        }
         let marks = flag::WORDS.iter().filter(|(flag, _)| self.flag & flag != 0);
         let mut told = json!({
             "at": self.at, "row": row, "from": self.covers.start, "to": self.covers.end,
@@ -1155,7 +1187,7 @@ impl Laid {
             told["letters"] = json!(shown_with_spaces(&letters));
             told["signs"] = json!(shown_with_spaces(&signs));
         }
-        told
+        Some((told, entries))
     }
 }
 
@@ -1577,6 +1609,24 @@ mod tests {
         let differs = json!({ "is": "differs", "of": 0 });
         let differs = ask("a", content.as_bytes(), differs).expect("places");
         assert_eq!(differs["places"], json!([[18_001, 5, 5]]));
+    }
+
+    #[test]
+    fn a_small_file_does_not_give_a_huge_answer() {
+        // Each read says in a few bytes that it differs at 20,000 places.
+        let read = "r\t0\tc\t1\t60\t20000X\t*\t0\t0\t*\t*\n";
+        let content = format!("@SQ\tSN:c\tLN:20000\n{}", read.repeat(100));
+        let got = near(&content, 0, 0, 20_000, 400);
+        let reads = got["reads"].as_array().expect("reads");
+        let many = |read: &Value| read["differs"].as_array().expect("places").len();
+        assert!(reads.iter().all(|read| many(read) == 20_000), "none is cut");
+        assert_eq!(reads.len(), MOST_ENTRIES / 20_000);
+        assert_eq!(got["hidden"], 100 - reads.len());
+        assert_eq!(
+            (&got["rows"], &got["depth"][0]),
+            (&json!(reads.len()), &json!(100)),
+            "all of them are counted"
+        );
     }
 
     #[test]
