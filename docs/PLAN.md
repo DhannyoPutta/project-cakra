@@ -213,7 +213,7 @@ Another 13 parts came after step 4.5 (D58). Later still: maps of the world and o
 ### Step 4.5: charts on the canvas
 A card with a chart beside the step whose result it draws, so that one sees at a glance what came out (D56). **Gate:** pull a wire from a result to an empty place, pick a chart, change the step and run it: the chart shows the new result without another click, and changing the chart runs no step.
 
-The order of steps 5 to 7, and whether the first release comes before them, is not decided yet.
+The first release comes before steps 5 to 7 (D73). The order of those three is not decided yet.
 
 ### Step 4.6: a light theme
 The board comes with two themes, a dark and a light one (D57). People choose the theme and the background of the canvas in a small menu (D62). **Gate:** the light theme is a theme file and nothing else, every text on it has a contrast of at least 4.5, and the owner agrees to it beside the dark one.
@@ -232,8 +232,11 @@ Pictures, sound, measurements, DNA, logs, JSON, matrices, scans, molecules and s
 
 **Result on 1 January 2027:** reached on Linux and Windows. An hour of sound, a log of 101 MB, JSON of 102 MB, a genome of 99 MB, 100 million numbers and 20,000 pictures open in under 0.1 seconds, and all of them showed when looked at 3 to 4 seconds later. On Windows with a graphics card, working out and drawing a frame usually takes 2 to 9 ms together. The slowest single frames are those in which finer points of a large cloud arrive, up to 27 ms. Not tested on the Mac. The picture of a wave first took 13 to 18 ms for each frame, and now takes under 2.
 
+### Step 4.9: the first release
+Ready-made downloads for Linux, Windows and the Mac, with everything up to step 4.8 in them (D73). **Gate:** on a computer without Rust and Flutter, somebody downloads the app, opens the café example and sees its results. Before it is announced, the list in D73 is done.
+
 ### Step 5: lasso
-It waits until step 4.8 is done, as the owner asked on 1 January 2027.
+It comes after the first release (D73).
 
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 

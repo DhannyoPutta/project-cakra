@@ -1256,3 +1256,10 @@ The owner asked how to show tons of pictures, then waves and DNA, and then every
 - **The look of a file never changes it.** What somebody picks or filters there is not kept yet.
 - **The lasso waits** (step 5), as the owner asked.
 - **Known limits:** files that are packed (`.gz`) are not read yet, sound cannot be played, and maps have no streets, because those would come from the internet.
+
+### D73. The first release comes next, with looking closer in it (1 January 2027)
+Agreed to by the owner. It settles whether the release comes before steps 5 to 7.
+
+- **Step 4.8 is part of it,** because it shows best what makes Cakrawala different.
+- **The lasso comes after it.**
+- **Before it is announced:** the attack tests of the steps in a database and of the board, done by a person (D24, D32), and the trademark search of D31.
