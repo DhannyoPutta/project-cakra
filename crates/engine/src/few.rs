@@ -12,6 +12,8 @@ use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use crate::starting;
+
 /// Tells our sandbox that the program inside may not take the other processors back. It does
 /// not pass this on.
 pub(crate) const LIMITED: &str = "CAKRAWALA_LIMITED";
@@ -51,6 +53,7 @@ pub(crate) fn start<C>(
     start: impl FnOnce() -> io::Result<C>,
     child: impl FnOnce(&C) -> Option<&Child>,
 ) -> io::Result<C> {
+    let start = || starting::one(start);
     let Some(few) = few else {
         return start();
     };

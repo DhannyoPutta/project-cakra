@@ -40,9 +40,11 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 #[cfg(target_os = "linux")]
 use std::{fmt::Display, io};
+
+use crate::starting;
 
 #[cfg(target_os = "linux")]
 mod calls;
@@ -162,8 +164,8 @@ impl Walls {
         words.extend(Order::words(&Allowed::default(), self));
         words.push("--try".into());
         let mut command = Command::new(helper);
-        command.args(words).stdin(Stdio::null());
-        let done = command.output().map_err(|error| {
+        command.args(words);
+        let done = starting::output(&mut command).map_err(|error| {
             Missing::Unclear(format!("could not start `{}`: {error}", helper.display()))
         })?;
         if done.status.success() && done.stdout.starts_with(BUILT.as_bytes()) {

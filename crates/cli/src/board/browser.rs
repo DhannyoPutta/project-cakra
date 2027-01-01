@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use cakrawala_engine::starting;
+
 use super::door::secret;
 use crate::ask;
 
@@ -131,7 +133,7 @@ fn start(file: &Path) -> bool {
         command.args(words).arg(file);
         command.stdin(Stdio::null());
         command.stdout(Stdio::null()).stderr(Stdio::null());
-        let Ok(mut child) = command.spawn() else {
+        let Ok(mut child) = starting::one(|| command.spawn()) else {
             return false;
         };
         // It ends soon, and nobody else would notice that.
@@ -143,7 +145,7 @@ fn start(file: &Path) -> bool {
 /// The one line that a small program prints.
 fn said_by(program: &str, words: &[&str]) -> Option<String> {
     let mut command = Command::new(program);
-    let ended = command.args(words).stdin(Stdio::null()).output().ok()?;
+    let ended = starting::output(command.args(words)).ok()?;
     let said = String::from_utf8(ended.stdout).ok()?;
     let said = said.trim();
     (ended.status.success() && !said.is_empty()).then(|| said.to_owned())

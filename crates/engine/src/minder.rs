@@ -9,6 +9,8 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::starting;
+
 /// How long to wait for processes that were ended. One can hang in the system, for
 /// example on a network disk, or have nobody who asks how it ended.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -70,8 +72,7 @@ impl Group {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         alone(&mut command);
-        let holder = command
-            .spawn()
+        let holder = starting::one(|| command.spawn())
             .map_err(|error| io::Error::new(error.kind(), format!("/bin/sh: {error}")))?;
         tell('+', holder.id());
         Ok(Self {
@@ -200,7 +201,7 @@ fn start(program: &PathBuf) -> io::Result<Child> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     alone(&mut command);
-    command.spawn()
+    starting::one(|| command.spawn())
 }
 
 /// Keeps Ctrl-C in the terminal away from a process. We stop it ourselves.

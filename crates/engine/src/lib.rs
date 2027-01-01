@@ -75,6 +75,7 @@ pub mod shown;
 pub mod similar;
 pub mod span;
 mod sql;
+pub mod starting;
 pub mod status;
 pub mod store;
 pub mod stories;

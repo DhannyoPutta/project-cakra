@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use cakrawala_engine::starting;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use pty_process::blocking::{Command, Pty, open};
@@ -46,6 +47,10 @@ impl Write for End {
 }
 
 pub fn start(folder: &Path, size: Size) -> io::Result<(Screen, End, End)> {
+    starting::one(|| start_one(folder, size))
+}
+
+fn start_one(folder: &Path, size: Size) -> io::Result<(Screen, End, End)> {
     let (pty, inside) = open().map_err(io::Error::other)?;
     let of = |size: Size| pty_process::Size::new(size.rows, size.columns);
     pty.resize(of(size)).map_err(io::Error::other)?;
@@ -165,7 +170,7 @@ fn members(session: i32) -> Vec<i32> {
 #[cfg(not(target_os = "linux"))]
 fn members(session: i32) -> Vec<i32> {
     let mut all = std::process::Command::new("/bin/ps");
-    let said = all.args(["-axo", "pid="]).output();
+    let said = starting::output(all.args(["-axo", "pid="]));
     let said = said.map(|said| said.stdout).unwrap_or_default();
     let said = String::from_utf8_lossy(&said);
     let ids = said.lines().filter_map(|line| line.trim().parse().ok());

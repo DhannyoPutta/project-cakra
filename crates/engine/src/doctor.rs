@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::program;
+use crate::{program, starting};
 
 pub struct Check {
     pub name: &'static str,
@@ -31,9 +31,7 @@ fn duckdb_version() -> Result<String, String> {
 
 fn command_version(program: &Path) -> Result<String, String> {
     let name = program.display();
-    let output = Command::new(program)
-        .arg("--version")
-        .output()
+    let output = starting::output(Command::new(program).arg("--version"))
         .map_err(|e| format!("could not run `{name}`: {e}"))?;
     if !output.status.success() {
         return Err(format!("`{name} --version` exited with {}", output.status));
