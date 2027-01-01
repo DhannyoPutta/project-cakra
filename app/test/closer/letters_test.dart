@@ -18,6 +18,7 @@ import 'package:cakrawala_app/core/here.dart';
 import 'package:cakrawala_app/core/things.dart';
 import 'package:cakrawala_app/look/mixing.dart';
 import 'package:cakrawala_app/look/wear.dart';
+import 'package:cakrawala_app/parts/hint.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -359,6 +360,17 @@ void main() {
     expect([for (final one in around.genome.layers) one.thing.called], ['genome.fa', 'genes.gff', 'reads.sam']);
     expect(allWords(tester), contains('Also show'));
     expect(around.genome.others.map((one) => one.thing.step), ['genes.gff', 'reads.sam', 'other.sam']);
+    await around.close();
+  });
+
+  testWidgets('a name that is cut shows whole under the pointer, and one that fits does not', (tester) async {
+    const long = 'reads_of_the_second_generation_SRR2584866.sam';
+    final around = Around(tester, 'genome.fa', files: const ['genome.fa'], beside: const [long, 'other.sam']);
+    await around.open();
+    expect(allWords(tester), contains('Also show'));
+    Finder hint(String words) => find.byWidgetPredicate((one) => one is Hint && one.words == words);
+    expect(hint(long), findsOneWidget);
+    expect(hint('other.sam'), findsNothing);
     await around.close();
   });
 

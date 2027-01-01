@@ -174,7 +174,7 @@ class _Calm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look.of(context);
-    return Text(words, maxLines: 1, overflow: TextOverflow.ellipsis,
+    return OneLine(words,
         style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: isSoft ? look.colours.soft : null));
   }
 }

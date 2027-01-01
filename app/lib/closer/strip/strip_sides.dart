@@ -68,7 +68,7 @@ class _ChannelRow extends StatelessWidget {
     final said = ends == null ? channel.unit : '${channel.sayBoth(ends.low, ends.high)}${lens.all == null ? ', as far as it was read' : ''}';
     // Of many, each gets one line, so that the marks do not end up far below.
     final isTight = lens.told.channels.length > _few;
-    final name = Text(channel.name, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final name = OneLine(channel.name);
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: Gaps.s, vertical: isTight ? 0 : 2),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

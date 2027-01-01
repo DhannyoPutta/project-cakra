@@ -17,6 +17,7 @@ import '../parts/panel.dart';
 import '../parts/scrolled.dart';
 import '../parts/tabs.dart' show Bar;
 import '../state.dart';
+import 'around.dart' show OneLine;
 import 'closer.dart';
 
 class Stage extends StatefulWidget {
@@ -118,7 +119,7 @@ class _StageState extends State<Stage> {
               Row(mainAxisSize: MainAxisSize.min, spacing: Gaps.s, children: [
                 if (thing != null && closer.hasWall) ...[
                   Button('All files', sign: Signs.back, isLow: true, onPress: closer.back),
-                  Flexible(child: Text(thing.thing.name!, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.calm, isCode: true))),
+                  Flexible(child: OneLine(thing.thing.name!, style: look.words(size: Fonts.calm, isCode: true))),
                 ],
                 Flexible(child: Text(lens.words, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft)),
               ]),

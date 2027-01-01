@@ -174,7 +174,7 @@ class TableLens extends Lens {
           Means(look.colours.seriesOrange, 'missing in ${inGroups(gaps.length)} of ${inGroups(columns.length)} columns'),
         ]),
         Expanded(child: ListView.builder(padding: EdgeInsets.zero, itemExtent: 20, itemCount: gaps.length, itemBuilder: (context, i) => Row(spacing: Gaps.s, children: [
-          SizedBox(width: 120, child: Text(gaps[i].name, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, isCode: true))),
+          SizedBox(width: 120, child: OneLine(gaps[i].name, style: look.words(size: Fonts.small, isCode: true))),
           Expanded(child: Semantics(
             label: '${gaps[i].name}: ${inGroups(gaps[i].missing)} missing', image: true,
             child: CustomPaint(size: const Size(double.infinity, 14), painter: _GapsPainter(gaps[i].gaps, rows!, look)),

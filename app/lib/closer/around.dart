@@ -12,6 +12,8 @@ import '../look/theme.dart';
 import '../look/wear.dart';
 import '../panel/sift.dart' show HeavyRead;
 import '../parts/button.dart';
+import '../parts/hint.dart';
+import '../parts/list.dart' show wideOf;
 import '../parts/press.dart';
 import '../parts/scrolled.dart';
 import '../state.dart' show large;
@@ -27,6 +29,20 @@ String sizeWords(int bytes) {
     unit++;
   }
   return '${size < 9.95 ? size.toStringAsFixed(1) : size.round()} ${units[unit]}';
+}
+
+/// A name in one line. Where it does not fit it is cut, and all of it shows under the pointer, or two
+/// names that differ at their ends would look the same.
+class OneLine extends StatelessWidget {
+  const OneLine(this.words, {super.key, this.style});
+  final String words;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final whole = DefaultTextStyle.of(context).style.merge(style), line = Text(words, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis, style: style);
+    return LayoutBuilder(builder: (context, room) => wideOf(words, whole, MediaQuery.textScalerOf(context)) > room.maxWidth ? Hint(words: words, child: line) : line);
+  }
 }
 
 /// A small title between the parts of a side.
@@ -78,7 +94,7 @@ class SideRow extends StatelessWidget {
               width: Gaps.s, height: Gaps.s, margin: const EdgeInsets.only(right: Gaps.s),
               decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(Shapes.roundBar)),
             ),
-            Expanded(child: Text(words, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.calm, line: Fonts.line, isCode: isCode))),
+            Expanded(child: OneLine(words, style: look.words(size: Fonts.calm, line: Fonts.line, isCode: isCode))),
             const SizedBox(width: Gaps.s),
             Text(many, maxLines: 1, style: look.words(size: Fonts.small, line: Fonts.line, colour: colours.soft)),
           ]),
@@ -87,7 +103,7 @@ class SideRow extends StatelessWidget {
             child: CustomPaint(size: const Size(double.infinity, 4), painter: _SharePainter(share, wrong ?? 0, back: colours.track, main: colours.seriesBlue, wrongIn: colours.seriesOrange)),
           ),
           ?below,
-          if (said case final said?) Text(said, maxLines: 1, overflow: TextOverflow.ellipsis, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: colours.soft)),
+          if (said case final said?) OneLine(said, style: look.words(size: Fonts.small, line: Fonts.lineSmall, colour: colours.soft)),
         ]),
       ),
     );
