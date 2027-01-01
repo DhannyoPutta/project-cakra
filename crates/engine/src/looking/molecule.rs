@@ -245,6 +245,7 @@ impl Molecule {
         bound(look, &mut body, &self.serials, self.bound)?;
         body.by = vec![parts, chains, elements];
         body.chains = body.chains_in(body.all_models()[0].clone());
+        body.trouble.has_short_chains = body.has_more_parts();
         Ok(body)
     }
 }

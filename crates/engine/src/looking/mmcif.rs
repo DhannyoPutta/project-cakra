@@ -27,7 +27,9 @@ pub(super) const READER: Reader = Reader {
         // Other formats begin in the same way, such as the one for crystals of small molecules.
         // Their names have no dot.
         let has = |with: &[u8]| lines().any(|line| begins(line, with));
-        match has(b"_atom_site.") || is_named && has(b"_entry.id") {
+        // What was measured to find a molecule is in a file of its own, without any atoms.
+        let is_about_one = is_named && has(b"_entry.id") && !has(b"_refln.");
+        match has(b"_atom_site.") || is_about_one {
             true => Is::Sure("it has the tables of an mmCIF file"),
             false if is_named => Is::Maybe,
             false => Is::No,
@@ -717,6 +719,8 @@ HETATM 11 O O . HOH D . ? 30 40 0 20 201 HA 1\n#\n"
         let crystal =
             "data_salt\n_cell_length_a 5.64\nloop_\n_atom_site_label\n_atom_site_fract_x\nNa 0\n";
         assert_eq!(seen("salt.cif", crystal.as_bytes())["kind"], "lines");
+        let measured = "data_r1abcsf\n_entry.id 1abc\nloop_\n_refln.index_h\n_refln.index_k\n1 2\n";
+        assert_eq!(seen("1abc-sf.cif", measured.as_bytes())["kind"], "lines");
         assert_eq!(seen("a.txt", b"data_of_2026\n1 2 3\n")["kind"], "lines");
     }
 }

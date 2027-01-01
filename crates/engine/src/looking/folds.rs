@@ -131,7 +131,8 @@ pub(super) fn find(body: &Body, model: Range<usize>, kinds: &mut By) {
     #[derive(Clone, Copy, PartialEq)]
     enum Fold {
         None,
-        Helix,
+        /// From each part to the one that holds on to it are so many steps.
+        Helix(usize),
         Sheet,
     }
     let mut folds = vec![Fold::None; many];
@@ -140,12 +141,17 @@ pub(super) fn find(body: &Body, model: Range<usize>, kinds: &mut By) {
     let helix = |folds: &mut Vec<Fold>, long: usize| {
         for one in 1..many {
             let is_free = |folds: &[Fold]| {
-                (one..one + long).all(|at| folds.get(at).is_some_and(|fold| *fold == Fold::None))
+                (one..one + long).all(|at| {
+                    // One that goes on is the same one.
+                    let is_own =
+                        |fold: &Fold| matches!(fold, Fold::None) || *fold == Fold::Helix(long);
+                    folds.get(at).is_some_and(is_own)
+                })
             };
             let is_helix = is_one(one - 1, one) && turn(one - 1, long) && turn(one, long);
             // The usual kind comes first, and the other two take only what is left.
             if is_helix && (long == 4 || is_free(folds)) {
-                folds[one..one + long].fill(Fold::Helix);
+                folds[one..one + long].fill(Fold::Helix(long));
             }
         }
     };
@@ -197,7 +203,7 @@ pub(super) fn find(body: &Body, model: Range<usize>, kinds: &mut By) {
     }
     for (part, fold) in all.iter().zip(folds) {
         let name = match fold {
-            Fold::Helix => "helix",
+            Fold::Helix(_) => "helix",
             Fold::Sheet => "sheet",
             Fold::None => "loop",
         };
@@ -247,6 +253,69 @@ mod tests {
         assert_eq!(sum["folds"], "worked out");
         // No group is left that nothing is in.
         assert_eq!(sum["by"][0]["groups"].as_array().map(Vec::len), Some(3));
+    }
+
+    /// The place of an atom by the three before it: how long the bond is, and both of its angles.
+    fn next(before: [[f64; 3]; 3], long: f64, bend: f64, turn: f64) -> [f64; 3] {
+        let minus = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|way| a[way] - b[way]);
+        let across = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let unit =
+            |a: [f64; 3]| a.map(|one| one / a.iter().map(|one| one * one).sum::<f64>().sqrt());
+        let (bend, turn) = (bend.to_radians(), turn.to_radians());
+        let along = unit(minus(before[2], before[1]));
+        let up = unit(across(minus(before[1], before[0]), along));
+        let side = across(up, along);
+        [0, 1, 2].map(|way| {
+            let round = side[way] * turn.cos() + up[way] * turn.sin();
+            before[2][way] + long * (round * bend.sin() - along[way] * bend.cos())
+        })
+    }
+
+    /// A chain in which each part is turned in the same way, as in a book.
+    fn wound(many: i32, phi: f64, psi: f64) -> String {
+        let mut file = String::new();
+        let mut last = [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.3, 0.0, 0.0]];
+        for number in 1..=many {
+            // The places of CA, C and N, one behind the other.
+            let nitrogen = last[2];
+            let middle = next(last, 1.46, 122.0, 180.0);
+            let carbon = next([last[1], nitrogen, middle], 1.52, 111.0, phi);
+            let oxygen = next([nitrogen, middle, carbon], 1.23, 120.5, psi + 180.0);
+            for (name, at) in [
+                ("N", nitrogen),
+                ("CA", middle),
+                ("C", carbon),
+                ("O", oxygen),
+            ] {
+                file += &super::super::pdb::tests::line(1, name, "ALA", 'A', number, at, 1.0);
+            }
+            let after = next([nitrogen, middle, carbon], 1.33, 116.5, psi);
+            last = [middle, carbon, after];
+        }
+        file
+    }
+
+    #[test]
+    fn all_three_kinds_of_helix_are_as_long_as_they_are() {
+        // The first and the last part hold on to nobody.
+        assert_eq!(folds(&wound(12, -57.0, -47.0)), "-HHHHHHHHHH-");
+        assert_eq!(
+            folds(&wound(12, -49.0, -26.0)),
+            "-HHHHHHHHHH-",
+            "with three parts in each turn"
+        );
+        assert_eq!(
+            folds(&wound(12, -57.0, -70.0)),
+            "-HHHHHHHHHH-",
+            "with more than four"
+        );
+        assert!(!folds(&wound(12, -120.0, 130.0)).contains('H'));
     }
 
     #[test]

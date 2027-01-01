@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use super::molecule::{letter_of, letters};
 use super::space::{Atom, Body, Chain, away, pack};
 
+/// More parts than that have no place in a strip, and nobody sees them as ribbons.
+const MOST_PARTS: usize = 200_000;
+
 /// Further apart than this, in Å, something between two parts of a chain is missing.
 const APART: f64 = 8.5;
 
@@ -22,31 +25,34 @@ impl Body {
         !matches!(&group[..], "water" | "ligand")
     }
 
+    /// Whether there are more parts of chains than are told.
+    pub fn has_more_parts(&self) -> bool {
+        self.chains.iter().map(|one| one.first.len()).sum::<usize>() == MOST_PARTS
+    }
+
     /// The chains of one model, part by part, without what only lies beside them.
     pub fn chains_in(&self, model: Range<usize>) -> Vec<Chain> {
-        /// More parts than that have no place in a strip, and more chains none in a list.
-        const MOST_PARTS: usize = 200_000;
-        const MOST_CHAINS: usize = 2000;
         let mut all: Vec<Chain> = Vec::new();
         let mut places: HashMap<u16, usize> = HashMap::new();
         let (mut count, mut next) = (0, model.start);
         for own in self.atoms[model].chunk_by(Atom::is_beside) {
             let first = next;
             next += own.len();
-            if !self.is_in_chain(first) || count == MOST_PARTS {
+            if !self.is_in_chain(first) {
                 continue;
+            }
+            if count == MOST_PARTS {
+                break;
             }
             count += 1;
             let place = *places.entry(own[0].chain).or_insert(all.len());
-            if place == all.len() && place < MOST_CHAINS {
+            if place == all.len() {
                 all.push(Chain {
                     name: self.chain_of(&own[0]).to_owned(),
                     ..Chain::default()
                 });
             }
-            let Some(chain) = all.get_mut(place) else {
-                continue;
-            };
+            let chain = &mut all[place];
             let letter = letter_of(&own[0].residue).unwrap_or('X');
             chain.letters.push(letter);
             chain.numbers.push(own[0].number);

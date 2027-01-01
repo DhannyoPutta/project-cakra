@@ -81,6 +81,8 @@ pub(super) struct Trouble {
     pub has_no_faces: bool,
     /// So many atoms stand in a second place too, and only the first one shows.
     pub again: u64,
+    /// Whether the chains have more parts than are told.
+    pub has_short_chains: bool,
     /// So many bytes come behind the last thing that the file says it has, and belong to nothing.
     pub behind: u64,
 }
@@ -1540,7 +1542,9 @@ pub(super) mod tests {
         let mut chance = 0x2545_f491_4f6c_dd1d;
         for (name, good) in files {
             for ask in &asks {
-                testing::ask(name, good, ask.clone()).expect(name);
+                let said = testing::ask(name, good, ask.clone());
+                // Only atoms have parts around them.
+                assert!(said.is_ok() || ask["is"] == "around", "{name}: {said:?}");
             }
             for turn in 0..250 {
                 let mut bad = good.to_vec();
