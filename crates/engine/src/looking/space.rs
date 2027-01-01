@@ -757,10 +757,16 @@ impl Body {
             let bonds = pack(bonds, u32::to_le_bytes);
             return Some(self.said(&kept, &kept, &[], some.len(), Some(bonds)));
         }
-        let some = (0..self.faces.len()).filter(|one| {
-            // One corner is enough. A face with all three outside is only at the edge of it.
-            is_seen(*one) && self.faces[*one].iter().any(|corner| is_within(at(*corner)))
-        });
+        // A large face can go through the box with all three corners outside. Some that only pass
+        // close to it are taken too, which does no harm.
+        let reaches = |face: [u32; 3]| match within {
+            Some([low, high]) => {
+                let (from, to) = ends(face.into_iter().map(at));
+                (0..3).all(|way| to[way] >= low[way] && from[way] <= high[way])
+            }
+            None => true,
+        };
+        let some = (0..self.faces.len()).filter(|one| is_seen(*one) && reaches(self.faces[*one]));
         let some: Vec<u32> = some.map(|one| one as u32).collect();
         let Fewer { faces, alone } = fewer(&self.points, &self.faces, &some, most);
         let mut kept: Vec<u32> = faces.iter().flat_map(|(face, _)| *face).collect();
@@ -1107,6 +1113,17 @@ pub(super) mod tests {
         };
         assert_eq!(read("pdb").expect("an atom")["what"], "atoms");
         read("obj").expect_err("no corners in it");
+    }
+
+    #[test]
+    fn a_face_that_crosses_the_box_is_in_it_also_if_its_corners_are_not() {
+        let file =
+            b"v -10 0 0\nv 10 0 0\nv 0 0 10\nv 50 0 0\nv 60 0 0\nv 50 0 9\nf 1 2 3\nf 4 5 6\n";
+        // Counted from the first corner.
+        let within = json!([[9, -1, 1], [11, 1, 2]]);
+        let ask = json!({ "is": "part", "most": 100, "within": within });
+        let part = testing::ask("a.obj", file, ask).expect("a part");
+        assert_eq!(whole(&part["ids"]), [0, 1, 2]);
     }
 
     /// The next of numbers that look like chance, but are the same each time.
