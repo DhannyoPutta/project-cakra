@@ -1174,6 +1174,18 @@ fn spread(some: &[f64], from: f64, to: f64) -> Vec<u64> {
     bars
 }
 
+/// If nearly all lines have the same average, each other one is unusual. That is how far the nearest
+/// of those is away from `middle`.
+fn least_of_few(away: &[f64], middle: f64) -> Option<f64> {
+    // A sum of the same numbers in another order can have another last digit.
+    let others = away
+        .iter()
+        .copied()
+        .filter(|one| *one > middle.abs() * 1e-9);
+    let is_few = others.clone().count() * 20 <= away.len();
+    others.min_by(f64::total_cmp).filter(|_| is_few)
+}
+
 /// Those whose average is far from that of the others, counted in how far an average usually is
 /// from the middle one, and those with only one value or none while others have more.
 fn unusual(lines: &[Line], each: u64) -> Vec<Unusual> {
@@ -1193,7 +1205,10 @@ fn unusual(lines: &[Line], each: u64) -> Vec<Unusual> {
     };
     let middle = middle_of(&mut means);
     let mut away: Vec<f64> = means.iter().map(|one| (one - middle).abs()).collect();
-    let usual = middle_of(&mut away);
+    let usual = match middle_of(&mut away) {
+        0.0 => least_of_few(&away, middle).unwrap_or(0.0) / (2.0 * FAR),
+        usual => usual,
+    };
     let is_flat = |line: &Line| line.known > 1 && line.low == line.high;
     // Where many are flat, such as at the edge of a scan, one more of them is not unusual.
     let flat_is_rare = lines.iter().filter(|line| is_flat(line)).count() * 20 <= lines.len();

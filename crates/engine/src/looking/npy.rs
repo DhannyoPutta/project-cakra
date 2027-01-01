@@ -723,6 +723,27 @@ pub(super) mod tests {
         assert_eq!((&all["high"], numbers(&all, "top")), (&json!(1), vec![3.]));
     }
 
+    #[test]
+    fn a_row_stands_out_where_all_others_are_the_same() {
+        let rows = |is_odd: fn(usize) -> bool| {
+            let value = |i: usize| match is_odd(i / 100) {
+                true => 1000. + (i % 100) as f32,
+                // What a sum of short numbers does to one that is the same.
+                false => 0.1,
+            };
+            let all: Vec<f32> = (0..100 * 100).map(value).collect();
+            let file = npy("<f4", false, "(100, 100)", &bytes(&all, f32::to_le_bytes));
+            let sum = ask("a", &file, json!({ "is": "sum", "of": of(&[0, 0]) })).expect("a sum");
+            let rows = sum["rows"].as_array().expect("rows").clone();
+            rows.iter()
+                .map(|one| (one["at"].clone(), one["why"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows(|row| row == 50), [(json!(50), json!("high"))]);
+        assert_eq!(rows(|_| false), []);
+        assert_eq!(rows(|row| row % 3 == 0), [], "that many are not unusual");
+    }
+
     /// Measures it: `cargo nextest run --release --run-ignored all -E 'test(a_large_plane_is_quick)' --no-capture`.
     #[test]
     #[ignore = "it writes 900 MB and measures"]
