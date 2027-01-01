@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../../look/mixing.dart';
 import '../../look/theme.dart';
 import '../../look/wear.dart';
+import '../../parts/photo.dart' show paintPhoto;
 import 'told.dart';
 
 /// Of a kind of marks. Never orange, which says that something is wrong. Kinds after the third one
@@ -37,7 +38,7 @@ Future<ui.Image> pictureOf(Strengths said, Look look, {required double loudest})
     dots[i] = table[said.strong[i]];
   }
   final done = Completer<ui.Image>();
-  ui.decodeImageFromPixels(dots.buffer.asUint8List(), said.places, said.rows, ui.PixelFormat.rgba8888, done.complete);
+  paintPhoto(dots.buffer.asUint8List(), said.places, said.rows, done.complete);
   return done.future;
 }
 

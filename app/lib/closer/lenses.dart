@@ -5,10 +5,10 @@ import 'lens.dart';
 import 'letters/letters_lens.dart';
 import 'lines/lines_lens.dart';
 import 'picture_lens.dart';
-import 'strip/strip_lens.dart';
-import 'tree/tree_lens.dart';
 import 'plane/plane_lens.dart';
 import 'space/space_lens.dart';
+import 'strip/strip_lens.dart';
+import 'tree/tree_lens.dart';
 
 Lens lensOf(OneThing thing) => switch (thing.about.shape) {
   'letters' => LettersLens(thing),
