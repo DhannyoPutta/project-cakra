@@ -20,9 +20,12 @@ pub(super) const READER: Reader = Reader {
             "xyz" | "pts" | "asc" | "xyzrgb" | "xyzn" | "extxyz"
         );
         match way_of(thing) {
-            Some(Way::Atoms) => {
+            Some(Way::Atoms) if is_named => {
                 Is::Sure("it begins with a number of atoms, and then has their places")
             }
+            // A list of anything can look like that.
+            Some(Way::Atoms) if are_atoms(thing) => Is::Maybe,
+            Some(Way::Atoms) => Is::No,
             Some(Way::Points { .. }) if is_named => Is::Sure("each line is a place"),
             Some(Way::Points { .. }) => Is::Maybe,
             None => Is::No,
@@ -87,9 +90,29 @@ fn way_of(thing: &Thing) -> Option<Way> {
     (good * 10 >= all * 7).then_some(Way::Points { before })
 }
 
+/// Whether each line that one sees, up to as many as it says, is an atom of an element that there is.
+fn are_atoms(thing: &Thing) -> bool {
+    let is_cut = thing.bytes > thing.start.len() as u64;
+    let mut lines: Vec<&[u8]> = thing.start.split(|byte| *byte == b'\n').collect();
+    lines.truncate(lines.len() - usize::from(is_cut));
+    let many = lines.first().and_then(|line| number(line)).unwrap_or(0.0);
+    let is_real = |line: &&[u8]| {
+        let element = atom(line).map(|(element, _)| element);
+        element.is_some_and(|own| {
+            ELEMENTS
+                .iter()
+                .any(|one| pdb::as_element(one.as_bytes()) == own)
+        })
+    };
+    let seen = lines.iter().skip(2).take(many as usize);
+    let all = seen.len();
+    (is_cut || all as f64 == many) && all > 0 && seen.filter(|line| is_real(line)).count() == all
+}
+
 /// Its element, and where it is.
 fn atom(line: &[u8]) -> Option<([u8; 2], [f64; 3])> {
-    let mut words = words(line);
+    // A line with commas is one of a table.
+    let mut words = words(line).filter(|_| !line.contains(&b','));
     let name = words.next()?;
     let element = match name.first()?.is_ascii_digit() {
         true => pdb::as_element(element_of(number(name)?)?.as_bytes()),
@@ -106,18 +129,22 @@ fn atom(line: &[u8]) -> Option<([u8; 2], [f64; 3])> {
     Some((element, spot(&mut words)?))
 }
 
-/// The element with this number. Of those that nobody finds in a molecule, only the number shows.
+/// In the order of their numbers.
+pub(super) const ELEMENTS: &[&str] = &[
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl",
+    "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As",
+    "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In",
+    "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb",
+    "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg", "Tl",
+    "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk",
+    "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh",
+    "Fl", "Mc", "Lv", "Ts", "Og",
+];
+
 fn element_of(number: f64) -> Option<&'static str> {
-    const FIRST: &[&str] = &[
-        "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S",
-        "Cl", "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga",
-        "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd",
-        "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe",
-    ];
-    if number.fract() != 0.0 || !(1.0..=118.0).contains(&number) {
-        return None;
-    }
-    Some(FIRST.get(number as usize - 1).copied().unwrap_or("Xx"))
+    (number.fract() == 0.0 && number >= 1.0)
+        .then(|| ELEMENTS.get(number as usize - 1).copied())
+        .flatten()
 }
 
 fn body(look: &Look<'_>) -> Result<Body, No> {
@@ -153,7 +180,8 @@ fn atoms(look: &Look<'_>) -> Result<Body, No> {
             };
             left = next as u64;
             has_words = true;
-            return Ok(gather.body.models.len() < MOST_MODELS);
+            gather.body.trouble.is_cut = gather.body.models.len() == MOST_MODELS;
+            return Ok(!gather.body.trouble.is_cut);
         }
         if has_words {
             has_words = false;
@@ -269,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_molecule_has_elements_and_bonds() {
-        assert_eq!(seen("water.txt", WATER.as_bytes())["kind"], "xyz");
+        assert_eq!(seen("water.xyz", WATER.as_bytes())["kind"], "xyz");
         let sum = ask("a.xyz", WATER.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         assert_eq!(
             (&sum["what"], &sum["unit"], &sum["title"]),
@@ -388,7 +416,7 @@ mod tests {
             .replace("O ", "8 ")
             .replace("H ", "1 ")
             .replace("water", "energy -76.4 after 12 steps");
-        assert_eq!(seen("a.txt", file.as_bytes())["kind"], "xyz");
+        assert_eq!(seen("a.xyz", file.as_bytes())["kind"], "xyz");
         let sum = ask("a.xyz", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         assert_eq!((&sum["what"], &sum["points"]), (&json!("atoms"), &json!(3)));
     }
@@ -422,6 +450,47 @@ mod tests {
             of("a.xyz", "0 0 0 120.5 99.1 7\n1 0 0 3 4 5\n"),
             [[0; 3]; 0],
             "measures"
+        );
+    }
+
+    #[test]
+    fn a_table_or_a_list_is_no_molecule() {
+        for (name, file) in [
+            (
+                "sales.csv",
+                "2024\nquarter,jan,feb,mar\nQ1,10,20,30\nQ2,11,21,31\n",
+            ),
+            ("graph.txt", "3\nfriends of\nAl 1 2 3\nBo 2 3 1\nCy 3 1 2\n"),
+            ("teams.txt", "2\nwins\nC 1 2 3\nthe end of it\n"),
+        ] {
+            assert_eq!(seen(name, file.as_bytes())["kind"], "lines", "{name}");
+        }
+        // Somebody can still say that it is one.
+        let can = seen("water.txt", WATER.as_bytes())["can"].clone();
+        let can: Vec<_> = can
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|one| one["kind"].clone())
+            .collect();
+        assert!(can.contains(&json!("xyz")), "{can:?}");
+        assert_eq!(seen("water.xyz", WATER.as_bytes())["kind"], "xyz");
+        // A broken line in a file with the right name is said, and does not hide the rest.
+        let broken = WATER.replace("H 0 0.757", "H 0 oops");
+        let sum = ask("a.xyz", broken.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["points"], &sum["trouble"]["lost"]),
+            (&json!(2), &json!(1))
+        );
+    }
+
+    #[test]
+    fn more_moments_than_fit_are_said() {
+        let file = "1\nt\nH 0 0 0\n".repeat(10_050);
+        let sum = ask("a.xyz", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["models"], &sum["points"], &sum["trouble"]["is_cut"]),
+            (&json!(10_000), &json!(10_000), &json!(true))
         );
     }
 }
