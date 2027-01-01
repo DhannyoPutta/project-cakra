@@ -15,28 +15,25 @@ enum Kind { plain, ball, rim }
 
 /// Discs that are put together before they are drawn.
 class Discs {
-  final _at = <double>[], _wide = <double>[], _tone = <int>[], _of = <int>[], _kind = <int>[], _turns = <int>[];
+  final _at = <double>[], _wide = <double>[], _tone = <int>[], _of = <int>[], _kind = <int>[], _holes = <double>[];
   int get many => _tone.length;
 
   /// `wide` is from its middle to its edge, in units of the file. `of` is the point that it shows,
   /// and -1 if it shows none.
-  void add(double x, double y, double z, double wide, int tone, {int of = -1, Kind kind = Kind.plain}) => _add(x, y, z, wide, tone, of, kind, _always);
+  void add(double x, double y, double z, double wide, int tone, {int of = -1, Kind kind = Kind.plain}) => _add(x, y, z, wide, tone, of, kind, double.infinity);
 
-  void _add(double x, double y, double z, double wide, int tone, int of, Kind kind, int turn) {
+  void _add(double x, double y, double z, double wide, int tone, int of, Kind kind, double hole) {
     _at..add(x)..add(y)..add(z);
     _wide.add(wide);
     _tone.add(tone);
     _of.add(of);
     _kind.add(kind.index);
-    _turns.add(turn);
+    _holes.add(hole);
   }
 
-  /// This one always shows.
-  static const _always = 99;
-
-  /// How often the number of a part of a line can be halved. Those with 0 are each second one, and
-  /// without them and those with 1, each fourth one is left.
-  static int _turnOf(int i) => i == 0 ? _always : (i & -i).bitLength - 1;
+  /// How long the hole is where a part of a line is left out, and those that can go before it: first
+  /// each second one, then each second one of the rest, and so on. The first one always stays.
+  static double _holeAt(int i, double apart) => i == 0 ? double.infinity : (i & -i) * 2 * apart;
 
   /// From one point to another, in the colour of the first and then of the second. What lies inside
   /// of the two balls there, which are so large, is left out. It has at most so many parts.
@@ -45,10 +42,9 @@ class Discs {
     for (var i = 0; i <= many; i++) {
       if (i / many * long < after || (1 - i / many) * long < before) continue;
       final at = from + far * (i / many);
-      // If they are further from each other than usual, none can be left out.
-      final tone = 2 * i < many ? first : second, turn = i == many || many == most ? _always : _turnOf(i);
-      _add(at.x, at.y, at.z, wide * 1.18, tone, -1, Kind.rim, turn);
-      _add(at.x, at.y, at.z, wide, tone, -1, Kind.plain, turn);
+      final tone = 2 * i < many ? first : second, hole = i == many ? double.infinity : _holeAt(i, long / many);
+      _add(at.x, at.y, at.z, wide * 1.18, tone, -1, Kind.rim, hole);
+      _add(at.x, at.y, at.z, wide, tone, -1, Kind.plain, hole);
     }
   }
 }
@@ -60,7 +56,7 @@ class Drawing {
   /// nobody can see its inside.
   Drawing({required Discs discs, Float32List? points, Uint32List? faces, Int32List? tones, this.looks, this.isClosed = false, this.least = 0.8, this.most = double.infinity, this.keep = 110})
     : at = Float32List.fromList(discs._at), wide = Float32List.fromList(discs._wide), tone = Int32List.fromList(discs._tone), of = Int32List.fromList(discs._of),
-      kind = Uint8List.fromList(discs._kind), _turns = Uint8List.fromList(discs._turns), points = points ?? Float32List(0), corners = faces ?? Uint32List(0), tones = tones ?? Int32List(0) {
+      kind = Uint8List.fromList(discs._kind), _holes = Float32List.fromList(discs._holes), points = points ?? Float32List(0), corners = faces ?? Uint32List(0), tones = tones ?? Int32List(0) {
     final many = this.tones.length, all = this.points, corners = this.corners;
     normals = Float32List(looks == null ? 3 * many : 0);
     if (looks != null) return;
@@ -79,7 +75,8 @@ class Drawing {
   final Float32List at, wide, points;
   final Uint32List corners;
   final Int32List tone, of, tones;
-  final Uint8List kind, _turns;
+  final Uint8List kind;
+  final Float32List _holes;
   final double least, most;
   final Float32List? looks;
   final bool isClosed;
@@ -175,7 +172,7 @@ class Drawing {
     final t0 = turn[0], t1 = turn[1], t2 = turn[2], t3 = turn[3], t4 = turn[4], t5 = turn[5], t6 = turn[6], t7 = turn[7], t8 = turn[8];
     final width = turning.room.width, height = turning.room.height, halfWidth = width / 2, halfHeight = height / 2, many = discs, rim = Kind.rim.index, first = faces;
     // As locals, they are read much faster.
-    final at = this.at, wide = this.wide, kind = this.kind, xs = _discX, ys = _discY, sizes = _size, depths = _depths, least = this.least, most = this.most, turns = _turns;
+    final at = this.at, wide = this.wide, kind = this.kind, xs = _discX, ys = _discY, sizes = _size, depths = _depths, least = this.least, most = this.most, holes = _holes;
     for (var i = 0, j = 0; i < many; i++, j += 3) {
       final px = at[j] - x, py = at[j + 1] - y, pz = at[j + 2] - z, near = t6 * px + t7 * py + t8 * pz;
       depths[first + i] = 0;
@@ -183,9 +180,8 @@ class Drawing {
       final part = 1 / (away - near), here = scale * part, sx = halfWidth + (t0 * px + t1 * py + t2 * pz) * here, sy = halfHeight - (t3 * px + t4 * py + t5 * pz) * here;
       final real = wide[i] * here;
       final size = real < least ? least : real > most ? most : real;
-      // From far away, a part of a line is larger than it should be, and covers those beside it. Two
-      // are half as far from each other as they are wide, so without this one it is this far.
-      if (turns[i] < 20 && real * (1 << turns[i]) < 0.75 * size) continue;
+      // From far away, a part of a line is larger than it should be, and those beside it cover it.
+      if (holes[i] * here < 0.75 * size) continue;
       if (sx < -size || sy < -size || sx > width + size || sy > height + size) continue;
       xs[i] = sx;
       ys[i] = sy;

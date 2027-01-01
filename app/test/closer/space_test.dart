@@ -252,24 +252,26 @@ void main() {
   });
 
   test('a line far away is drawn with fewer discs, without a hole', () {
-    final discs = Discs()..line((x: -10, y: 0, z: 0), (x: 10, y: 0, z: 0), 0.05, 0xffffff, 0xffffff, most: 1000);
-    final drawing = Drawing(discs: discs), turning = Turning()
-      ..room = const Size(400, 400)
-      ..far = 10;
-    int seen(double zoom) {
-      turning.toStart();
-      turning.zoomAt(zoom, const Offset(200, 200));
-      final recorder = PictureRecorder();
-      drawing.draw(Canvas(recorder), turning, 0xff000000);
-      recorder.endRecording().dispose();
-      return drawing.seen;
-    }
+    for (final most in [1000, 500]) {
+      final discs = Discs()..line((x: -10, y: 0, z: 0), (x: 10, y: 0, z: 0), 0.05, 0xffffff, 0xffffff, most: most);
+      final drawing = Drawing(discs: discs), turning = Turning()
+        ..room = const Size(400, 400)
+        ..far = 10;
+      int seen(double zoom) {
+        turning.toStart();
+        turning.zoomAt(zoom, const Offset(200, 200));
+        final recorder = PictureRecorder();
+        drawing.draw(Canvas(recorder), turning, 0xff000000);
+        recorder.endRecording().dispose();
+        return drawing.seen;
+      }
 
-    final near = seen(1), far = seen(0.4);
-    expect(near, drawing.discs, reason: 'here each of them is needed');
-    expect(far, lessThan(drawing.discs * 0.6));
-    // Each part has two discs, and is at least 0.8 from its middle to its edge on the screen.
-    expect(20 * turning.scale / (far / 2), lessThan(0.8), reason: 'so far they are from each other');
+      final near = seen(1), far = seen(0.4);
+      expect(near, drawing.discs, reason: 'here each of them is needed');
+      expect(far, lessThan(drawing.discs * 0.6));
+      // Each part has two discs, and is at least 0.8 from its middle to its edge on the screen.
+      expect(20 * turning.scale / (far / 2), lessThan(0.8), reason: 'so far they are from each other');
+    }
   });
 
   testWidgets('a smaller molecule keeps all of its faces while it turns', (tester) async {
