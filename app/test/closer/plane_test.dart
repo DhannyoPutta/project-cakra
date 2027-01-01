@@ -142,11 +142,11 @@ void main() {
     final made = Made([12, 24, 24], (at) => at[0] * 10.0 + at[1], asksForAll: true);
     final (board, lens) = await looking(tester, made);
     double top() => lens.shadeIn(dark.colours)!.to;
-    expect(top(), 23);
+    expect(top(), 83);
     await tester.hitWords('The same for all of the file');
     await drawn(tester);
     expect(allWords(tester), contains('Medium, 13 GB.'));
-    expect((lens.isForAll, top()), (true, 23), reason: 'the colours stay until all of it was read');
+    expect((lens.isForAll, top()), (true, 83), reason: 'the colours stay until all of it was read');
     await see(tester, 'asks-for-all');
     await tester.hitWords('Read all of it');
     await drawn(tester);
@@ -164,6 +164,18 @@ void main() {
     await drawn(tester);
     expect(lens.isForAll, false);
     expect(allWords(tester), isNot(contains('Medium, 13 GB.')));
+    await board.close();
+  });
+
+  testWidgets('a stack of slices opens in its middle, where there is something to see', (tester) async {
+    for (final (shape, middle) in [([64, 12, 14], [32]), ([5, 9, 12, 14], [2, 4]), ([1, 12, 14], <int>[])]) {
+      final (board, lens) = await looking(tester, Made(shape, (at) => at[0] * 1.0 + at[1]));
+      expect([for (final axis in lens.others) lens.at[axis]], middle);
+      await board.close();
+    }
+    final sides = [for (final (from, to) in [('right', 'left'), ('back', 'front'), ('bottom', 'top'), (null, null)]) {'step': 1.0, 'from': from, 'to': to}];
+    final (board, lens) = await looking(tester, Made([10, 12, 14, 8], (at) => at[0] * 1.0 + at[3], kind: 'scan', more: {'sides': sides, 'unit': 'mm'}));
+    expect([for (final axis in lens.others) lens.at[axis]], [7, 4]);
     await board.close();
   });
 

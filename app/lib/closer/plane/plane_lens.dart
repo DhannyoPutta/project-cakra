@@ -79,8 +79,8 @@ class PlaneLens extends Lens {
     scale = (more['scale'] as List?)?.cast<num>().map((one) => one.toDouble()).toList();
     sides = [for (final one in (more['sides'] as List? ?? const []).cast<Json>()) (step: (one['step'] as num?)?.toDouble(), from: one['from'], to: one['to'])];
     unit = more['unit'];
-    // The middle of a body says more than its edge.
-    at = [for (var axis = 0; axis < shape.length; axis++) isScan && axis < 3 ? shape[axis] ~/ 2 : 0];
+    // At the edge of a scan is mostly nothing, and in its middle is what it was made for.
+    at = [for (final long in shape) long ~/ 2];
     _plane = !isScan ? (shape.length - 2, shape.length - 1) : views.values.firstOrNull ?? (1, 0);
     // A scan has the same colours in all of its slices, unless that is a lot to read.
     isForAll = isScan && shape.length > 2 && thing.about.bytes < _few;
