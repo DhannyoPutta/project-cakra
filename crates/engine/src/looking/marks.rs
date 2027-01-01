@@ -295,16 +295,15 @@ fn in_info<'a>(info: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
 }
 
 fn kind_of(reference: &[u8], other: &[u8]) -> &'static [u8] {
-    let is_nothing = |one: &[u8]| matches!(one, b"." | b"<NON_REF>" | b"<*>");
+    // Nothing of its own: nobody looked for another one, or a variant before it took it away.
+    let is_nothing = |one: &[u8]| matches!(one, b"." | b"<NON_REF>" | b"<*>" | b"*");
+    let is_taken = other.split(|byte| *byte == b',').any(|one| one == b"*");
     let mut kind = SAME;
     for one in other
         .split(|byte| *byte == b',')
         .filter(|one| !is_nothing(one))
     {
-        let own = match one
-            .iter()
-            .all(|letter| letter.is_ascii_alphabetic() || *letter == b'*')
-        {
+        let own = match one.iter().all(u8::is_ascii_alphabetic) {
             false => OTHER,
             true => match one.len().cmp(&reference.len()) {
                 std::cmp::Ordering::Equal => LETTER,
@@ -318,7 +317,7 @@ fn kind_of(reference: &[u8], other: &[u8]) -> &'static [u8] {
             OTHER
         };
     }
-    kind
+    if kind == SAME && is_taken { GONE } else { kind }
 }
 
 /// The values in the last column of GFF and GTF, each with its name. In GTF, a value in quotes can
@@ -1250,6 +1249,26 @@ mod tests {
             exon.len(),
             "from transcript to transcript"
         );
+    }
+
+    #[test]
+    fn a_letter_that_another_variant_took_away_is_no_letter() {
+        let kind = |was: &str, is: &str| {
+            let row = format!("##fileformat=VCFv4.3\nc\t10\t.\t{was}\t{is}\t.\t.\t.\n");
+            let sum = ask("a.vcf", row.as_bytes(), json!({ "is": "sum" })).expect("a sum");
+            sum["kinds"][0]["name"].clone()
+        };
+        for (was, is, right) in [
+            ("A", "*", "gone"),
+            ("A", "ACC,*", "put_in"),
+            ("ACG", "*,A", "gone"),
+            ("ACG", "TCG,*", "letter"),
+            ("A", "*,<NON_REF>", "gone"),
+            ("A", "<NON_REF>", "same"),
+            ("A", "C", "letter"),
+        ] {
+            assert_eq!(kind(was, is), right, "{was} {is}");
+        }
     }
 
     #[test]
