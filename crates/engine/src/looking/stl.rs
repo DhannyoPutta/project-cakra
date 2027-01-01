@@ -1,0 +1,363 @@
+//! STL, which printers take: nothing but faces with three corners, as text or as plain numbers.
+//! Both can begin with `solid`, so the size of the file tells them apart. It has no unit.
+
+use std::collections::HashMap;
+
+use serde_json::json;
+
+use super::space::{self, Body, By, Gather, MOST_FACES, Spot, spot, words};
+use super::{Is, Look, No, Reader, Shape, is_text};
+use crate::things::Thing;
+
+pub(super) const READER: Reader = Reader {
+    kind: "stl",
+    words: "a shape to print",
+    shape: Shape::Space,
+    is: |thing| match (way_of(thing), &thing.ending[..]) {
+        (Some(Way::Text), _) => Is::Sure("it begins like an STL file"),
+        (Some(Way::Plain { is_exact: true, .. }), _) => {
+            Is::Sure("it is as long as an STL file with so many faces")
+        }
+        (Some(Way::Plain { .. }), "stl") => Is::Sure("its name ends with .stl"),
+        _ => Is::No,
+    },
+    about: |_| Ok(json!({})),
+    read: |look| space::read(look, body),
+};
+
+/// Before the first face: words that mean nothing, and how many faces there are.
+const HEAD: u64 = 84;
+
+/// So long is each face: its direction, its corners, and two bytes more.
+const FACE: u64 = 50;
+
+enum Way {
+    Text,
+    Plain { promised: u64, is_exact: bool },
+}
+
+fn way_of(thing: &Thing) -> Option<Way> {
+    let plain = thing
+        .start
+        .get(80..84)
+        .and_then(|many| many.first_chunk())
+        .map(|many| {
+            let promised = u64::from(u32::from_le_bytes(*many));
+            Way::Plain {
+                promised,
+                is_exact: promised > 0 && thing.bytes == HEAD + FACE * promised,
+            }
+        });
+    if let Some(Way::Plain { is_exact: true, .. }) = plain {
+        return plain;
+    }
+    let has = |word: &[u8]| thing.start.windows(word.len()).any(|one| one == word);
+    let is_solid = thing.start.trim_ascii_start().starts_with(b"solid");
+    match is_solid && is_text(thing) && (has(b"facet") || has(b"endsolid")) {
+        true => Some(Way::Text),
+        false => plain,
+    }
+}
+
+/// Tells each face with its three corners, its row, and the name of the thing it belongs to.
+type Tell<'a> = &'a mut dyn FnMut([Spot; 3], u64, &str) -> Result<bool, No>;
+
+/// Goes through all faces, and gives the lines that make no sense.
+fn faces(look: &Look<'_>, way: &Way, tell: Tell<'_>) -> Result<Lost, No> {
+    match way {
+        Way::Text => text(look, tell),
+        Way::Plain { .. } => plain(look, tell),
+    }
+}
+
+/// How many were lost, and the first one.
+#[derive(Default)]
+struct Lost(u64, Option<u64>);
+
+fn plain(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
+    let mut lost = Lost::default();
+    let mut open: Vec<u8> = Vec::new();
+    let mut row = 0;
+    look.each(HEAD, &mut |piece| {
+        open.extend(piece);
+        let all = open.len() / FACE as usize * FACE as usize;
+        for face in open[..all].as_chunks::<{ FACE as usize }>().0 {
+            row += 1;
+            let numbers = face[12..48].as_chunks::<4>().0;
+            let corner = |at: usize| {
+                [0, 1, 2].map(|way| f64::from(f32::from_le_bytes(numbers[at * 3 + way])))
+            };
+            let own = [corner(0), corner(1), corner(2)];
+            if own.iter().flatten().any(|one| !one.is_finite()) {
+                lost.0 += 1;
+                lost.1.get_or_insert(row);
+            } else if !tell(own, row, "")? {
+                return Ok(false);
+            }
+        }
+        open.drain(..all);
+        Ok(true)
+    })?;
+    Ok(lost)
+}
+
+fn text(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
+    let mut lost = Lost::default();
+    let (mut corners, mut name, mut is_odd) = (Vec::new(), String::new(), false);
+    space::lines(look, &mut |count, line| {
+        let line = line.trim_ascii();
+        let mut own = words(line);
+        match own.next() {
+            Some(b"vertex") => match spot(&mut own) {
+                Some(at) => corners.push(at),
+                None => is_odd = true,
+            },
+            Some(b"solid") => {
+                let words = String::from_utf8_lossy(line.get(5..).unwrap_or_default());
+                name = words.trim().chars().take(80).collect();
+            }
+            Some(b"endfacet") => {
+                let is_lost = is_odd || corners.len() != 3;
+                is_odd = false;
+                let own = std::mem::take(&mut corners);
+                if let (false, [a, b, c]) = (is_lost, &own[..]) {
+                    return tell([*a, *b, *c], count, &name);
+                }
+                lost.0 += 1;
+                lost.1.get_or_insert(count);
+            }
+            _ => {}
+        }
+        // Someone forgot to end a face, or never meant to.
+        corners.truncate(64);
+        Ok(true)
+    })?;
+    Ok(lost)
+}
+
+fn body(look: &Look<'_>) -> Result<Body, No> {
+    let way = way_of(look.thing).ok_or_else(|| look.wrong("is too short for an STL file"))?;
+    // As many as there can be, whatever the file says. As text, a face needs more bytes.
+    let least = if matches!(way, Way::Text) { 120 } else { FACE };
+    let is_many = look.thing.bytes / least > MOST_FACES as u64;
+    // Of very many, corners close to each other become one. For that one has to know how large it is.
+    let fine = match is_many {
+        true => Some(Fine::of(look, &way)?),
+        false => None,
+    };
+    let mut gather = Gather::default();
+    let mut known: HashMap<[i64; 3], u32> = HashMap::new();
+    let mut parts = By::new("part");
+    let mut all = 0;
+    let Lost(lost, first) = faces(look, &way, &mut |corners, _, name| {
+        all += 1;
+        let mut own = [0; 3];
+        for (own, at) in own.iter_mut().zip(corners) {
+            let key = match &fine {
+                Some(fine) => fine.box_of(at),
+                // Adding nothing makes -0 and 0 the same.
+                None => at.map(|one| (one + 0.0).to_bits() as i64),
+            };
+            *own = match known.get(&key) {
+                Some(own) => *own,
+                None => {
+                    let Some(next) = gather.add(at, None) else {
+                        return Ok(false);
+                    };
+                    known.insert(key, next);
+                    next
+                }
+            };
+        }
+        let [a, b, c] = own;
+        if a == b || b == c || a == c {
+            return Ok(true);
+        }
+        if gather.body.faces.len() >= MOST_FACES {
+            gather.body.trouble.is_cut = true;
+            return Ok(false);
+        }
+        gather.body.faces.push(own);
+        let group = parts.group(name);
+        parts.of.push(group);
+        Ok(true)
+    })?;
+    let mut body = gather.done();
+    if body.faces.is_empty() {
+        return Err(look.wrong("has no faces in it"));
+    }
+    body.what = "corners";
+    body.is_coarse = is_many;
+    body.all_faces = all;
+    (body.trouble.lost, body.trouble.first) = (lost, first);
+    if let Way::Plain {
+        promised,
+        is_exact: false,
+    } = way
+        && promised > all + lost
+        && !body.trouble.is_cut
+    {
+        body.trouble.promised = Some(promised);
+    }
+    let name = parts.groups.first().filter(|_| parts.groups.len() == 1);
+    body.title = name.filter(|name| !name.is_empty()).cloned();
+    if parts.groups.len() > 1 {
+        body.by = vec![parts];
+    }
+    Ok(body)
+}
+
+/// So fine that no eye sees it.
+struct Fine {
+    low: Spot,
+    each: f64,
+}
+
+impl Fine {
+    fn of(look: &Look<'_>, way: &Way) -> Result<Self, No> {
+        const PARTS: f64 = 800.0;
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        faces(look, way, &mut |corners, _, _| {
+            for at in corners {
+                for way in 0..3 {
+                    low[way] = low[way].min(at[way]);
+                    high[way] = high[way].max(at[way]);
+                }
+            }
+            Ok(true)
+        })?;
+        let long = (0..3).map(|way| high[way] - low[way]).fold(0.0, f64::max);
+        let each = if long > 0.0 { long / PARTS } else { 1.0 };
+        Ok(Self { low, each })
+    }
+
+    fn box_of(&self, at: Spot) -> [i64; 3] {
+        [0, 1, 2].map(|way| ((at[way] - self.low[way]) / self.each) as i64)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::testing::{ask, seen};
+    use super::*;
+    use serde_json::Value;
+
+    /// The twelve faces of a box with these sides.
+    pub(crate) fn block(sides: [f32; 3]) -> Vec<[[f32; 3]; 3]> {
+        let at =
+            |one: usize| [0, 1, 2].map(|way| if one >> way & 1 == 1 { sides[way] } else { 0.0 });
+        let squares = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let two = squares
+            .iter()
+            .flat_map(|[a, b, c, d]| [[*a, *b, *c], [*a, *c, *d]]);
+        two.map(|face| face.map(at)).collect()
+    }
+
+    pub(crate) fn plain(faces: &[[[f32; 3]; 3]], head: &str) -> Vec<u8> {
+        let mut file = format!("{head:<80}").into_bytes();
+        file.extend((faces.len() as u32).to_le_bytes());
+        for face in faces {
+            file.extend([0; 12]);
+            file.extend(face.iter().flatten().flat_map(|one| one.to_le_bytes()));
+            file.extend([0; 2]);
+        }
+        file
+    }
+
+    fn text(name: &str, faces: &[[[f32; 3]; 3]]) -> String {
+        let face = |face: &[[f32; 3]; 3]| {
+            let corners = face
+                .iter()
+                .map(|[x, y, z]| format!("      vertex {x:e} {y:e} {z:e}\n"));
+            format!(
+                "  facet normal 0 0 0\n    outer loop\n{}    endloop\n  endfacet\n",
+                corners.collect::<String>()
+            )
+        };
+        format!(
+            "solid {name}\n{}endsolid {name}\n",
+            faces.iter().map(face).collect::<String>()
+        )
+    }
+
+    fn sum(file: &[u8]) -> Value {
+        ask("a.stl", file, json!({ "is": "sum" })).expect("a sum")
+    }
+
+    #[test]
+    fn a_plain_file_can_begin_with_the_word_of_a_text_file() {
+        let block = block([2.0, 3.0, 4.0]);
+        let plain = plain(&block, "solid facet of somebody");
+        assert_eq!(seen("a", &plain)["kind"], "stl");
+        let said = sum(&plain);
+        assert_eq!(
+            (&said["faces"], &said["points"], &said["unit"]),
+            (&json!(12), &json!(8), &json!(null))
+        );
+        assert_eq!(
+            (&said["low"], &said["high"]),
+            (&json!([0.0, 0.0, 0.0]), &json!([2.0, 3.0, 4.0]))
+        );
+        assert_eq!(
+            said["shape"],
+            json!({ "area": 52.0, "open": 0, "inside": 24.0 })
+        );
+        let text = text("a block", &block);
+        assert_eq!(seen("a", text.as_bytes())["kind"], "stl");
+        let same = sum(text.as_bytes());
+        assert_eq!(
+            (&same["shape"], &same["title"]),
+            (&said["shape"], &json!("a block"))
+        );
+    }
+
+    #[test]
+    fn a_shape_with_a_hole_is_not_closed() {
+        let said = sum(&plain(&block([1.0, 1.0, 1.0])[1..], ""));
+        assert_eq!(
+            (&said["shape"]["open"], &said["shape"]["inside"]),
+            (&json!(3), &json!(null))
+        );
+    }
+
+    #[test]
+    fn each_shape_in_a_file_is_a_part() {
+        let two = text("one", &block([1.0, 1.0, 1.0])) + &text("two", &block([2.0, 2.0, 2.0])[..3]);
+        let groups = json!([{ "name": "one", "many": 12 }, { "name": "two", "many": 3 }]);
+        assert_eq!(
+            sum(two.as_bytes())["by"],
+            json!([{ "name": "part", "groups": groups }])
+        );
+    }
+
+    #[test]
+    fn cut_files_and_odd_numbers_are_said() {
+        let whole = plain(&block([1.0, 1.0, 1.0]), "");
+        let said = sum(&whole[..84 + 50 * 7 + 20]);
+        assert_eq!(
+            (&said["faces"], &said["trouble"]["promised"]),
+            (&json!(7), &json!(12))
+        );
+        let mut odd = whole.clone();
+        odd[84 + 50 + 12..84 + 50 + 16].copy_from_slice(&f32::NAN.to_le_bytes());
+        let said = sum(&odd);
+        assert_eq!(
+            (&said["trouble"]["lost"], &said["trouble"]["first"]),
+            (&json!(1), &json!(2))
+        );
+        let mut huge = whole;
+        huge[80..84].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(sum(&huge)["faces"], 12);
+        let text =
+            text("a", &block([1.0, 1.0, 1.0])).replacen("vertex 0e0 0e0 0e0", "vertex 0e0 nan", 1);
+        assert_eq!(sum(text.as_bytes())["trouble"]["lost"], 1);
+        ask("a.stl", &[0; 90], json!({ "is": "sum" })).expect_err("nothing in it");
+    }
+}

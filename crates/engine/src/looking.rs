@@ -33,7 +33,14 @@ mod strip;
 mod tree;
 mod nifti;
 mod npy;
+mod obj;
+mod pdb;
+mod picture;
 mod plane;
+mod ply;
+mod space;
+mod stl;
+mod xyz;
 
 /// How one moves through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -95,6 +102,11 @@ const READERS: &[Reader] = &[
     marks::BED,
     npy::READER,
     nifti::READER,
+    pdb::READER,
+    ply::READER,
+    stl::READER,
+    obj::READER,
+    xyz::READER,
     lines::READER,
     bytes::READER,
 ];
