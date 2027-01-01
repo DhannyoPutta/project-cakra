@@ -744,6 +744,42 @@ pub(super) mod tests {
         assert_eq!(rows(|row| row % 3 == 0), [], "that many are not unusual");
     }
 
+    #[test]
+    fn an_average_stays_the_same_after_a_sum() {
+        let mut all = vec![0f32; 2048 * 2048];
+        for at in [1, 2048, 2049] {
+            all[at] = f32::NAN;
+        }
+        all[0] = 1000.;
+        let file = npy("<f4", false, "(2048, 2048)", &bytes(&all, f32::to_le_bytes));
+        let folder = folder(&[("a", &file)]);
+        let thing = Thing::open(&Place::Folder(folder.path().to_owned()), Some("a"), "all");
+        let thing = thing.expect("a file");
+        let ask = |ask| {
+            super::super::read(&thing, None, ask, false, &AtomicBool::new(false))
+                .expect("an answer")
+        };
+        let mean = || numbers(&ask(window(of(&[0, 0]), [0, 2048], [0, 2048], 512)), "mean")[0];
+        let before = mean();
+        ask(json!({ "is": "sum", "of": of(&[0, 0]) }));
+        assert!((before - 1000. / 13.).abs() < 1e-3, "{before}");
+        assert!((mean() - before).abs() < 1e-3, "{}", mean());
+    }
+
+    #[test]
+    fn of_a_cut_file_all_that_is_there_says_what_the_middle_is() {
+        let all: Vec<f32> = (0..100_000u32).map(|one| one as f32).collect();
+        let file = npy(
+            "<f4",
+            false,
+            "(2000000, 2000000)",
+            &bytes(&all, f32::to_le_bytes),
+        );
+        let sum = ask("a", &file, json!({ "is": "sum", "of": of(&[0, 0]) })).expect("a sum");
+        assert_eq!(sum["sorted"], 100_000);
+        assert_eq!(sum["middle"], json!([1000., 98_999.]));
+    }
+
     /// Measures it: `cargo nextest run --release --run-ignored all -E 'test(a_large_plane_is_quick)' --no-capture`.
     #[test]
     #[ignore = "it writes 900 MB and measures"]

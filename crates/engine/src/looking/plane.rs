@@ -647,6 +647,8 @@ struct Grid {
     low: Vec<f32>,
     top: Vec<f32>,
     mean: Vec<f32>,
+    /// How many numbers each average is of.
+    known: Vec<u32>,
     odd: Vec<u8>,
 }
 
@@ -697,6 +699,7 @@ impl Grid {
             low: Vec::with_capacity(high * wide),
             top: Vec::with_capacity(high * wide),
             mean: Vec::with_capacity(high * wide),
+            known: Vec::with_capacity(high * wide),
             odd: Vec::with_capacity(high * wide),
         };
         for row in 0..high {
@@ -706,7 +709,7 @@ impl Grid {
                 let across = first_column + column * by_across;
                 let across = across..(across + by_across).min(self.wide);
                 let (mut low, mut top) = (f32::INFINITY, f32::NEG_INFINITY);
-                let (mut sum, mut known, mut odd) = (0.0, 0u32, 0);
+                let (mut sum, mut known, mut odd) = (0.0, 0u64, 0);
                 for line in down.clone() {
                     for place in line * self.wide + across.start..line * self.wide + across.end {
                         odd |= self.odd[place] & !EMPTY;
@@ -715,9 +718,8 @@ impl Grid {
                         }
                         low = low.min(self.low[place]);
                         top = top.max(self.top[place]);
-                        // Places at the edge can stand for fewer. The eye does not see that.
-                        sum += f64::from(self.mean[place]);
-                        known += 1;
+                        sum += f64::from(self.mean[place]) * f64::from(self.known[place]);
+                        known += u64::from(self.known[place]);
                     }
                 }
                 let is_empty = known == 0;
@@ -726,8 +728,9 @@ impl Grid {
                 all.mean.push(if is_empty {
                     0.0
                 } else {
-                    (sum / f64::from(known)) as f32
+                    (sum / known as f64) as f32
                 });
+                all.known.push(known.min(u64::from(u32::MAX)) as u32);
                 all.odd.push(if is_empty { odd | EMPTY } else { odd });
             }
         }
@@ -845,6 +848,7 @@ impl Counting {
             high: self.high,
             wide: self.wide,
             mean: mean.collect(),
+            known: self.known,
             low: self.low,
             top: self.top,
             odd: self.odd,
@@ -1042,7 +1046,9 @@ impl Summing {
             rows: lines(plane.rows, plane.columns),
             columns: lines(plane.columns, plane.rows),
             some: Vec::new(),
+            // Of a file that ends early, only what is there can be one of them.
             every: (plane.rows.saturating_mul(plane.columns))
+                .min(there)
                 .div_ceil(MOST_SORTED)
                 .max(1),
             until: 0,
