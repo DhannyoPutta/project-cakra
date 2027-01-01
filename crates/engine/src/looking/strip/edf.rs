@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use super::number::{Kind, Number};
 use super::{
-    Channel, Look, MOST_CHANNELS, Marks, No, PIECE, Region, Run, Strip, about, read, short,
+    Channel, LONGEST, Look, MOST_CHANNELS, Marks, No, PIECE, Region, Run, Strip, about, read, short,
 };
 use crate::looking::{Is, Reader, Shape};
 use crate::things::Thing;
@@ -307,14 +307,14 @@ impl Notes {
                     .take(own.len() as u64)
                     .read_to_end(&mut bytes)
                     .map_err(trouble)?;
-                let (first, some) = notes_in(&bytes);
+                let first = notes_in(&bytes, &mut |first, says, time, long| {
+                    // All times count from the first record, which can begin a little later.
+                    let own = Some(first).filter(|_| at == 0);
+                    let start = start.or(when).or(own).unwrap_or(0.0);
+                    notes.marks.add(says, (time - start).max(0.0), long);
+                });
                 if at == 0 {
                     when = first;
-                }
-                for (says, at, long) in some {
-                    // All times count from the first record, which can begin a little later.
-                    let start = start.or(when).unwrap_or(0.0);
-                    notes.marks.add(&says, (at - start).max(0.0), long);
                 }
             }
             let zero = *start.get_or_insert(when.unwrap_or(0.0));
@@ -347,14 +347,15 @@ impl Notes {
     }
 }
 
-type Note = (String, f64, f64);
-
-/// The time of the first note, and all that say something: `+12.5␕3␔spike␔␀`.
-fn notes_in(bytes: &[u8]) -> (Option<f64>, Vec<Note>) {
+/// Tells all notes that say something, such as `+12.5␕3␔spike␔␀`: the time of the first note of
+/// all, the words, when, and how long. Gives the time of the first one. A record can be all notes,
+/// so none of them is kept here.
+fn notes_in(bytes: &[u8], tell: &mut dyn FnMut(f64, &str, f64, f64)) -> Option<f64> {
     /// Longer than any life. A time after it is none.
     const LAST: f64 = 1e10;
+    /// Nobody reads more of one, in bytes.
+    const MOST_SAID: usize = 16 * LONGEST;
     let mut first = None;
-    let mut all = Vec::new();
     for note in bytes
         .split(|byte| *byte == 0)
         .filter(|note| !note.is_empty())
@@ -364,10 +365,11 @@ fn notes_in(bytes: &[u8]) -> (Option<f64>, Vec<Note>) {
         let mut time = || number_in(times.next()?).filter(|time| time.abs() < LAST);
         let Some(at) = time() else { continue };
         let long = time().unwrap_or(0.0).max(0.0);
-        first = first.or(Some(at));
+        let first = *first.get_or_insert(at);
         for says in parts.filter(|says| !says.is_empty()) {
-            all.push((String::from_utf8_lossy(says).into_owned(), at, long));
+            let says = String::from_utf8_lossy(&says[..says.len().min(MOST_SAID)]);
+            tell(first, &says, at, long);
         }
     }
-    (first, all)
+    first
 }
