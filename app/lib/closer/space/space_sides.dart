@@ -247,6 +247,13 @@ class _Plan {
   }
 }
 
+/// Where the name of a chain starts between its first and its last number, all of them in one line
+/// that is `room` wide. It is in the middle of the chain if it can be, and nothing if it does not fit.
+double? nameBetween(double room, double first, double name, double last) {
+  final from = first + Gaps.s, to = room - last - Gaps.s - name;
+  return to < from ? null : ((room - name) / 2).clamp(from, to);
+}
+
 class _AlongPainter extends CustomPainter {
   const _AlongPainter(this.lens, this.look, this.plan, {required this.chosen, required this.over});
   final SpaceLens lens;
@@ -274,11 +281,11 @@ class _AlongPainter extends CustomPainter {
       // No letter fits there.
       if (room < 5) continue;
       final from = words('${chain.numbers.first}'), to = words('${chain.numbers.last}'), name = words(plan.chains.length > 1 ? 'chain ${chain.name}' : '');
-      if (from.width + to.width + name.width + 2 * Gaps.s < room) {
+      if (nameBetween(room, from.width, name.width, to.width) case final at?) {
         from.paint(canvas, Offset(left, tall));
         to.paint(canvas, Offset(left + room - to.width, tall));
-        name.paint(canvas, Offset(left + (room - name.width) / 2, tall));
-      } else if (words(chain.name) case final short when short.width < room) {
+        name.paint(canvas, Offset(left + at, tall));
+      } else if (words(chain.name) case final short when short.width + Gaps.xs < room) {
         short.paint(canvas, Offset(left + (room - short.width) / 2, tall));
       }
     }

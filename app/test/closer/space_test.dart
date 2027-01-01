@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cakrawala_app/closer/space/solid.dart';
 import 'package:cakrawala_app/closer/space/space_lens.dart';
+import 'package:cakrawala_app/closer/space/space_sides.dart' show nameBetween;
 import 'package:cakrawala_app/closer/space/space_view.dart';
 import 'package:cakrawala_app/look/wear.dart';
 import 'package:flutter/gestures.dart';
@@ -32,6 +33,14 @@ Future<void> clickOn(WidgetTester tester, SpaceLens lens, At at) async {
 }
 
 void main() {
+  test('the name of a chain does not run into its numbers', () {
+    expect(nameBetween(200, 8, 40, 24), 80, reason: 'in the middle');
+    // The chain of a ribosome from 2 to 1534, with little room.
+    expect(nameBetween(100, 8, 44, 26), 100 - 26 - 8 - 44);
+    expect(nameBetween(94, 8, 44, 26), 8 + 8, reason: 'just enough');
+    expect(nameBetween(93, 8, 44, 26), null);
+  });
+
   test('where nothing is close by, all that is far away stays', () {
     String packed(Iterable<double> all) => base64Encode(Float32List.fromList([...all]).buffer.asUint8List());
     String counted(List<int> all) => base64Encode(Uint32List.fromList(all).buffer.asUint8List());
