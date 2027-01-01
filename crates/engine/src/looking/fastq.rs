@@ -24,21 +24,23 @@ pub(super) const READER: Reader = Reader {
 };
 
 fn is(thing: &Thing) -> Is {
-    let mut lines = thing.start.split(|byte| *byte == b'\n').map(without_end);
-    let (name, letters) = (lines.next(), lines.next());
-    let (plus, quality) = (lines.next(), lines.next());
-    let begins = |line: Option<&[u8]>, with| line.is_some_and(|line| line.first() == Some(&with));
+    let lines = thing.start.split(|byte| *byte == b'\n').map(without_end);
+    let lines: Vec<&[u8]> = lines.take(4).collect();
     let is_letter = |one: &u8| one.is_ascii_alphabetic() || matches!(one, b'*' | b'-' | b'.');
-    let has_letters = letters.is_some_and(|line| !line.is_empty() && line.iter().all(is_letter));
-    if !is_text(thing) || !begins(name, b'@') || !has_letters {
+    let [name, letters, rest @ ..] = &lines[..] else {
+        return Is::No;
+    };
+    if !is_text(thing) || !name.starts_with(b"@") || !letters.iter().all(is_letter) {
         return Is::No;
     }
-    match (plus, quality) {
-        (Some(_), Some(_)) if begins(plus, b'+') => {
-            Is::Sure("a name after `@`, letters, and a sign for each of them")
-        }
+    let is_called_so = ["fastq", "fq"].contains(&&thing.ending[..]);
+    match rest {
+        [plus, _] if plus.starts_with(b"+") => match letters.is_empty() && !is_called_so {
+            true => Is::Maybe,
+            false => Is::Sure("a name after `@`, letters, and a sign for each of them"),
+        },
         // The first read is longer than what was looked at.
-        (None, None) if ["fastq", "fq"].contains(&&thing.ending[..]) => {
+        [] | [b"" | [b'+', ..]] if is_called_so => {
             Is::Sure("its name says so, and it begins like that")
         }
         _ => Is::No,
@@ -639,6 +641,23 @@ mod tests {
         let long = [b"@a\n".to_vec(), vec![b'A'; 9000]].concat();
         assert_eq!(seen("a.fq", &long)["kind"], "fastq");
         assert_eq!(seen("a.txt", b"@you\nhello\nthere\n")["kind"], "lines");
+        // What is looked at can end at any place of the first read.
+        for many in (2030..2060).chain(4080..4100) {
+            let (letters, signs) = ("A".repeat(many), "I".repeat(many));
+            let content = format!("@a\n{letters}\n+a\n{signs}\n");
+            assert_eq!(
+                seen("a.fastq", content.as_bytes())["kind"],
+                "fastq",
+                "{many}"
+            );
+        }
+        // A machine can leave out all letters of the first one.
+        let empty = b"@a\n\n+\n\n@b\nACGT\n+\nIIII\n";
+        assert_eq!(seen("a.fastq", empty)["kind"], "fastq");
+        let sum = ask("a.fastq", empty, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!((&sum["many"], &sum["all"]), (&json!(2), &json!(4)));
+        assert_eq!(seen("a.txt", empty)["kind"], "lines");
+        assert_eq!(seen("a.fastq", b"@you\nhello there\n")["kind"], "lines");
     }
 
     #[test]
