@@ -138,7 +138,7 @@ app-tools:
     fi
 
 # Build the app on Windows, from WSL. Needs Rust as `check-windows` does, and Flutter in `cakra-win\flutter-app\flutter`.
-app-windows:
+app-windows core="quick":
     #!/usr/bin/env bash
     set -euo pipefail
     data=$(cd /mnt/c && powershell.exe -NoProfile -Command '$env:LOCALAPPDATA' | tr -d '\r')
@@ -154,6 +154,7 @@ app-windows:
     rsync -rc --delete --exclude /target --exclude /.git --exclude /spikes --exclude node_modules \
         --exclude /app/build --exclude .dart_tool --exclude ephemeral --exclude 'generated_plugin*' ./ "$place/src/"
     cd "$place/src"
+    export CORE="{{ core }}" WSLENV="${WSLENV:+$WSLENV:}CORE"
     # These few are compiled each time. The tools of Windows overlook a changed header when it lies in this folder.
     rm -rf app/build/windows/x64/runner/cakrawala-app.dir app/build/windows/x64/viewer/viewer.dir
     powershell.exe -NoProfile -Command '
@@ -164,7 +165,13 @@ app-windows:
         $env:CARGO_HOME = "$place\cargo"
         $env:PUB_CACHE = "$place\flutter-app\pub"
         $env:PATH = "$place\cargo\bin;$place\flutter-app\flutter\bin;$env:PATH"
-        cargo build -p cakrawala --bin cakrawala
+        if ($env:CORE -eq "whole") {
+            # DuckDB and the library of the compiler are in it, so it needs nothing else.
+            $env:RUSTFLAGS = "-C target-feature=+crt-static"
+            cargo build --locked --release -p cakrawala --features bundled --target-dir target\whole
+        } else {
+            cargo build -p cakrawala --bin cakrawala
+        }
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         cd app
         flutter pub get --enforce-lockfile | Out-Null
@@ -172,8 +179,13 @@ app-windows:
         flutter build windows --release --no-pub
         exit $LASTEXITCODE'
     finished=app/build/windows/x64/runner/Release
-    duckdb=$(find target/debug/build -name duckdb.dll -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
-    cp target/debug/cakrawala.exe "$duckdb" "$finished/"
+    if [ "{{ core }}" = whole ]; then
+        rm -f "$finished/duckdb.dll"
+        cp target/whole/release/cakrawala.exe "$finished/"
+    else
+        duckdb=$(find target/debug/build -name duckdb.dll -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+        cp target/debug/cakrawala.exe "$duckdb" "$finished/"
+    fi
     echo "the finished app is in $data\\cakra-win\\flutter-app\\src\\app\\build\\windows\\x64\\runner\\Release"
 
 # Python steps need `uv`, so a download has it. Exactly this one, because all tests ran with it.
@@ -211,9 +223,7 @@ with-uv file folder:
 release-linux: app-tools
     #!/usr/bin/env bash
     set -euo pipefail
-    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
-    shown=$(sed -n 's/^version: //p' app/pubspec.yaml)
-    if [ "$version" != "$shown" ]; then echo "the core is $version and the app is $shown" >&2; exit 1; fi
+    version=$(just version)
     rust=$(rustc --print sysroot)
     flutter=$(dirname "$(dirname "$(readlink -f "$(command -v flutter)")")")
     packages=${PUB_CACHE:-$HOME/.pub-cache}
@@ -246,6 +256,33 @@ release-linux: app-tools
     python3 licences/collect.py "$finished/$name/LICENCES.txt" "$finished/uv/source"
     tar -C "$finished" --owner 0 --group 0 --sort name -czf "$finished/$name.tar.gz" "$name"
     (cd "$finished" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
+
+# The download for Windows, in `target/release-windows`. Needs the same as `app-windows`.
+release-windows: version (app-windows "whole")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    data=$(cd /mnt/c && powershell.exe -NoProfile -Command '$env:LOCALAPPDATA' | tr -d '\r')
+    finished="$PWD/target/release-windows"
+    name="cakrawala-$(just version)-windows-x64"
+    rm -rf "${finished:?}/$name" "$finished/$name.zip"
+    mkdir -p "$finished"
+    cp -R "$(wslpath "$data")/cakra-win/flutter-app/src/app/build/windows/x64/runner/Release" "$finished/$name"
+    just with-uv x86_64-pc-windows-msvc.zip "$finished"
+    cp "$finished/uv/uv.exe" LICENSE NOTICE "$finished/$name/"
+    python3 licences/collect.py "$finished/$name/LICENCES.txt" "$finished/uv/source"
+    cd "$finished"
+    python3 -m zipfile -c "$name.zip" "$name"
+    sha256sum "$name.zip" | tee "$name.zip.sha256"
+
+# The version of a download. The core and the app have to have the same.
+[private]
+version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+    shown=$(sed -n 's/^version: //p' app/pubspec.yaml)
+    if [ "$version" != "$shown" ]; then echo "the core is $version and the app is $shown" >&2; exit 1; fi
+    echo "$version"
 
 # Compare DuckDB's byte counter with bytes a local server really sent.
 smoke-bytes:
