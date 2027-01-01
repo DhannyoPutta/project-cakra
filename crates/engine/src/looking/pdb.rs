@@ -412,7 +412,6 @@ fn is_guessed(method: &str, words: &str, atoms: &[Atom]) -> bool {
         "OPENFOLD",
         "OMEGAFOLD",
         "BOLTZ",
-        "CHAI-1",
         "MODELARCHIVE",
         "PREDICTION",
         "PREDICTED",
@@ -420,7 +419,18 @@ fn is_guessed(method: &str, words: &str, atoms: &[Atom]) -> bool {
     let method = method.to_uppercase();
     let is_measured = !method.trim().is_empty() && !method.contains("THEORETICAL");
     let words = words.to_uppercase();
-    let is_named = method.contains("THEORETICAL") || PROGRAMS.iter().any(|one| words.contains(one));
+    let words: Vec<&str> = words
+        .split(|one: char| !one.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    // The number of a version can stand right behind the name.
+    let is_program = |word: &&str| {
+        let mut behind = PROGRAMS.iter().filter_map(|one| word.strip_prefix(one));
+        behind.any(|rest| rest.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    // Its first word alone is a tea.
+    let is_chai = words.contains(&"CHAI1") || words.windows(2).any(|two| two == ["CHAI", "1"]);
+    let is_named = method.contains("THEORETICAL") || is_chai || words.iter().any(is_program);
     let is_share = atoms.iter().all(|one| (0.0..=100.0).contains(&one.measure));
     !is_measured && is_named && is_share
 }
@@ -1174,5 +1184,21 @@ pub(super) mod tests {
         );
         assert_eq!(bonds_of(&file, 0), [0, 1]);
         assert_eq!(bonds_of(&file, 1), [0, 1]);
+    }
+
+    #[test]
+    fn a_guess_is_named_by_a_whole_word() {
+        let atom = raw(" CA", ' ', "GLY", "1", [0.0; 3], "C");
+        for (words, is_guessed) in [
+            ("VELOCITIES FROM A BOLTZMANN DISTRIBUTION", false),
+            ("MADE BY BOLTZ-2", true),
+            ("MADE BY BOLTZ2", true),
+            ("ALPHAFOLD2 MODEL", true),
+            ("CHAI-1", true),
+            ("A CUP OF CHAI", false),
+        ] {
+            let said = sum(&format!("REMARK  {words}\n{atom}"));
+            assert_eq!(said["is_guessed"], is_guessed, "{words}");
+        }
     }
 }
