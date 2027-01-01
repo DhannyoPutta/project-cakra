@@ -323,6 +323,19 @@ impl Plane {
     }
 }
 
+impl Way {
+    /// So many bytes are read at once at least, if what comes behind is of use too.
+    fn ahead(&self, size: u64) -> u64 {
+        let step = self.step.max(1).saturating_mul(size);
+        if step > APART {
+            return 0;
+        }
+        let line = (self.along.end.saturating_sub(self.along.start)).saturating_mul(step);
+        let between = self.next.saturating_mul(size).saturating_sub(line);
+        if between <= APART { PIECE as u64 } else { 0 }
+    }
+}
+
 impl Field {
     /// How many bytes one has to read for that part.
     fn work(&self, plane: &Plane, rows: Range<u64>, columns: Range<u64>) -> u64 {
@@ -365,14 +378,12 @@ impl Field {
             true => 1,
             false => (PIECE as u64 / step).max(1),
         };
-        let line = (way.along.end.saturating_sub(way.along.start)).saturating_mul(step);
-        let between = way.next.saturating_mul(size).saturating_sub(line);
         let mut near = Near {
             look,
             file: look.thing.file()?,
             from: 0,
             held: Vec::new(),
-            ahead: if between <= APART { PIECE as u64 } else { 0 },
+            ahead: way.ahead(size),
         };
         let mut values = Vec::new();
         for (count, line) in way.lines.clone().enumerate() {
@@ -1194,4 +1205,24 @@ fn unusual(lines: &[Line], each: u64) -> Vec<Unusual> {
     found.sort_by(|(one, a), (other, b)| other.total_cmp(one).then(a.at.cmp(&b.at)));
     found.truncate(MOST_SHOWN);
     found.into_iter().map(|(_, one)| one).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_read_ahead_between_numbers_that_lie_far_apart() {
+        let way = |step, next, along| Way {
+            is_down: false,
+            lines: 0..100,
+            along: 0..along,
+            next,
+            step,
+        };
+        assert_eq!(way(1, 1000, 1000).ahead(4), PIECE as u64);
+        assert_eq!(way(1, 1_000_000, 40).ahead(4), 0, "only a part of each row");
+        // Every page of these is counted alone, so no more than that may be read.
+        assert_eq!(way(10_000, 1_000_000, 100).ahead(4), 0);
+    }
 }
