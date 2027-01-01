@@ -290,11 +290,12 @@ impl Duck {
         self.look(&Request::Row(wanted, at), stop)
     }
 
-    /// Reads which values a column has.
+    /// Reads how the values of each column are spread.
     pub fn spread(&self, wanted: Spreading, stop: &AtomicBool) -> Result<Spread, Failure> {
         self.look(&Request::Spread(wanted), stop)
     }
 
+    /// Reads which values a column has.
     pub fn list(&self, wanted: Listing, stop: &AtomicBool) -> Result<Listed, Failure> {
         self.look(&Request::List(wanted), stop)
     }
