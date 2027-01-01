@@ -230,6 +230,8 @@ All three are done on Linux and Windows on 31 December 2026, and the owner agree
 ### Step 4.8: looking closer at every kind of data
 Pictures, sound, measurements, DNA, logs, JSON, matrices, scans, molecules and shapes, each in one of eight views around the same screen (D72, `docs/DATA.md`). **Gate:** a folder of pictures, an hour of sound, a log and JSON of 100 MB, and one file of each other kind open in the app on Linux and Windows, and moving through them stays smooth.
 
+**Result on 1 January 2027:** reached on Linux and Windows. An hour of sound, a log of 101 MB, JSON of 102 MB, a genome of 99 MB, 100 million numbers and 20,000 pictures show their first part in under 0.1 seconds. On Windows with a graphics card, working out and drawing a frame takes 2 to 7 ms together, and less than 9 ms in the slowest kinds. The slowest single frames are those in which finer points of a large cloud arrive, up to 27 ms. Not tested on the Mac. The picture of a wave first took 13 to 18 ms for each frame, and now takes under 2.
+
 ### Step 5: lasso
 It waits until step 4.8 is done, as the owner asked on 1 January 2027.
 
