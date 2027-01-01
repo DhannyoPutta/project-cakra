@@ -173,7 +173,8 @@ impl Reading {
             }
         };
         match field(line, 1, 6) {
-            b"ENDMDL" => self.end_model(),
+            // Some programs write only where one begins.
+            b"MODEL" | b"ENDMDL" => self.end_model(),
             b"HELIX" => self.piece("helix", line, 20, [22, 25], [34, 37]),
             b"SHEET" => self.piece("sheet", line, 22, [23, 26], [34, 37]),
             b"TITLE" => {
@@ -224,6 +225,7 @@ impl Reading {
             self.gather.body.models.push(self.model..many);
         }
         self.model = many;
+        (self.part, self.residue) = Default::default();
         self.names.clear();
     }
 
@@ -927,6 +929,12 @@ pub(super) mod tests {
         let sum = ask("a.pdb", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         assert_eq!((&sum["models"], &sum["points"]), (&json!(2), &json!(22)));
         assert_eq!(groups(&sum, 1)[0].1, 10, "of the first one");
+        let open = ask(
+            "a.pdb",
+            file.replace("ENDMDL\n", "").as_bytes(),
+            json!({ "is": "sum" }),
+        );
+        assert_eq!(open.expect("a sum")["models"], 2, "without an end");
         let part = ask(
             "a.pdb",
             file.as_bytes(),
