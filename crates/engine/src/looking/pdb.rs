@@ -76,6 +76,25 @@ fn letters<const N: usize>(word: &[u8]) -> [u8; N] {
     own
 }
 
+/// A number in so many places. What is too large for them goes on with letters: behind `9999` comes
+/// `A000`, and behind `ZZZZ` comes `a000`.
+fn counted(bytes: &[u8], places: u32) -> Option<i32> {
+    let first = *bytes.first()?;
+    if !first.is_ascii_alphabetic() {
+        return whole(bytes);
+    }
+    let is_small = first.is_ascii_lowercase();
+    let is_one = |byte: &u8| {
+        byte.is_ascii_digit() || byte.is_ascii_alphabetic() && byte.is_ascii_lowercase() == is_small
+    };
+    if bytes.len() != places as usize || !bytes.iter().all(is_one) {
+        return None;
+    }
+    let own = i32::from_str_radix(std::str::from_utf8(bytes).ok()?, 36).ok()?;
+    let round = 36i32.pow(places - 1);
+    Some(own - 10 * round + 10i32.pow(places) + if is_small { 26 * round } else { 0 })
+}
+
 /// A piece of a chain that is wound up or stretched out, from one number to another.
 struct Piece {
     from: i32,
@@ -157,7 +176,7 @@ impl Reading {
                 say(&mut self.words, 7);
             }
             b"CONECT" => {
-                let number = |at: usize| whole(field(line, at, at + 4));
+                let number = |at: usize| counted(field(line, at, at + 4), 5);
                 if let Some(one) = number(7) {
                     let others = [12, 17, 22, 27].into_iter().filter_map(number);
                     self.bound.extend(others.map(|other| [one, other]));
@@ -176,7 +195,7 @@ impl Reading {
         from: [usize; 2],
         to: [usize; 2],
     ) {
-        let number = |at: [usize; 2]| whole(field(line, at[0], at[1]));
+        let number = |at: [usize; 2]| counted(field(line, at[0], at[1]), 4);
         let (Some(from), Some(to), Some(chain)) = (number(from), number(to), line.get(chain - 1))
         else {
             return;
@@ -207,9 +226,7 @@ impl Reading {
         let name = letters(field(line, 13, 16));
         let residue = letters(field(line, 18, 20));
         let chain = line[21];
-        // A number that is too large for its four places is written in another way. Then nobody
-        // knows it.
-        let number = whole(field(line, 23, 26)).unwrap_or(0);
+        let number = counted(field(line, 23, 26), 4).unwrap_or(0);
         let (letter, other) = (line[26], line[16]);
         let part = (chain, number, letter);
         if part != self.part || (residue != self.residue && other == b' ') {
@@ -249,7 +266,8 @@ impl Reading {
         put(&mut self.parts, kind);
         put(&mut self.chains, String::from_utf8_lossy(&[chain]).trim());
         put(&mut self.elements, &word(&element));
-        self.serials.push(whole(field(line, 7, 11)).unwrap_or(-1));
+        self.serials
+            .push(counted(field(line, 7, 11), 5).unwrap_or(-1));
         self.gather.body.atoms.push(atom);
         true
     }
@@ -936,5 +954,28 @@ pub(super) mod tests {
         );
         assert_eq!(said["trouble"]["again"], 3);
         assert_eq!(bonds_of(&file, 0), [1, 2, 2, 3]);
+    }
+
+    #[test]
+    fn numbers_above_9999_are_written_with_letters() {
+        let all = ["9999", "A000", "A001", "ZZZZ", "a000"];
+        let file: String = (0..5)
+            .map(|one| {
+                raw(
+                    " CA",
+                    ' ',
+                    "GLY",
+                    all[one],
+                    [one as f64 * 3.8, 0.0, 0.0],
+                    "C",
+                )
+            })
+            .collect();
+        let said = sum(&file);
+        assert_eq!(said["chains"][0]["letters"], "GGGGG");
+        assert_eq!(
+            numbers(&said["chains"][0]["numbers"]),
+            [9999, 10_000, 10_001, 1_223_055, 1_223_056]
+        );
     }
 }
