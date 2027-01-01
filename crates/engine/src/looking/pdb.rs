@@ -331,7 +331,7 @@ impl Reading {
             look.go_on()?;
             bonds(&mut body, model);
         }
-        bound(&mut body, &self.serials, &self.bound);
+        bound(look, &mut body, &self.serials, self.bound)?;
         body.by = vec![parts, chains, elements];
         Ok(body)
     }
@@ -608,24 +608,54 @@ pub(super) fn bonds(body: &mut Body, model: std::ops::Range<usize>) {
     body.bonds.extend(found);
 }
 
-/// What the file itself says is bound, such as a metal.
-fn bound(body: &mut Body, serials: &[i32], bound: &[[i32; 2]]) {
-    let first = body.models.first().cloned().unwrap_or(0..body.points.len());
-    if bound.is_empty() || first.len() > MOST_BOUND {
-        return;
+/// What the file itself says is bound, such as a metal. That counts in each model.
+fn bound(
+    look: &Look<'_>,
+    body: &mut Body,
+    serials: &[i32],
+    mut bound: Vec<[i32; 2]>,
+) -> Result<(), No> {
+    /// No atom is bound to more others.
+    const MOST: usize = 24;
+    if bound.is_empty() {
+        return Ok(());
     }
-    let places: HashMap<i32, u32> = serials[first.clone()]
-        .iter()
-        .zip(first)
-        .map(|(serial, at)| (*serial, at as u32))
-        .collect();
-    let more = bound.iter().filter_map(|[one, other]| {
-        let (one, other) = (*places.get(one)?, *places.get(other)?);
-        (one != other).then(|| [one.min(other), one.max(other)])
-    });
+    bound.sort_unstable();
+    bound.dedup();
+    let all = 0..body.points.len();
+    let models = match body.models.is_empty() {
+        true => vec![all],
+        false => body.models.clone(),
+    };
+    let mut more = Vec::new();
+    for model in models.into_iter().filter(|one| one.len() <= MOST_BOUND) {
+        look.go_on()?;
+        // Some programs begin again with 1 when they have no more numbers. Then the first one counts.
+        let mut places: HashMap<i32, u32> = HashMap::with_capacity(model.len());
+        for at in model.clone() {
+            places.entry(serials[at]).or_insert(at as u32);
+        }
+        for at in model {
+            let (at, serial) = (at as u32, serials[at]);
+            if places.get(&serial) != Some(&at) {
+                continue;
+            }
+            let from = bound.partition_point(|one| one[0] < serial);
+            let own = bound[from..].iter().take_while(|one| one[0] == serial);
+            let others = own
+                .take(MOST)
+                .filter_map(|one| places.get(&one[1]).copied());
+            more.extend(
+                others
+                    .filter(|other| *other != at)
+                    .map(|other| [at.min(other), at.max(other)]),
+            );
+        }
+    }
     body.bonds.extend(more);
     body.bonds.sort_unstable();
     body.bonds.dedup();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1131,5 +1161,18 @@ pub(super) mod tests {
         ] {
             assert_eq!(of(name, part), element, "{name} of {part}");
         }
+    }
+
+    #[test]
+    fn what_the_file_says_is_bound_counts_in_all_models() {
+        let model = raw("ZN", ' ', " ZN", "1", [0.0; 3], "ZN")
+            + &raw(" NE2", ' ', "HIS", "2", [2.1, 0.0, 0.0], "N").replace("     1 ", "     2 ")
+            // Programs begin again with 1 if they have no more numbers.
+            + &raw(" O", ' ', "HOH", "3", [90.0, 0.0, 0.0], "O");
+        let file = format!(
+            "MODEL        1\n{model}ENDMDL\nMODEL        2\n{model}ENDMDL\nCONECT    1    2\n"
+        );
+        assert_eq!(bonds_of(&file, 0), [0, 1]);
+        assert_eq!(bonds_of(&file, 1), [0, 1]);
     }
 }
