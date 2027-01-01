@@ -51,6 +51,9 @@ pub(super) struct Body {
     /// None, or one for each point.
     pub atoms: Vec<Atom>,
     pub chains: Vec<Chain>,
+    pub chain_names: Vec<String>,
+    /// Who says which pieces are wound up or stretched out: the `file`, or they were `worked out`.
+    pub folds: Option<&'static str>,
     /// Whether a program guessed where the atoms are, and nobody measured it.
     pub is_guessed: bool,
     /// How many points and faces the file has. It can be more than are kept.
@@ -127,19 +130,42 @@ impl By {
         });
         found as u16
     }
+
+    /// Takes the groups away that nothing is in any more.
+    pub fn tidy(&mut self) {
+        let mut many = vec![0u64; self.groups.len()];
+        self.of.iter().for_each(|of| many[usize::from(*of)] += 1);
+        let mut next = 0;
+        let to: Vec<u16> = many
+            .iter()
+            .map(|many| {
+                next += u16::from(*many > 0);
+                next.saturating_sub(1)
+            })
+            .collect();
+        self.of.iter_mut().for_each(|of| *of = to[usize::from(*of)]);
+        let mut many = many.iter();
+        self.groups
+            .retain(|_| many.next().is_some_and(|many| *many > 0));
+    }
 }
 
-/// What a file says about an atom. Names have at most four letters there.
+/// Longer names are in no file of this kind.
+pub(super) type Name = [u8; 6];
+pub(super) type Residue = [u8; 5];
+
+/// What a file says about an atom.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Atom {
-    pub name: [u8; 4],
+    pub name: Name,
     pub element: [u8; 2],
     /// Of which part of a chain, such as `HIS`, and its number there.
-    pub residue: [u8; 3],
+    pub residue: Residue,
     pub number: i32,
     /// A letter behind the number, if a part was put between two others. Else it is a space or 0.
     pub letter: u8,
-    pub chain: u8,
+    /// Counted from 1, as in `Body::chain_names`. 0 is none.
+    pub chain: u16,
     /// The number of 0 to 100 that says how sure a guess is, or how much an atom moves.
     pub measure: f32,
 }
@@ -148,11 +174,13 @@ pub(super) struct Atom {
 #[derive(Debug, Default)]
 pub(super) struct Chain {
     pub name: String,
-    /// One letter for each part, its number, the average measure, and its first atom.
+    /// One letter for each part, its number, the average measure, and the atom in its middle.
     pub letters: String,
     pub numbers: Vec<i32>,
     pub measures: Vec<f32>,
     pub first: Vec<u32>,
+    /// To which side each part points, and for DNA how far it goes.
+    pub sides: Vec<[f32; 3]>,
 }
 
 impl Atom {
@@ -709,6 +737,11 @@ enum Ask {
         #[serde(default)]
         hide: Option<Hide>,
     },
+    /// The path of each chain. All of it, however many atoms there are.
+    Chains {
+        #[serde(default)]
+        model: usize,
+    },
     /// One point, and what lies up to so far away from it.
     One { at: usize, near: f32 },
 }
@@ -741,13 +774,16 @@ pub(super) fn read(
         } => body
             .part(most.min(MOST_DRAWN), model, within, hide)
             .ok_or_else(|| look.wrong("has no such part")),
+        Ask::Chains { model } => body
+            .paths(model)
+            .ok_or_else(|| look.wrong("has no such model")),
         Ask::One { at, near } => body
             .one(at, near)
             .ok_or_else(|| look.wrong("has no such point")),
     }
 }
 
-fn pack<const N: usize, const M: usize, T: Copy>(
+pub(super) fn pack<const N: usize, const M: usize, T: Copy>(
     all: impl Iterator<Item = [T; N]>,
     bytes: fn(T) -> [u8; M],
 ) -> String {
@@ -758,6 +794,20 @@ fn pack<const N: usize, const M: usize, T: Copy>(
 }
 
 impl Body {
+    /// Where each of them is, also if there is only one.
+    pub fn all_models(&self) -> Vec<Range<usize>> {
+        match self.models.is_empty() {
+            true => std::iter::once(0..self.points.len()).collect(),
+            false => self.models.clone(),
+        }
+    }
+
+    pub fn chain_of(&self, atom: &Atom) -> &str {
+        let name = usize::from(atom.chain).checked_sub(1);
+        name.and_then(|at| self.chain_names.get(at))
+            .map_or("", |name| name)
+    }
+
     /// Without faces, nothing needs the points that have no place.
     pub fn drop_blank(&mut self) {
         if self.blank.is_empty() || !self.faces.is_empty() {
@@ -802,7 +852,7 @@ impl Body {
 
     fn size(&self) -> usize {
         let of: usize = self.by.iter().map(|one| one.of.len() * 2).sum();
-        let chains = self.chains.iter().map(|one| one.numbers.len() * 13 + 100);
+        let chains = self.chains.iter().map(|one| one.numbers.len() * 25 + 150);
         size_of::<Self>()
             + size_of_val(&self.points[..])
             + size_of_val(&self.colours[..])
@@ -812,6 +862,7 @@ impl Body {
             + self.blank.len() * 8
             + of
             + chains.sum::<usize>()
+            + self.chain_names.len() * 48
     }
 
     /// What a place is multiplied with before it is rounded, so that it has as many digits as it
@@ -871,6 +922,7 @@ impl Body {
             "has_colours": !self.colours.is_empty(),
             "by": by.collect::<Vec<_>>(),
             "chains": chains.collect::<Vec<_>>(),
+            "folds": self.folds,
             "is_guessed": self.is_guessed,
             "heights": self.heights(low, high),
             "shape": self.shape(),
@@ -1128,12 +1180,12 @@ impl Body {
     fn words(&self, at: usize) -> Option<String> {
         let atom = self.atoms.get(at)?;
         let name = short(&atom.name);
-        if atom.residue == [0; 3] {
+        if atom.residue == Residue::default() {
             return Some(name);
         }
         let mut words = format!("{name} of {}", atom.part());
-        if atom.chain != b' ' {
-            words += &format!(" in {}", char::from(atom.chain));
+        if atom.chain != 0 {
+            words += &format!(" in {}", self.chain_of(atom));
         }
         Some(words)
     }
@@ -1143,10 +1195,10 @@ impl Body {
         let mut say = |name: &str, words: String| facts.push([name.to_owned(), words]);
         if let Some(atom) = self.atoms.get(at) {
             say("element", short(&atom.element));
-            if atom.residue != [0; 3] {
+            if atom.residue != Residue::default() {
                 say("atom", short(&atom.name));
                 say("part", atom.part());
-                say("chain", char::from(atom.chain).to_string());
+                say("chain", self.chain_of(atom).to_owned());
                 let name = match self.is_guessed {
                     true => "how sure",
                     false => "moves",
@@ -1467,6 +1519,7 @@ pub(super) mod tests {
             json!({ "is": "part", "most": 2 }),
             json!({ "is": "part", "most": usize::MAX, "within": [[0, 0, 0], [1, 1, 1]] }),
             json!({ "is": "one", "at": 1, "near": 1e30 }),
+            json!({ "is": "chains" }),
         ];
         let mut chance = 0x2545_f491_4f6c_dd1d;
         for (name, good) in files {
@@ -1512,6 +1565,13 @@ pub(super) mod tests {
             .decode(part["colours"].as_str().expect("colours"))
             .expect("base64");
         raw.as_chunks().0.to_vec()
+    }
+
+    pub(crate) fn short(said: &Value) -> Vec<u16> {
+        let raw = STANDARD.decode(said.as_str().expect("numbers"));
+        let raw = raw.expect("base64");
+        let all = raw.as_chunks().0.iter();
+        all.map(|one| u16::from_le_bytes(*one)).collect()
     }
 
     pub(crate) fn whole(said: &Value) -> Vec<u32> {

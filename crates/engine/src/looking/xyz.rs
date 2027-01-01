@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use serde_json::json;
 
 use super::space::{self, Atom, Body, By, Gather, number, spot, words};
-use super::{Is, Look, No, Reader, Shape, is_text, pdb};
+use super::{Is, Look, No, Reader, Shape, is_text, molecule};
 use crate::things::Thing;
 
 pub(super) const READER: Reader = Reader {
@@ -101,7 +101,7 @@ fn are_atoms(thing: &Thing) -> bool {
         element.is_some_and(|own| {
             ELEMENTS
                 .iter()
-                .any(|one| pdb::as_element(one.as_bytes()) == own)
+                .any(|one| molecule::as_element(one.as_bytes()) == own)
         })
     };
     let seen = lines.iter().skip(2).take(many as usize);
@@ -115,13 +115,13 @@ fn atom(line: &[u8]) -> Option<([u8; 2], [f64; 3])> {
     let mut words = words(line).filter(|_| !line.contains(&b','));
     let name = words.next()?;
     let element = match name.first()?.is_ascii_digit() {
-        true => pdb::as_element(element_of(number(name)?)?.as_bytes()),
+        true => molecule::as_element(element_of(number(name)?)?.as_bytes()),
         // `C1` is a C with a number of its own.
         false => {
             let end = name.iter().position(|byte| !byte.is_ascii_alphabetic());
             let word = &name[..end.unwrap_or(name.len())];
             match word.len() {
-                1 | 2 => pdb::as_element(word),
+                1 | 2 => molecule::as_element(word),
                 _ => return None,
             }
         }
@@ -205,7 +205,7 @@ fn atoms(look: &Look<'_>) -> Result<Body, No> {
         let group = elements.group(&name);
         elements.of.push(group);
         gather.body.atoms.push(Atom {
-            name: [element[0], element[1], 0, 0],
+            name: molecule::letters(&element),
             element,
             ..Atom::default()
         });
@@ -224,11 +224,11 @@ fn atoms(look: &Look<'_>) -> Result<Body, No> {
     }
     if body.models.len() < 2 {
         body.models.clear();
-        pdb::bonds(&mut body, 0..many);
+        molecule::bonds(&mut body, 0..many);
     } else {
         for model in body.models.clone() {
             look.go_on()?;
-            pdb::bonds(&mut body, model);
+            molecule::bonds(&mut body, model);
         }
     }
     body.what = "atoms";

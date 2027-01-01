@@ -21,12 +21,15 @@ use crate::complexity::{Amount, Grade};
 use crate::things::Thing;
 
 mod bytes;
+mod chains;
 mod fasta;
 mod fastq;
+mod folds;
 mod json;
 mod letters;
 mod lines;
 mod marks;
+mod molecule;
 mod nifti;
 mod npy;
 mod obj;
