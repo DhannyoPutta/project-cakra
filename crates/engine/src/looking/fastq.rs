@@ -450,10 +450,10 @@ impl All {
             (self.columns.iter())
                 .any(|column| column.signs[signs.clone()].iter().any(|many| *many > 0))
         };
-        // 64 stands for 0, 74 is the surest that newer files of the same machines have, and 104 the
-        // surest of the old ones.
+        // 64 stands for 0 and 104 is the surest of the old ones. Newer files can have only signs up
+        // to 83, which means 50 there. Such a file is a newer one, as nearly all are.
         let of = |sign: u8| usize::from(sign - b'!');
-        match !has(0..of(64)) && has(of(75)..of(105)) && !has(of(105)..SURES) {
+        match !has(0..of(64)) && has(of(84)..of(105)) && !has(of(105)..SURES) {
             true => 64,
             false => b'!',
         }
@@ -781,6 +781,14 @@ mod tests {
             (&json!(64), &json!(40))
         );
         assert_eq!(sum("IIII")["zero"], 33);
+        for newer in ["KKKK", "JKLM", "SSSS"] {
+            assert_eq!(
+                sum(newer)["zero"],
+                33,
+                "{newer} is very sure in newer files"
+            );
+        }
+        assert_eq!(sum("KKKT")["zero"], 64);
         assert_eq!(sum("~~~~")["zero"], 33, "93 is as sure as a machine can be");
     }
 
