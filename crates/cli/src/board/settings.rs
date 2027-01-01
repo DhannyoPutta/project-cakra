@@ -5,9 +5,11 @@
 //! write there. So whoever gets hold of the address of the board still cannot switch the
 //! terminal on or take a limit away.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -16,7 +18,7 @@ use cakrawala_engine::settings::{self, Change};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
-use super::making;
+use super::making::{self, Stop};
 use super::places::replace;
 use super::tabs::Tabs;
 use crate::ask;
@@ -35,6 +37,8 @@ struct Asked {
     place: Option<making::Place>,
     new: Option<making::New>,
     example: Option<making::Example>,
+    /// The number of a `new` that nobody wants any more.
+    cancel: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -67,15 +71,38 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub fn answer(mut input: impl BufRead, tabs: &Arc<Tabs>) {
     let (send, lines) = mpsc::channel::<Vec<u8>>();
     let (done, is_done) = mpsc::channel::<()>();
+    let is_over = Arc::new(AtomicBool::new(false));
+    let over = Arc::clone(&is_over);
     let tabs = Arc::clone(tabs);
     thread::spawn(move || {
         let _done = done;
         // To copy data can take long, and the settings do not wait for it.
         thread::scope(|all| {
+            let mut making = HashMap::<u32, Arc<AtomicBool>>::new();
             for line in lines {
                 let tabs = &tabs;
-                let is_long = is_long(&line);
-                let answer = move || show::say(&said(&line, tabs).to_string());
+                let mut stop = Stop {
+                    is_over: Arc::clone(&over),
+                    ..Stop::default()
+                };
+                let asked = serde_json::from_slice::<Asked>(&line).ok();
+                let is_long = asked.as_ref().is_some_and(|asked| asked.new.is_some());
+                // Whoever holds the other end of it is still at work.
+                making.retain(|_, is_cancelled| Arc::strong_count(is_cancelled) > 1);
+                match &asked {
+                    Some(asked) if is_long => {
+                        making.insert(asked.id, Arc::clone(&stop.is_cancelled));
+                    }
+                    Some(Asked {
+                        cancel: Some(id), ..
+                    }) => {
+                        if let Some(is_cancelled) = making.get(id) {
+                            stop.is_cancelled = Arc::clone(is_cancelled);
+                        }
+                    }
+                    _ => {}
+                }
+                let answer = move || show::say(&said(asked, tabs, &stop).to_string());
                 match is_long {
                     true => drop(all.spawn(answer)),
                     false => answer(),
@@ -96,15 +123,14 @@ pub fn answer(mut input: impl BufRead, tabs: &Arc<Tabs>) {
         }
     }
     drop(send);
+    // A project that is only half there goes away again.
+    is_over.store(true, Ordering::SeqCst);
     let _ = is_done.recv_timeout(PATIENCE);
 }
 
-fn is_long(line: &[u8]) -> bool {
-    serde_json::from_slice::<Asked>(line).is_ok_and(|asked| asked.new.is_some())
-}
-
-fn said(line: &[u8], tabs: &Tabs) -> Value {
-    let Ok(asked) = serde_json::from_slice::<Asked>(line) else {
+/// `stop` belongs to what is asked for, or for `cancel` to what that is about.
+fn said(asked: Option<Asked>, tabs: &Tabs, stop: &Stop) -> Value {
+    let Some(asked) = asked else {
         return json!({ "id": null, "problem": "this is nothing that an app can ask" });
     };
     let (what, answer) = match asked {
@@ -113,6 +139,7 @@ fn said(line: &[u8], tabs: &Tabs) -> Value {
             place: None,
             new: None,
             example: None,
+            cancel: None,
             ..
         } => (
             "settings",
@@ -123,6 +150,7 @@ fn said(line: &[u8], tabs: &Tabs) -> Value {
             place: Some(place),
             new: None,
             example: None,
+            cancel: None,
             ..
         } => ("place", making::place(place)),
         Asked {
@@ -130,15 +158,28 @@ fn said(line: &[u8], tabs: &Tabs) -> Value {
             place: None,
             new: Some(new),
             example: None,
+            cancel: None,
             ..
-        } => ("project", making::new(new, tabs)),
+        } => ("project", making::new(new, tabs, stop)),
         Asked {
             settings: None,
             place: None,
             new: None,
             example: Some(example),
+            cancel: None,
             ..
-        } => ("project", making::example(example, tabs)),
+        } => ("project", making::example(example, tabs, stop)),
+        Asked {
+            settings: None,
+            place: None,
+            new: None,
+            example: None,
+            cancel: Some(id),
+            ..
+        } => {
+            stop.is_cancelled.store(true, Ordering::SeqCst);
+            ("cancelled", Ok(json!(id)))
+        }
         _ => ("", Err("one thing can be asked at a time".to_owned())),
     };
     match answer {

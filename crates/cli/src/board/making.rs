@@ -4,16 +4,17 @@
 //! that started it can write there, so whoever gets hold of the address of the board still
 //! cannot name a folder.
 
-use std::fs;
-use std::io::{self, ErrorKind};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cakrawala_engine::{inside, project, things};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::tabs::Tabs;
-use crate::show::plain;
 
 /// Where new projects go if the user says nothing else, in the home folder.
 const AROUND: &str = "Cakrawala";
@@ -23,6 +24,103 @@ const DATA: &str = "data";
 
 /// So long a name may be. It is also the name of a folder.
 const LONGEST: usize = 80;
+
+/// So much is copied before it looks again whether somebody still wants it.
+const PIECE: u64 = 16 * 1024 * 1024;
+
+/// What the user hears who did not want it any more. The app knows that already and says nothing.
+const CANCELLED: &str = "It was cancelled";
+
+/// Whether somebody still wants a project that is on its way: the user can cancel it, and the app can end.
+#[derive(Debug, Clone, Default)]
+pub struct Stop {
+    pub is_cancelled: Arc<AtomicBool>,
+    pub is_over: Arc<AtomicBool>,
+}
+
+impl Stop {
+    fn check(&self) -> Result<(), String> {
+        let is = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+        match is(&self.is_cancelled) || is(&self.is_over) {
+            true => Err(CANCELLED.to_owned()),
+            false => Ok(()),
+        }
+    }
+}
+
+/// What was made for a project so far. Unless it is finished, all of that goes away again, and nothing
+/// else: to copy much takes a while, and somebody can put a file of their own there meanwhile.
+struct Fresh<'a> {
+    stop: &'a Stop,
+    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+    is_finished: bool,
+}
+
+impl Fresh<'_> {
+    /// Also those around it.
+    fn folder(&mut self, path: &Path) -> Result<(), String> {
+        let missing = |path: &&Path| !path.as_os_str().is_empty() && !path.is_dir();
+        let missing: Vec<_> = path.ancestors().take_while(missing).collect();
+        for path in missing.into_iter().rev() {
+            fs::create_dir(path).map_err(|error| could_not("make", path, &error))?;
+            self.folders.push(path.to_owned());
+        }
+        Ok(())
+    }
+
+    /// A new file, or none if there is one of this name.
+    fn file(&mut self, path: &Path) -> Result<Option<File>, String> {
+        self.folder(path.parent().unwrap_or(path))?;
+        match File::options().write(true).create_new(true).open(path) {
+            Ok(file) => {
+                self.files.push(path.to_owned());
+                Ok(Some(file))
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(None),
+            Err(error) => Err(could_not("write", path, &error)),
+        }
+    }
+
+    fn write(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let taken = || format!("{} is there already", path.display());
+        let mut file = self.file(path)?.ok_or_else(taken)?;
+        file.write_all(bytes)
+            .map_err(|error| could_not("write", path, &error))
+    }
+
+    /// Gives whether it is there now, and not if something else has its name. On some disks, `a` and `A`
+    /// are the same name.
+    fn copy(&mut self, from: &Path, to: &Path) -> Result<bool, String> {
+        let problem = |error: io::Error| could_not("copy", from, &error);
+        let mut source = File::open(from).map_err(problem)?;
+        let Some(mut target) = self.file(to)? else {
+            return Ok(false);
+        };
+        loop {
+            self.stop.check()?;
+            let piece = io::copy(&mut Read::by_ref(&mut source).take(PIECE), &mut target);
+            if piece.map_err(problem)? == 0 {
+                return Ok(true);
+            }
+        }
+    }
+}
+
+impl Drop for Fresh<'_> {
+    fn drop(&mut self) {
+        if self.is_finished {
+            return;
+        }
+        for file in &self.files {
+            let _ = fs::remove_file(file);
+        }
+        // One that is not empty stays.
+        for folder in self.folders.iter().rev() {
+            let _ = fs::remove_dir(folder);
+        }
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,14 +171,21 @@ const EXAMPLES: &[(&str, Files)] = &[
 /// What a new project would be called and where it would be. Makes nothing.
 pub fn place(Place { name, data, around }: Place) -> Result<Value, String> {
     let named = name.filter(|name| !name.trim().is_empty());
-    let of_data = || Some(data?.file_stem()?.to_string_lossy().into_owned());
-    let name = named.or_else(of_data).unwrap_or_default();
+    let name = match (&named, &data) {
+        (Some(name), _) => name.trim().to_owned(),
+        (None, Some(data)) => {
+            let own = name_of(data, data.is_dir());
+            let own = own.replace(char::is_control, " ");
+            own.trim().chars().take(LONGEST).collect()
+        }
+        (None, None) => String::new(),
+    };
     let folder = free_folder(&name, around)?;
-    Ok(json!({ "name": name.trim(), "folder": shown(&folder) }))
+    Ok(json!({ "name": name, "folder": exact(&folder)? }))
 }
 
 /// Makes it and opens it as a tab.
-pub fn new(New { name, folder, data }: New, tabs: &Tabs) -> Result<Value, String> {
+pub fn new(New { name, folder, data }: New, tabs: &Tabs, stop: &Stop) -> Result<Value, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("The project needs a name".to_owned());
@@ -90,26 +195,26 @@ pub fn new(New { name, folder, data }: New, tabs: &Tabs) -> Result<Value, String
             "The name can have up to {LONGEST} letters in one line"
         ));
     }
-    let (step, left_out) = made(&folder, || fill(name, &folder, data.as_deref()))?;
+    let (step, left_out) = made(&folder, stop, |fresh| {
+        fill(name, &folder, data.as_deref(), fresh)
+    })?;
     opened(&folder, name, step, left_out, tabs)
 }
 
 /// Copies an example and opens the copy.
-pub fn example(Example { name, folder }: Example, tabs: &Tabs) -> Result<Value, String> {
+pub fn example(
+    Example { name, folder }: Example,
+    tabs: &Tabs,
+    stop: &Stop,
+) -> Result<Value, String> {
     let (name, files) = EXAMPLES
         .iter()
         .find(|(known, _)| *known == name)
         .ok_or("There is no such example")?;
     let folder = folder.map_or_else(|| free_folder(name, None), Ok)?;
-    made(&folder, || {
-        for (file, bytes) in *files {
-            let path = folder.join(file);
-            let written = path.parent().map_or(Ok(()), fs::create_dir_all);
-            written
-                .and_then(|()| fs::write(&path, bytes))
-                .map_err(|error| could_not("write", &path, &error))?;
-        }
-        Ok(())
+    made(&folder, stop, |fresh| {
+        let mut files = files.iter();
+        files.try_for_each(|(file, bytes)| fresh.write(&folder.join(file), bytes))
     })?;
     opened(&folder, name, None, 0, tabs)
 }
@@ -123,101 +228,107 @@ fn opened(
 ) -> Result<Value, String> {
     let at = tabs.open(folder)?;
     Ok(json!({
-        "at": at, "name": name, "folder": shown(folder), "step": step, "left_out": left_out,
+        "at": at, "name": name, "folder": exact(folder)?, "step": step, "left_out": left_out,
     }))
 }
 
 /// Fills a folder that is not there yet or is empty. If that does not work, everything is as
 /// it was.
-fn made<T>(folder: &Path, fill: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+fn made<T>(
+    folder: &Path,
+    stop: &Stop,
+    fill: impl FnOnce(&mut Fresh) -> Result<T, String>,
+) -> Result<T, String> {
     if !folder.is_absolute() {
         return Err("The folder has to be a complete path".to_owned());
     }
-    let was_there = match fs::read_dir(folder) {
-        Ok(mut entries) => match entries.next() {
-            None => true,
-            Some(_) => {
+    match fs::read_dir(folder) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
                 let folder = folder.display();
                 return Err(format!(
                     "{folder} has something in it already. Choose another folder"
                 ));
             }
-        },
-        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(could_not("use", folder, &error)),
-    };
-    if !was_there {
-        let around = folder.parent().map_or(Ok(()), fs::create_dir_all);
-        // Not one that somebody else makes at this moment: what is in it goes away below.
-        around
-            .and_then(|()| fs::create_dir(folder))
-            .map_err(|error| could_not("make", folder, &error))?;
     }
-    fill().inspect_err(|_| {
-        // All of this was made just now.
-        let _ = match was_there {
-            true => fs::read_dir(folder).map(|entries| {
-                for path in entries.flatten().map(|entry| entry.path()) {
-                    let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
-                }
-            }),
-            false => fs::remove_dir_all(folder),
-        };
-    })
+    let mut fresh = Fresh {
+        stop,
+        files: Vec::new(),
+        folders: Vec::new(),
+        is_finished: false,
+    };
+    fresh.folder(folder)?;
+    let made = fill(&mut fresh)?;
+    fresh.is_finished = true;
+    Ok(made)
 }
 
 /// Gives the step that is the data, and how many files of a folder stayed away.
-fn fill(name: &str, folder: &Path, data: Option<&Path>) -> Result<(Option<String>, u64), String> {
-    let toml = folder.join(FILE);
-    // The file of the project comes last, so a copy that was cut off is no project.
-    let write = |node: Option<(&str, &str)>| {
-        let quoted = |text: &str| toml_edit::Value::from(text).to_string();
+fn fill(
+    name: &str,
+    folder: &Path,
+    data: Option<&Path>,
+    fresh: &mut Fresh,
+) -> Result<(Option<String>, u64), String> {
+    let copied = match data {
+        Some(data) => Some((copy(data, folder, fresh)?, step_of(data))),
+        None => None,
+    };
+    let quoted = |text: &str| toml_edit::Value::from(text).to_string();
+    let text = |step: Option<&str>| {
         let mut text = format!("[project]\nname = {}\nformat = 1\n", quoted(name));
-        if let Some((node, path)) = node {
-            text += &format!("\n[nodes.{node}]\ndata = {}\n", quoted(path));
+        if let (Some(step), Some(((path, _), _))) = (step, &copied) {
+            text += &format!("\n[nodes.{step}]\ndata = {}\n", quoted(path));
         }
-        fs::write(&toml, text).map_err(|error| could_not("write", &toml, &error))?;
-        let first = |problems: Vec<_>| problems.first().map(ToString::to_string);
-        project::load(folder).map_err(|problems| first(problems).unwrap_or_default())
+        text
     };
-    let Some(data) = data else {
-        write(None)?;
-        return Ok((None, 0));
-    };
-    let (path, left_out) = copy(data, folder)?;
-    let step = step_of(data);
-    let other = format!("{step}_{DATA}");
+    // The file of the project comes last, so a copy that was cut off is no project.
+    fresh.stop.check()?;
+    let toml = folder.join(FILE);
+    let step = copied.as_ref().map(|(_, step)| step.clone());
+    fresh.write(&toml, text(step.as_deref()).as_bytes())?;
+    let left_out = copied.as_ref().map_or(0, |((_, left_out), _)| *left_out);
+    if project::load(folder).is_ok() {
+        return Ok((step, left_out));
+    }
     // SQL and Python keep some words for themselves.
-    match write(Some((&step, &path))) {
-        Ok(_) => Ok((Some(step), left_out)),
-        Err(_) => write(Some((&other, &path))).map(|_| (Some(other), left_out)),
+    let step = step.map(|step| format!("{step}_{DATA}"));
+    fs::write(&toml, text(step.as_deref())).map_err(|error| could_not("write", &toml, &error))?;
+    match project::load(folder) {
+        Ok(_) => Ok((step, left_out)),
+        Err(problems) => Err(problems
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default()),
     }
 }
 
 /// Copies it into the project. Gives its path there, and how many files stayed away.
-fn copy(data: &Path, folder: &Path) -> Result<(String, u64), String> {
+fn copy(data: &Path, folder: &Path, fresh: &mut Fresh) -> Result<(String, u64), String> {
     let problem = |error: io::Error| could_not("read", data, &error);
     let found = fs::metadata(data).map_err(problem)?;
     let name = data.file_name().unwrap_or(data.as_os_str());
     let name = name.to_string_lossy();
-    // Some names do not work on every system, and the project should.
-    let name = match inside(&name) {
-        Ok(_) if !name.contains('\u{fffd}') => name.into_owned(),
-        _ => match data.extension().and_then(|ending| ending.to_str()) {
-            Some(ending) => format!("{}.{}", folder_of(&name), folder_of(ending)),
-            None => folder_of(&name),
-        },
+    // Some names do not work on every system or in the file of a project, and this one should.
+    let is_odd = |c: char| "*?[]<>|\"\u{fffd}".contains(c);
+    let ending = data.extension().filter(|_| found.is_file());
+    let name = match (inside(&name), ending) {
+        (Ok(_), _) if !name.contains(is_odd) => name.into_owned(),
+        (_, Some(ending)) => {
+            let ending = folder_of(&ending.to_string_lossy());
+            format!("{}.{ending}", folder_of(&name_of(data, false)))
+        }
+        (_, None) => folder_of(&name),
     };
     let to = folder.join(DATA).join(&name);
-    let put = |from: &Path, to: &Path| {
-        let around = to.parent().map_or(Ok(()), fs::create_dir_all);
-        around
-            .and_then(|()| fs::copy(from, to))
-            .map_err(|error| could_not("copy", from, &error))
-    };
     if found.is_file() {
-        put(data, &to)?;
-        return Ok((format!("{DATA}/{name}"), 0));
+        return match fresh.copy(data, &to)? {
+            true => Ok((format!("{DATA}/{name}"), 0)),
+            false => Err(format!("{} is there already", to.display())),
+        };
     }
     if !found.is_dir() {
         return Err(format!("{} is no file and no folder", data.display()));
@@ -230,15 +341,27 @@ fn copy(data: &Path, folder: &Path) -> Result<(String, u64), String> {
     if things.names.is_empty() {
         return Err(format!("There are no files in {}", data.display()));
     }
+    let mut left_out = things.left_out;
     for name in &things.names {
-        put(&data.join(name), &to.join(name))?;
+        if !fresh.copy(&data.join(name), &to.join(name))? {
+            left_out += 1;
+        }
     }
-    Ok((format!("{DATA}/{name}/"), things.left_out))
+    Ok((format!("{DATA}/{name}/"), left_out))
+}
+
+/// Without its ending. A folder has none: `2027.01 trip` is all of its name.
+fn name_of(data: &Path, is_folder: bool) -> String {
+    let name = match is_folder {
+        true => data.file_name(),
+        false => data.file_stem(),
+    };
+    name.unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// Such as `sales_2027`. How a step can be called is for the project file to check.
 fn step_of(data: &Path) -> String {
-    let stem = data.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = name_of(data, data.is_dir());
     let mut step = String::new();
     for c in stem.chars() {
         match c.is_ascii_alphanumeric() {
@@ -291,8 +414,13 @@ fn folder_of(name: &str) -> String {
     }
 }
 
-fn shown(path: &Path) -> String {
-    plain(&path.display().to_string())
+/// As it is, because it comes back to say where a project goes.
+fn exact(path: &Path) -> Result<&str, String> {
+    let unread = || {
+        let path = path.display();
+        format!("{path} has a name that cannot be read here. Choose another folder")
+    };
+    path.to_str().ok_or_else(unread)
 }
 
 fn could_not(what: &str, path: &Path, error: &io::Error) -> String {
@@ -302,6 +430,37 @@ fn could_not(what: &str, path: &Path, error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Much can happen in a folder while data is copied into it.
+    #[test]
+    fn only_what_it_made_goes_away_again() {
+        let around = tempfile::tempdir().expect("folder");
+        let folder = around.path().join("new/project");
+        let stop = Stop::default();
+        let wrong = made(&folder, &stop, |fresh| {
+            fresh.write(&folder.join("data/ours.csv"), b"a\n1\n")?;
+            fs::write(folder.join("data/of the user.txt"), "keep").expect("write");
+            assert!(fresh.write(&folder.join("data/ours.csv"), b"").is_err());
+            Err::<(), _>("the disk is full".to_owned())
+        });
+        assert_eq!(wrong, Err("the disk is full".to_owned()));
+        let left = fs::read_dir(folder.join("data")).expect("it stays");
+        let left: Vec<_> = left
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(left, ["of the user.txt"]);
+
+        // An empty folder of the user stays, and nothing of ours.
+        let own = around.path().join("own");
+        fs::create_dir(&own).expect("create");
+        let wrong = made(&own, &stop, |fresh| {
+            fresh.write(&own.join("data/a.csv"), b"a\n")?;
+            stop.is_cancelled.store(true, Ordering::SeqCst);
+            fresh.copy(&own.join("data/a.csv"), &own.join("data/b.csv"))
+        });
+        assert_eq!(wrong, Err(CANCELLED.to_owned()));
+        assert_eq!(fs::read_dir(&own).expect("it stays").count(), 0);
+    }
 
     #[test]
     fn names_work_on_every_system() {

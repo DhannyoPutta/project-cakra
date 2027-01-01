@@ -3665,6 +3665,81 @@ fn an_app_makes_a_project_around_a_folder_and_an_empty_one() {
 }
 
 #[test]
+fn an_app_finds_a_name_and_a_folder_for_every_file() {
+    let demo = small();
+    let (_child, mut ask, _) = app(&demo);
+    let around = tempfile::tempdir().expect("folder");
+    let at = |path: &str| around.path().join(path);
+    let long = "a".repeat(120);
+    std::fs::create_dir(at("2027.01 trip")).expect("create");
+    std::fs::write(at("2027.01 trip/a.txt"), "one").expect("write");
+    // The folder comes back as it is, also with signs that do not show.
+    let odd = "資料\u{3000}2027";
+    for (number, (file, name, kept)) in [
+        ("export[1].csv".to_owned(), "export[1]", "data/export-1.csv"),
+        (format!("{long}.csv"), &long[..80], ""),
+        (
+            "2027.01 trip".to_owned(),
+            "2027.01 trip",
+            "data/2027.01 trip/",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if !at(&file).exists() {
+            std::fs::write(at(&file), "day,cups\n1,90\n").expect("write");
+        }
+        let place = json!({ "data": at(&file), "around": at(odd).join(number.to_string()) });
+        let place = &ask(json!({ "id": 1, "place": place }))["place"];
+        assert_eq!(place["name"], name);
+        let folder = place["folder"].as_str().expect("a folder");
+        assert!(folder.contains(odd), "{folder}");
+        let new = json!({ "name": name, "folder": folder, "data": at(&file) });
+        let made = ask(json!({ "id": 2, "new": new }));
+        assert_eq!(made["project"]["folder"], folder, "{made}");
+        let text = std::fs::read_to_string(Path::new(folder).join("cakrawala.toml"));
+        assert!(text.expect("the project").contains(kept));
+    }
+    assert_eq!(std::fs::read_dir(around.path()).expect("list").count(), 4);
+}
+
+/// Nobody wants it any more, or the app is gone, while its data is copied.
+#[test]
+fn a_project_that_is_cancelled_leaves_nothing_behind() {
+    let demo = small();
+    let around = tempfile::tempdir().expect("folder");
+    let at = |path: &str| around.path().join(path);
+    std::fs::create_dir(at("many")).expect("create");
+    for number in 0..4000 {
+        std::fs::write(at("many").join(format!("{number}.txt")), "one").expect("write");
+    }
+    let folder = demo.folder.path().to_str().expect("text").to_owned();
+    let new = json!({ "id": 5, "new": { "name": "a", "folder": at("made"), "data": at("many") } });
+    for cancel in [
+        format!("{}\n", json!({ "id": 6, "cancel": 5 })),
+        String::new(),
+    ] {
+        let mut command = command(&demo, &["board", "--launcher", &folder], false);
+        let mut child = command.stdin(Stdio::piped()).spawn().expect("start");
+        let mut input = child.stdin.take().expect("input");
+        write!(input, "{new}\n{cancel}").expect("ask");
+        let mut said = std::io::BufReader::new(child.stdout.take().expect("output")).lines();
+        let mut next = || said.next().expect("a line").expect("text");
+        next();
+        if !cancel.is_empty() {
+            let mut answers = [next(), next()];
+            answers.sort();
+            assert!(answers[0].contains("\"cancelled\":5"), "{answers:?}");
+            assert!(answers[1].contains("It was cancelled"), "{answers:?}");
+        }
+        drop(input);
+        child.wait().expect("it ends");
+        assert!(!at("made").exists());
+    }
+}
+
+#[test]
 fn an_app_opens_a_copy_of_an_example() {
     let demo = small();
     let (_child, mut ask, _) = app(&demo);

@@ -63,10 +63,11 @@ They come on the input too, because only the launcher may name a folder. One lin
 | Line | What it does |
 |---|---|
 | `place` | Says what a project would be called and where it would be, and makes nothing. Takes a `name`, `data`, or both, and as `around` the folder that it should go into, else that is `Cakrawala` in the home folder. The folder of the project is not there yet. |
-| `new` | Makes the project and opens it as a tab. `data` is a file or a folder, and is copied. Without it the project is empty. `step` is the name of that data, and `left_out` says how many files of a folder stayed away: hidden ones, links, and names that not every system knows. |
+| `new` | Makes the project and opens it as a tab. `data` is a file or a folder, and is copied. Without it the project is empty. `step` is the name of that data, and `left_out` says how many files of a folder stayed away: hidden ones, links, and names that do not work on every system. |
 | `example` | `{name, folder?}` opens a copy of `cafe`, `restock` or `taxi`. |
+| `cancel` | The `id` of a `new` that nobody wants any more. That one then answers with a problem, if it was not done already. |
 
-A folder has to be a complete path, and not be there yet or be empty. If something goes wrong, nothing stays behind. To copy much data takes a while, and other lines are answered in the meantime, so go by the `id`.
+A folder has to be a complete path, and not be there yet or be empty. If something goes wrong, or the launcher ends meanwhile, nothing stays behind. To copy much data takes a while, and other lines are answered in the meantime, so go by the `id`.
 
 ## Ask it
 
