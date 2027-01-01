@@ -379,7 +379,7 @@ fn rows(
     row: u64,
 ) -> Result<bool, Gone> {
     let (mut place, mut colour) = ([f64::NAN; 3], [f64::NAN; 3]);
-    let mut is_share = false;
+    let mut is_byte = false;
     numbers.begin()?;
     for own in &element.properties {
         if let Some(many) = own.many {
@@ -392,7 +392,8 @@ fn rows(
             For::Place(way) => place[way] = value,
             For::Colour(way) => {
                 colour[way] = value;
-                is_share = matches!(own.kind, Kind::F32 | Kind::F64);
+                is_byte = own.kind == Kind::U8;
+                gather.hues.may_be_shares = matches!(own.kind, Kind::F32 | Kind::F64);
             }
             For::Corners | For::Nothing => {}
         }
@@ -409,8 +410,11 @@ fn rows(
         return Ok(true);
     }
     let has_colour = colour.iter().all(|one| one.is_finite());
-    let colour = has_colour.then(|| space::colour(colour, is_share));
-    Ok(gather.add(place, colour).is_some())
+    let own = match is_byte {
+        true => gather.add(place, has_colour.then(|| colour.map(|one| one as u8))),
+        false => gather.add_hue(place, has_colour.then_some(colour)),
+    };
+    Ok(own.is_some())
 }
 
 /// A face with more than three corners becomes several with three, around its first one.
@@ -687,6 +691,27 @@ mod tests {
         assert_eq!(
             (&sum["trouble"]["has_no_faces"], &sum["high"]),
             (&json!(true), &json!([9.0, 9.0, 0.0]))
+        );
+    }
+
+    #[test]
+    fn colours_go_as_far_as_the_file_lets_them() {
+        let colours = |kind: &str, rows: [&str; 2]| {
+            let [one, two] = rows;
+            let file = format!(
+                "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\n\
+                property {kind} red\nproperty {kind} green\nproperty {kind} blue\nend_header\n0 0 0 {one}\n1 0 0 {two}\n"
+            );
+            space::tests::colours(&part(file.as_bytes()))
+        };
+        let wanted = [[255, 128, 0], [0, 0, 1]];
+        assert_eq!(colours("uchar", ["255 128 0", "0 0 1"]), wanted);
+        assert_eq!(colours("float", ["255 128 0", "0 0 1"]), wanted);
+        assert_eq!(colours("ushort", ["65535 32896 0", "0 0 257"]), wanted);
+        assert_eq!(colours("ushort", ["255 128 0", "0 0 1"]), wanted);
+        assert_eq!(
+            colours("float", ["1 0.5 0", "0 0 1"]),
+            [[255, 128, 0], [0, 0, 255]]
         );
     }
 }

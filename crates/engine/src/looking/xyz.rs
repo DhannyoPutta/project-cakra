@@ -17,7 +17,7 @@ pub(super) const READER: Reader = Reader {
     is: |thing| {
         let is_named = matches!(
             &thing.ending[..],
-            "xyz" | "pts" | "asc" | "xyzrgb" | "extxyz"
+            "xyz" | "pts" | "asc" | "xyzrgb" | "xyzn" | "extxyz"
         );
         match way_of(thing) {
             Some(Way::Atoms) => {
@@ -215,17 +215,28 @@ fn points(look: &Look<'_>, before: u64) -> Result<Body, No> {
         may_thin: true,
         ..Gather::default()
     };
+    gather.hues.may_be_shares = true;
     space::lines(look, &mut |count, line| {
         if count <= before || line.trim_ascii().is_empty() {
             return Ok(true);
         }
         let mut own = words(line);
         match spot(&mut own) {
-            Some(at) => _ = gather.add(at, colour_in(own)),
+            Some(at) => _ = gather.add_hue(at, colour_in(own)),
             None => gather.body.trouble.lose(count),
         }
         Ok(true)
     })?;
+    // The same three numbers can be a colour, where the surface looks, or anything measured.
+    let hues = &gather.hues;
+    let is_look = match &look.thing.ending[..] {
+        "xyzrgb" => false,
+        "xyzn" => true,
+        _ => !hues.is_no_look,
+    };
+    if is_look || hues.is_measured || hues.goes_beyond(255.0) {
+        gather.hues = space::Hues::default();
+    }
     let mut body = gather.done();
     if body.points.is_empty() {
         return Err(look.wrong("has no places in it"));
@@ -234,22 +245,18 @@ fn points(look: &Look<'_>, before: u64) -> Result<Body, No> {
     Ok(body)
 }
 
-/// Three whole numbers up to 255 at the end, with how bright the point is before them or not.
-fn colour_in<'a>(words: impl Iterator<Item = &'a [u8]>) -> Option<[u8; 3]> {
+/// Three numbers at the end, with how bright the point is before them or not.
+fn colour_in<'a>(words: impl Iterator<Item = &'a [u8]>) -> Option<[f64; 3]> {
     let (mut all, mut many) = ([0.0; 4], 0);
     for word in words {
         *all.get_mut(many)? = number(word)?;
         many += 1;
     }
-    let own = match many {
-        3 => [all[0], all[1], all[2]],
-        4 => [all[1], all[2], all[3]],
-        _ => return None,
-    };
-    let is_colour = own
-        .iter()
-        .all(|one| (0.0..=255.0).contains(one) && one.fract() == 0.0);
-    is_colour.then(|| space::colour(own, false))
+    match many {
+        3 => Some([all[0], all[1], all[2]]),
+        4 => Some([all[1], all[2], all[3]]),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -384,5 +391,37 @@ mod tests {
         assert_eq!(seen("a.txt", file.as_bytes())["kind"], "xyz");
         let sum = ask("a.xyz", file.as_bytes(), json!({ "is": "sum" })).expect("a sum");
         assert_eq!((&sum["what"], &sum["points"]), (&json!("atoms"), &json!(3)));
+    }
+
+    #[test]
+    fn colours_have_one_scale_in_all_of_the_file() {
+        let of = |name: &str, file: &str| {
+            let part = json!({ "is": "part", "most": 10 });
+            space::tests::colours(&ask(name, file.as_bytes(), part).expect("a part"))
+        };
+        let shares = "0 0 0 1 1 1\n1 0 0 1.0 0.0 0.0\n2 0 0 0.5 0.25 0.75\n";
+        assert_eq!(
+            of("a.xyzrgb", shares),
+            [[255, 255, 255], [255, 0, 0], [128, 64, 191]]
+        );
+        let bytes = "0 0 0 1 1 1\n1 0 0 1 0 0\n2 0 0 128 64 191\n";
+        assert_eq!(of("a.xyz", bytes), [[1, 1, 1], [1, 0, 0], [128, 64, 191]]);
+        // The same numbers can say where a surface looks, and then each is as long as 1.
+        let looks = "0 0 0 0 0 1\n1 0 0 0.6 0 0.8\n";
+        assert_eq!(of("a.xyz", looks), [[0; 3]; 0]);
+        assert_eq!(
+            of("a.xyzrgb", looks),
+            [[0, 0, 255], [153, 0, 204]],
+            "its name says it"
+        );
+        assert_eq!(
+            of("a.xyz", "0 0 0 0.5 0.5 0.1\n1 0 0 -0.6 0 0.8\n"),
+            [[0; 3]; 0]
+        );
+        assert_eq!(
+            of("a.xyz", "0 0 0 120.5 99.1 7\n1 0 0 3 4 5\n"),
+            [[0; 3]; 0],
+            "measures"
+        );
     }
 }

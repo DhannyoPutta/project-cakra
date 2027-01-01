@@ -388,15 +388,6 @@ pub(super) fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
     line.split(is_between).filter(|word| !word.is_empty())
 }
 
-/// Colours are written as 0 to 255, or as 0 to 1.
-pub(super) fn colour(parts: [f64; 3], is_share: bool) -> [u8; 3] {
-    parts.map(|part| {
-        (if is_share { part * 255.0 } else { part })
-            .round()
-            .clamp(0.0, 255.0) as u8
-    })
-}
-
 /// Space cut into boxes, two million in each direction. The number of a box has the boxes of the
 /// next larger size in front, so neighbours have numbers close to each other.
 struct Boxes {
