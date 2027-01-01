@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -833,12 +834,8 @@ impl All {
         let one = self.one(look, of)?;
         let runs = &self.runs[one.runs.clone()];
         look.may_read(runs.iter().map(|run| run.bytes).sum())?;
-        // One of them is kept for each file.
-        let known = look.kept("sam differs", Differs::size, || self.find_differs(look, of))?;
-        let known = match known.of == of {
-            true => known,
-            false => std::sync::Arc::new(self.find_differs(look, of)?),
-        };
+        let known = look.kept("sam differs", |_| MOST_KNOWN, || Ok(Known::default()))?;
+        let known = known.of(of, || self.find_differs(look, of))?;
         Ok(json!({ "places": known.places, "has_more": known.has_more }))
     }
 
@@ -884,6 +881,7 @@ impl All {
             from = open.end();
             open.tell_before(from, &mut found);
         }
+        found.places.shrink_to_fit();
         Ok(found)
     }
 }
@@ -1038,8 +1036,36 @@ impl Sheet {
 }
 
 impl Differs {
-    fn size(&self) -> usize {
-        self.places.len() * 12 + 64
+    fn bytes(&self) -> usize {
+        self.places.capacity() * size_of::<(u32, u32, u32)>() + 64
+    }
+}
+
+/// The ones of the sequences that somebody asked for. The one that was asked for last is the last.
+#[derive(Default)]
+struct Known(Mutex<Vec<Arc<Differs>>>);
+
+/// All of them together take so much memory.
+const MOST_KNOWN: usize = 8 * 1024 * 1024;
+
+impl Known {
+    fn of(&self, of: u32, make: impl FnOnce() -> Result<Differs, No>) -> Result<Arc<Differs>, No> {
+        let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = {
+            let mut all = all();
+            let at = all.iter().position(|one| one.of == of);
+            at.map(|at| all.remove(at))
+        };
+        // Nobody has to wait for it who asks for another one.
+        let one = known.map_or_else(|| make().map(Arc::new), Ok)?;
+        let mut all = all();
+        all.retain(|other| other.of != of);
+        all.push(one.clone());
+        let mut bytes: usize = all.iter().map(|one| one.bytes()).sum();
+        while bytes > MOST_KNOWN {
+            bytes -= all.remove(0).bytes();
+        }
+        Ok(one)
     }
 }
 
@@ -1733,6 +1759,33 @@ mod tests {
     fn differs_of(content: &str, of: u32) -> Result<Value, No> {
         let differs = json!({ "is": "differs", "of": of });
         ask("a", content.as_bytes(), differs).map(|got| got["places"].clone())
+    }
+
+    #[test]
+    fn what_differs_is_kept_for_each_sequence() {
+        let known = Known::default();
+        let made = |of: u32, many: usize| {
+            known.of(of, || {
+                Ok(Differs {
+                    of,
+                    places: vec![(of, 2, 2); many],
+                    has_more: false,
+                })
+            })
+        };
+        let not_again = |of: u32| known.of(of, || Err(No::Wrong("asked again".to_owned())));
+        for of in 0..3 {
+            made(of, 5).expect("places");
+        }
+        for of in [0, 2, 1, 0] {
+            assert_eq!(not_again(of).expect("it is known").places[0].0, of);
+        }
+        // The ones that were asked for longest ago go first.
+        for of in 3..=3 + (MOST_KNOWN / (MOST_DIFFER * 12)) as u32 {
+            made(of, MOST_DIFFER).expect("places");
+        }
+        assert!(not_again(2).is_err());
+        assert!(not_again(4).is_ok());
     }
 
     #[test]
