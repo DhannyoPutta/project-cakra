@@ -48,9 +48,16 @@ class BytesLens extends Lens {
   @override
   String get words => sizeWords(thing.about.bytes);
 
+  /// What kind of file it is, if that is known, and what to do about it.
+  String get _says {
+    final named = thing.about.more['named'] as Json?;
+    return named == null ? 'Nothing here knows this kind of file. These are its bytes, and the letters that they could be.'
+        : 'This file is ${named['is']}, which does not open here yet. ${named['then']}. These are its bytes.';
+  }
+
   @override
   Widget stage(BuildContext context) => Scrolled(isText: true, about: 'The bytes of ${thing.called}', slivers: [
-    SliverToBoxAdapter(child: trouble != null ? Note(sentence(large(trouble!))) : bytes.isEmpty ? const Note('There is nothing in this file.') : const Note('Nothing here knows this kind of file. These are its bytes, and the letters that they could be.')),
+    SliverToBoxAdapter(child: trouble != null ? Note(sentence(large(trouble!))) : bytes.isEmpty ? const Note('There is nothing in this file.') : Note(_says)),
     SliverList.builder(itemCount: (bytes.length / perRow).ceil(), itemBuilder: (context, row) => _Row(from + row * perRow, bytes.sublist(row * perRow, min(bytes.length, (row + 1) * perRow)))),
   ]);
 

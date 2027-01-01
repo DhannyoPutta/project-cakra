@@ -226,7 +226,7 @@ void main() {
       _ when path.contains('/things') => {'names': ['sales'], 'bytes': [3], 'left_out': 0, 'is_alone': true},
       _ when body != null => {'from': 0, 'base64': 'YWJj'},
       _ when path.contains('/thing') && !board.core.looked.last.contains('read_as=bytes') => throw const Refusal('trouble', '`sales` has a header that nothing here understands'),
-      _ when path.contains('/thing') => {'kind': 'bytes', 'words': 'bytes', 'shape': 'bytes', 'why': 'you chose it', 'bytes': 3, 'can': <Object>[], 'about': <String, Object>{}},
+      _ when path.contains('/thing') => {'kind': 'bytes', 'words': 'bytes', 'shape': 'bytes', 'why': 'you chose it', 'bytes': 3, 'can': <Object>[], 'about': {'named': {'is': 'packed with gzip', 'then': 'A step can unpack it'}}},
       _ => null,
     };
     await board.open(withPhotos());
@@ -236,6 +236,7 @@ void main() {
     await tester.hitWords('Show its bytes');
     expect(allWords(tester), isNot(contains('nothing here understands')));
     expect(allWords(tester), contains('abc'));
+    expect(allWords(tester), contains('This file is packed with gzip, which does not open here yet. A step can unpack it. These are its bytes.'));
     await board.close();
   });
 }
