@@ -78,6 +78,8 @@ pub(super) struct Trouble {
     pub has_no_faces: bool,
     /// So many atoms stand in a second place too, and only the first one shows.
     pub again: u64,
+    /// So many bytes come behind the last thing that the file says it has, and belong to nothing.
+    pub behind: u64,
 }
 
 impl Trouble {

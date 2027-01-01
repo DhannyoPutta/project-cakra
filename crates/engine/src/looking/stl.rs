@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::json;
 
 use super::space::{self, Body, By, Gather, MOST_FACES, Spot, spot, words};
-use super::{Is, Look, No, Reader, Shape, is_text};
+use super::{Is, Look, No, Reader, Shape};
 use crate::things::Thing;
 
 pub(super) const READER: Reader = Reader {
@@ -51,12 +51,32 @@ fn way_of(thing: &Thing) -> Option<Way> {
     if let Some(Way::Plain { is_exact: true, .. }) = plain {
         return plain;
     }
-    let has = |word: &[u8]| thing.start.windows(word.len()).any(|one| one == word);
-    let is_solid = thing.start.trim_ascii_start().starts_with(b"solid");
-    match is_solid && is_text(thing) && (has(b"facet") || has(b"endsolid")) {
-        true => Some(Way::Text),
-        false => plain,
+    let begins = |line: &[u8], with: &[&[u8]]| {
+        let mut own = words(line);
+        let mut is_next =
+            |word: &&[u8]| own.next().is_some_and(|one| one.eq_ignore_ascii_case(word));
+        with.iter().all(&mut is_next)
+    };
+    // Its name can have letters of any kind, but a text never has this byte.
+    let is_text = !thing.start.contains(&0);
+    let is_solid = begins(&thing.start, &[b"solid"]);
+    let mut lines = thing.start.split(|byte| *byte == b'\n');
+    let has_faces =
+        lines.any(|line| begins(line, &[b"facet", b"normal"]) || begins(line, &[b"endsolid"]));
+    match (is_text, is_solid && has_faces) {
+        (true, true) => Some(Way::Text),
+        (true, false) => None,
+        (false, _) => plain,
     }
+}
+
+/// The name of a thing. Before there was UTF-8, each byte was a letter.
+fn name_in(bytes: &[u8]) -> String {
+    let name = match std::str::from_utf8(bytes) {
+        Ok(name) => name.to_owned(),
+        Err(_) => bytes.iter().map(|byte| char::from(*byte)).collect(),
+    };
+    name.trim().chars().take(80).collect()
 }
 
 /// Tells each face with its three corners, its row, and the name of the thing it belongs to.
@@ -66,7 +86,7 @@ type Tell<'a> = &'a mut dyn FnMut([Spot; 3], u64, &str) -> Result<bool, No>;
 fn faces(look: &Look<'_>, way: &Way, tell: Tell<'_>) -> Result<Lost, No> {
     match way {
         Way::Text => text(look, tell),
-        Way::Plain { .. } => plain(look, tell),
+        Way::Plain { promised, .. } => plain(look, *promised, tell),
     }
 }
 
@@ -74,7 +94,9 @@ fn faces(look: &Look<'_>, way: &Way, tell: Tell<'_>) -> Result<Lost, No> {
 #[derive(Default)]
 struct Lost(u64, Option<u64>);
 
-fn plain(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
+fn plain(look: &Look<'_>, promised: u64, tell: Tell<'_>) -> Result<Lost, No> {
+    // Some programs never write how many there are. Then all of the file is faces.
+    let most = if promised == 0 { u64::MAX } else { promised };
     let mut lost = Lost::default();
     let mut open: Vec<u8> = Vec::new();
     let mut row = 0;
@@ -82,6 +104,9 @@ fn plain(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
         open.extend(piece);
         let all = open.len() / FACE as usize * FACE as usize;
         for face in open[..all].as_chunks::<{ FACE as usize }>().0 {
+            if row == most {
+                return Ok(false);
+            }
             row += 1;
             let numbers = face[12..48].as_chunks::<4>().0;
             let corner = |at: usize| {
@@ -107,14 +132,14 @@ fn text(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
     space::lines(look, &mut |count, line| {
         let line = line.trim_ascii();
         let mut own = words(line);
-        match own.next() {
+        let first = own.next().map(<[u8]>::to_ascii_lowercase);
+        match first.as_deref() {
             Some(b"vertex") => match spot(&mut own) {
                 Some(at) => corners.push(at),
                 None => is_odd = true,
             },
             Some(b"solid") => {
-                let words = String::from_utf8_lossy(line.get(5..).unwrap_or_default());
-                name = words.trim().chars().take(80).collect();
+                name = name_in(line.get(5..).unwrap_or_default());
             }
             Some(b"endfacet") => {
                 let is_lost = is_odd || corners.len() != 3;
@@ -136,7 +161,7 @@ fn text(look: &Look<'_>, tell: Tell<'_>) -> Result<Lost, No> {
 }
 
 fn body(look: &Look<'_>) -> Result<Body, No> {
-    let way = way_of(look.thing).ok_or_else(|| look.wrong("is too short for an STL file"))?;
+    let way = way_of(look.thing).ok_or_else(|| look.wrong("is no STL file"))?;
     // As many as there can be, whatever the file says. As text, a face needs more bytes.
     let least = if matches!(way, Way::Text) { 120 } else { FACE };
     let is_many = look.thing.bytes / least > MOST_FACES as u64;
@@ -194,14 +219,14 @@ fn body(look: &Look<'_>) -> Result<Body, No> {
     body.is_coarse = is_many;
     body.all_faces = all;
     (body.trouble.lost, body.trouble.first) = (lost, first);
-    if let Way::Plain {
-        promised,
-        is_exact: false,
-    } = way
-        && promised > all + lost
+    if let Way::Plain { promised, .. } = way
         && !body.trouble.is_cut
     {
-        body.trouble.promised = Some(promised);
+        body.trouble.promised = Some(promised).filter(|promised| *promised > all + lost);
+        let read = HEAD + FACE * (all + lost);
+        if promised > 0 && body.trouble.promised.is_none() {
+            body.trouble.behind = look.thing.bytes.saturating_sub(read);
+        }
     }
     let name = parts.groups.first().filter(|_| parts.groups.len() == 1);
     body.title = name.filter(|name| !name.is_empty()).cloned();
@@ -421,5 +446,53 @@ pub(super) mod tests {
             let wanted = 10.0 * 4.0 / 120.0 + end;
             assert!((much - wanted).abs() < 1e-3, "{at}: {much}");
         }
+    }
+
+    #[test]
+    fn a_text_file_can_be_in_capitals_and_its_name_in_any_letters() {
+        let block = text("a block", &block([2.0, 3.0, 4.0]));
+        let said = sum(block.as_bytes());
+        let capitals = block
+            .to_uppercase()
+            .replace("SOLID A BLOCK", "SOLID a block");
+        assert_eq!(seen("a", capitals.as_bytes())["kind"], "stl");
+        assert_eq!(sum(capitals.as_bytes()), said);
+        // `Grüße`, as Windows wrote it before there was UTF-8.
+        let (before, behind) = block.split_at("solid ".len());
+        let old = [before.as_bytes(), b"Gr\xfc\xdfe of ", behind.as_bytes()].concat();
+        assert_eq!(seen("a", &old)["kind"], "stl");
+        let old = sum(&old);
+        assert_eq!(
+            (&old["title"], &old["shape"]),
+            (&json!("Grüße of a block"), &said["shape"])
+        );
+    }
+
+    #[test]
+    fn a_text_about_something_solid_is_no_shape() {
+        let advice = "solid advice for a better life\nLook at every facet of a problem, and once more, and then again.\n";
+        for name in ["advice.txt", "advice.stl"] {
+            assert_eq!(seen(name, advice.as_bytes())["kind"], "lines", "{name}");
+        }
+    }
+
+    #[test]
+    fn what_comes_behind_the_last_face_is_no_face() {
+        let mut file = plain(&block([1.0, 1.0, 1.0]), "");
+        let whole = sum(&file);
+        file.extend((0..30u8).flat_map(|one| (100.0 + f32::from(one)).to_le_bytes()));
+        let said = sum(&file);
+        assert_eq!(
+            (&said["faces"], &said["high"], &said["shape"]),
+            (&whole["faces"], &whole["high"], &whole["shape"])
+        );
+        assert_eq!(
+            (&said["trouble"]["behind"], &whole["trouble"]["behind"]),
+            (&json!(120), &json!(0))
+        );
+        // Some programs never write how many there are.
+        file[80..84].copy_from_slice(&[0; 4]);
+        file.truncate(84 + 12 * 50);
+        assert_eq!(sum(&file)["faces"], 12);
     }
 }
