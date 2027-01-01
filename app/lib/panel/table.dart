@@ -23,9 +23,13 @@ import 'sifter.dart';
 import 'sifting.dart';
 
 class ResultTable extends StatefulWidget {
-  const ResultTable({super.key, required this.step, required this.result});
+  const ResultTable({super.key, required this.step, required this.result, this.onSifter});
   final Seen step;
   final String result;
+
+  /// Gives the order and the filters to whoever shows something about the table beside it, and
+  /// nothing when they are gone.
+  final ValueChanged<Sifter?>? onSifter;
 
   @override
   State<ResultTable> createState() => _ResultTableState();
@@ -52,6 +56,7 @@ class _ResultTableState extends State<ResultTable> {
     _sifter?.dispose();
     _open = null;
     _sifter = Sifter(_server!, widget.step, widget.result)..addListener(_onNews);
+    widget.onSifter?.call(_sifter);
   }
 
   @override
@@ -62,6 +67,7 @@ class _ResultTableState extends State<ResultTable> {
 
   @override
   void dispose() {
+    widget.onSifter?.call(null);
     _sifter?.dispose();
     for (final node in _signs.values) {
       node.dispose();

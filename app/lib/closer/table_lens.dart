@@ -13,7 +13,8 @@ import '../core/things.dart';
 import '../look/theme.dart';
 import '../look/wear.dart';
 import '../panel/kinds.dart' show kindOf;
-import '../panel/sift.dart' show HeavyRead;
+import '../panel/sift.dart';
+import '../panel/sifter.dart';
 import '../parts/chart/words.dart' show numberWords, percentWords;
 import '../parts/scrolled.dart';
 import '../state.dart' show inGroups, large, listOf, sentence;
@@ -23,7 +24,7 @@ import 'lens.dart';
 /// Gives the widget for the table of a step, which needs more of the board than a lens has.
 class TableHere extends InheritedWidget {
   const TableHere({super.key, required this.table, required super.child});
-  final Widget Function(String step, String result) table;
+  final Widget Function(String step, String result, ValueChanged<Sifter?> onSifter) table;
 
   @override
   bool updateShouldNotify(TableHere old) => true;
@@ -102,6 +103,26 @@ class TableLens extends Lens {
     unawaited(_load(knows: true));
   }
 
+  /// The order and the filters of the table on the stage, while it is there.
+  Sifter? _sifter;
+  void _takeSifter(Sifter? next) {
+    _sifter?.removeListener(tell);
+    _sifter = next?..addListener(tell);
+  }
+
+  /// The core says no more of a value.
+  static const _longest = 100;
+
+  bool _isOnly(Column one, String value) => _sifter?.sift.filters.where((it) => it.column == one.name).firstOrNull?.among?.singleOrNull == value;
+
+  /// Shows only the rows with this value, or all of them again.
+  void showOnly(Column one, String value) {
+    final sifter = _sifter;
+    if (sifter == null) return;
+    final next = Filter(one.name, one.type, among: _isOnly(one, value) ? null : [value]);
+    sifter.change(sifter.sift.copy(filters: withFilter(sifter.sift.filters, next)));
+  }
+
   void pick(Column next) {
     column = next.name == column?.name ? null : next;
     tell();
@@ -111,7 +132,7 @@ class TableLens extends Lens {
   String get words => '';
 
   @override
-  Widget stage(BuildContext context) => context.dependOnInheritedWidgetOfExactType<TableHere>()!.table(step, result);
+  Widget stage(BuildContext context) => context.dependOnInheritedWidgetOfExactType<TableHere>()!.table(step, result, _takeSifter);
 
   @override
   Widget groups(BuildContext context) => sideOf(about: 'What is in it', [
@@ -191,7 +212,10 @@ class TableLens extends Lens {
       ]),
       if (one.isFew) ...[
         const SideTitle('Most frequent'),
-        for (final value in one.values) SideRow(value.text.isEmpty ? '(empty)' : value.text, many: inGroups(value.count), share: value.count / all, onPress: null),
+        for (final value in one.values) SideRow(
+          value.text.isEmpty ? '(empty)' : value.text, many: inGroups(value.count), share: value.count / all, isOn: _isOnly(one, value.text),
+          onPress: value.text.length < _longest && wayOf(one.type) == 'values' ? () => showOnly(one, value.text) : null,
+        ),
         if (one.different! > one.values.length) Note('${inGroups(one.different! - one.values.length)} others.'),
       ],
     ]);

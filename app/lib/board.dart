@@ -34,6 +34,7 @@ import 'panel/arranging.dart';
 import 'panel/room.dart';
 import 'panel/seen.dart';
 import 'panel/setup.dart' show codeFor, nameFor;
+import 'panel/sifter.dart' show Sifter;
 import 'panel/step_panel.dart';
 import 'panel/table.dart' show ResultTable;
 import 'parts/button.dart';
@@ -229,9 +230,9 @@ class _BoardState extends State<Board> {
     ]),
   );
 
-  Widget _table(String name, String result) {
+  Widget _table(String name, String result, ValueChanged<Sifter?> onSifter) {
     final step = desk.cards.byName[name];
-    return step == null ? const SizedBox() : Scrolled(padding: EdgeInsets.zero, slivers: [SliverToBoxAdapter(child: ResultTable(step: _seenOf(step), result: result))]);
+    return step == null ? const SizedBox() : Scrolled(padding: EdgeInsets.zero, slivers: [SliverToBoxAdapter(child: ResultTable(step: _seenOf(step), result: result, onSifter: onSifter))]);
   }
 
   /// L looks closer at the step that is chosen.

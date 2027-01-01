@@ -84,7 +84,7 @@ Charts with a fixed form, such as networks, trees of a model or flows of money, 
 
 | Shape | First version | Not yet |
 |---|---|---|
-| **Table** | every table, with the spread and the gaps of each column. One that names files also shows as these files | a click on a value as a filter |
+| **Table** | every table, with the spread and the gaps of each column, and a click on a frequent value to see only its rows. One that names files also shows as these files | a click on a bar as a filter |
 | **Wall** | folders with pictures, in groups, with the mistakes of a model first | pages, frames and small shapes as tiles, picking several |
 | **Strip** | WAV, EDF and EDF+, NPY with one direction or a few channels, pitches over time | playing it, MP3 and FLAC, strips out of tables |
 | **Letters** | FASTA, also aligned, FASTQ, SAM, VCF, GFF, GTF and BED. Files of other steps lie on the same sequence | BAM and CRAM, `.gz` |

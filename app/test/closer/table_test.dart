@@ -66,4 +66,19 @@ void main() {
     expect(lens.rows, 1096);
     await board.close();
   });
+
+  testWidgets('a click on a frequent value shows only the rows with it, and the next one all of them', (tester) async {
+    final (board, lens) = await _open(tester);
+    lens.pick(lens.columns[1]);
+    await settle(tester);
+    await tester.hitWords('latte');
+    Object? filters() => ((board.core.sent.last.$2 as Json)['sift'] as Json?)?['filters'];
+    expect(filters(), [{'column': 'drink', 'among': ['latte']}]);
+    await tester.hitWords('tea');
+    expect(filters(), [{'column': 'drink', 'among': ['tea']}]);
+    final many = board.core.looked.length;
+    await tester.hitWords('tea');
+    expect(board.core.looked.length, greaterThan(many));
+    await board.close();
+  });
 }
