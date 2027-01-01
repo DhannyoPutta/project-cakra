@@ -319,6 +319,34 @@ fn kind_of(reference: &[u8], other: &[u8]) -> &'static [u8] {
     kind
 }
 
+/// The values in the last column of GFF and GTF, each with its name. In GTF, a value in quotes can
+/// have the sign in it that is between them.
+fn values_in(column: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = Some(column);
+    std::iter::from_fn(move || {
+        let now = rest?;
+        let ends = |from: usize, sign: u8| {
+            let at = now[from..].iter().position(|byte| *byte == sign);
+            at.map(|at| from + at)
+        };
+        let mut end = ends(0, b';');
+        let quote = ends(0, b'"').filter(|at| end.is_some_and(|end| *at < end));
+        if let Some(quote) = quote
+            && now[..quote].ends_with(b" ")
+            && !now[..quote].contains(&b'=')
+            && let Some(closed) = ends(quote + 1, b'"')
+            && now[closed + 1..]
+                .trim_ascii_start()
+                .first()
+                .is_none_or(|next| *next == b';')
+        {
+            end = ends(closed, b';');
+        }
+        rest = end.map(|end| &now[end + 1..]);
+        Some(now[..end.unwrap_or(now.len())].trim_ascii())
+    })
+}
+
 /// What the last column of GFF and GTF says about names.
 #[derive(Default)]
 struct Said {
@@ -331,8 +359,7 @@ impl Said {
     /// GFF has `ID=a;Parent=b`, and GTF has `gene_id "a"; transcript_id "b";`.
     fn of(column: &[u8]) -> Self {
         let (mut said, mut gene, mut transcript, mut is_gtf) = (Self::default(), None, None, false);
-        for one in column.split(|byte| *byte == b';') {
-            let one = one.trim_ascii();
+        for one in values_in(column) {
             let cut = one.iter().position(|byte| matches!(byte, b'=' | b' '));
             let Some(cut) = cut else {
                 continue;
@@ -907,8 +934,16 @@ fn one(look: &Look<'_>, format: Format, at: u64) -> Result<Value, No> {
         }
     }
     let rest = columns.get(names.len()).copied().unwrap_or_default();
-    for said in rest.split(|byte| *byte == b';').map(<[u8]>::trim_ascii) {
-        if format == Format::Bed || said.is_empty() || said == b"." {
+    let rest: Vec<&[u8]> = match format {
+        Format::Bed => Vec::new(),
+        Format::Gff => values_in(rest).collect(),
+        Format::Vcf => rest
+            .split(|byte| *byte == b';')
+            .map(<[u8]>::trim_ascii)
+            .collect(),
+    };
+    for said in rest {
+        if said.is_empty() || said == b"." {
             continue;
         }
         let cut = said
@@ -1105,6 +1140,28 @@ mod tests {
             (&json!(1), &true)
         );
         assert_eq!(all_on("a.gff", gff, 0, 0, 9)[0]["to"], 2);
+    }
+
+    #[test]
+    fn a_quoted_value_of_gtf_can_have_any_signs() {
+        let gtf = b"c\tx\tCDS\t1\t90\t.\t+\t0\tgene_id \"G\"; transcript_id \"T\"; note \"like; gene_id X\"; end \"open; level 2;\n";
+        let mark = &all_on("a.gtf", gtf, 0, 0, 90)[0];
+        assert_eq!((&mark["id"], &mark["parent"]), (&json!("T"), &json!("G")));
+        let one = ask("a.gtf", gtf, json!({ "is": "one", "at": 0 })).expect("a row");
+        let values = one["values"].as_array().expect("values");
+        assert_eq!(
+            values[7..],
+            [
+                json!(["gene_id", "G"]),
+                json!(["transcript_id", "T"]),
+                json!(["note", "like; gene_id X"]),
+                json!(["end", "open"]),
+                json!(["level", "2"]),
+            ]
+        );
+        // In GFF, a quote is a sign like any other one.
+        let gff = b"##gff-version 3\nc\t.\tgene\t5\t40\t.\t+\t.\tNote=6\" long;ID=g;Name=\"n\n";
+        assert_eq!(all_on("a.gff", gff, 0, 0, 90)[0]["id"], "g");
     }
 
     #[test]
