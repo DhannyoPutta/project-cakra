@@ -245,7 +245,8 @@ impl Kept {
             .retain(|one| one.of.path != of.path || one.of.what != of.what);
         self.0.push(One { of, bytes, made });
         let mut all: usize = self.0.iter().map(|one| one.bytes).sum();
-        while all > MOST_KEPT {
+        // The newest one stays, or each question about its file would read all of it again.
+        while all > MOST_KEPT && self.0.len() > 1 {
             all -= self.0.remove(0).bytes;
         }
     }
@@ -387,6 +388,23 @@ mod tests {
         assert_eq!(can, ["picture", "bytes"]);
         let no = about(&thing, Some("song"), false, &stop).expect_err("no such reader");
         assert_eq!(no, No::Wrong("nothing here reads `song`".to_owned()));
+    }
+
+    #[test]
+    fn what_was_worked_out_last_stays_however_large_it_is() {
+        let of = |what| Of {
+            path: PathBuf::from("a"),
+            changed: None,
+            bytes: 1,
+            what,
+        };
+        let mut kept = Kept(Vec::new());
+        kept.add(of("small"), 1, Arc::new(1));
+        kept.add(of("large"), MOST_KEPT + 1, Arc::new(2));
+        assert!(kept.take(&of("large")).is_some());
+        assert!(kept.take(&of("small")).is_none());
+        kept.add(of("small"), 1, Arc::new(1));
+        assert!(kept.take(&of("large")).is_none());
     }
 
     #[test]
