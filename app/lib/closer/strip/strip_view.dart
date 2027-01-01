@@ -202,7 +202,8 @@ class _StripViewState extends State<StripView> {
                   Positioned.fill(child: Barred(_way, child: SingleChildScrollView(controller: _way, primary: false, child: _touched(isLanes: true, SizedBox(
                     height: max(room.height, _lanes.high), width: double.infinity, child: _Scales(lens, _lanes),
                   ))))),
-                  if (lens.lanes.isEmpty) const Padding(padding: EdgeInsets.all(Gaps.l), child: Note('All channels are switched off. Switch one on at the left.')),
+                  if (lens.lanes.isEmpty && lens.told.channels.isNotEmpty)
+                    const Padding(padding: EdgeInsets.all(Gaps.l), child: Note('All channels are switched off. Switch one on at the left.')),
                   if (lens.isTooFar && lens.asks != null)
                     // At the right, since the start is there already.
                     Positioned(left: _gutter, right: _right + Gaps.m, top: Gaps.m, child: Align(alignment: Alignment.topRight, child: _Asks(lens))),

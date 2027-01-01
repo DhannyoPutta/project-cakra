@@ -221,6 +221,17 @@ void main() {
     await empty.close();
   });
 
+  testWidgets('a file with nothing but notes shows them in time', (tester) async {
+    final (board, lens) = await looking(tester, Signals(const [], rate: 1, lasts: 90, marks: const [('sleep', 0, 30), ('awake', 30, 60)], notes: const ['It has notes, and nothing that was measured.']));
+    expect(allWords(tester), allOf(contains('nothing that was measured'), contains('awake'), isNot(contains('hannels'))));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN, character: 'n');
+    await pictured(tester);
+    expect(lens.chosen!.mark, 0);
+    expect(allWords(tester), contains('30 s'));
+    await see(tester, 'only-notes');
+    await board.close();
+  });
+
   testWidgets('many channels scroll, and a full window is drawn fast enough', (tester) async {
     final chance = Random(3);
     final (board, lens) = await looking(tester, Signals([

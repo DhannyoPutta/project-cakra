@@ -29,7 +29,7 @@ class StripGroups extends StatelessWidget {
       counts[mark.kind]++;
     }
     return sideOf(about: 'What is in it', [
-      const SideTitle('Channels'),
+      if (channels.isNotEmpty) const SideTitle('Channels'),
       if (channels.length > 3) Padding(padding: const EdgeInsets.only(bottom: Gaps.xs), child: Row(spacing: Gaps.m, children: [
         Button('All', isLow: true, kind: 'text', about: 'Show all channels', isOff: lens.shown.length == channels.length, onPress: () => lens.show([for (final one in channels) one.at])),
         Button('None', isLow: true, kind: 'text', about: 'Show no channel', isOff: lens.shown.isEmpty, onPress: () => lens.show(const [])),

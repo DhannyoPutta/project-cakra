@@ -16,7 +16,7 @@ class Signal1 {
 
 /// All channels have the same rate. Without one, a place is the number of a value.
 class Signals {
-  Signals(this.channels, {this.rate, this.marks = const [], this.gaps = const [], this.notes = const [], this.kind = 'edf', this.quick, this.begins});
+  Signals(this.channels, {this.rate, this.marks = const [], this.gaps = const [], this.notes = const [], this.kind = 'edf', this.quick, this.begins, this.lasts});
   final List<Signal1> channels;
   final double? rate;
   final List<(String, double, double)> marks;
@@ -29,11 +29,14 @@ class Signals {
   /// Whoever wants to see more of it has to say yes first.
   final double? quick;
   final String? begins;
+
+  /// How long it is if it has no channels.
+  final double? lasts;
   final asked = <Json>[];
 
   double get _every => rate == null ? 1 : 1 / rate!;
-  int get many => channels.first.values.length;
-  double get long => many * _every;
+  int get many => channels.firstOrNull?.values.length ?? 0;
+  double get long => lasts ?? many * _every;
 
   Json get about {
     final kinds = {for (final mark in marks) mark.$1}.toList();
