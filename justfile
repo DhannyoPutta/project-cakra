@@ -162,6 +162,9 @@ app-windows core="quick":
     export CORE="{{ core }}" WSLENV="${WSLENV:+$WSLENV:}CORE"
     # These few are compiled each time. The tools of Windows overlook a changed header when it lies in this folder.
     rm -rf app/build/windows/x64/runner/cakrawala-app.dir app/build/windows/x64/viewer/viewer.dir
+    # Whatever lies there would come along, also what an older build left.
+    finished=app/build/windows/x64/runner/Release
+    rm -rf "$finished"
     powershell.exe -NoProfile -Command '
         # Everything that it starts gets this too, so that the computer stays usable.
         [Diagnostics.Process]::GetCurrentProcess().PriorityClass = "BelowNormal"
@@ -183,9 +186,7 @@ app-windows core="quick":
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         flutter build windows --release --no-pub
         exit $LASTEXITCODE'
-    finished=app/build/windows/x64/runner/Release
     if [ "{{ core }}" = whole ]; then
-        rm -f "$finished/duckdb.dll"
         cp target/whole/release/cakrawala.exe "$finished/"
     else
         duckdb=$(find target/debug/build -name duckdb.dll -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
