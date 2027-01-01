@@ -2,12 +2,14 @@
 
 import 'bytes_lens.dart';
 import 'lens.dart';
+import 'letters/letters_lens.dart';
 import 'lines/lines_lens.dart';
 import 'picture_lens.dart';
 import 'strip/strip_lens.dart';
 import 'tree/tree_lens.dart';
 
 Lens lensOf(OneThing thing) => switch (thing.about.shape) {
+  'letters' => LettersLens(thing),
   'picture' => PictureLens(thing),
   'strip' => StripLens(thing),
   'lines' => LinesLens(thing),
