@@ -81,10 +81,14 @@ impl Only {
         if self.is_all() {
             return true;
         }
-        let line = cut(line);
-        self.level.is_none_or(|level| level_of(line) == Some(level))
+        let start = cut(line);
+        self.level
+            .is_none_or(|level| level_of(start) == Some(level))
             && has_words(line, &self.words)
-            && self.kind.as_ref().is_none_or(|kind| kind_of(line) == *kind)
+            && self
+                .kind
+                .as_ref()
+                .is_none_or(|kind| kind_of(start) == *kind)
     }
 }
 
@@ -184,16 +188,26 @@ fn number_of(look: &Look<'_>, at: u64) -> Result<Option<u64>, No> {
     Ok(Some(number + u64::from(is_open)))
 }
 
-/// Where the line with this byte begins. In a very long one, the byte itself.
+/// To find where one line begins or ends, so much is read without asking. A file of any size can
+/// have only one line.
+const LONG_LINE: u64 = 16 * 1024 * 1024;
+
+/// Where the line with this byte begins.
 fn start_of(look: &Look<'_>, at: u64) -> Result<u64, No> {
-    let from = at.saturating_sub(WINDOW);
-    let before = look.thing.part(from, at - from)?;
-    let end = before.iter().rposition(|byte| *byte == b'\n');
-    Ok(match end {
-        Some(end) => from + end as u64 + 1,
-        None if from == 0 => 0,
-        None => at,
-    })
+    let mut to = at;
+    while to > 0 {
+        look.go_on()?;
+        if at - to >= LONG_LINE {
+            look.may_read(to)?;
+        }
+        let from = to.saturating_sub(WINDOW);
+        let before = look.thing.part(from, to - from)?;
+        if let Some(end) = before.iter().rposition(|byte| *byte == b'\n') {
+            return Ok(from + end as u64 + 1);
+        }
+        to = from;
+    }
+    Ok(0)
 }
 
 /// Whether a line is one of those that somebody wants.
@@ -254,6 +268,9 @@ fn end_of_line(look: &Look<'_>, from: u64) -> Result<u64, No> {
     look.each(from, &mut |piece| {
         let end = piece.iter().position(|byte| *byte == b'\n');
         at += end.map_or(piece.len(), |end| end + 1) as u64;
+        if end.is_none() && at - from >= LONG_LINE {
+            look.may_read(look.thing.bytes.saturating_sub(at))?;
+        }
         Ok(end.is_none())
     })?;
     Ok(at)
@@ -263,7 +280,7 @@ fn end_of_line(look: &Look<'_>, from: u64) -> Result<u64, No> {
 fn lines_before(look: &Look<'_>, before: u64, most: usize, has: Has<'_>) -> Result<Found, No> {
     let (mut lines, mut past, mut passed) = (Vec::new(), Vec::new(), 0);
     let mut to = before;
-    while lines.len() < most && to > 0 {
+    'parts: while lines.len() < most && to > 0 {
         look.go_on()?;
         let from = to.saturating_sub(WINDOW);
         let part = look.thing.part(from, to - from)?;
@@ -274,7 +291,19 @@ fn lines_before(look: &Look<'_>, before: u64, most: usize, has: Has<'_>) -> Resu
             let start = part[..stop].iter().rposition(|byte| *byte == b'\n');
             let start = match start {
                 Some(start) => start + 1,
-                None if from == 0 || end == part.len() => 0,
+                None if from == 0 => 0,
+                None if end == part.len() => {
+                    // It is longer than the window, and what counts of it is its start.
+                    let begin = start_of(look, from)?;
+                    let head = look.thing.part(begin, WINDOW)?;
+                    if has(&head) {
+                        lines.push(line(begin, &head));
+                        past.push(passed);
+                    }
+                    passed += 1;
+                    to = begin;
+                    continue 'parts;
+                }
                 None => break,
             };
             if has(&part[start..stop]) {
@@ -328,7 +357,7 @@ fn find(look: &Look<'_>, words: String, from: u64, back: bool, only: Only) -> Re
     }
     look.may_read(if back { from } else { all - from })?;
     // What shows has to have its words, and what somebody looks for too.
-    let both = |line: &[u8]| only.has(line) && has_words(cut(line), &words);
+    let both = |line: &[u8]| only.has(line) && has_words(line, &words);
     let found = match back {
         true => lines_before(look, from, 1, &both)?,
         false => {
@@ -536,7 +565,7 @@ impl Counting {
         self.places[place.min(PLACES - 1)].add(level);
         self.kind.clear();
         without_numbers(line, &mut self.kind);
-        if self.kind.iter().all(u8::is_ascii_whitespace) {
+        if self.kind.is_empty() {
             return;
         }
         let is_full = self.kinds.len() >= MOST_KINDS;
@@ -576,13 +605,17 @@ fn kind_of(line: &[u8]) -> String {
 }
 
 fn kind_words(kind: &[u8]) -> String {
-    String::from_utf8_lossy(kind).trim().to_owned()
+    String::from_utf8_lossy(kind).into_owned()
 }
 
-/// `#` for each number, also one with letters in it such as `a3f9`.
+/// `#` for each number, also one with letters in it such as `a3f9`. How far a line stands to the
+/// right does not matter.
 fn without_numbers(line: &[u8], kind: &mut Vec<u8>) {
     const LONGEST_KIND: usize = 200;
-    for word in line.split_inclusive(|byte| !byte.is_ascii_alphanumeric()) {
+    for word in line
+        .trim_ascii()
+        .split_inclusive(|byte| !byte.is_ascii_alphanumeric())
+    {
         let (letters, end) = match word.split_last() {
             Some((end, letters)) if !end.is_ascii_alphanumeric() => (letters, Some(*end)),
             _ => (word, None),
@@ -596,6 +629,7 @@ fn without_numbers(line: &[u8], kind: &mut Vec<u8>) {
             break;
         }
     }
+    kind.truncate(kind.trim_ascii_end().len());
 }
 
 #[cfg(test)]
@@ -758,6 +792,69 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(level_of(line.as_bytes()), level, "{line}");
+        }
+    }
+
+    /// One line is longer than what is read at once.
+    #[test]
+    fn a_very_long_line_is_one_also_backwards() {
+        let long = "x".repeat(600_000);
+        let file = format!("first\nsecond\n{long}\nlast\n");
+        for is_counted in [false, true] {
+            let folder = crate::things::tests::folder(&[("a", file.as_bytes())]);
+            let place = crate::things::Place::Folder(folder.path().to_owned());
+            let thing = crate::things::Thing::open(&place, Some("a"), "all").expect("a file");
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let read = |ask| super::super::read(&thing, None, ask, false, &stop).expect("lines");
+            if is_counted {
+                read(json!({ "is": "sum" }));
+            }
+            let got = read(json!({ "is": "before", "before": file.len(), "most": 9 }));
+            let lines = got["lines"].as_array().expect("lines");
+            let places: Vec<_> = lines.iter().map(|line| &line["at"]).collect();
+            assert_eq!(places, [0, 6, 13, 600_014]);
+            assert_eq!(lines[2]["is_cut"], true);
+            if is_counted {
+                let numbers: Vec<_> = lines.iter().map(|line| &line["number"]).collect();
+                assert_eq!(numbers, [1, 2, 3, 4]);
+            }
+            let find = json!({ "is": "find", "words": "xx", "from": 600_014, "back": true });
+            assert_eq!(read(find)["at"], 13);
+        }
+    }
+
+    #[test]
+    fn a_word_far_into_a_line_is_found() {
+        let file = format!("one\n{} needle\n", "y".repeat(3000));
+        let find = json!({ "is": "find", "words": "Needle", "from": 0 });
+        assert_eq!(ask("a", file.as_bytes(), find).expect("a place")["at"], 4);
+    }
+
+    #[test]
+    fn lines_that_differ_in_their_indentation_are_of_one_kind() {
+        let sum = ask("a", b"}\n  }\n\t}\n", json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(sum["kinds"].as_array().expect("kinds").len(), 1);
+        assert_eq!(sum["kinds"][0]["count"], 3);
+        let only = json!({ "is": "from", "from": 0, "most": 9, "only": { "kind": "}" } });
+        let got = ask("a", b"}\n  }\n\t}\n", only).expect("lines");
+        assert_eq!(got["lines"].as_array().expect("lines").len(), 3);
+    }
+
+    /// A file with holes needs no room on the disk.
+    #[test]
+    fn a_line_as_long_as_a_huge_file_asks_first() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = std::fs::File::create(folder.path().join("a")).expect("a file");
+        file.set_len(20_000_000_000).expect("room");
+        let place = crate::things::Place::Folder(folder.path().to_owned());
+        let thing = crate::things::Thing::open(&place, Some("a"), "all").expect("a file");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        for ask in [
+            json!({ "is": "from", "from": 0, "most": 1 }),
+            json!({ "is": "before", "before": 20_000_000_000_u64, "most": 1 }),
+        ] {
+            let got = super::super::read(&thing, Some("lines"), ask, false, &stop);
+            assert!(matches!(got, Err(No::Heavy(_))), "{got:?}");
         }
     }
 }
