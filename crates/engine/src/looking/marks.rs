@@ -249,6 +249,7 @@ impl<'a> Found<'a> {
                 passed: None,
                 is_part: false,
             },
+            Format::Gff if columns.len() < 8 => return None,
             Format::Gff => Self {
                 sequence,
                 from: number(column(3)?)?.checked_sub(1)?,
@@ -256,7 +257,7 @@ impl<'a> Found<'a> {
                 kind: column(2)?,
                 strand: strand(6),
                 passed: None,
-                is_part: Said::of(column(8)?).parent.is_some(),
+                is_part: Said::of(column(8).unwrap_or_default()).parent.is_some(),
             },
             Format::Vcf => {
                 let (reference, other) = (column(3)?, column(4)?);
@@ -1093,6 +1094,17 @@ mod tests {
             all_on("a.bed", outside, 0, 0, 100)[0]["blocks"],
             Value::Null
         );
+    }
+
+    #[test]
+    fn a_row_of_gff_can_end_before_the_names() {
+        let gff = b"##gff-version 2\nc\tx\texon\t1\t2\t.\t+\t.\nc\tx\texon\t4\t8\t.\t-\n";
+        let sum = ask("a.gff", gff, json!({ "is": "sum" })).expect("a sum");
+        assert_eq!(
+            (&sum["all"], &sum["trouble"][0].is_string()),
+            (&json!(1), &true)
+        );
+        assert_eq!(all_on("a.gff", gff, 0, 0, 9)[0]["to"], 2);
     }
 
     #[test]
