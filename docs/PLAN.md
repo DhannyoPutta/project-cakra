@@ -227,7 +227,12 @@ Agreed to by the owner on 31 December 2026 (D64). In this order:
 
 All three are done on Linux and Windows on 31 December 2026, and the owner agreed to the app after trying it on Windows (D64 to D71). On a Mac of GitHub the app is built, its tests pass, and it opens a project. No person has used it on a Mac yet.
 
+### Step 4.8: looking closer at every kind of data
+Pictures, sound, measurements, DNA, logs, JSON, matrices, scans, molecules and shapes, each in one of eight views around the same screen (D72, `docs/DATA.md`). **Gate:** a folder of pictures, an hour of sound, a log and JSON of 100 MB, and one file of each other kind open in the app on Linux and Windows, and moving through them stays smooth.
+
 ### Step 5: lasso
+It waits until step 4.8 is done, as the owner asked on 1 January 2027.
+
 2D map, selection files, live grades. **Gate:** lasso, close, reopen, run headless: same rows.
 
 ### Step 6: your machines

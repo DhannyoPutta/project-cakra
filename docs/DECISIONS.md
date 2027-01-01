@@ -1244,3 +1244,15 @@ Agreed to by the owner from a drawing. Only for the app.
 - **Large and small letters are the same.** There is no replacing.
 - **The right mouse button on a picture or a chart** offers to copy and to download it. That works in results, on the cards of views, for small charts on the canvas, in stories and in the scratchpad. The two signs of D68 do the same, for the keyboard too.
 - **Known limits:** at most 10,000 places in each text. In a terminal, a place in the very first lines can lie below the field. In what a step printed, a word is not found where a line of more than 4,000 letters is cut.
+
+### D72. Looking closer: every kind of data, with few screens (1 January 2027)
+The owner asked how to show tons of pictures, then waves and DNA, and then every kind of data, and left the design and the order to the agent in charge. The list of kinds is `docs/DATA.md`. Only for the app.
+
+- **The data takes the place of the cards**, and the sides keep their places: groups on the left, all of it as one strip below, what is picked on the right, the steps before and after on top. Escape brings the cards back.
+- **Eight shapes instead of a screen for each format.** Each format is one reader in the core (`crates/engine/src/looking/`), and each shape one view in the app (`app/lib/closer/`). A new format needs no new screen.
+- **From far away one sees a summary, close up the thing itself.** The summary leaves out nothing that stands out: a strip shows the lowest and highest value of each place, and wrong pictures come first. Only what shows is read. What needs all of a large file says before how heavy it is.
+- **A table can show as the files that it names.** So a filter in SQL gives a wall of pictures, such as all wrong guesses. Nobody has to connect the table with the folder.
+- **Our own code reads the formats.** No package was added. Formats for which a good program exists, such as DICOM, BAM or MP4, become something that we read in a step.
+- **The look of a file never changes it.** What somebody picks or filters there is not kept yet.
+- **The lasso waits** (step 5), as the owner asked.
+- **Known limits:** files that are packed (`.gz`) are not read yet, sound cannot be played, and maps have no streets, because those would come from the internet.

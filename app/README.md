@@ -20,6 +20,7 @@ It needs the Flutter version that stands in `pubspec.yaml`, and no other.
 | `lib/look/`, `lib/parts/`, `lib/knobs/`, `lib/equations/` | Colours and sizes, controls, settings, equations. They know nothing about projects. |
 | `lib/parts/chart/`, `lib/charts/`, `lib/views/` | Ready-made charts, chart cards on the canvas, and the cards of views. |
 | `lib/canvas/`, `lib/panel/`, `lib/code/`, `lib/story/`, `lib/history/`, `lib/proposals/`, `lib/scratch/`, `lib/terminal/` | One part of the board each. |
+| `lib/closer/` | Looking closer (D72): one `Lens` for each shape of data, such as the wall or the tree. `lenses.dart` says which one a file gets, and `around.dart` has what all of them share. |
 | `lib/giving/` | The two signs at a result that copy and save it, and the same behind the right mouse button. |
 | `lib/pictures/` | Reads SVG. Nothing in one can run or reach the network. |
 | `lib/xterm/`, `lib/editor/` | Our copies of a terminal and an editor, each with its licence. They are ours to change. |
