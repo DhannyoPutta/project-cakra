@@ -4,6 +4,7 @@
 import 'dart:math';
 
 import '../../core/door.dart';
+import '../../state.dart' show listOf;
 
 /// One value. Before the core said what it is, it has only its number.
 class Node {
@@ -20,11 +21,16 @@ class Node {
   /// `object`, `list`, `text`, `number`, `yes_no`, `null` or `broken`.
   String get kind => json?['kind'] ?? '';
 
-  /// Its value, or the names of what is in it.
+  /// Its value. Nothing for a branch.
   String get words => json?['words'] ?? '';
   bool get isCut => json?['is_cut'] ?? false;
   bool get isBranch => kind == 'object' || kind == 'list';
   int count = 0;
+
+  /// The first ones in it.
+  List<({String? key, String kind, String words, bool isCut, int count})> get first => [
+    for (final one in listOf(json?['first'], (Json one) => one)) (key: one['key'], kind: one['kind'], words: one['words'], isCut: one['is_cut'], count: one['count']),
+  ];
 
   bool isOpen = false;
   final _inside = <int, Node>{};

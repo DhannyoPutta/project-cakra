@@ -71,9 +71,25 @@ fn branches_open_one_after_the_other() {
     assert_eq!(
         brief(&orders),
         [
-            (0, None, "object", "id, guest, items, paid", 4),
-            (1, None, "object", "id, items, paid", 3),
-            (2, None, "object", "id, guest, items, paid", 4),
+            (0, None, "object", "", 4),
+            (1, None, "object", "", 3),
+            (2, None, "object", "", 4),
+        ]
+    );
+    // What is in them shows also while they are closed.
+    let first = orders["children"][0]["first"].as_array().expect("some");
+    let first = first.iter().map(|one| {
+        let words = one["words"].as_str().expect("words");
+        let key = one["key"].as_str().expect("a key");
+        format!("{key} {} {words} {}", one["kind"], one["count"])
+    });
+    assert_eq!(
+        first.collect::<Vec<_>>(),
+        [
+            r#"id "text" A-1 0"#,
+            r#"guest "object"  2"#,
+            r#"items "list"  2"#,
+            r#"paid "yes_no" true 0"#
         ]
     );
     assert_eq!(orders["broken"], Value::Null);

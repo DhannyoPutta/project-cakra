@@ -52,7 +52,14 @@ class _Core {
 
   Json _child(int number, String? key, _One one) => {
     'number': number, 'key': key, 'at': one.at, 'end': one.at + 1, 'kind': kindOf(one.value), 'is_cut': false,
-    'words': switch (one.value) { final Map<String, dynamic> map => map.keys.join(', '), List() => '', final value => '$value' },
+    'words': switch (one.value) { Map() || List() => '', final value => '$value' },
+    'first': [
+      for (final (key, value) in switch (one.value) {
+        final Map<String, dynamic> map => [for (final one in map.entries) (one.key, one.value)],
+        final List<Object?> list => [for (final one in list) (null, one)], _ => const <(String?, Object?)>[],
+      }.take(8))
+        {'key': key, 'kind': kindOf(value), 'words': value is Map || value is List ? '' : '$value', 'is_cut': false, 'count': switch (value) { Map() => value.length, List() => value.length, _ => 0 }},
+    ],
     'count': switch (one.value) { final List<Object?> list => list.length, final Map<Object?, Object?> map => map.length, _ => 0 },
   };
 
@@ -139,6 +146,16 @@ void main() {
     expect(drink.field, [null, 'items', null, 'drink']);
     expect(named(one, 1, 'first name').path, '[3]["first name"]');
     expect(fieldName(drink.field), '[].items[].drink');
+  });
+
+  test('a closed branch says what is in it', () {
+    final core = _Core({'id': 'A-1', 'items': [1, 2], 'guest': {'name': 'x'}, 'paid': true, 'note': null}), node = Node(null, 0);
+    node.take(core._child(0, null, core.all.first));
+    expect(wordsFor(node), 'id: A-1, items: [2], guest: {1}, paid: yes, note: nothing');
+    node.open(true);
+    expect(wordsFor(node), '5 fields');
+    final list = Node(null, 0)..take(core._child(0, null, _One(List.generate(12, (i) => i * 3), const [0], 0)));
+    expect(wordsFor(list), '12 in a list: 0, 3, 6, 9, 12, 15, 18, 21, …');
   });
 
   for (final theme in ['dark', 'light']) {

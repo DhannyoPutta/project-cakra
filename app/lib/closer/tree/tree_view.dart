@@ -156,17 +156,41 @@ Iterable<({Node node, double y})> _rowsIn(TreeLens lens, double top, double room
 }
 
 /// What stands behind the name of a value.
-String wordsFor(Node node) => switch (node.kind) {
+String wordsFor(Node node) => [for (final one in piecesFor(node)) one.words].join();
+
+/// The same in pieces: what is a value in it, and what only says how it goes on. A closed branch shows
+/// the first ones in it, or a list of many would be the same line again and again.
+List<({String words, bool isValue})> piecesFor(Node node) {
+  final first = node.isOpen ? const <Never>[] : node.first;
+  final many = switch (node.kind) {
+    'list' => node.count == 0 ? 'an empty list' : '${inGroups(node.count)} in a list',
+    'object' => node.count == 0 ? 'no fields' : '${inGroups(node.count)} ${node.count == 1 ? 'field' : 'fields'}',
+    _ => null,
+  };
+  if (many == null) return [(words: _wordsOf(node.kind, node.words, isCut: node.isCut), isValue: true)];
+  return [
+    if (node.kind == 'list' || first.isEmpty) (words: first.isEmpty ? many : '$many: ', isValue: false),
+    for (final (i, one) in first.indexed) ...[
+      if (i > 0) (words: ', ', isValue: false),
+      if (one.key != null) (words: '${one.key}: ', isValue: false),
+      switch (one.kind) {
+        'list' => (words: '[${one.count}]', isValue: false),
+        'object' => (words: '{${one.count}}', isValue: false),
+        _ => (words: _wordsOf(one.kind, one.words, isCut: one.isCut, isShort: true), isValue: true),
+      },
+    ],
+    if (first.isNotEmpty && first.length < node.count) (words: ', …', isValue: false),
+  ];
+}
+
+String _wordsOf(String kind, String words, {required bool isCut, bool isShort = false}) => switch (kind) {
   '' => '…',
-  'list' => node.count == 0 ? 'an empty list' : '${inGroups(node.count)} in a list',
-  'object' when node.count == 0 => 'no fields',
-  'object' when node.isOpen || node.words.isEmpty => '${inGroups(node.count)} ${node.count == 1 ? 'field' : 'fields'}',
-  'object' => node.words + (','.allMatches(node.words).length + 1 < node.count ? ', …' : ''),
-  'text' => '"${node.words.replaceAll('\n', '↵')}${node.isCut ? ' …' : ''}"',
-  'yes_no' => node.words == 'true' ? 'yes' : 'no',
+  'text' when isShort => '${words.replaceAll('\n', '↵')}${isCut ? ' …' : ''}',
+  'text' => '"${words.replaceAll('\n', '↵')}${isCut ? ' …' : ''}"',
+  'yes_no' => words == 'true' ? 'yes' : 'no',
   'null' => 'nothing',
-  'broken' => 'This line is no JSON: ${node.words}.',
-  _ => node.words,
+  'broken' => 'This line is no JSON: $words.',
+  _ => words,
 };
 
 class _TreePainter extends CustomPainter {
@@ -200,12 +224,12 @@ class _TreePainter extends CustomPainter {
             : (Path()..moveTo(x - 2.5, middle - 4)..lineTo(x + 3, middle)..lineTo(x - 2.5, middle + 4)..close()), arrow);
       }
       final name = node.key ?? (node.isInLines ? inGroups(node.number + 1) : node.parent!.parent == null ? null : inGroups(node.number));
-      final words = wordsFor(node), colour = switch (node.kind) {
-        'text' => colours.codeText, 'number' || 'yes_no' => colours.codeNumber, 'broken' => colours.extreme, _ => colours.soft,
+      final pieces = piecesFor(node), words = [for (final one in pieces) one.words].join(), colour = switch (node.kind) {
+        'text' => colours.codeText, 'number' || 'yes_no' => colours.codeNumber, 'broken' => colours.extreme, 'null' || '' => colours.soft, _ => colours.text,
       };
       final text = TextPainter(maxLines: 1, textDirection: TextDirection.ltr, text: TextSpan(style: style, children: [
         if (name != null) TextSpan(text: '$name  ', style: TextStyle(color: node.key == null ? colours.soft : colours.text)),
-        TextSpan(text: words, style: TextStyle(color: colour)),
+        for (final one in pieces) TextSpan(text: one.words, style: TextStyle(color: one.isValue ? colour : colours.soft)),
       ]))..layout();
       final at = Offset(left, y + (_high - text.height) / 2);
       if (wanted.isNotEmpty) {

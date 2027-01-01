@@ -347,6 +347,7 @@ impl Index {
             from,
             most,
             key: None,
+            inner: None,
             depth: 0,
             children: Vec::new(),
             is_list,
@@ -620,11 +621,32 @@ struct Child {
     at: u64,
     end: u64,
     kind: Kind,
-    /// Its value, or the names of the first fields in it.
+    /// Its value. Nothing for a branch.
     words: String,
     is_cut: bool,
-    /// How many are in it.
+    /// How many are in it, and the first of them, so that a closed branch says more than its size.
     count: u64,
+    first: Vec<First>,
+}
+
+#[derive(Debug, Serialize)]
+struct First {
+    key: Option<String>,
+    kind: Kind,
+    words: String,
+    is_cut: bool,
+    count: u64,
+}
+
+/// The value of a text or a number, and whether that is not all of it.
+fn short(at: u64, end: u64, kind: Kind, raw: &[u8], most: usize) -> (String, bool) {
+    let words = match kind {
+        Kind::Text => words_of(raw),
+        _ => String::from_utf8_lossy(raw).into_owned(),
+    };
+    let short: String = words.chars().take(most).collect();
+    let is_cut = short.len() < words.len() || raw.len() as u64 + 2 < end - at;
+    (short, is_cut)
 }
 
 /// Lists what is in one branch.
@@ -634,6 +656,8 @@ struct Listing<'a> {
     from: u64,
     most: usize,
     key: Option<String>,
+    /// The key of the next one in a child.
+    inner: Option<String>,
     /// How many are open inside of the branch.
     depth: usize,
     children: Vec<Child>,
@@ -655,7 +679,35 @@ impl Listing<'_> {
                 words,
                 is_cut,
                 count: 0,
+                first: Vec::new(),
             });
+        }
+    }
+
+    /// One more in the one that is open.
+    fn add_inside(&mut self, kind: Kind, value: impl FnOnce() -> (String, bool)) {
+        let key = self.inner.take();
+        let Some(last) = self.last() else { return };
+        last.count += 1;
+        if last.first.len() < SHOWN_FIRST {
+            let (words, is_cut) = value();
+            last.first.push(First {
+                key,
+                kind,
+                words,
+                is_cut,
+                count: 0,
+            });
+        }
+    }
+
+    /// One more in a branch of that one.
+    fn count_inside(&mut self) {
+        if let Some(last) = self.last()
+            && last.count == last.first.len() as u64
+            && let Some(first) = last.first.last_mut()
+        {
+            first.count += 1;
         }
     }
 
@@ -673,23 +725,15 @@ impl Listing<'_> {
     }
 }
 
-/// So many fields of a closed branch are named.
-const NAMED: u64 = 6;
+/// A closed branch shows so many of what is in it, each with so many letters.
+const SHOWN_FIRST: usize = 8;
+const SHORTEST: usize = 40;
 
 impl Hear for Listing<'_> {
     fn key(&mut self, _: u64, raw: &[u8]) {
         match self.depth {
             0 => self.key = Some(words_of(raw)),
-            1 => {
-                if let Some(last) = self.last()
-                    && last.count < NAMED
-                {
-                    let comma = if last.words.is_empty() { "" } else { ", " };
-                    let name: String = words_of(raw).chars().take(40).collect();
-                    last.words += comma;
-                    last.words += &name;
-                }
-            }
+            1 => self.inner = Some(words_of(raw).chars().take(SHORTEST).collect()),
             _ => {}
         }
     }
@@ -707,10 +751,11 @@ impl Hear for Listing<'_> {
                     next => next,
                 };
             }
-        } else if self.depth == 1
-            && let Some(last) = self.last()
-        {
-            last.count += 1;
+        }
+        match self.depth {
+            1 => self.add_inside(kind, Default::default),
+            2 => self.count_inside(),
+            _ => {}
         }
         self.depth += 1;
         Next::On
@@ -734,19 +779,16 @@ impl Hear for Listing<'_> {
     fn plain(&mut self, at: u64, end: u64, kind: Kind, raw: &[u8]) -> Next {
         match self.depth {
             0 => {
-                let words = match kind {
-                    Kind::Text => words_of(raw),
-                    _ => String::from_utf8_lossy(raw).into_owned(),
-                };
-                let short: String = words.chars().take(SHORT).collect();
-                let is_cut = short.len() < words.len() || raw.len() as u64 + 2 < end - at;
-                self.add(at, end, kind, short, is_cut);
+                let (words, is_cut) = short(at, end, kind, raw, SHORT);
+                self.add(at, end, kind, words, is_cut);
                 self.next()
             }
             1 => {
-                if let Some(last) = self.last() {
-                    last.count += 1;
-                }
+                self.add_inside(kind, || short(at, end, kind, raw, SHORTEST));
+                Next::On
+            }
+            2 => {
+                self.count_inside();
                 Next::On
             }
             _ => Next::On,
